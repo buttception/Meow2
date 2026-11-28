@@ -98,8 +98,8 @@ registry.add(component<Camera>("Camera", 1,
      field<Camera>("main", [](Camera& c) -> auto& { return c.main; })}));
 ```
 
-- **A field's type comes from the C++ member** the lambda returns (bool, `std::int32_t`/`std::uint32_t`, float, `std::string`, `Vec3`, `Quat`, `Color`, `AssetId`, `entt::entity`, or an enum with `EnumNames`), so a description can't disagree with the struct. The lambda can reach nested members (`c.lens.type`).
-- **Values in a shared form** (`FieldValue`: bool, integer, double, text, number array) are what files hold and what migrations edit.
+- **A field's type comes from the C++ member** the lambda returns (bool, `std::int32_t`/`std::uint32_t`, float, `std::string`, `Vec3`, `Quat`, `Color`, `AssetId`, `std::vector<AssetId>` (an asset list: material slots), `entt::entity`, or an enum with `EnumNames`), so a description can't disagree with the struct. The lambda can reach nested members (`c.lens.type`).
+- **Values in a shared form** (`FieldValue`: bool, integer, double, text, number array, text array) are what files hold and what migrations edit.
 - **Who registers what:** `registerSceneComponents()` (engine: `LocalTransform`, `Parent`, `Camera`, `Environment`), `Renderer::registerRenderComponents()` (`MeshRenderer`); each app's composition root makes the registry and calls those it needs.
 - `registerAll(scene)` creates every registered component's storage up front ([Scene](Scene.md#rules): no pool may be created by a job).
 

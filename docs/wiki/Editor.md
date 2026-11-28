@@ -370,6 +370,10 @@ The Play button (Ctrl+P) runs the scene's physics in the editor; pressed again (
 | `play.stop` | action | — | Stops and restores the scene. |
 | `play.state` | query | — | `playing`, `seconds` played, `bodies`, `warnings`. |
 
+## Materials and textures
+
+Double-clicking a material (`.m2material`) or a texture (`.png`, `.jpg`) in the Assets dock opens its own window, as in Unreal: the **material editor** (a preview sphere, a row per value, instances that override or inherit each value) or the **texture viewer** (channels, mips, zoom and pan, size and memory, import settings). Right-click in the Assets dock creates a material, or an instance of the one clicked. The Inspector's MeshRenderer has a material drop-down per slot of its mesh. Every action is a command (`material.*`, `texture.*`, `mesh.slots`, `asset.open`), so agents do the same over MCP. Details, file formats and the commands: [Materials](Materials.md).
+
 ## How it works
 
 - **Startup order.** `main` builds the engine infrastructure first: logging, crash handler, leak check, config. Then it creates the `QApplication`, then the main window, which is placed with `showWithDesc(window, windowDescFromConfig(config, …), log)`.

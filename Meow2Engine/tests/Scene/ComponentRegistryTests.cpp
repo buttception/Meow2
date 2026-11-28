@@ -2,6 +2,7 @@
 /// @brief Tests for ComponentRegistry: fields read and written through descriptors, enums, references, names and
 ///        aliases, migrations.
 
+#include <Meow2/Assets/SceneFile.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/LogSystem.h>
@@ -158,5 +159,64 @@ TEST_F(ComponentRegistryTest, SunDirectionFollowsTheAngles)
     const entt::entity entity = m_scene.create("Environment");
     m_scene.registry().emplace<Environment>(entity);
     EXPECT_EQ(findEnvironment(m_scene), entity);
+}
+} // namespace Meow2::Scene
+
+namespace Meow2::Scene
+{
+namespace
+{
+/// @brief A component with an asset list, like MeshRenderer's material slots.
+struct Slots
+{
+    std::vector<AssetId> materials{}; ///< By slot; invalid for "keep the mesh's own".
+};
+} // namespace
+
+// T6 (#246): an asset-list field reads and writes IDs, keeps empty slots, survives a scene file, and refuses bad IDs.
+TEST_F(ComponentRegistryTest, AssetListField)
+{
+    m_registry.add(
+        component<Slots>("Slots", 1, {field<Slots>("materials", [](Slots& c) -> auto& { return c.materials; })}));
+    m_registry.registerAll(m_scene);
+    const FieldDesc& materials = fieldOf("Slots", "materials");
+    EXPECT_EQ(materials.type, FieldType::AssetList);
+
+    const AssetId brick = m_ids.next<IdKind::Asset>();
+    Slots slots{.materials = {AssetId{}, brick}};
+    EXPECT_EQ(materials.get(&slots, m_scene), (FieldValue{std::vector<std::string>{"", brick.uuid().toString()}}))
+        << "an empty slot is \"\"";
+    ASSERT_TRUE(materials.set(&slots, std::vector<std::string>{brick.uuid().toString()}, m_scene));
+    EXPECT_EQ(slots.materials, (std::vector<AssetId>{brick}));
+    ASSERT_TRUE(materials.set(&slots, std::vector<double>{}, m_scene)) << "an empty TOML array is an empty list";
+    EXPECT_TRUE(slots.materials.empty());
+    EXPECT_FALSE(materials.set(&slots, std::vector<std::string>{"not an id"}, m_scene));
+    EXPECT_FALSE(materials.set(&slots, std::string{"one"}, m_scene)) << "a list, not one ID";
+
+    // Through a scene file and back.
+    const entt::entity entity = m_scene.create("Wall");
+    m_scene.registry().emplace<Slots>(entity, Slots{.materials = {brick, AssetId{}, brick}});
+    const Result<std::string> text = Assets::writeScene(m_scene, m_registry);
+    ASSERT_TRUE(text) << text.error().message;
+    EXPECT_NE(text->find("materials = [\"" + brick.uuid().toString() + "\", \"\", "), std::string::npos) << *text;
+    Scene other{m_ids, *std::pmr::new_delete_resource(), m_jobs.threadCount()};
+    TransformHierarchy otherHierarchy{other, m_jobs};
+    m_registry.registerAll(other);
+    const Result<Assets::SceneReadReport> read = Assets::readScene(*text, other, otherHierarchy, m_registry);
+    ASSERT_TRUE(read) << read.error().message;
+    EXPECT_TRUE(read->warnings.empty());
+    const std::optional<entt::entity> copy = other.find(m_scene.idOf(entity));
+    ASSERT_TRUE(copy);
+    EXPECT_EQ(other.registry().get<Slots>(*copy).materials, (std::vector<AssetId>{brick, AssetId{}, brick}));
+
+    // A bad ID in a file is a warning, and the rest of the scene still loads.
+    std::string broken = *text;
+    broken.replace(broken.find(brick.uuid().toString()), brick.uuid().toString().size(), "rubbish");
+    Scene third{m_ids, *std::pmr::new_delete_resource(), m_jobs.threadCount()};
+    TransformHierarchy thirdHierarchy{third, m_jobs};
+    m_registry.registerAll(third);
+    const Result<Assets::SceneReadReport> partly = Assets::readScene(broken, third, thirdHierarchy, m_registry);
+    ASSERT_TRUE(partly) << partly.error().message;
+    EXPECT_FALSE(partly->warnings.empty());
 }
 } // namespace Meow2::Scene

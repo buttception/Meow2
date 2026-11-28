@@ -192,9 +192,11 @@ meow2_add_test_suite(
         Assets/CookedTextureTests.cpp
         Assets/GltfImporterTests.cpp
         Assets/ImageTests.cpp
+        Assets/MaterialFileTests.cpp
         Assets/SceneFileTests.cpp
         Assets/ShaderAssetTests.cpp
         Assets/ShaderMetaTests.cpp
+        Assets/TextureSettingsTests.cpp
         Assets/TestFiles.h)
 target_include_directories(Meow2EngineAssetsTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/Meow2Engine/src")
 

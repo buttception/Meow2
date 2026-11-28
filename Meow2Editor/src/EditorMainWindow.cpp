@@ -4,6 +4,7 @@
 #include "EditorMainWindow.h"
 
 #include "Commands/CommandSchema.h"
+#include "Editing/AssetCommands.h"
 #include "Editing/PlayMode.h"
 #include "Editing/SceneEditor.h"
 #include "EditorTheme.h"
@@ -12,10 +13,12 @@
 #include "Panels/DebugDock.h"
 #include "Panels/HierarchyDock.h"
 #include "Panels/InspectorDock.h"
+#include "Panels/MaterialEditorDock.h"
 #include "Panels/RenderGraphDock.h"
 #include "Panels/SceneSettingsDock.h"
 #include "Panels/SettingsDialog.h"
 #include "Panels/StatsDock.h"
+#include "Panels/TextureViewerDock.h"
 #include "Panels/WheelGuard.h"
 #include "Project/SceneDocument.h"
 #include "Viewports/GameViewportDock.h"
@@ -25,6 +28,7 @@
 #include <Meow2/Core/Assert.h>
 
 #include <algorithm>
+#include <format>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -174,6 +178,8 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     m_renderGraphDock->setMinimumSize(320, 200);
     m_assetsDock->setProject(QString::fromStdString(m_document.projectFolder().string()));
     m_assetsDock->onActivate([this](const QString& path) { activateAsset(path); });
+    m_assetsDock->onMenu([this](const QString& path, const QPoint& at) { showAssetMenu(path, at); });
+    m_assetCommands = deps.assets;
     // How the window asks; tests replace both (setUnsavedPrompt(), setSaveAsPrompt()).
     m_askUnsaved = [this]
     {
@@ -229,6 +235,7 @@ EditorMainWindow::~EditorMainWindow()
     m_playMode.reset();  // stops playing first: the scene goes back as it was
     m_viewports.reset(); // removes its commands while the widgets it uses still exist
     m_commands.remove(u"view.showPanel");
+    m_commands.remove(u"asset.open");
 }
 
 void EditorMainWindow::tick(float deltaSeconds)
@@ -241,6 +248,14 @@ void EditorMainWindow::tick(float deltaSeconds)
     m_debugDock->refresh(); // after the tick: a command run there shows at once
     m_statsDock->refresh();
     m_renderGraphDock->refresh();
+    // The open texture and material windows show edits made elsewhere (undo, an agent).
+    for (const AssetEditor& editor : std::as_const(m_assetEditors))
+    {
+        if (editor.dock != nullptr && editor.dock->isVisible())
+        {
+            editor.refresh();
+        }
+    }
     refreshActions();
 }
 
@@ -756,6 +771,26 @@ void EditorMainWindow::registerViewCommands()
             return CommandOutcome{};
         });
     MEOW2_ASSERT(added, "view.showPanel is registered once, by the one main window");
+
+    [[maybe_unused]] const Result<void> open = m_commands.add(
+        {.name = u"asset.open"_s,
+         .description =
+             u"Opens an asset's editor window: the texture viewer for a .png or .jpg, the material editor for "
+             u"a .m2material."_s,
+         .parameters = objectSchema({{.name = u"path"_s,
+                                      .schema = propertySchema(u"string"_s, u"Relative to the project folder."_s),
+                                      .required = true}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            const QString path = parameters.value(u"path").toString();
+            if (openAssetEditor(path) == nullptr)
+            {
+                return fail(ErrorCode::InvalidArgument,
+                            std::format("'{}' has no editor (textures and materials do)", path.toStdString()));
+            }
+            return CommandOutcome{};
+        });
+    MEOW2_ASSERT(open, "asset.open is registered once, by the one main window");
 }
 
 AssetsDock& EditorMainWindow::assetsDock()
@@ -849,10 +884,125 @@ void EditorMainWindow::activateAsset(const QString& nativePath)
     {
         openScene(path);
     }
-    else
+    else if (path.endsWith(u".gltf"_s, Qt::CaseInsensitive) || path.endsWith(u".glb"_s, Qt::CaseInsensitive))
     {
         tryRun(u"asset.importModel"_s, {{u"path"_s, path}});
     }
+    else
+    {
+        tryRun(u"asset.open"_s, {{u"path"_s, path}}); // textures and materials: their editor window
+    }
+}
+
+QDockWidget* EditorMainWindow::openAssetEditor(const QString& path)
+{
+    if (const QPointer<QDockWidget> open = m_assetEditors.value(path).dock; open != nullptr)
+    {
+        open->show();
+        open->raise();
+        return open;
+    }
+    const std::function<std::uint64_t()> revision = [this]
+    {
+        return m_assetCommands != nullptr ? m_assetCommands->revision() : 0;
+    };
+    QDockWidget* editor = nullptr;
+    std::function<void()> refresh;
+    const QString lower = path.toLower();
+    if (lower.endsWith(u".png"_s) || lower.endsWith(u".jpg"_s) || lower.endsWith(u".jpeg"_s))
+    {
+        auto* texture = new TextureViewerDock(m_commands, path, revision, m_log, this);
+        refresh = [texture]
+        {
+            texture->refresh();
+        };
+        editor = texture;
+    }
+    else if (lower.endsWith(u".m2material"_s))
+    {
+        auto* material = new MaterialEditorDock(m_commands, path, revision, m_log, this);
+        refresh = [material]
+        {
+            material->refresh();
+        };
+        editor = material;
+    }
+    else
+    {
+        return nullptr;
+    }
+    // A window of its own (Unreal opens asset editors in their own windows); it docks as a tab wherever it's dropped.
+    addDockWidget(Qt::RightDockWidgetArea, editor);
+    editor->setFloating(true);
+    editor->resize(520, 640);
+    editor->move(geometry().center() - QPoint(260, 320) + QPoint(24, 24) * static_cast<int>(m_assetEditors.size() % 8));
+    editor->show();
+    editor->raise();
+    m_assetEditors.insert(path, AssetEditor{.dock = editor, .refresh = std::move(refresh)});
+    return editor;
+}
+
+void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at)
+{
+    const QString path = m_document.projectPath(nativePath.toStdWString());
+    const QFileInfo info(nativePath);
+    // New files go in the clicked folder (or the clicked file's folder); the project's Assets folder by default.
+    QString folder = info.isDir() ? path : path.section(u'/', 0, -2);
+    if (folder.isEmpty() || folder == u"."_s)
+    {
+        folder = u"Assets"_s;
+    }
+    const auto freeName = [&](const QString& stem)
+    {
+        for (int n = 1;; ++n)
+        {
+            const QString candidate =
+                folder + u'/' + stem + (n == 1 ? QString{} : QString::number(n)) + u".m2material"_s;
+            if (!QFileInfo::exists(
+                    QString::fromStdWString((m_document.projectFolder() / candidate.toStdWString()).wstring())))
+            {
+                return candidate;
+            }
+        }
+    };
+    QMenu menu(this);
+    QAction* createMaterial = menu.addAction(u"Create material"_s);
+    QAction* createInstance = nullptr;
+    if (path.endsWith(u".m2material"_s, Qt::CaseInsensitive))
+    {
+        createInstance = menu.addAction(u"Create material instance"_s);
+    }
+    QAction* open = nullptr;
+    if (!info.isDir() && !path.isEmpty())
+    {
+        open = menu.addAction(u"Open"_s);
+    }
+    QAction* chosen = menu.exec(at);
+    if (chosen == nullptr)
+    {
+        return;
+    }
+    if (chosen == open)
+    {
+        activateAsset(nativePath);
+        return;
+    }
+    if (chosen != createMaterial && chosen != createInstance)
+    {
+        return;
+    }
+    const QString target =
+        chosen == createInstance ? freeName(info.completeBaseName() + u"_Instance"_s) : freeName(u"NewMaterial"_s);
+    const Result<QJsonValue> made =
+        chosen == createInstance
+            ? m_commands.execute(u"material.createInstance", {{u"parent"_s, path}, {u"path"_s, target}})
+            : m_commands.execute(u"material.create", {{u"path"_s, target}});
+    if (!made)
+    {
+        MEOW2_LOG_WARN(m_log, "{}: {}", chosen->text().toStdString(), made.error());
+        return;
+    }
+    openAssetEditor(target);
 }
 
 void EditorMainWindow::refreshRecent()

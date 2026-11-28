@@ -136,6 +136,8 @@ QString fieldTypeName(Scene::FieldType type)
             return u"color"_s;
         case Scene::FieldType::Asset:
             return u"asset"_s;
+        case Scene::FieldType::AssetList:
+            return u"assetList"_s;
         case Scene::FieldType::Entity:
             return u"entity"_s;
         case Scene::FieldType::Enum:
@@ -164,6 +166,15 @@ QJsonValue toJson(const Scene::FieldValue& value)
             else if constexpr (std::is_same_v<T, std::string>)
             {
                 return QString::fromStdString(v);
+            }
+            else if constexpr (std::is_same_v<T, std::vector<std::string>>)
+            {
+                QJsonArray texts;
+                for (const std::string& text : v)
+                {
+                    texts.append(QString::fromStdString(text));
+                }
+                return texts;
             }
             else
             {
@@ -224,6 +235,23 @@ Result<Scene::FieldValue> fromJson(const QJsonValue& json, Scene::FieldType type
                 numbers.push_back(element.toDouble());
             }
             return Scene::FieldValue{std::move(numbers)};
+        }
+        case FieldType::AssetList:
+        {
+            if (!json.isArray())
+            {
+                return fail(ErrorCode::InvalidArgument, "expected an array of asset IDs (\"\" for an empty slot)");
+            }
+            std::vector<std::string> texts;
+            for (const QJsonValue& element : json.toArray())
+            {
+                if (!element.isString())
+                {
+                    return fail(ErrorCode::InvalidArgument, "expected an array of asset IDs (\"\" for an empty slot)");
+                }
+                texts.push_back(element.toString().toStdString());
+            }
+            return Scene::FieldValue{std::move(texts)};
         }
         case FieldType::String:
         case FieldType::Asset:

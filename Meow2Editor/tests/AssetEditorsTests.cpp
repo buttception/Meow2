@@ -1,0 +1,267 @@
+/// @file
+/// @brief Tests for the material and texture commands and windows (#246, T8–T11): offscreen, no GPU.
+
+#include "Editing/AssetCommands.h"
+#include "EditorTestRig.h"
+#include "Panels/AssetsDock.h"
+#include "Panels/MaterialEditorDock.h"
+#include "Panels/TextureViewerDock.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QLabel>
+#include <QToolButton>
+
+namespace
+{
+using namespace Qt::StringLiterals;
+using Meow2::Assets::MaterialParam;
+
+/// @brief The editor rig with the asset commands and an 8 × 4 PNG texture in the project's Assets folder.
+class AssetEditorTest : public Meow2::Tests::EditorTest
+{
+protected:
+    AssetEditorTest()
+    {
+        std::filesystem::create_directories(m_project / "Assets");
+        QImage image(8, 4, QImage::Format_RGBA8888);
+        for (int y = 0; y < image.height(); ++y)
+        {
+            for (int x = 0; x < image.width(); ++x)
+            {
+                image.setPixel(x, y, qRgba(255, 64, 0, 128)); // red, some green, no blue, half transparent
+            }
+        }
+        EXPECT_TRUE(image.save(QString::fromStdWString((m_project / "Assets" / "Bricks.png").wstring()), "PNG"));
+    }
+
+    /// @brief Runs a command that must succeed.
+    QJsonObject ok(QStringView name, const QJsonObject& parameters = {})
+    {
+        const Meow2::Result<QJsonValue> ran = m_commands.execute(name, parameters);
+        EXPECT_TRUE(ran) << name.toString().toStdString() << ": " << (ran ? "" : ran.error().message);
+        return ran ? ran->toObject() : QJsonObject{};
+    }
+
+    Meow2::Editor::AssetCommands m_assetCommands{{.commands = m_commands,
+                                                  .document = *m_document,
+                                                  .assets = m_assets,
+                                                  .world = m_world,
+                                                  .jobs = m_jobs,
+                                                  .log = m_log}};
+};
+using TextureViewer = AssetEditorTest;
+using MaterialEditor = AssetEditorTest;
+using AssetsDockMaterials = AssetEditorTest;
+using MaterialOverrides = AssetEditorTest;
+} // namespace
+
+// T8: the viewer shows the texture's size, format and mips; channels change the picture; a settings change is saved
+// in the .meta and the texture is cooked again.
+TEST_F(TextureViewer, ChannelsMipsAndSettings)
+{
+    const QJsonObject info = ok(u"texture.info", {{u"texture"_s, u"Assets/Bricks.png"_s}});
+    EXPECT_EQ(info.value(u"width").toInt(), 8);
+    EXPECT_EQ(info.value(u"mips").toArray().size(), 4) << "8×4, 4×2, 2×1, 1×1";
+    EXPECT_EQ(info.value(u"format").toString(), u"RGBA8 sRGB"_s);
+    EXPECT_EQ(info.value(u"bytes").toInt(), (32 + 8 + 2 + 1) * 4);
+
+    std::function<std::uint64_t()> revision = [this]
+    {
+        return m_assetCommands.revision();
+    };
+    Meow2::Editor::TextureViewerDock viewer{m_commands, u"Assets/Bricks.png"_s, revision, m_log};
+    EXPECT_EQ(viewer.windowTitle(), u"Bricks.png"_s);
+    EXPECT_TRUE(viewer.info().text().contains(u"8 × 4"_s)) << viewer.info().text().toStdString();
+    EXPECT_EQ(viewer.mips().count(), 4);
+    ASSERT_EQ(viewer.picture().width(), 8);
+    EXPECT_EQ(qRed(viewer.picture().pixel(0, 0)), 255);
+    EXPECT_EQ(qAlpha(viewer.picture().pixel(0, 0)), 128) << "alpha shown";
+
+    // Only the green channel: grey.
+    viewer.channel(0).setChecked(false);
+    viewer.channel(2).setChecked(false);
+    viewer.channel(3).setChecked(false);
+    const QRgb green = viewer.picture().pixel(0, 0);
+    EXPECT_EQ(qRed(green), 64);
+    EXPECT_EQ(qGreen(green), 64);
+    EXPECT_EQ(qAlpha(green), 255);
+
+    // A smaller mip.
+    viewer.mips().setCurrentIndex(1);
+    EXPECT_EQ(viewer.picture().width(), 4);
+
+    // Zoom stays within its limits.
+    viewer.setZoom(1000.0);
+    EXPECT_DOUBLE_EQ(viewer.zoom(), 32.0);
+
+    // Settings: data, without mipmaps; saved in the .meta, undoable.
+    ok(u"texture.setSettings", {{u"texture"_s, u"Assets/Bricks.png"_s}, {u"kind"_s, u"data"_s}, {u"mipmaps"_s, false}});
+    const QJsonObject changed = ok(u"texture.info", {{u"texture"_s, u"Assets/Bricks.png"_s}});
+    EXPECT_EQ(changed.value(u"settings").toObject().value(u"kind").toString(), u"data"_s);
+    EXPECT_EQ(changed.value(u"mips").toArray().size(), 1);
+    EXPECT_EQ(changed.value(u"format").toString(), u"RGBA8"_s);
+    viewer.refresh();
+    EXPECT_EQ(viewer.kind().currentData().toString(), u"data"_s) << "the viewer shows an edit made elsewhere";
+    EXPECT_EQ(viewer.mips().count(), 1);
+    ok(u"edit.undo");
+    EXPECT_EQ(ok(u"texture.info", {{u"texture"_s, u"Assets/Bricks.png"_s}}).value(u"mips").toArray().size(), 4);
+
+    EXPECT_FALSE(m_commands.execute(u"texture.info", {{u"texture"_s, u"../outside.png"_s}}))
+        << "inside the project only";
+    EXPECT_FALSE(
+        m_commands.execute(u"texture.setSettings", {{u"texture"_s, u"Assets/Bricks.png"_s}, {u"kind"_s, u"albedo"_s}}));
+}
+
+// T9: edits are saved in the file and can be undone; the preview follows; an instance shows its parent's values and
+// only saves what it overrides.
+TEST_F(MaterialEditor, EditsSaveAndUndo)
+{
+    const QString id = ok(u"material.create", {{u"path"_s, u"Assets/Rock.m2material"_s}}).value(u"id").toString();
+    ASSERT_FALSE(id.isEmpty());
+    EXPECT_FALSE(m_commands.execute(u"material.create", {{u"path"_s, u"Assets/Rock.m2material"_s}})) << "exists";
+
+    std::function<std::uint64_t()> revision = [this]
+    {
+        return m_assetCommands.revision();
+    };
+    Meow2::Editor::MaterialEditorDock editor{m_commands, u"Assets/Rock.m2material"_s, revision, m_log};
+    EXPECT_EQ(editor.windowTitle(), u"Rock.m2material"_s);
+    EXPECT_FALSE(editor.overrideOf(MaterialParam::Roughness).isVisibleTo(&editor)) << "a material sets everything";
+    const QImage before = editor.preview();
+    ASSERT_FALSE(before.isNull());
+
+    editor.setValue(MaterialParam::BaseColor, QJsonArray{0.0, 0.0, 1.0, 1.0});
+    editor.setValue(MaterialParam::Roughness, 0.1);
+    EXPECT_DOUBLE_EQ(static_cast<QDoubleSpinBox&>(editor.editorOf(MaterialParam::Roughness)).value(), 0.1);
+    const QJsonObject values = ok(u"material.get", {{u"material"_s, id}}).value(u"values").toObject();
+    EXPECT_DOUBLE_EQ(values.value(u"roughness").toDouble(), 0.1);
+    const QImage blue = editor.preview();
+    const QRgb centre = blue.pixel(blue.width() / 2, blue.height() / 2);
+    EXPECT_GT(qBlue(centre), qRed(centre)) << "the preview is blue now";
+    EXPECT_NE(blue, before);
+
+    ok(u"edit.undo");
+    editor.refresh();
+    EXPECT_DOUBLE_EQ(static_cast<QDoubleSpinBox&>(editor.editorOf(MaterialParam::Roughness)).value(), 0.5)
+        << "undo writes the file back";
+    ok(u"edit.redo");
+
+    // A texture by path.
+    editor.setValue(MaterialParam::BaseColorTexture, u"Assets/Bricks.png"_s);
+    const QJsonObject withTexture = ok(u"material.get", {{u"material"_s, id}});
+    EXPECT_EQ(withTexture.value(u"texturePaths").toObject().value(u"baseColorTexture").toString(),
+              u"Assets/Bricks.png"_s);
+    // The preview as a picture agents can see: a white material shows a lit sphere on a dark background.
+    ok(u"material.create", {{u"path"_s, u"Assets/White.m2material"_s}});
+    const QJsonObject preview =
+        ok(u"material.preview", {{u"material"_s, u"Assets/White.m2material"_s}, {u"size"_s, 64}});
+    const QImage picture = QImage::fromData(QByteArray::fromBase64(preview.value(u"png").toString().toLatin1()), "PNG");
+    ASSERT_EQ(picture.width(), 64);
+    const QRgb lit = picture.pixel(24, 24); // upper left, towards the sun
+    const QRgb corner = picture.pixel(0, 0);
+    EXPECT_GT(qGray(lit), 150) << "a white sphere, lit";
+    EXPECT_LT(qGray(corner), 80) << "the background";
+
+    // An instance: inherits until it overrides.
+    const QString instance = ok(u"material.createInstance",
+                                {{u"parent"_s, u"Assets/Rock.m2material"_s}, {u"path"_s, u"Assets/Mossy.m2material"_s}})
+                                 .value(u"id")
+                                 .toString();
+    Meow2::Editor::MaterialEditorDock instanceEditor{m_commands, u"Assets/Mossy.m2material"_s, revision, m_log};
+    EXPECT_TRUE(instanceEditor.overrideOf(MaterialParam::Roughness).isVisibleTo(&instanceEditor));
+    EXPECT_FALSE(instanceEditor.overrideOf(MaterialParam::Roughness).isChecked());
+    EXPECT_FALSE(instanceEditor.editorOf(MaterialParam::Roughness).isEnabled()) << "inherited values are greyed";
+    EXPECT_DOUBLE_EQ(static_cast<QDoubleSpinBox&>(instanceEditor.editorOf(MaterialParam::Roughness)).value(), 0.1)
+        << "the parent's";
+    instanceEditor.setValue(MaterialParam::Roughness, 0.8);
+    const QJsonObject own = ok(u"material.get", {{u"material"_s, instance}});
+    EXPECT_EQ(own.value(u"overridden").toArray(), QJsonArray{u"roughness"_s});
+    ok(u"material.set", {{u"material"_s, id}, {u"param"_s, u"metallic"_s}, {u"value"_s, 1.0}});
+    instanceEditor.refresh();
+    EXPECT_DOUBLE_EQ(static_cast<QDoubleSpinBox&>(instanceEditor.editorOf(MaterialParam::Metallic)).value(), 1.0)
+        << "a parent's edit shows in its instance";
+    instanceEditor.overrideOf(MaterialParam::Roughness).setChecked(false); // inherit again
+    EXPECT_TRUE(ok(u"material.get", {{u"material"_s, instance}}).value(u"overridden").toArray().isEmpty());
+    EXPECT_FALSE(m_commands.execute(u"material.inherit", {{u"material"_s, id}, {u"param"_s, u"roughness"_s}}))
+        << "a material without a parent has nothing to inherit";
+
+    // Bad values.
+    EXPECT_FALSE(
+        m_commands.execute(u"material.set", {{u"material"_s, id}, {u"param"_s, u"roughness"_s}, {u"value"_s, 2.0}}));
+    EXPECT_FALSE(
+        m_commands.execute(u"material.set", {{u"material"_s, id}, {u"param"_s, u"shine"_s}, {u"value"_s, 1.0}}));
+    EXPECT_FALSE(
+        m_commands.execute(u"material.set", {{u"material"_s, id}, {u"param"_s, u"alpha"_s}, {u"value"_s, u"glass"_s}}));
+}
+
+// T10: the window makes materials and instances in the project, and opens a window per asset, once.
+TEST_F(AssetsDockMaterials, CreateMaterialAndInstance)
+{
+    Meow2::Editor::EditorMainWindowDeps deps = windowDeps();
+    deps.assets = &m_assetCommands;
+    Meow2::Editor::EditorMainWindow window{deps};
+    ok(u"material.create", {{u"path"_s, u"Assets/Gold.m2material"_s}});
+    EXPECT_TRUE(std::filesystem::exists(m_project / "Assets" / "Gold.m2material.meta")) << "an ID of its own";
+    const QJsonObject listed = ok(u"asset.list");
+    EXPECT_TRUE(listed.value(u"materials").toArray().contains(u"Assets/Gold.m2material"_s));
+    EXPECT_TRUE(listed.value(u"textures").toArray().contains(u"Assets/Bricks.png"_s));
+    const QJsonArray materials = ok(u"material.list").value(u"materials").toArray();
+    ASSERT_EQ(materials.size(), 1);
+    EXPECT_EQ(materials[0].toObject().value(u"path").toString(), u"Assets/Gold.m2material"_s);
+
+    // Double-clicking (activate) opens the editor; a second time brings the same window forward.
+    window.assetsDock().activate(QString::fromStdWString((m_project / "Assets" / "Gold.m2material").wstring()));
+    QDockWidget* first = window.openAssetEditor(u"Assets/Gold.m2material"_s);
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(window.openAssetEditor(u"Assets/Gold.m2material"_s), first) << "one window per asset";
+    EXPECT_NE(dynamic_cast<Meow2::Editor::MaterialEditorDock*>(first), nullptr);
+    EXPECT_NE(dynamic_cast<Meow2::Editor::TextureViewerDock*>(window.openAssetEditor(u"Assets/Bricks.png"_s)), nullptr);
+    ok(u"asset.open", {{u"path"_s, u"Assets/Bricks.png"_s}});
+    EXPECT_FALSE(m_commands.execute(u"asset.open", {{u"path"_s, u"Scenes/Nothing.m2scene"_s}})) << "no editor for it";
+    window.tick(); // the open windows refresh without trouble
+}
+
+// T11: MeshRenderer.materials is an asset list in commands: set with undo, listed by component.list.
+TEST_F(MaterialOverrides, MaterialOverrideCommand)
+{
+    const QString material = ok(u"material.create", {{u"path"_s, u"Assets/Red.m2material"_s}}).value(u"id").toString();
+    const QString entity = ok(u"entity.create", {{u"name"_s, u"Wall"_s}}).value(u"id").toString();
+    ok(u"component.add", {{u"id"_s, entity}, {u"component"_s, u"MeshRenderer"_s}});
+    ok(u"component.setField", {{u"id"_s, entity},
+                               {u"component"_s, u"MeshRenderer"_s},
+                               {u"field"_s, u"materials"_s},
+                               {u"value"_s, QJsonArray{QString{}, material}}});
+    const Meow2::Result<Meow2::Uuid> uuid = Meow2::Uuid::parse(entity.toStdString());
+    ASSERT_TRUE(uuid);
+    const std::optional<entt::entity> found = m_world.scene().find(Meow2::EntityId{*uuid});
+    ASSERT_TRUE(found);
+    const auto& renderer = m_world.scene().registry().get<Meow2::Renderer::MeshRenderer>(*found);
+    ASSERT_EQ(renderer.materials.size(), 2U);
+    EXPECT_FALSE(renderer.materials[0].isValid()) << "slot 0 keeps the mesh's own";
+    EXPECT_EQ(QString::fromStdString(renderer.materials[1].uuid().toString()), material);
+    ok(u"edit.undo");
+    EXPECT_TRUE(m_world.scene().registry().get<Meow2::Renderer::MeshRenderer>(*found).materials.empty());
+    EXPECT_FALSE(m_commands.execute(u"component.setField", {{u"id"_s, entity},
+                                                            {u"component"_s, u"MeshRenderer"_s},
+                                                            {u"field"_s, u"materials"_s},
+                                                            {u"value"_s, QJsonArray{u"not an id"_s}}}));
+
+    // component.list describes it, so the Inspector and agents know its shape.
+    const QJsonArray components = ok(u"component.list").value(u"components").toArray();
+    bool listed = false;
+    for (const QJsonValue& component : components)
+    {
+        for (const QJsonValue& field : component.toObject().value(u"fields").toArray())
+        {
+            listed = listed || (component.toObject().value(u"name").toString() == u"MeshRenderer"_s &&
+                                field.toObject().value(u"name").toString() == u"materials"_s &&
+                                field.toObject().value(u"type").toString() == u"assetList"_s);
+        }
+    }
+    EXPECT_TRUE(listed);
+}

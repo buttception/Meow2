@@ -97,7 +97,12 @@ TEST(SceneModel, MobilityComesFromTheTransform)
     Renderer::registerRenderComponents(registry);
     const Scene::ComponentDesc* renderer = registry.find("MeshRenderer");
     ASSERT_NE(renderer, nullptr);
-    EXPECT_EQ(renderer->version, 2U);
+    EXPECT_EQ(renderer->version, 3U) << "version 3 added material overrides (#246)";
+    Scene::FieldTable v2{{"mesh", Scene::FieldValue{std::string{"x"}}}};
+    ASSERT_TRUE(Scene::migrate(*renderer, v2, 2, 3));
+    EXPECT_TRUE(v2.contains("materials")) << "an older file gets an empty list";
+    ASSERT_TRUE(Scene::migrate(*renderer, v2, 3, 2));
+    EXPECT_FALSE(v2.contains("materials")) << "an older build never sees it";
     Scene::FieldTable old{{"mesh", Scene::FieldValue{std::string{"x"}}}, {"movable", Scene::FieldValue{true}}};
     ASSERT_TRUE(Scene::migrate(*renderer, old, 1, 2));
     EXPECT_FALSE(old.contains("movable")) << "the flag is gone in version 2";

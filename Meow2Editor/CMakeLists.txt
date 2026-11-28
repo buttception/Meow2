@@ -44,6 +44,8 @@ add_library(Meow2EditorCore STATIC
     src/Commands/EditorSettings.h
     src/Commands/UndoStack.cpp
     src/Commands/UndoStack.h
+    src/Editing/AssetCommands.cpp
+    src/Editing/AssetCommands.h
     src/Editing/CameraIcons.cpp
     src/Editing/CameraIcons.h
     src/Editing/ClickSelection.cpp
@@ -54,6 +56,8 @@ add_library(Meow2EditorCore STATIC
     src/Editing/EntityIcons.h
     src/Editing/Gizmo.cpp
     src/Editing/Gizmo.h
+    src/Editing/MaterialPreview.cpp
+    src/Editing/MaterialPreview.h
     src/Editing/PlayMode.cpp
     src/Editing/PlayMode.h
     src/Editing/SceneEditor.cpp
@@ -83,6 +87,8 @@ add_library(Meow2EditorCore STATIC
     src/Panels/HierarchyDock.h
     src/Panels/InspectorDock.cpp
     src/Panels/InspectorDock.h
+    src/Panels/MaterialEditorDock.cpp
+    src/Panels/MaterialEditorDock.h
     src/Panels/RenderGraphDock.cpp
     src/Panels/RenderGraphDock.h
     src/Panels/SceneSettingsDock.cpp
@@ -91,6 +97,8 @@ add_library(Meow2EditorCore STATIC
     src/Panels/SettingsDialog.h
     src/Panels/StatsDock.cpp
     src/Panels/StatsDock.h
+    src/Panels/TextureViewerDock.cpp
+    src/Panels/TextureViewerDock.h
     src/Panels/TreeBranches.h
     src/Panels/WheelGuard.cpp
     src/Panels/WheelGuard.h

@@ -13,6 +13,7 @@ target_sources(Meow2Engine
         src/Assets/Gltf/GltfImporter.cpp
         src/Assets/LibraryMemory.h
         src/Assets/SceneFile.cpp
+        src/Assets/Material/MaterialFile.cpp
         src/Assets/Shader/ShaderAsset.cpp
         src/Assets/Shader/ShaderMeta.cpp
         src/Assets/Texture/BlockCompression.h
@@ -20,6 +21,7 @@ target_sources(Meow2Engine
         src/Assets/Texture/DirectXTex/BlockCompressionDirectXTex.cpp
         src/Assets/Texture/Image.cpp
         src/Assets/Texture/TextureCache.cpp
+        src/Assets/Texture/TextureSettings.cpp
         src/Core/Assert.cpp
         src/Core/CommandLine.cpp
         src/Core/CommandLine.h
@@ -58,6 +60,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/GpuScene.cpp
         src/Graphics/Renderer/GpuSceneShadows.cpp
         src/Graphics/Renderer/InfiniteGrid.cpp
+        src/Graphics/Renderer/MaterialLibrary.cpp
         src/Graphics/Renderer/MeshProcessing.cpp
         src/Graphics/Renderer/PipelineLibrary.cpp
         src/Graphics/Renderer/RenderDebug.cpp
@@ -95,6 +98,7 @@ target_sources(Meow2Engine
         FILES
             include/Meow2/Assets/AssetManager.h
             include/Meow2/Assets/Gltf/GltfImporter.h
+            include/Meow2/Assets/Material/MaterialFile.h
             include/Meow2/Assets/SceneFile.h
             include/Meow2/Assets/Shader/ShaderAsset.h
             include/Meow2/Assets/Shader/ShaderCooker.h
@@ -103,6 +107,7 @@ target_sources(Meow2Engine
             include/Meow2/Assets/Texture/CookedTexture.h
             include/Meow2/Assets/Texture/Image.h
             include/Meow2/Assets/Texture/TextureCache.h
+            include/Meow2/Assets/Texture/TextureSettings.h
             include/Meow2/Core/Assert.h
             include/Meow2/Core/Config/Config.h
             include/Meow2/Core/Crash/CrashHandler.h
@@ -143,6 +148,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/FrameResources.h
             include/Meow2/Graphics/Renderer/GpuScene.h
             include/Meow2/Graphics/Renderer/InfiniteGrid.h
+            include/Meow2/Graphics/Renderer/MaterialLibrary.h
             include/Meow2/Graphics/Renderer/MeshProcessing.h
             include/Meow2/Graphics/Renderer/PipelineLibrary.h
             include/Meow2/Graphics/Renderer/RenderDebug.h

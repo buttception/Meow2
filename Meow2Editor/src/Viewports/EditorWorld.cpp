@@ -40,7 +40,10 @@ void EditorWorld::adopt(Fresh fresh)
     m_scene = std::move(fresh.scene);
     m_meshes = {};
     m_meshNames.clear();
+    m_materialSlots.clear();
     m_collisionMeshes.clear();
+    m_materialLibrary.reset(); // the new scene's GPU scene starts empty: its materials are made again
+    m_materialGpu = nullptr;
     m_models.clear();
     m_instances.clear();
     m_bounds = {.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};
@@ -124,8 +127,16 @@ void EditorWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> sele
     {
         return;
     }
-    if (const std::optional<Math::Aabb> box =
-            Renderer::gatherInstances(*m_scene, m_meshes, m_instances, &m_instanceEntities))
+    // Material overrides: the library loads the material assets the scene uses into this GPU scene.
+    if (m_materialLibrary == nullptr || m_materialGpu != gpu)
+    {
+        m_materialLibrary = std::make_unique<Renderer::MaterialLibrary>(Renderer::MaterialLibraryDeps{
+            .gpu = *gpu, .assets = m_deps.assets, .jobs = &m_deps.jobs, .log = m_deps.log});
+        m_materialGpu = gpu;
+    }
+    m_materialLibrary->prepare(*m_scene);
+    if (const std::optional<Math::Aabb> box = Renderer::gatherInstances(
+            *m_scene, m_meshes, m_instances, &m_instanceEntities, m_materialLibrary->lookup()))
     {
         m_bounds = Math::Sphere{.center = box->center,
                                 .radius = std::sqrt(box->extents.x * box->extents.x + box->extents.y * box->extents.y +
@@ -321,7 +332,31 @@ void EditorWorld::nameMeshes(std::string_view source, const Assets::ImportedMode
         const std::string& mesh = model.meshes[i].name;
         const std::string part = mesh.empty() ? std::format("mesh {}", i + 1) : mesh;
         m_meshNames[meshIds[i]] = stem.empty() ? part : stem + ": " + part;
+        // Its material slots: each primitive's material, once, by index.
+        std::vector<MaterialSlot> slots;
+        for (const Assets::ImportedPrimitive& primitive : model.meshes[i].primitives)
+        {
+            if (primitive.material < 0)
+            {
+                continue; // no material: drawn with the default one, nothing to override
+            }
+            const auto slot = static_cast<std::uint32_t>(primitive.material);
+            if (std::ranges::find(slots, slot, &MaterialSlot::slot) != slots.end())
+            {
+                continue; // another part of the mesh has this slot already
+            }
+            const std::string& name = slot < model.materials.size() ? model.materials[slot].name : std::string{};
+            slots.push_back({.slot = slot, .name = name.empty() ? std::format("Material {}", slot) : name});
+        }
+        std::ranges::sort(slots, {}, &MaterialSlot::slot);
+        m_materialSlots[meshIds[i]] = std::move(slots);
     }
+}
+
+std::vector<EditorWorld::MaterialSlot> EditorWorld::materialSlots(AssetId mesh) const
+{
+    const auto found = m_materialSlots.find(mesh);
+    return found != m_materialSlots.end() ? found->second : std::vector<MaterialSlot>{};
 }
 
 void EditorWorld::keepCollisionMeshes(const Assets::ImportedModel& model, std::span<const AssetId> meshIds)
