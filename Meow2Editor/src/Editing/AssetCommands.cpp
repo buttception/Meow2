@@ -4,6 +4,7 @@
 #include "Editing/AssetCommands.h"
 
 #include "Commands/CommandSchema.h"
+#include "Editing/MaterialPreview.h"
 #include "Project/SceneDocument.h"
 #include "Viewports/EditorWorld.h"
 
@@ -128,6 +129,53 @@ QJsonObject settingsJson(const Assets::TextureSettings& settings)
     return {{u"kind"_s, QString::fromUtf8(Assets::textureKindName(settings.kind))},
             {u"compress"_s, settings.compress},
             {u"mipmaps"_s, settings.mipmaps}};
+}
+
+/// @brief A mip level as a picture with only some channels: one channel alone as grey (opaque), so alpha or roughness
+///        can be read at a glance; others blacked out; alpha opaque unless shown.
+QImage mipImage(const Assets::CookedMip& mip, const std::array<bool, 4>& show)
+{
+    const int shown = static_cast<int>(std::ranges::count(show, true));
+    QImage image(static_cast<int>(mip.width), static_cast<int>(mip.height), QImage::Format_RGBA8888);
+    for (std::uint32_t y = 0; y < mip.height; ++y)
+    {
+        auto* row = image.scanLine(static_cast<int>(y));
+        for (std::uint32_t x = 0; x < mip.width; ++x)
+        {
+            const std::size_t at = (std::size_t{y} * mip.width + x) * 4;
+            std::array<unsigned char, 4> pixel{};
+            for (std::size_t c = 0; c < 4; ++c)
+            {
+                pixel[c] = std::to_integer<unsigned char>(mip.bytes[at + c]);
+            }
+            std::array<unsigned char, 4> out{0, 0, 0, 255};
+            if (shown == 1)
+            {
+                const auto channel = static_cast<std::size_t>(std::ranges::find(show, true) - show.begin());
+                out = {pixel[channel], pixel[channel], pixel[channel], 255};
+            }
+            else
+            {
+                for (std::size_t c = 0; c < 3; ++c)
+                {
+                    out[c] = show[c] ? pixel[c] : 0;
+                }
+                out[3] = show[3] ? pixel[3] : 255;
+            }
+            std::copy(out.begin(), out.end(), row + std::size_t{x} * 4);
+        }
+    }
+    return image;
+}
+
+/// @brief A picture as a base64 PNG, the form MCP shows as an image (the `png` key of a result).
+QString pngBase64(const QImage& image)
+{
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return QString::fromLatin1(png.toBase64());
 }
 
 /// @brief A material or texture parameter: an ID or a project path.
@@ -617,53 +665,56 @@ void AssetCommands::registerCommands()
             const int level = std::clamp(parameters.value(u"mip").toInt(0), 0, static_cast<int>(mips.size()) - 1);
             const Assets::CookedMip& mip = mips[static_cast<std::size_t>(level)];
             const QString channels = parameters.value(u"channels").toString(u"rgba"_s).toLower();
-            const std::array<bool, 4> show{channels.contains(u'r'), channels.contains(u'g'), channels.contains(u'b'),
-                                           channels.contains(u'a')};
-            const int shown = static_cast<int>(std::ranges::count(show, true));
-            QImage image(static_cast<int>(mip.width), static_cast<int>(mip.height), QImage::Format_RGBA8888);
-            for (std::uint32_t y = 0; y < mip.height; ++y)
-            {
-                auto* row = image.scanLine(static_cast<int>(y));
-                for (std::uint32_t x = 0; x < mip.width; ++x)
-                {
-                    const std::size_t at = (std::size_t{y} * mip.width + x) * 4;
-                    std::array<unsigned char, 4> pixel{};
-                    for (std::size_t c = 0; c < 4; ++c)
-                    {
-                        pixel[c] = std::to_integer<unsigned char>(mip.bytes[at + c]);
-                    }
-                    std::array<unsigned char, 4> out{0, 0, 0, 255};
-                    if (shown == 1)
-                    {
-                        // One channel: as grey, opaque, so alpha or roughness can be read at a glance.
-                        const auto channel = static_cast<std::size_t>(std::ranges::find(show, true) - show.begin());
-                        out = {pixel[channel], pixel[channel], pixel[channel], 255};
-                    }
-                    else
-                    {
-                        for (std::size_t c = 0; c < 3; ++c)
-                        {
-                            out[c] = show[c] ? pixel[c] : 0;
-                        }
-                        out[3] = show[3] ? pixel[3] : 255;
-                    }
-                    std::copy(out.begin(), out.end(), row + std::size_t{x} * 4);
-                }
-            }
+            QImage image = mipImage(mip, {channels.contains(u'r'), channels.contains(u'g'), channels.contains(u'b'),
+                                          channels.contains(u'a')});
             const int maxSize = std::max(1, parameters.value(u"maxSize").toInt(2048));
             if (image.width() > maxSize || image.height() > maxSize)
             {
                 image = image.scaled(maxSize, maxSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
             }
-            QByteArray png;
-            QBuffer buffer(&png);
-            buffer.open(QIODevice::WriteOnly);
-            image.save(&buffer, "PNG");
-            return CommandOutcome{.result = QJsonObject{{u"png"_s, QString::fromLatin1(png.toBase64())},
+            return CommandOutcome{.result = QJsonObject{{u"png"_s, pngBase64(image)},
                                                         {u"width"_s, static_cast<qint64>(mip.width)},
                                                         {u"height"_s, static_cast<qint64>(mip.height)},
                                                         {u"mip"_s, level},
                                                         {u"mips"_s, static_cast<qint64>(mips.size())}}};
+        });
+
+    add({.name = u"material.preview"_s,
+         .description = u"A picture of a material on a sphere (the material editor's preview, drawn on the CPU: one "
+                        u"sun and a soft sky, no shadows or reflections), as a PNG."_s,
+         .kind = CommandKind::Query,
+         .parameters = objectSchema(
+             {{.name = u"material"_s, .schema = assetParameter(u"The material."_s), .required = true},
+              {.name = u"size"_s,
+               .schema = propertySchema(u"integer"_s, u"The picture's side in pixels, 16 to 1024; 256 by default."_s),
+               .required = false}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            Result<AssetId> id =
+                assetOf(parameters.value(u"material").toString(), {Assets::c_materialExtension.data()});
+            Result<Assets::MaterialParameters> values =
+                id ? Assets::resolveMaterial(*id, [this](AssetId material)
+                                             { return Assets::loadMaterial(m_deps.assets, material); })
+                   : Result<Assets::MaterialParameters>{Unexpected<Error>{id.error()}};
+            if (!values)
+            {
+                return Unexpected<Error>{values.error()};
+            }
+            // The textures as the preview reads them: full size, every channel, as stored (sRGB for colour).
+            std::unordered_map<AssetId, QImage> pictures;
+            const auto texture = [this, &pictures](AssetId texture) -> const QImage*
+            {
+                if (const auto found = pictures.find(texture); found != pictures.end())
+                {
+                    return &found->second;
+                }
+                Result<const Assets::CookedTexture*> cooked = previewTexture(texture);
+                QImage picture = cooked ? mipImage((*cooked)->mips.front(), {true, true, true, true}) : QImage{};
+                return &pictures.insert_or_assign(texture, std::move(picture)).first->second;
+            };
+            const int size = std::clamp(parameters.value(u"size").toInt(256), 16, 1024);
+            const QImage preview = renderMaterialPreview(*values, texture, size);
+            return CommandOutcome{.result = QJsonObject{{u"png"_s, pngBase64(preview)}, {u"size"_s, size}}};
         });
 
     add({.name = u"material.list"_s,

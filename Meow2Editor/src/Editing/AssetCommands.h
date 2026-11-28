@@ -55,6 +55,8 @@ struct AssetCommandsDeps
 /// | `material.get` | query | Its parent, its resolved values, which it overrides, its own values |
 /// | `material.set` | action | Sets (overrides) one value |
 /// | `material.inherit` | action | An instance takes one value from its parent again |
+/// | `material.preview` | query | The preview sphere as a PNG |
+/// | `material.list` | query | The project's materials and their IDs |
 /// | `texture.info` | query | Size, mips, format, memory, import settings |
 /// | `texture.setSettings` | action | Changes import settings (kind, compression, mipmaps); the texture is cooked again
 /// | | `texture.image` | query | A mip level as a PNG, with chosen channels (the viewer's picture, an agent's look) |

@@ -156,6 +156,16 @@ TEST_F(MaterialEditor, EditsSaveAndUndo)
     const QJsonObject withTexture = ok(u"material.get", {{u"material"_s, id}});
     EXPECT_EQ(withTexture.value(u"texturePaths").toObject().value(u"baseColorTexture").toString(),
               u"Assets/Bricks.png"_s);
+    // The preview as a picture agents can see: a white material shows a lit sphere on a dark background.
+    ok(u"material.create", {{u"path"_s, u"Assets/White.m2material"_s}});
+    const QJsonObject preview =
+        ok(u"material.preview", {{u"material"_s, u"Assets/White.m2material"_s}, {u"size"_s, 64}});
+    const QImage picture = QImage::fromData(QByteArray::fromBase64(preview.value(u"png").toString().toLatin1()), "PNG");
+    ASSERT_EQ(picture.width(), 64);
+    const QRgb lit = picture.pixel(24, 24); // upper left, towards the sun
+    const QRgb corner = picture.pixel(0, 0);
+    EXPECT_GT(qGray(lit), 150) << "a white sphere, lit";
+    EXPECT_LT(qGray(corner), 80) << "the background";
 
     // An instance: inherits until it overrides.
     const QString instance = ok(u"material.createInstance",

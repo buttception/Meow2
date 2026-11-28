@@ -115,6 +115,7 @@ materials = ["", "01a21e3c-0bd2-8000-81a2-3d9b6f02c5e4"]   # slot 0 keeps its ow
 | `material.get` | query | `material` | Its resolved values, which it overrides, its parent, its textures' paths. |
 | `material.set` | action | `material`, `param`, `value` | Sets (overrides) one value; undoable. |
 | `material.inherit` | action | `material`, `param` | An instance takes a value from its parent again; undoable. |
+| `material.preview` | query | `material`, `size` | The preview sphere as a PNG (MCP shows it as an image). |
 | `material.list` | query | — | The project's materials with their IDs. |
 | `texture.info` | query | `texture` | Size, mips, GPU format, memory, settings. |
 | `texture.setSettings` | action | `texture`, `kind`, `compress`, `mipmaps` | Changes import settings (only those given); undoable. |
