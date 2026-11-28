@@ -48,6 +48,21 @@ double linearOf(double encoded)
     return encoded <= 0.04045 ? encoded / 12.92 : std::pow((encoded + 0.055) / 1.055, 2.4);
 }
 
+/// @brief A colour value's [r, g, b, a] in doubles, for the widgets (Qt's colours and spin boxes are double).
+struct Rgba
+{
+    double r = 0.0; ///< Red, linear.
+    double g = 0.0; ///< Green, linear.
+    double b = 0.0; ///< Blue, linear.
+    double a = 1.0; ///< Alpha.
+};
+
+Rgba rgbaOf(const QJsonValue& json)
+{
+    const QJsonArray array = json.toArray();
+    return {array.at(0).toDouble(), array.at(1).toDouble(), array.at(2).toDouble(), array.at(3).toDouble(1.0)};
+}
+
 /// @brief A colour value's [r, g, b, a] as a Math::Color.
 Math::Color colorOf(const QJsonValue& json)
 {
@@ -120,9 +135,9 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                 connect(swatch, &QPushButton::clicked, this,
                         [this, param]
                         {
-                            const Math::Color now = colorOf(m_shown.value(u"values").toObject().value(
+                            const Rgba now = rgbaOf(m_shown.value(u"values").toObject().value(
                                 QString::fromUtf8(Assets::materialParams()[static_cast<std::size_t>(param)].name)));
-                            const float brightness = std::max({1.0F, now.r, now.g, now.b});
+                            const double brightness = std::max({1.0, now.r, now.g, now.b});
                             const QColor picked = QColorDialog::getColor(
                                 QColor(srgbByte(now.r / brightness), srgbByte(now.g / brightness),
                                        srgbByte(now.b / brightness), srgbByte(now.a)),
@@ -130,9 +145,10 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                             if (picked.isValid())
                             {
                                 // The picker works in sRGB; materials hold linear light. Emissive keeps its brightness.
-                                setValue(param, QJsonArray{linearOf(picked.redF()) * brightness,
-                                                           linearOf(picked.greenF()) * brightness,
-                                                           linearOf(picked.blueF()) * brightness, picked.alphaF()});
+                                setValue(param, QJsonArray{linearOf(static_cast<double>(picked.redF())) * brightness,
+                                                           linearOf(static_cast<double>(picked.greenF())) * brightness,
+                                                           linearOf(static_cast<double>(picked.blueF())) * brightness,
+                                                           static_cast<double>(picked.alphaF())});
                             }
                         });
                 row.editor = swatch;
@@ -150,13 +166,13 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                                 {
                                     return;
                                 }
-                                const Math::Color now = colorOf(m_shown.value(u"values").toObject().value(u"emissive"));
-                                const float old = std::max({now.r, now.g, now.b});
-                                const double scale = old > 0.0F ? brightness->value() / old : 0.0;
+                                const Rgba now = rgbaOf(m_shown.value(u"values").toObject().value(u"emissive"));
+                                const double old = std::max({now.r, now.g, now.b});
+                                const double scale = old > 0.0 ? brightness->value() / old : 0.0;
                                 setValue(Assets::MaterialParam::Emissive,
-                                         old > 0.0F ? QJsonArray{now.r * scale, now.g * scale, now.b * scale, now.a}
-                                                    : QJsonArray{brightness->value(), brightness->value(),
-                                                                 brightness->value(), 1.0});
+                                         old > 0.0 ? QJsonArray{now.r * scale, now.g * scale, now.b * scale, now.a}
+                                                   : QJsonArray{brightness->value(), brightness->value(),
+                                                                brightness->value(), 1.0});
                             });
                     row.extra = brightness;
                 }
@@ -318,8 +334,8 @@ void MaterialEditorDock::load()
         {
             case Assets::MaterialValueKind::Color:
             {
-                const Math::Color color = colorOf(value);
-                const float brightness = std::max({1.0F, color.r, color.g, color.b});
+                const Rgba color = rgbaOf(value);
+                const double brightness = std::max({1.0, color.r, color.g, color.b});
                 const QColor shown(srgbByte(color.r / brightness), srgbByte(color.g / brightness),
                                    srgbByte(color.b / brightness));
                 auto* swatch = static_cast<QPushButton*>(row.editor);

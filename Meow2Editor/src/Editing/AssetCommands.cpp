@@ -702,7 +702,7 @@ void AssetCommands::registerCommands()
             }
             // The textures as the preview reads them: full size, every channel, as stored (sRGB for colour).
             std::unordered_map<AssetId, QImage> pictures;
-            const auto texture = [this, &pictures](AssetId texture) -> const QImage*
+            const auto pictureOf = [this, &pictures](AssetId texture) -> const QImage*
             {
                 if (const auto found = pictures.find(texture); found != pictures.end())
                 {
@@ -713,7 +713,7 @@ void AssetCommands::registerCommands()
                 return &pictures.insert_or_assign(texture, std::move(picture)).first->second;
             };
             const int size = std::clamp(parameters.value(u"size").toInt(256), 16, 1024);
-            const QImage preview = renderMaterialPreview(*values, texture, size);
+            const QImage preview = renderMaterialPreview(*values, pictureOf, size);
             return CommandOutcome{.result = QJsonObject{{u"png"_s, pngBase64(preview)}, {u"size"_s, size}}};
         });
 

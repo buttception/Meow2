@@ -336,13 +336,15 @@ void EditorWorld::nameMeshes(std::string_view source, const Assets::ImportedMode
         std::vector<MaterialSlot> slots;
         for (const Assets::ImportedPrimitive& primitive : model.meshes[i].primitives)
         {
-            if (primitive.material < 0 || std::ranges::any_of(
-                                              slots, [&](const MaterialSlot& s)
-                                              { return s.slot == static_cast<std::uint32_t>(primitive.material); }))
+            if (primitive.material < 0)
             {
-                continue;
+                continue; // no material: drawn with the default one, nothing to override
             }
             const auto slot = static_cast<std::uint32_t>(primitive.material);
+            if (std::ranges::find(slots, slot, &MaterialSlot::slot) != slots.end())
+            {
+                continue; // another part of the mesh has this slot already
+            }
             const std::string& name = slot < model.materials.size() ? model.materials[slot].name : std::string{};
             slots.push_back({.slot = slot, .name = name.empty() ? std::format("Material {}", slot) : name});
         }
