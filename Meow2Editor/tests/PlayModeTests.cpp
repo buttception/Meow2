@@ -5,8 +5,12 @@
 #include "Editing/PlayMode.h"
 #include "EditorTestRig.h"
 
+#include <Meow2/Math/Scalar.h>
+#include <Meow2/Math/Transform.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
 
+#include <algorithm>
+#include <cmath>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -298,4 +302,143 @@ TEST_F(PlayModeTest, ToolbarButtons)
     window.tick();
     EXPECT_FALSE(window.playMode().playing());
     EXPECT_FALSE(pause->isEnabled());
+}
+
+// T7 (#248): in Play, W walks a playerInput character where the main camera looks (on the ground) and Space makes
+// it jump; a Space pressed before Play doesn't; a character without playerInput stays put.
+TEST_F(PlayModeTest, PlayerInputMovesTheCharacter)
+{
+    using Meow2::Input::Key;
+    using Meow2::Input::KeyInput;
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Editor::PlayMode play{{.commands = m_commands,
+                                  .history = m_history,
+                                  .world = m_world,
+                                  .jobs = m_jobs,
+                                  .physics = &physics,
+                                  .log = m_log,
+                                  .input = &m_input}};
+    const BoxOnFloor scene = makeBoxOnFloor(m_commands);
+    const QString player = ok(m_commands, u"entity.create", {{u"name"_s, u"Player"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, player}, {u"component"_s, u"CharacterController"_s}});
+    setField(m_commands, player, u"CharacterController"_s, u"playerInput"_s, true);
+    setField(m_commands, player, u"LocalTransform"_s, u"position"_s, QJsonArray{-5.0, 0.0, 0.0});
+    const QString npc = ok(m_commands, u"entity.create", {{u"name"_s, u"Npc"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, npc}, {u"component"_s, u"CharacterController"_s}});
+    setField(m_commands, npc, u"LocalTransform"_s, u"position"_s, QJsonArray{5.0, 0.0, 5.0});
+    // The main camera looks along +X, tilted down: W walks along +X, level.
+    const QString camera = ok(m_commands, u"entity.create", {{u"name"_s, u"Camera"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, camera}, {u"component"_s, u"Camera"_s}});
+    setField(m_commands, camera, u"Camera"_s, u"main"_s, true);
+    m_world.update(nullptr);
+    const entt::entity cameraEntity = entityOf(m_world, camera);
+    const DirectX::XMVECTOR yawPitch =
+        DirectX::XMQuaternionRotationRollPitchYaw(Meow2::Math::toRadians(30.0F), Meow2::Math::toRadians(90.0F), 0.0F);
+    Meow2::Math::Transform look{.position = {0.0F, 3.0F, 0.0F}, .rotation = {}, .scale = {1.0F, 1.0F, 1.0F}};
+    DirectX::XMStoreFloat4(&look.rotation, yawPitch);
+    m_world.hierarchy().setLocal(cameraEntity, look);
+    m_world.update(nullptr);
+    static_cast<void>(scene);
+
+    // Space before Play: used up by the editor's fixed steps, so it doesn't jump at Play's start.
+    m_input.submit(KeyInput{.key = Key::Space, .down = true});
+    m_input.beginFrame();
+    play.fixedUpdate(1.0F / 60.0F);
+    m_input.submit(KeyInput{.key = Key::Space, .down = false});
+    m_input.beginFrame();
+
+    const Meow2::Result<QJsonValue> started = m_commands.execute(u"play.start");
+    if (!started && started.error().code == Meow2::ErrorCode::Unsupported)
+    {
+        GTEST_SKIP() << "built without physics (MEOW2_PHYSICS_BACKEND=None)";
+    }
+    ASSERT_TRUE(started) << started.error().message;
+    EXPECT_TRUE(started->toObject().value(u"warnings").toArray().isEmpty());
+    const entt::entity playerEntity = entityOf(m_world, player);
+    const entt::entity npcEntity = entityOf(m_world, npc);
+    const auto at = [this](entt::entity entity)
+    {
+        return m_world.scene().registry().get<Meow2::Scene::LocalTransform>(entity).value.position;
+    };
+    const auto steps = [&play](int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            play.fixedUpdate(1.0F / 60.0F);
+        }
+    };
+    steps(10);
+    EXPECT_NEAR(at(playerEntity).y, 0.0F, 0.05F) << "no jump from the Space pressed before Play";
+
+    m_input.submit(KeyInput{.key = Key::W, .down = true});
+    m_input.beginFrame();
+    steps(30); // half a second at its 4 m/s
+    m_input.submit(KeyInput{.key = Key::W, .down = false});
+    m_input.beginFrame();
+    steps(5);
+    EXPECT_NEAR(at(playerEntity).x, -5.0F + 2.0F, 0.3F) << "along the camera's forward";
+    EXPECT_NEAR(at(playerEntity).z, 0.0F, 0.05F);
+    EXPECT_NEAR(at(playerEntity).y, 0.0F, 0.05F) << "level, though the camera looks down";
+
+    m_input.submit(KeyInput{.key = Key::Space, .down = true});
+    m_input.beginFrame();
+    steps(1);
+    m_input.submit(KeyInput{.key = Key::Space, .down = false});
+    m_input.beginFrame();
+    steps(15);
+    EXPECT_GT(at(playerEntity).y, 0.5F) << "jumped";
+    steps(90);
+    EXPECT_NEAR(at(playerEntity).y, 0.0F, 0.05F) << "landed";
+    EXPECT_NEAR(at(npcEntity).x, 5.0F, 0.01F) << "no playerInput: it stays";
+    EXPECT_NEAR(at(npcEntity).z, 5.0F, 0.01F);
+    ok(m_commands, u"play.stop");
+}
+
+// T8 (#248): a selected character shows its capsule standing on its origin; a selected joint shows its anchor, its
+// axis and a line to the entity it's connected to.
+TEST_F(PlayModeTest, JointAndCharacterLines)
+{
+    const BoxOnFloor scene = makeBoxOnFloor(m_commands);
+    const QString player = ok(m_commands, u"entity.create", {{u"name"_s, u"Player"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, player}, {u"component"_s, u"CharacterController"_s}});
+    setField(m_commands, player, u"LocalTransform"_s, u"position"_s, QJsonArray{2.0, 0.0, 0.0});
+    ok(m_commands, u"component.add", {{u"id"_s, scene.box}, {u"component"_s, u"Joint"_s}});
+    setField(m_commands, scene.box, u"Joint"_s, u"type"_s, u"hinge"_s);
+    setField(m_commands, scene.box, u"Joint"_s, u"anchor"_s, QJsonArray{0.0, 1.0, 0.0});
+    setField(m_commands, scene.box, u"Joint"_s, u"connected"_s, scene.floor);
+    m_world.update(nullptr);
+    const auto meshOf = [](entt::entity) -> std::optional<Meow2::AssetId>
+    {
+        return std::nullopt;
+    };
+    const auto isJoint = [](const Meow2::Renderer::DebugLine& line)
+    {
+        return line.color.r == Meow2::Editor::c_jointColor.r && line.color.g == Meow2::Editor::c_jointColor.g &&
+               line.color.b == Meow2::Editor::c_jointColor.b;
+    };
+
+    const std::vector<entt::entity> character{entityOf(m_world, player)};
+    const std::vector<Meow2::Renderer::DebugLine> capsule =
+        Meow2::Editor::colliderLines(m_world.scene(), character, m_world.collisionMeshes(), meshOf);
+    ASSERT_FALSE(capsule.empty());
+    float lowest = 1e9F;
+    float highest = -1e9F;
+    for (const Meow2::Renderer::DebugLine& line : capsule)
+    {
+        lowest = std::min({lowest, line.from.y, line.to.y});
+        highest = std::max({highest, line.from.y, line.to.y});
+        EXPECT_NEAR(line.from.x, 2.0F, 0.31F) << "within its 0.3 m radius";
+    }
+    EXPECT_NEAR(lowest, 0.0F, 1e-3F) << "standing on its origin";
+    EXPECT_NEAR(highest, 1.8F, 1e-3F) << "its height";
+
+    const std::vector<entt::entity> box{entityOf(m_world, scene.box)};
+    const std::vector<Meow2::Renderer::DebugLine> lines =
+        Meow2::Editor::colliderLines(m_world.scene(), box, m_world.collisionMeshes(), meshOf);
+    const auto jointLines = std::ranges::count_if(lines, isJoint);
+    EXPECT_EQ(jointLines, 5) << "a cross (3), the hinge axis (1) and the line to the floor (1)";
+    const auto toFloor = std::ranges::find_if(lines, [&](const Meow2::Renderer::DebugLine& line)
+                                              { return isJoint(line) && std::abs(line.to.y + 0.5F) < 1e-4F; });
+    ASSERT_NE(toFloor, lines.end()) << "ends at the floor's origin";
+    EXPECT_NEAR(toFloor->from.y, 4.0F, 1e-4F) << "from the anchor, 1 m above the box at 3 m";
 }

@@ -1,8 +1,9 @@
 #pragma once
 
 /// @file
-/// @brief PhysicsScene: a Scene's RigidBody and Collider components as PhysicsWorld bodies, stepped with the scene.
+/// @brief PhysicsScene: a Scene's physics components (bodies, joints, characters) in a PhysicsWorld.
 
+#include <Meow2/Assets/Texture/Image.h>
 #include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Physics/CollisionMeshes.h>
@@ -11,6 +12,7 @@
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -22,15 +24,33 @@ namespace Meow2::Physics
 ///        the renderer, so the app says how to find it).
 using MeshOfEntity = std::function<std::optional<AssetId>(const Scene::Scene& scene, entt::entity entity)>;
 
+/// @brief A square grid of heights from 0 to 1, for a height-field Collider (heightMapFromImage()). Plain data.
+struct HeightMap
+{
+    std::uint32_t sampleCount = 0; ///< Samples along each side.
+    std::vector<float> heights{};  ///< sampleCount² values, 0..1, row by row (row z, column x).
+};
+
+/// @brief Finds the height map of a texture asset (Collider::heightMap); empty when it can't be read.
+using HeightMapOf = std::function<std::optional<HeightMap>(AssetId texture)>;
+
+/// @brief A grayscale picture as a height map: its red channel, 0..255 as 0..1, resampled (nearest) to a square of at
+///        most `maxSamples` samples a side, so a large picture doesn't make a huge collider.
+/// @param image      The picture, RGBA8.
+/// @param maxSamples The most samples a side; at least 4.
+/// @return The height map; empty for an empty picture.
+[[nodiscard]] HeightMap heightMapFromImage(const Assets::Image& image, std::uint32_t maxSamples = 257);
+
 /// @brief What a PhysicsScene works on. Plain data (references); everything must outlive it.
 struct PhysicsSceneDeps
 {
-    Scene::Scene& scene;                   ///< The entities, with their RigidBody and Collider components.
+    Scene::Scene& scene;                   ///< The entities, with their physics components.
     Scene::TransformHierarchy& transforms; ///< Their transforms: read for bodies, written back for dynamic ones.
     PhysicsWorld& world;                   ///< Where the bodies go.
     const CollisionMeshes& meshes;         ///< The triangles of mesh Colliders.
     MeshOfEntity meshOf;                   ///< Which mesh an entity shows; unset: mesh Colliders are skipped.
     Log::Logger& log;                      ///< Receives what couldn't be built.
+    HeightMapOf heightMapOf{};             ///< Height-field Colliders' heights; unset: they're skipped.
 };
 
 /// @brief Turns a scene's RigidBody and Collider components into PhysicsWorld bodies, and keeps the two in step each
@@ -88,6 +108,32 @@ public:
         return m_bodies.size();
     }
 
+    /// @brief How many joints it made (one per Joint component that could be built).
+    /// @return The count.
+    [[nodiscard]] std::size_t jointCount() const
+    {
+        return m_joints.size();
+    }
+
+    /// @brief How many characters it made (one per CharacterController).
+    /// @return The count.
+    [[nodiscard]] std::size_t characterCount() const
+    {
+        return m_characters.size();
+    }
+
+    /// @brief The character an entity's CharacterController made.
+    /// @param entity The entity.
+    /// @return Its character, or nothing.
+    [[nodiscard]] std::optional<CharacterId> characterOf(entt::entity entity) const;
+
+    /// @brief What a character should do in the next steps: walk in a direction at its move speed, and jump once
+    ///        (only when it stands on the ground). Held until changed.
+    /// @param entity The CharacterController's entity; others are ignored.
+    /// @param move   World-space direction on the ground (Y is ignored); its length, up to 1, scales the speed.
+    /// @param jump   Jump at the next step if standing on the ground.
+    void setCharacterInput(entt::entity entity, Math::Vec3 move, bool jump);
+
 private:
     /// @brief One body and the entity it moves. Plain data.
     struct Body
@@ -97,10 +143,30 @@ private:
         MotionType motion = MotionType::Static;
     };
 
-    /// @brief Destroys every body.
+    /// @brief One character and the entity it moves. Plain data.
+    struct Character
+    {
+        entt::entity entity = entt::null; ///< The CharacterController's entity.
+        CharacterId id{};                 ///< In the world.
+        Math::Vec3 move{};                ///< setCharacterInput()'s direction.
+        bool jump = false;                ///< A jump asked for and not yet made.
+        float fallSpeed = 0.0F;           ///< Its vertical speed (gravity is ours to add), m/s, up positive.
+    };
+
+    /// @brief Destroys every body, joint and character.
     void clear();
+    /// @brief Builds the Joint components (after the bodies), adding what couldn't be built to `warnings`.
+    void buildJoints(std::vector<std::string>& warnings);
+    /// @brief Builds the CharacterController components, adding what couldn't be built to `warnings`.
+    void buildCharacters(std::vector<std::string>& warnings);
+    /// @brief Moves the characters for one step.
+    void stepCharacters(float seconds);
+    /// @brief Writes a world pose back to an entity's LocalTransform (made local to its parent; its scale kept).
+    void writeBack(entt::entity entity, const Math::WorldPosition& position, const Math::Quat& rotation);
 
     PhysicsSceneDeps m_deps;
     std::vector<Body> m_bodies;
+    std::vector<JointId> m_joints;       ///< Made by build().
+    std::vector<Character> m_characters; ///< Made by build().
 };
 } // namespace Meow2::Physics

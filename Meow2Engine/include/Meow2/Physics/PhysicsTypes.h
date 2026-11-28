@@ -90,6 +90,16 @@ struct MeshShape
                                           ///< (the renderer's winding); at least one triangle.
 };
 
+/// @brief Terrain as a grid of heights: from the body's origin along +X and +Z, samples `spacingX` and `spacingZ`
+///        metres apart. Static bodies only. Much smaller and faster than the same terrain as a MeshShape. Plain data.
+struct HeightFieldShape
+{
+    std::uint32_t sampleCount = 0; ///< Samples along each side; at least 4. The field is (count − 1) × spacing wide.
+    std::vector<float> heights{};  ///< sampleCount² heights in metres, row by row: sample (x, z) at z × count + x.
+    float spacingX = 1.0F;         ///< Metres between samples along X; > 0.
+    float spacingZ = 1.0F;         ///< Metres between samples along Z; > 0.
+};
+
 /// @brief One of the shapes a CompoundShape is made of.
 using CompoundPartShape = std::variant<SphereShape, BoxShape, CapsuleShape, ConvexHullShape>;
 
@@ -108,7 +118,71 @@ struct CompoundShape
 };
 
 /// @brief Any shape a body can have.
-using ShapeDesc = std::variant<SphereShape, BoxShape, CapsuleShape, ConvexHullShape, MeshShape, CompoundShape>;
+using ShapeDesc =
+    std::variant<SphereShape, BoxShape, CapsuleShape, ConvexHullShape, MeshShape, CompoundShape, HeightFieldShape>;
+
+/// @brief Names a joint of one PhysicsWorld (PhysicsWorld::createJoint()). Plain data.
+struct JointId
+{
+    std::uint64_t value = 0; ///< 0: no joint.
+
+    /// @brief Ids are equal when they name the same joint.
+    friend bool operator==(const JointId&, const JointId&) = default;
+};
+
+/// @brief How a joint holds two bodies together (the joints Jolt, Box3D and PhysX all have).
+enum class JointType : std::uint8_t
+{
+    Fixed,    ///< Welded: no movement between them at all.
+    Hinge,    ///< Turns around one axis through the anchor (a door, a wheel); limits in radians.
+    Slider,   ///< Moves along one axis, no turning (a drawer, a piston); limits in metres.
+    Distance, ///< Keeps two points within a range of distances (a rope when slack, a rod when min = max).
+};
+
+/// @brief Everything needed to create a joint between two bodies, or a body and the world. Plain data.
+struct JointDesc
+{
+    JointType type = JointType::Fixed; ///< How it holds them.
+    BodyId bodyA{};                    ///< One body; must be set.
+    BodyId bodyB{};                    ///< The other; unset: the world (a fixed point in space).
+    Math::WorldPosition anchor{};      ///< Where it holds, in world space (for Distance: the point on body A).
+    Math::WorldPosition anchorB{};     ///< Distance only: the point on body B (or in the world), world space.
+    Math::Vec3 axis{0.0F, 1.0F, 0.0F}; ///< Hinge and Slider: the axis in world space; normalised by the joint.
+    bool limited = false;              ///< Hinge and Slider: whether `minLimit`/`maxLimit` apply.
+    float minLimit = 0.0F;             ///< Hinge: radians, −π..0; Slider: metres, ≤ 0; Distance: metres, ≥ 0.
+    float maxLimit = 0.0F;             ///< Hinge: radians, 0..π; Slider: metres, ≥ 0; Distance: metres, ≥ minLimit.
+};
+
+/// @brief Names a character of one PhysicsWorld (PhysicsWorld::createCharacter()). Plain data.
+struct CharacterId
+{
+    std::uint64_t value = 0; ///< 0: no character.
+
+    /// @brief Ids are equal when they name the same character.
+    friend bool operator==(const CharacterId&, const CharacterId&) = default;
+};
+
+/// @brief A character controller: an upright capsule moved by code, not by the simulation, that walks on bodies,
+///        slides along walls, climbs steps and stops at slopes too steep to stand on. Plain data.
+struct CharacterDesc
+{
+    float height = 1.8F;            ///< Overall height including the round ends, metres; > 2 × radius.
+    float radius = 0.3F;            ///< Metres; > 0.
+    Math::WorldPosition position{}; ///< Where its feet are (the bottom of the capsule).
+    float maxSlope = 0.87F;         ///< The steepest ground it stands on, radians (0.87: 50°), 0..π/2.
+    float stepHeight = 0.35F;       ///< The highest step it walks up, metres; ≥ 0.
+    float mass = 70.0F;             ///< kg: how hard it pushes dynamic bodies; > 0.
+    CollisionLayer layer = 0;       ///< Its collision layer; below PhysicsWorldDesc::layerCount.
+    std::uint64_t userData = 0;     ///< Anything the caller wants back (an EntityId).
+};
+
+/// @brief Where a character stands.
+enum class GroundState : std::uint8_t
+{
+    OnGround,      ///< On ground it can stand on.
+    OnSteepGround, ///< Touching ground too steep to stand on: it slides down.
+    InAir,         ///< Not touching anything below it.
+};
 
 /// @brief Everything needed to create a body (PhysicsWorld::createBody()). Plain data.
 struct BodyDesc

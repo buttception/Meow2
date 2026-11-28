@@ -4,7 +4,7 @@ Rigid bodies for games: things fall, collide, slide and rest; rays and shapes ca
 
 - Code: `Meow2Engine/include/Meow2/Physics/` (`PhysicsTypes.h`, `PhysicsLibrary.h`, `PhysicsWorld.h`); `src/Physics/PhysicsValidation.*` (checks every backend shares); `src/Physics/Jolt/` (the Jolt backend); `src/Physics/None/` (a build without physics).
 - Library: **Jolt Physics v5.7.0** (`external/JoltPhysics`, MIT).
-- Status: 🟨 M8. The interface, the Jolt and None backends and the contract tests (#236); `RigidBody` and `Collider` components with `PhysicsScene`, and Play in the editor (#244). Joints, height fields and a character controller come later; 2D physics (Box2D) is its own milestone, M9.
+- Status: ✅ M8. The interface, the Jolt and None backends and the contract tests (#236); `RigidBody` and `Collider` components with `PhysicsScene`, and Play in the editor (#244); joints, height-field terrain and a character controller (#248). 2D physics (Box2D) is its own milestone, M9; double precision comes with terrain streaming.
 
 ## In scenes: RigidBody and Collider
 
@@ -18,6 +18,9 @@ Games and the editor don't create bodies by hand: entities get components, and a
 - **Each step** (`PhysicsScene::step()` in `fixedUpdate`): kinematic bodies are moved to their entity's world transform; the world steps; awake dynamic bodies write their pose back into the entity's `LocalTransform` (relative to its parent, its scale kept); then the world transforms are updated.
 - `PhysicsScene::build()` returns what couldn't be simulated (a shape with a size of 0, a mesh with no triangles, a hull from a flat mesh) as warnings, also logged, and leaves those parts out.
 - The component fields are in the scene file like any others (`[entity.RigidBody]`, `[entity.Collider]`), and in the editor's Inspector and MCP commands (`component.add`, `component.setField`).
+- **`heightField`** colliders are terrain from a grayscale texture asset (`heightMap`, its red channel, 0 black to 1 white): `size.x` by `size.z` metres centred on `center`, white `size.y` high, static only (one under a RigidBody is skipped with a warning). `heightMapFromImage()` turns a decoded picture into a square grid (nearest texel, at most 257 samples a side); the app gives `PhysicsScene` a `heightMapOf` callback that reads the texture (the editor decodes the project file), so physics doesn't depend on the asset manager.
+- **`Joint`** holds the entity's body (its RigidBody, or the one it's under) to the `connected` entity's body, or to the world when it has none: `fixed`, `hinge` (about `axis`, limits in degrees), `slider` (along `axis`, limits in metres) or `distance` (between `anchor` and `connectedAnchor`, from `minLimit` to `maxLimit` metres). `anchor` and `axis` are in the entity's space. Joints are built after the bodies, in EntityId order.
+- **`CharacterController`** makes the entity a walking character instead of a body: an upright capsule (`height`, `radius`) standing on the entity's origin, that climbs steps up to `stepHeight`, walks up slopes up to `maxSlope` degrees, slides along walls and rides moving platforms. `PhysicsScene::setCharacterInput(entity, move, jump)` says where to walk (a direction, times `moveSpeed`) and whether to jump (`jumpSpeed`, from the ground only); gravity and falling are the scene's. Only its position is written back, and it turns to face where it walks. In the editor's Play, characters with `playerInput` walk with W, A, S, D (relative to the main camera, on the ground) and jump with Space.
 - Mesh triangles come from `CollisionMeshes` (positions and indices per mesh `AssetId`), filled by whoever loads models (the editor keeps them when it imports); `PhysicsScene` asks a callback which mesh an entity shows, so the physics module doesn't depend on the renderer.
 
 ## Using it
@@ -51,6 +54,9 @@ for (const ContactEvent& event : world->contactEvents()) { /* play a sound on Be
 - **Shapes** (plain data, `ShapeDesc` is a `std::variant`): `SphereShape`, `BoxShape` (half extents), `CapsuleShape` (along local Y: half the cylinder's height and a radius), `ConvexHullShape` (points; at least 4, not flat), `MeshShape` (triangles, clockwise seen from the front like the renderer's; static and kinematic bodies only) and `CompoundShape` (convex parts placed in the body).
 - **Moving things**: `setTransform` (a teleport), `moveKinematic`, `setLinearVelocity` / `setAngularVelocity`, `addForce` (during the next step), `addImpulse` (at once). Each wakes the body.
 - **Queries**: `castRay(origin, translation)` gives the nearest hit with its point, outward normal and fraction; `castShape` sweeps a convex shape and gives its first hit; `overlap` lists every body a shape overlaps, sorted. A `QueryFilter` limits them to some layers, skips one body, and includes or leaves out sensors.
+- **Height fields** (`HeightFieldShape`): a square grid of `sampleCount` × `sampleCount` heights (row by row along Z, each row along X), `spacingX` and `spacingZ` metres apart, starting at the body's origin. Static bodies only, at least 4 samples a side; not a query shape.
+- **Joints** (`createJoint(JointDesc)`, `destroyJoint`, `contains`): `Fixed`, `Hinge`, `Slider` and `Distance` between body A and body B, or the world when B is unset, with the anchor and axis in world space where the joint is made; limits in radians (hinge) or metres. Refused: no body A, a body joined to itself, two bodies that can't move. Destroying a body destroys its joints first.
+- **Characters** (`createCharacter(CharacterDesc)`, `destroyCharacter`, `moveCharacter(id, velocity, seconds)`, `characterPosition`, `setCharacterPosition`, `characterVelocity`, `characterGround`, `characterGroundVelocity`): a kinematic capsule moved by the caller's velocity, gravity included, that collides with the world, steps up and sticks to the ground on the way down (Jolt's `CharacterVirtual::ExtendedUpdate`). Its position is its feet. `characterGround` says `OnGround`, `OnSteepGround` (sliding off) or `InAir`; `characterGroundVelocity` is the speed of what it stands on, for moving platforms.
 - **Errors**: bad input (a size not above 0, a flat hull, a mesh index out of range, a mesh on a dynamic body, a layer the world doesn't have, …) is refused with `ErrorCode::InvalidArgument` and a message, never an assert, and the same way for every backend (`PhysicsValidation.cpp`). Using a destroyed body with the other functions is a bug, and asserts.
 
 ### Collision layers
@@ -95,6 +101,9 @@ The same bodies, created in the same order and stepped with the same times, give
 - **One interface, build-time selection**: games and the editor never see the library, so it can be replaced (Jolt now, Box3D possibly later) without touching them, and there are no virtual calls on the hot path. Runtime switching, as the RHI does between Vulkan and D3D12, isn't worth its cost here: nobody swaps physics engines while a game runs.
 - **Jolt first** (owner decision 2026-11-26): mature, used in shipped games and in Godot, MIT, with a job interface that fits our job system and a double-precision mode for large worlds. Box3D is newer (alpha since June 2026) and fits the same interface.
 - **2D separately** (owner decision 2026-11-26): a 3D world locked to a plane (Jolt's `EAllowedDOFs::Plane2D`) still pays for 3D collision and lacks 2D tools such as chain shapes and one-way platforms, so 2D games get Box2D in a `Physics2D` module (M9).
+- **A virtual character, not a body** (#248): a capsule body pushed by forces tips over, bounces off steps and slides down every slope; a kinematic "virtual" character is moved by code each step and asks the world what's in the way, so walking, stepping and slopes do what a player expects. Gravity stays the caller's, as in Unity's CharacterController and Jolt's `CharacterVirtual`, so a game can have its own jump curve. It's the shared concept every library offers (PhysX's and Box3D's character movers too).
+- **Joints in world space** (#248): a joint made where the bodies already are needs no second set of local frames to keep consistent, and both bodies' frames come from one point and axis. The editor's component keeps them in the entity's space, so the joint moves with the entity while editing.
+- **Height maps through a callback** (#248): the scene layer shouldn't read textures itself (that's the asset manager's job, and Meow2Player will read cooked data), so it asks the app for a grid of heights, cached per texture while a scene is built.
 - **Events with dormant pairs**: what code wants to know is "did these touch", not "did the library keep a contact"; libraries differ on what they report when bodies sleep, so the interface promises the physical meaning and each backend provides it.
 
 ## Tests
@@ -112,6 +121,10 @@ The contract (`Meow2Engine/tests/Physics/PhysicsWorldTests.cpp`); every backend 
 | `Physics.PhysicsWorldTest.BadInput` | Bad shapes and values refused with `InvalidArgument`, nothing half-made left; destroyed ids refused, and not reused. |
 | `Physics.PhysicsMemoryTest.MemoryTagged` | Jolt's memory is counted under `MemTag::Physics` and all of it comes back (Debug and RelWithDebInfo). |
 | `Physics.PhysicsWorldTest.MassOverride` | `BodyDesc::mass` replaces the mass from density, whatever the size (an impulse gives the same speed); a negative mass is refused. |
+| `Physics.PhysicsWorldTest.CharacterWalksAndClimbs` | A character walks up a 25 cm step, stops a radius from a wall, comes down past the step, falls and lands when lifted; bad characters refused. |
+| `Physics.PhysicsWorldTest.CharacterSlopes` | It walks up a 20° ramp and not up a 70° one. |
+| `Physics.PhysicsWorldTest.Joints` | A hinged door turns within ±30° and keeps its distance from the hinge, a fixed joint holds, a rope goes taut at 2 m, a slider stops at its limit and moves only along its axis; a destroyed joint lets go; bad joints refused. |
+| `Physics.PhysicsWorldTest.HeightField` | A ray finds a sloped height field at the sampled height and a box rests on it; too few samples, the wrong number of heights, a dynamic one and a query with one refused. |
 
 The scene layer (`Meow2Engine/tests/Physics/PhysicsSceneTests.cpp`):
 
@@ -123,5 +136,7 @@ The scene layer (`Meow2Engine/tests/Physics/PhysicsSceneTests.cpp`):
 | `Physics.PhysicsSceneTest.MeshColliders` | A ball rests on a static mesh's triangles, and a dynamic mesh (made a hull) lands on it, with no warnings. |
 | `Physics.PhysicsSceneTest.KinematicFollowsTransform` | A kinematic body follows its entity and pushes a dynamic one. |
 | `Physics.PhysicsSceneTest.ComponentsRoundTrip` | Both components survive a scene file, enums as text. |
+| `Physics.PhysicsSceneTest.CharacterAndJointComponents` | Joint components hold a box to the world and another to it (a Joint without a body is a warning); a CharacterController walks 4 m/s from `setCharacterInput`, jumps once and lands, its `LocalTransform` following; both components survive a scene file, the connected entity found again by its id. |
+| `Physics.PhysicsSceneTest.HeightFieldFromTexture` | `heightMapFromImage` reads the red channel into a square grid (capped); a height-field Collider is terrain of its size (rays hit at the expected heights, miss past its edge); a missing texture and a height field under a RigidBody are warnings. |
 
 See also: techstack.md §3, §14, §19; [Memory](Memory.md), [Jobs](Jobs.md), [GameLoop](GameLoop.md).

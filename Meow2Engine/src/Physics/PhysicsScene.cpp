@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <format>
 #include <map>
+#include <numbers>
 #include <type_traits>
 #include <utility>
 
@@ -92,7 +94,8 @@ struct Piece
 
 /// @brief A Collider's shape at its entity's world scale.
 /// @param convex A mesh becomes a convex hull of its vertices (a moving body's, or one part of several).
-Result<Piece> pieceFor(const Collider& collider, const Math::Vec3& scale, bool convex, const CollisionMesh* mesh)
+Result<Piece> pieceFor(const Collider& collider, const Math::Vec3& scale, bool convex, const CollisionMesh* mesh,
+                       const HeightMap* heightMap)
 {
     const Math::Vec3 offset = multiply(collider.center, scale);
     switch (collider.shape)
@@ -136,6 +139,30 @@ Result<Piece> pieceFor(const Collider& collider, const Math::Vec3& scale, bool c
             }
             return Piece{.shape = MeshShape{.vertices = std::move(points), .indices = mesh->indices}, .offset = {}};
         }
+        case ColliderShape::HeightField:
+        {
+            if (heightMap == nullptr || heightMap->sampleCount < 4)
+            {
+                return fail(ErrorCode::NotFound, "its height map can't be read (a height-field Collider uses a "
+                                                 "grayscale texture asset, heightMap)");
+            }
+            // size.x by size.z metres, white size.y high, all at the entity's scale; the shape starts at its corner,
+            // so it's moved back by half its size to sit centred on the Collider's centre.
+            const Math::Vec3 size = multiply(collider.size, scale);
+            const float width = std::abs(size.x);
+            const float depth = std::abs(size.z);
+            const auto steps = static_cast<float>(heightMap->sampleCount - 1);
+            HeightFieldShape field{.sampleCount = heightMap->sampleCount,
+                                   .heights = heightMap->heights,
+                                   .spacingX = width / steps,
+                                   .spacingZ = depth / steps};
+            for (float& height : field.heights)
+            {
+                height *= size.y;
+            }
+            return Piece{.shape = std::move(field),
+                         .offset = Math::Vec3{offset.x - width * 0.5F, offset.y, offset.z - depth * 0.5F}};
+        }
     }
     return fail(ErrorCode::InvalidArgument, "unknown collider shape");
 }
@@ -147,7 +174,8 @@ std::optional<CompoundPartShape> asPart(ShapeDesc shape)
         [](auto&& value) -> std::optional<CompoundPartShape>
         {
             using Shape = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<Shape, MeshShape> || std::is_same_v<Shape, CompoundShape>)
+            if constexpr (std::is_same_v<Shape, MeshShape> || std::is_same_v<Shape, CompoundShape> ||
+                          std::is_same_v<Shape, HeightFieldShape>)
             {
                 return std::nullopt;
             }
@@ -230,6 +258,16 @@ PhysicsScene::~PhysicsScene()
 
 void PhysicsScene::clear()
 {
+    for (const Character& character : m_characters)
+    {
+        m_deps.world.destroyCharacter(character.id);
+    }
+    m_characters.clear();
+    for (const JointId joint : m_joints)
+    {
+        m_deps.world.destroyJoint(joint); // before the bodies they hold
+    }
+    m_joints.clear();
     for (const Body& body : m_bodies)
     {
         static_cast<void>(m_deps.world.destroyBody(body.id));
@@ -257,6 +295,21 @@ std::vector<std::string> PhysicsScene::build()
         }
         const std::optional<AssetId> mesh = m_deps.meshOf(scene, entity);
         return mesh ? m_deps.meshes.find(*mesh) : nullptr;
+    };
+    // Each height map read once, however many Colliders use it.
+    std::map<AssetId, std::optional<HeightMap>> heightMaps;
+    const auto heightFor = [this, &heightMaps](const Collider& collider) -> const HeightMap*
+    {
+        if (collider.shape != ColliderShape::HeightField || !collider.heightMap.isValid() || !m_deps.heightMapOf)
+        {
+            return nullptr;
+        }
+        auto found = heightMaps.find(collider.heightMap);
+        if (found == heightMaps.end())
+        {
+            found = heightMaps.emplace(collider.heightMap, m_deps.heightMapOf(collider.heightMap)).first;
+        }
+        return found->second ? &*found->second : nullptr;
     };
 
     // Which Colliders make each RigidBody's body, and which stand alone as static scenery. The collider entities are
@@ -313,16 +366,29 @@ std::vector<std::string> PhysicsScene::build()
             continue;
         }
         const Collider& collider = registry.get<Collider>(entity);
-        Result<Piece> piece = pieceFor(collider, world->scale, false, meshFor(entity));
+        Result<Piece> piece = pieceFor(collider, world->scale, false, meshFor(entity), heightFor(collider));
         if (!piece)
         {
             warnings.push_back(std::format("{}: {}; skipped", nameOf(entity), piece.error().message));
             continue;
         }
-        const Math::Vec3 offset = piece->offset; // the body sits at the entity's origin; the shape at its centre
-        std::vector<Part> parts;
-        parts.push_back(Part{.entity = entity, .piece = std::move(*piece), .position = offset, .rotation = {}});
-        Result<ShapeDesc> shape = combine(parts);
+        Math::WorldPosition position = world->position;
+        Result<ShapeDesc> shape = fail(ErrorCode::InvalidArgument);
+        if (std::holds_alternative<HeightFieldShape>(piece->shape))
+        {
+            // A height field can't be a compound part, so the body itself sits at the field's corner.
+            position = storeVec3(
+                DirectX::XMVectorAdd(loadVec3(world->position),
+                                     DirectX::XMVector3Rotate(loadVec3(piece->offset), loadQuat(world->rotation))));
+            shape = std::move(piece->shape);
+        }
+        else
+        {
+            const Math::Vec3 offset = piece->offset; // the body sits at the entity's origin; the shape at its centre
+            std::vector<Part> parts;
+            parts.push_back(Part{.entity = entity, .piece = std::move(*piece), .position = offset, .rotation = {}});
+            shape = combine(parts);
+        }
         if (!shape)
         {
             warnings.push_back(std::format("{}: {}; skipped", nameOf(entity), shape.error().message));
@@ -330,7 +396,7 @@ std::vector<std::string> PhysicsScene::build()
         }
         addBody(entity,
                 BodyDesc{.shape = std::move(*shape),
-                         .position = world->position,
+                         .position = position,
                          .rotation = world->rotation,
                          .motion = MotionType::Static,
                          .friction = collider.friction,
@@ -365,8 +431,15 @@ std::vector<std::string> PhysicsScene::build()
                     std::format("{}: its transform can't be used (a scale of 0?); skipped", nameOf(colliderEntity)));
                 continue;
             }
-            Result<Piece> piece =
-                pieceFor(registry.get<Collider>(colliderEntity), colliderWorld->scale, convex, meshFor(colliderEntity));
+            if (registry.get<Collider>(colliderEntity).shape == ColliderShape::HeightField)
+            {
+                warnings.push_back(std::format("{}: a height field can only be static scenery (not under a "
+                                               "RigidBody); left out",
+                                               nameOf(colliderEntity)));
+                continue;
+            }
+            Result<Piece> piece = pieceFor(registry.get<Collider>(colliderEntity), colliderWorld->scale, convex,
+                                           meshFor(colliderEntity), nullptr);
             if (!piece)
             {
                 // That part is left out; the body keeps the parts that work (as Unity ignores a broken collider).
@@ -419,6 +492,8 @@ std::vector<std::string> PhysicsScene::build()
                          .userData = static_cast<std::uint64_t>(entt::to_integral(entity))},
                 rigidBody.motion);
     }
+    buildJoints(warnings); // after the bodies they hold
+    buildCharacters(warnings);
     for (const std::string& warning : warnings)
     {
         MEOW2_LOG_WARN(m_deps.log, "Physics: {}", warning);
@@ -444,6 +519,8 @@ void PhysicsScene::step(float seconds)
         }
     }
     m_deps.world.step(seconds);
+    // Characters after the world: they stand on platforms where those are now.
+    stepCharacters(seconds);
     // Dynamic bodies that moved write back to their entities: the new world pose, made local to the parent.
     for (const Body& body : m_bodies)
     {
@@ -451,35 +528,249 @@ void PhysicsScene::step(float seconds)
         {
             continue;
         }
-        const auto* local = registry.try_get<Scene::LocalTransform>(body.entity);
-        const std::optional<Math::Transform> world = worldOf(scene, body.entity);
-        if (local == nullptr || !world)
+        writeBack(body.entity, m_deps.world.position(body.id), m_deps.world.rotation(body.id));
+    }
+    m_deps.transforms.update();
+}
+
+void PhysicsScene::writeBack(entt::entity entity, const Math::WorldPosition& position, const Math::Quat& rotation)
+{
+    auto& registry = m_deps.scene.registry();
+    const auto* local = registry.try_get<Scene::LocalTransform>(entity);
+    const std::optional<Math::Transform> world = worldOf(m_deps.scene, entity);
+    if (local == nullptr || !world)
+    {
+        return;
+    }
+    const Math::Transform moved{.position = position, .rotation = rotation, .scale = world->scale};
+    Math::Transform next = moved;
+    if (const auto* parent = registry.try_get<Scene::Parent>(entity); parent != nullptr)
+    {
+        const auto* parentWorld = registry.try_get<Scene::WorldTransform>(parent->entity);
+        if (parentWorld != nullptr)
+        {
+            // Row vectors: world = local × parentWorld, so local = world × parentWorld⁻¹.
+            const DirectX::XMMATRIX parentMatrix = DirectX::XMLoadFloat4x4(&parentWorld->matrix);
+            const DirectX::XMMATRIX localMatrix =
+                DirectX::XMMatrixMultiply(Math::toMatrix(moved), DirectX::XMMatrixInverse(nullptr, parentMatrix));
+            if (const std::optional<Math::Transform> split = Math::fromMatrix(localMatrix))
+            {
+                next = *split;
+            }
+        }
+    }
+    next.scale = local->value.scale; // physics never scales; keep exactly what was there
+    m_deps.transforms.setLocal(entity, next);
+}
+
+void PhysicsScene::buildJoints(std::vector<std::string>& warnings)
+{
+    const Scene::Scene& scene = m_deps.scene;
+    const auto& registry = scene.registry();
+    const auto nameOf = [&scene](entt::entity entity)
+    {
+        const auto* name = scene.registry().try_get<Scene::NameComponent>(entity);
+        return name != nullptr && !name->name.empty() ? name->name : std::string{"an entity"};
+    };
+    // The body that moves an entity: its own, or its RigidBody owner's (a child Collider is part of that body).
+    const auto bodyFor = [this, &scene](entt::entity entity) -> std::optional<BodyId>
+    {
+        if (const std::optional<BodyId> own = bodyOf(entity))
+        {
+            return own;
+        }
+        const std::optional<entt::entity> owner = bodyOwner(scene, entity);
+        return owner ? bodyOf(*owner) : std::nullopt;
+    };
+    // In EntityId order, like the bodies, so every run makes the same joints in the same order.
+    std::vector<std::pair<Uuid, entt::entity>> sorted;
+    for (const entt::entity entity : registry.view<Joint>())
+    {
+        sorted.emplace_back(scene.idOf(entity).uuid(), entity);
+    }
+    std::ranges::sort(sorted, [](const auto& a, const auto& b) { return a.first < b.first; });
+    constexpr float c_degrees = std::numbers::pi_v<float> / 180.0F;
+    for (const auto& [id, entity] : sorted)
+    {
+        const Joint& joint = registry.get<Joint>(entity);
+        const std::optional<BodyId> bodyA = bodyFor(entity);
+        if (!bodyA)
+        {
+            warnings.push_back(
+                std::format("{}: its Joint needs a body on it (a RigidBody, or a Collider); skipped", nameOf(entity)));
+            continue;
+        }
+        std::optional<BodyId> bodyB;
+        if (joint.connected != entt::null)
+        {
+            bodyB = registry.valid(joint.connected) ? bodyFor(joint.connected) : std::nullopt;
+            if (!bodyB)
+            {
+                warnings.push_back(
+                    std::format("{}: its Joint's connected entity has no body; skipped", nameOf(entity)));
+                continue;
+            }
+        }
+        const std::optional<Math::Transform> world = worldOf(scene, entity);
+        if (!world)
         {
             continue;
         }
-        const Math::Transform moved{.position = m_deps.world.position(body.id),
-                                    .rotation = m_deps.world.rotation(body.id),
-                                    .scale = world->scale};
-        Math::Transform next = moved;
-        if (const auto* parent = registry.try_get<Scene::Parent>(body.entity); parent != nullptr)
+        // The anchor and axis from the entity's space to the world's, once, at build time.
+        const XMVECTOR rotation = loadQuat(world->rotation);
+        const XMVECTOR anchor =
+            DirectX::XMVectorAdd(loadVec3(world->position),
+                                 DirectX::XMVector3Rotate(loadVec3(multiply(joint.anchor, world->scale)), rotation));
+        Math::WorldPosition anchorB = storeVec3(anchor);
+        if (joint.type == JointType::Distance)
         {
-            const auto* parentWorld = registry.try_get<Scene::WorldTransform>(parent->entity);
-            if (parentWorld != nullptr)
-            {
-                // Row vectors: world = local × parentWorld, so local = world × parentWorld⁻¹.
-                const DirectX::XMMATRIX parentMatrix = DirectX::XMLoadFloat4x4(&parentWorld->matrix);
-                const DirectX::XMMATRIX localMatrix =
-                    DirectX::XMMatrixMultiply(Math::toMatrix(moved), DirectX::XMMatrixInverse(nullptr, parentMatrix));
-                if (const std::optional<Math::Transform> split = Math::fromMatrix(localMatrix))
-                {
-                    next = *split;
-                }
-            }
+            const std::optional<Math::Transform> other =
+                joint.connected != entt::null ? worldOf(scene, joint.connected) : std::nullopt;
+            anchorB = other ? storeVec3(DirectX::XMVectorAdd(
+                                  loadVec3(other->position),
+                                  DirectX::XMVector3Rotate(loadVec3(multiply(joint.connectedAnchor, other->scale)),
+                                                           loadQuat(other->rotation))))
+                            : joint.connectedAnchor; // to the world: a point in world space
         }
-        next.scale = local->value.scale; // physics never scales; keep exactly what was there
-        m_deps.transforms.setLocal(body.entity, next);
+        const bool hinge = joint.type == JointType::Hinge;
+        const float toUnits = hinge ? c_degrees : 1.0F; // hinge limits are degrees in the component
+        Result<JointId> made = m_deps.world.createJoint(
+            JointDesc{.type = joint.type,
+                      .bodyA = *bodyA,
+                      .bodyB = bodyB.value_or(BodyId{}),
+                      .anchor = storeVec3(anchor),
+                      .anchorB = anchorB,
+                      .axis = storeVec3(DirectX::XMVector3Rotate(loadVec3(joint.axis), rotation)),
+                      .limited = joint.limited,
+                      .minLimit = joint.minLimit * toUnits,
+                      .maxLimit = joint.maxLimit * toUnits});
+        if (!made)
+        {
+            warnings.push_back(std::format("{}: no joint: {}", nameOf(entity), made.error().message));
+            continue;
+        }
+        m_joints.push_back(*made);
     }
-    m_deps.transforms.update();
+}
+
+void PhysicsScene::buildCharacters(std::vector<std::string>& warnings)
+{
+    const Scene::Scene& scene = m_deps.scene;
+    const auto& registry = scene.registry();
+    std::vector<std::pair<Uuid, entt::entity>> sorted;
+    for (const entt::entity entity : registry.view<CharacterController>())
+    {
+        sorted.emplace_back(scene.idOf(entity).uuid(), entity);
+    }
+    std::ranges::sort(sorted, [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [id, entity] : sorted)
+    {
+        const CharacterController& controller = registry.get<CharacterController>(entity);
+        const std::optional<Math::Transform> world = worldOf(scene, entity);
+        if (!world)
+        {
+            continue;
+        }
+        Result<CharacterId> made = m_deps.world.createCharacter(
+            CharacterDesc{.height = controller.height,
+                          .radius = controller.radius,
+                          .position = world->position,
+                          .maxSlope = controller.maxSlope * std::numbers::pi_v<float> / 180.0F,
+                          .stepHeight = controller.stepHeight,
+                          .userData = static_cast<std::uint64_t>(entt::to_integral(entity))});
+        if (!made)
+        {
+            const auto* name = registry.try_get<Scene::NameComponent>(entity);
+            warnings.push_back(std::format(
+                "{}: no character: {}", name != nullptr ? name->name : std::string{"an entity"}, made.error().message));
+            continue;
+        }
+        m_characters.push_back(Character{.entity = entity, .id = *made});
+    }
+}
+
+void PhysicsScene::stepCharacters(float seconds)
+{
+    auto& registry = m_deps.scene.registry();
+    const float gravity = m_deps.world.gravity().y;
+    for (Character& character : m_characters)
+    {
+        if (!registry.valid(character.entity) || !registry.all_of<CharacterController>(character.entity))
+        {
+            continue;
+        }
+        const CharacterController& controller = registry.get<CharacterController>(character.entity);
+        const GroundState ground = m_deps.world.characterGround(character.id);
+        // Walking: the input's direction on the ground, at most the move speed.
+        Math::Vec3 move{character.move.x, 0.0F, character.move.z};
+        const float length = std::sqrt(move.x * move.x + move.z * move.z);
+        const float speed = controller.moveSpeed * std::min(length, 1.0F) / std::max(length, 1e-6F);
+        move = {move.x * speed, 0.0F, move.z * speed};
+        // Falling and jumping: gravity is ours to add (characters aren't simulated). On the ground it stops falling,
+        // and rides along with what it stands on.
+        if (ground == GroundState::OnGround)
+        {
+            const Math::Vec3 platform = m_deps.world.characterGroundVelocity(character.id);
+            move = {move.x + platform.x, 0.0F, move.z + platform.z};
+            character.fallSpeed = character.jump ? controller.jumpSpeed : std::min(platform.y, 0.0F);
+        }
+        else
+        {
+            character.fallSpeed += gravity * seconds;
+        }
+        character.jump = false;
+        m_deps.world.moveCharacter(character.id, Math::Vec3{move.x, character.fallSpeed, move.z}, seconds);
+        // Facing where it walks (turning about Y only), as players expect; standing still keeps its facing.
+        Math::Quat facing = worldOf(m_deps.scene, character.entity).value_or(Math::Transform{}).rotation;
+        if (length > 1e-3F)
+        {
+            const float yaw = std::atan2(character.move.x, character.move.z);
+            facing = storeQuat(DirectX::XMQuaternionRotationRollPitchYaw(0.0F, yaw, 0.0F));
+        }
+        writeBack(character.entity, m_deps.world.characterPosition(character.id), facing);
+    }
+}
+
+std::optional<CharacterId> PhysicsScene::characterOf(entt::entity entity) const
+{
+    const auto found =
+        std::ranges::find_if(m_characters, [entity](const Character& character) { return character.entity == entity; });
+    return found != m_characters.end() ? std::optional<CharacterId>{found->id} : std::nullopt;
+}
+
+void PhysicsScene::setCharacterInput(entt::entity entity, Math::Vec3 move, bool jump)
+{
+    for (Character& character : m_characters)
+    {
+        if (character.entity == entity)
+        {
+            character.move = move;
+            character.jump = character.jump || jump; // a press waits for the next step
+        }
+    }
+}
+
+HeightMap heightMapFromImage(const Assets::Image& image, std::uint32_t maxSamples)
+{
+    if (image.width == 0 || image.height == 0)
+    {
+        return {};
+    }
+    const std::uint32_t count = std::max(4U, std::min({image.width, image.height, std::max(4U, maxSamples)}));
+    HeightMap map{.sampleCount = count, .heights = {}};
+    map.heights.reserve(std::size_t{count} * count);
+    for (std::uint32_t z = 0; z < count; ++z)
+    {
+        // Nearest texel, so a picture of any size maps onto the whole grid (corner samples on corner texels).
+        const std::uint32_t y = z * (image.height - 1) / (count - 1);
+        for (std::uint32_t x = 0; x < count; ++x)
+        {
+            const std::uint32_t column = x * (image.width - 1) / (count - 1);
+            const std::size_t at = (std::size_t{y} * image.width + column) * 4;
+            map.heights.push_back(std::to_integer<std::uint8_t>(image.pixels[at]) / 255.0F);
+        }
+    }
+    return map;
 }
 
 std::optional<BodyId> PhysicsScene::bodyOf(entt::entity entity) const

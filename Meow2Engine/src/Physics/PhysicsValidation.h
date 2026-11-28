@@ -35,6 +35,19 @@ namespace Meow2::Physics
 /// @return Nothing, or ErrorCode::InvalidArgument naming the problem.
 [[nodiscard]] Result<void> validateBodyDesc(const BodyDesc& desc, std::uint32_t layerCount);
 
+/// @brief Checks a joint description: body A set, two different bodies, finite anchors, an axis for hinges and
+///        sliders, limits in range and order. Whether the bodies exist is the backend's to check.
+/// @param desc The joint.
+/// @return Nothing, or ErrorCode::InvalidArgument naming the problem.
+[[nodiscard]] Result<void> validateJointDesc(const JointDesc& desc);
+
+/// @brief Checks a character description: a capsule taller than it's wide, a slope from 0 to π/2, a step and mass in
+///        range, a finite position, a layer below the world's count.
+/// @param desc       The character.
+/// @param layerCount The world's PhysicsWorldDesc::layerCount.
+/// @return Nothing, or ErrorCode::InvalidArgument naming the problem.
+[[nodiscard]] Result<void> validateCharacterDesc(const CharacterDesc& desc, std::uint32_t layerCount);
+
 /// @brief Whether two layers collide under a world's masks (both directions must allow it).
 /// @param desc The world's description.
 /// @param a    One layer.

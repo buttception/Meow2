@@ -221,7 +221,8 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                                                          .world = deps.world,
                                                          .jobs = deps.world.jobs(),
                                                          .physics = deps.physics,
-                                                         .log = deps.log});
+                                                         .log = deps.log,
+                                                         .input = &deps.input});
     connect(
         &m_gameDock->renderScaleBox(), &QComboBox::activated, this, [this](int index)
         { run(u"viewport.setRenderScale"_s, {{u"percent"_s, m_gameDock->renderScaleBox().itemData(index).toInt()}}); });

@@ -3,7 +3,11 @@
 
 #include "Editing/PlayMode.h"
 
+#include <Meow2/Assets/AssetManager.h>
+#include <Meow2/Assets/Texture/Image.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
+#include <Meow2/Platform/FileSystem/FileSystem.h>
+#include <Meow2/Scene/Camera.h>
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -64,7 +68,23 @@ Result<void> PlayMode::start()
             const auto* renderer = scene.registry().try_get<Renderer::MeshRenderer>(entity);
             return renderer != nullptr ? std::optional<AssetId>{renderer->mesh} : std::nullopt;
         },
-        .log = m_deps.log});
+        .log = m_deps.log,
+        // Height-field Colliders: a grayscale texture of the project, decoded once per build.
+        .heightMapOf = [this](AssetId texture) -> std::optional<Physics::HeightMap>
+        {
+            Assets::AssetManager& assets = m_deps.world.assets();
+            const std::optional<Assets::AssetRecord> record = assets.find(texture);
+            Result<std::vector<std::byte>> bytes =
+                record ? assets.files().readFile(record->sourcePath)
+                       : Result<std::vector<std::byte>>{fail(ErrorCode::NotFound, "no such texture")};
+            Result<Assets::Image> image =
+                bytes ? Assets::decodeImage(*bytes) : Result<Assets::Image>{Unexpected<Error>{bytes.error()}};
+            if (!image)
+            {
+                return std::nullopt;
+            }
+            return Physics::heightMapFromImage(*image);
+        }});
     m_warnings = m_physicsScene->build();
     m_seconds = 0.0;
     m_paused = false;
@@ -113,13 +133,62 @@ Result<void> PlayMode::setPaused(bool paused)
 
 void PlayMode::fixedUpdate(float seconds)
 {
-    if (!playing() || m_paused)
+    if (playing() && !m_paused)
     {
-        return;
+        if (m_deps.input != nullptr)
+        {
+            feedPlayerInput();
+        }
+        m_physicsScene->step(seconds);
+        m_seconds += static_cast<double>(seconds);
+        // No markChanged(): the docks would rebuild every step. The viewports gather transforms every frame anyway.
     }
-    m_physicsScene->step(seconds);
-    m_seconds += static_cast<double>(seconds);
-    // No markChanged(): the docks would rebuild every step. The viewports gather transforms every frame anyway.
+    // The fixed-step key presses are used up (techstack §9): a Space pressed before Play mustn't jump at its start.
+    if (m_deps.input != nullptr)
+    {
+        m_deps.input->endFixedStep();
+    }
+}
+
+void PlayMode::feedPlayerInput()
+{
+    using Input::Key;
+    const Input::InputSystem& input = *m_deps.input;
+    // Relative to the game camera: W walks where it looks (on the ground), D to its right.
+    Scene::Scene& scene = m_deps.world.scene();
+    DirectX::XMVECTOR forward = DirectX::XMVectorSet(0.0F, 0.0F, 1.0F, 0.0F);
+    DirectX::XMVECTOR right = DirectX::XMVectorSet(1.0F, 0.0F, 0.0F, 0.0F);
+    for (const auto [entity, camera] : scene.registry().view<Scene::Camera>().each())
+    {
+        const auto* world = scene.registry().try_get<Scene::WorldTransform>(entity);
+        if (!camera.main || world == nullptr)
+        {
+            continue;
+        }
+        const DirectX::XMMATRIX matrix = DirectX::XMLoadFloat4x4(&world->matrix);
+        forward = DirectX::XMVector3TransformNormal(forward, matrix);
+        right = DirectX::XMVector3TransformNormal(right, matrix);
+        break;
+    }
+    const auto flat = [](DirectX::XMVECTOR v)
+    {
+        return DirectX::XMVector3Normalize(DirectX::XMVectorSetY(v, 0.0F));
+    };
+    forward = flat(forward);
+    right = flat(right);
+    const float ahead = (input.isDown(Key::W) ? 1.0F : 0.0F) - (input.isDown(Key::S) ? 1.0F : 0.0F);
+    const float aside = (input.isDown(Key::D) ? 1.0F : 0.0F) - (input.isDown(Key::A) ? 1.0F : 0.0F);
+    Math::Vec3 move;
+    DirectX::XMStoreFloat3(
+        &move, DirectX::XMVectorAdd(DirectX::XMVectorScale(forward, ahead), DirectX::XMVectorScale(right, aside)));
+    const bool jump = input.fixedWasPressed(Key::Space);
+    for (const auto [entity, controller] : scene.registry().view<Physics::CharacterController>().each())
+    {
+        if (controller.playerInput)
+        {
+            m_physicsScene->setCharacterInput(entity, move, jump);
+        }
+    }
 }
 
 void PlayMode::registerCommands()

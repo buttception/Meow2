@@ -145,6 +145,16 @@ void outline(const Physics::Collider& collider, const Math::Transform& world, co
             }
             return;
         }
+        case Physics::ColliderShape::HeightField:
+        {
+            // The box the terrain lies in: its footprint, from its base up to the height of white.
+            const Math::Vec3 size = multiply(collider.size, s);
+            const float hx = std::abs(size.x) * 0.5F;
+            const float hz = std::abs(size.z) * 0.5F;
+            pen.box({center.x - hx, center.y, center.z - hz},
+                    {center.x + hx, center.y + std::abs(size.y), center.z + hz});
+            return;
+        }
         case Physics::ColliderShape::Mesh:
         {
             if (mesh == nullptr || mesh->positions.empty())
@@ -211,6 +221,65 @@ std::vector<Renderer::DebugLine> colliderLines(const Scene::Scene& scene, std::s
             }
         }
         outline(collider, *split, mesh, lines);
+    }
+
+    // Characters: their capsule, standing on the entity's origin, upright whatever the entity's rotation.
+    for (const auto [entity, controller] : registry.view<Physics::CharacterController>().each())
+    {
+        const auto* world = registry.try_get<Scene::WorldTransform>(entity);
+        if (world == nullptr || !isSelected(entity))
+        {
+            continue;
+        }
+        const Math::Transform upright{.position = {world->matrix._41, world->matrix._42, world->matrix._43},
+                                      .rotation = {},
+                                      .scale = {1.0F, 1.0F, 1.0F}};
+        const Physics::Collider capsule{.shape = Physics::ColliderShape::Capsule,
+                                        .center = {0.0F, controller.height * 0.5F, 0.0F},
+                                        .radius = controller.radius,
+                                        .height = controller.height};
+        outline(capsule, upright, nullptr, lines);
+    }
+
+    // Joints: a cross at the anchor, the axis through it (hinges, sliders), and a line to the connected entity.
+    for (const auto [entity, joint] : registry.view<Physics::Joint>().each())
+    {
+        const auto* world = registry.try_get<Scene::WorldTransform>(entity);
+        if (world == nullptr || !isSelected(entity))
+        {
+            continue;
+        }
+        const DirectX::XMMATRIX matrix = DirectX::XMLoadFloat4x4(&world->matrix);
+        const auto at = [&matrix](const Math::Vec3& local)
+        {
+            Math::Vec3 out;
+            DirectX::XMStoreFloat3(&out, DirectX::XMVector3TransformCoord(DirectX::XMLoadFloat3(&local), matrix));
+            return out;
+        };
+        const Math::Vec3 anchor = at(joint.anchor);
+        constexpr float c_cross = 0.15F;
+        const auto line = [&lines](const Math::Vec3& from, const Math::Vec3& to)
+        {
+            lines.push_back({.from = from, .to = to, .color = c_jointColor});
+        };
+        line({anchor.x - c_cross, anchor.y, anchor.z}, {anchor.x + c_cross, anchor.y, anchor.z});
+        line({anchor.x, anchor.y - c_cross, anchor.z}, {anchor.x, anchor.y + c_cross, anchor.z});
+        line({anchor.x, anchor.y, anchor.z - c_cross}, {anchor.x, anchor.y, anchor.z + c_cross});
+        if (joint.type == Physics::JointType::Hinge || joint.type == Physics::JointType::Slider)
+        {
+            Math::Vec3 axis;
+            DirectX::XMStoreFloat3(&axis, DirectX::XMVector3Normalize(DirectX::XMVector3TransformNormal(
+                                              DirectX::XMLoadFloat3(&joint.axis), matrix)));
+            line({anchor.x - axis.x * 0.5F, anchor.y - axis.y * 0.5F, anchor.z - axis.z * 0.5F},
+                 {anchor.x + axis.x * 0.5F, anchor.y + axis.y * 0.5F, anchor.z + axis.z * 0.5F});
+        }
+        if (joint.connected != entt::null && registry.valid(joint.connected))
+        {
+            if (const auto* other = registry.try_get<Scene::WorldTransform>(joint.connected))
+            {
+                line(anchor, {other->matrix._41, other->matrix._42, other->matrix._43});
+            }
+        }
     }
     return lines;
 }
