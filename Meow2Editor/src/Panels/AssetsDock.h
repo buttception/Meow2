@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <QDockWidget>
+#include <QPoint>
 #include <QString>
 
 class QAbstractFileIconProvider;
@@ -58,15 +59,24 @@ public:
         m_onActivate = std::move(handler);
     }
 
+    /// @brief What to do on a right-click: called with the clicked entry's native path (the project folder when the
+    ///        click is on empty space) and where to show a menu, in screen coordinates.
+    /// @param handler The handler; replaces any earlier one.
+    void onMenu(std::function<void(const QString&, const QPoint&)> handler)
+    {
+        m_onMenu = std::move(handler);
+    }
+
     /// @brief Activates an entry as a double-click would (tests, and the tree's own signal).
     /// @param path The file, a native path; folders are ignored.
     void activate(const QString& path);
 
 private:
-    QFileSystemModel* m_model;                          ///< Owned by Qt (parent–child).
-    QTreeView* m_tree;                                  ///< Owned by Qt.
-    QString m_folder;                                   ///< setProject().
-    std::function<void(const QString&)> m_onActivate;   ///< onActivate().
+    QFileSystemModel* m_model;                                   ///< Owned by Qt (parent–child).
+    QTreeView* m_tree;                                           ///< Owned by Qt.
+    QString m_folder;                                            ///< setProject().
+    std::function<void(const QString&)> m_onActivate;            ///< onActivate().
+    std::function<void(const QString&, const QPoint&)> m_onMenu; ///< onMenu().
     std::unique_ptr<QAbstractFileIconProvider> m_icons; ///< The asset icons; the model doesn't own its provider.
 };
 } // namespace Meow2::Editor

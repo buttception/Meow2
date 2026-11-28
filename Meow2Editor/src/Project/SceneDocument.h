@@ -127,12 +127,18 @@ public:
     /// @return Its copy's path relative to the project, or the error.
     [[nodiscard]] Result<QString> copyIntoProject(const std::filesystem::path& model);
 
+    /// @brief A project-relative path as a virtual path in the project's mount, after checking that it stays inside
+    ///        the project (relative, no `..`) and has one of the extensions (techstack §20: commands never reach
+    ///        outside the project).
+    /// @param path       Relative to the project folder, e.g. `Assets/Bricks.png`.
+    /// @param extensions The allowed extensions, lower case with the dot (`".png"`).
+    /// @return The virtual path, or why not (no project open, outside it, another extension).
+    [[nodiscard]] Result<std::string> virtualPath(const QString& path,
+                                                  std::initializer_list<const char*> extensions) const;
+
 private:
     /// @brief Mounts a project folder (creating it if needed) and scans its `.meta` files.
     [[nodiscard]] Result<void> mountProject(const std::filesystem::path& folder);
-    /// @brief A project-relative path as a virtual path in the project's mount, after checking it.
-    [[nodiscard]] Result<std::string> virtualPath(const QString& path,
-                                                  std::initializer_list<const char*> extensions) const;
     /// @brief Fails when there are unsaved changes and `discard` isn't set.
     [[nodiscard]] Result<void> checkUnsaved(const QJsonObject& parameters) const;
     /// @brief Starts a new, untitled scene.

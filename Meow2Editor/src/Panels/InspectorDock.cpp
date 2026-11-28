@@ -6,6 +6,7 @@
 #include "Panels/FieldWidgets.h"
 #include "Panels/FittingScrollArea.h"
 
+#include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
 
@@ -517,6 +518,82 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                     setField(component, fieldName, picked);
                 });
         return box;
+    }
+    if (type == u"assetList"_s)
+    {
+        // Material slots (MeshRenderer.materials): a row per slot of the entity's mesh, named after the model's
+        // material, each a drop-down of the project's materials; "(mesh's own)" keeps the mesh's material.
+        auto* list = new QWidget(parent);
+        list->setObjectName(objectName);
+        auto* rows = new QFormLayout(list);
+        rows->setContentsMargins(0, 0, 0, 0);
+        const QJsonArray current = value.toArray();
+        std::vector<std::pair<int, QString>> slotList; // slot, name
+        if (component == u"MeshRenderer"_s && m_shown)
+        {
+            if (const std::optional<entt::entity> entity = m_world.scene().find(*m_shown))
+            {
+                if (const auto* renderer = m_world.scene().registry().try_get<Renderer::MeshRenderer>(*entity))
+                {
+                    for (const EditorWorld::MaterialSlot& slot : m_world.materialSlots(renderer->mesh))
+                    {
+                        slotList.emplace_back(static_cast<int>(slot.slot), QString::fromStdString(slot.name));
+                    }
+                }
+            }
+        }
+        for (qsizetype i = 0; i < current.size(); ++i)
+        {
+            // Entries past the mesh's slots (or for another component) still show, so nothing is hidden.
+            if (std::ranges::none_of(slotList, [i](const auto& slot) { return slot.first == static_cast<int>(i); }))
+            {
+                slotList.emplace_back(static_cast<int>(i), u"Slot %1"_s.arg(i));
+            }
+        }
+        std::ranges::sort(slotList);
+        const Result<QJsonValue> materials = m_commands.execute(u"material.list");
+        const QJsonArray choices = materials ? materials->toObject().value(u"materials").toArray() : QJsonArray{};
+        if (slotList.empty())
+        {
+            rows->addRow(new QLabel(u"No material slots"_s, list));
+        }
+        for (const auto& [slot, name] : slotList)
+        {
+            auto* box = new QComboBox(list);
+            box->setObjectName(objectName + u'.' + QString::number(slot));
+            box->addItem(u"(mesh's own)"_s, QString{});
+            for (const QJsonValue& choice : choices)
+            {
+                const QJsonObject material = choice.toObject();
+                box->addItem(material.value(u"path").toString().section(u'/', -1), material.value(u"id").toString());
+                box->setItemData(box->count() - 1, material.value(u"path").toString(), Qt::ToolTipRole);
+            }
+            const QString chosen = slot < current.size() ? current.at(slot).toString() : QString{};
+            int index = box->findData(chosen);
+            if (index < 0)
+            {
+                box->addItem(u"(not found) "_s + chosen, chosen);
+                index = box->count() - 1;
+            }
+            box->setCurrentIndex(index);
+            connect(box, &QComboBox::activated, this,
+                    [this, box, component, fieldName, current, slot](int picked)
+                    {
+                        QJsonArray next = current;
+                        while (next.size() <= slot)
+                        {
+                            next.append(QString{});
+                        }
+                        next[slot] = box->itemData(picked).toString();
+                        while (!next.isEmpty() && next.last().toString().isEmpty())
+                        {
+                            next.removeLast(); // no trailing "keep the mesh's own" entries
+                        }
+                        setField(component, fieldName, next);
+                    });
+            rows->addRow(name, box);
+        }
+        return list;
     }
     // string: text.
     auto* edit = new QLineEdit(value.toString(), parent);

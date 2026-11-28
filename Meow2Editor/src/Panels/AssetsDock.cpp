@@ -41,6 +41,10 @@ QString assetIconName(const QFileInfo& file)
     {
         return u"Texture"_s;
     }
+    if (suffix == u"m2material"_s)
+    {
+        return u"Material"_s;
+    }
     if (suffix == u"hlsl"_s || suffix == u"m2shader"_s)
     {
         return u"Shader"_s;
@@ -96,7 +100,7 @@ AssetsDock::AssetsDock(QWidget* parent)
     m_model->setIconProvider(m_icons.get());
     // The project's scenes, models and textures (Scenes/, Assets/); not the .meta sidecars or the project file.
     m_model->setNameFilters(
-        {u"*.m2scene"_s, u"*.gltf"_s, u"*.glb"_s, u"*.png"_s, u"*.jpg"_s, u"*.jpeg"_s, u"*.hlsl"_s});
+        {u"*.m2scene"_s, u"*.m2material"_s, u"*.gltf"_s, u"*.glb"_s, u"*.png"_s, u"*.jpg"_s, u"*.jpeg"_s, u"*.hlsl"_s});
     m_model->setNameFilterDisables(false); // hide what doesn't match, rather than greying it out
     m_tree->setModel(m_model);
     m_tree->setObjectName(u"AssetsTree"_s);
@@ -108,6 +112,18 @@ AssetsDock::AssetsDock(QWidget* parent)
     }
     connect(m_tree, &QTreeView::activated, this,
             [this](const QModelIndex& index) { activate(m_model->filePath(index)); });
+    // Right-click: the window's menu (create a material, an instance of the one clicked, ...).
+    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_tree, &QTreeView::customContextMenuRequested, this,
+            [this](const QPoint& at)
+            {
+                if (!m_onMenu)
+                {
+                    return;
+                }
+                const QModelIndex index = m_tree->indexAt(at);
+                m_onMenu(index.isValid() ? m_model->filePath(index) : m_folder, m_tree->viewport()->mapToGlobal(at));
+            });
     setWidget(m_tree);
 }
 

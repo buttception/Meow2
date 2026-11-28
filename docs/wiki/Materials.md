@@ -1,0 +1,150 @@
+# Materials and textures
+
+Materials you make in the editor, as in Unreal: **material files** (`.m2material`) with the renderer's PBR values and textures, **material instances** that change a few values of a parent, **per-slot material overrides** on entities, and **texture import settings**. The editor opens a window per asset: a material editor with a preview sphere, and a texture viewer.
+
+- Code: `Meow2Engine/include/Meow2/Assets/Material/MaterialFile.h`, `Assets/Texture/TextureSettings.h`, `Graphics/Renderer/MaterialLibrary.h`; editor: `Meow2Editor/src/Editing/AssetCommands.*`, `Editing/MaterialPreview.*`, `Panels/MaterialEditorDock.*`, `Panels/TextureViewerDock.*`.
+- Status: ✅ (#246, pulled forward from M14 at the owner's request). A node graph that generates shaders could come later on top of these files.
+
+## Material files
+
+A material is the metallic-roughness model the renderer draws (techstack.md §11): base colour, metallic, roughness, a normal map, occlusion, emissive light, alpha (opaque, mask, blend) and double-sided. Each texture slot names a texture asset by ID; a colour or number multiplies its texture, as in glTF.
+
+```toml
+# Meow2 material.
+format = "meow2.material"
+version = 1
+
+[values]
+baseColor = [1.0, 1.0, 1.0, 1.0]
+baseColorTexture = "01a21e3c-0c41-8000-81a2-3d9b6f02c5e4"
+metallic = 0.0
+roughness = 0.5
+metallicRoughnessTexture = ""
+normalTexture = ""
+normalScale = 1.0
+occlusionTexture = ""
+occlusionStrength = 1.0
+emissive = [0.0, 0.0, 0.0, 1.0]
+emissiveTexture = ""
+alpha = "opaque"
+alphaCutoff = 0.5
+doubleSided = false
+```
+
+- **Colours are linear light**; emissive may go above 1 (light brighter than white). Metallic, roughness, occlusion strength and alpha cutoff lie in 0..1.
+- **A new material's defaults** are Unreal's: white, not metallic, half rough (`newMaterial()`). glTF's defaults (metallic 1, rough 1) stay with imported models.
+- **The writer is deterministic** (`writeMaterial()`): a header, then the values in a fixed order with floats in their shortest form, so the same material always gives the same text and git diffs stay small. The reader (`parseMaterial()`) refuses another format, a newer version, unknown keys and wrong types, naming the file and the key; it never asserts.
+- A material is an asset like any other: its `.meta` sidecar holds its ID ([Assets](Assets.md)).
+
+## Material instances
+
+An instance names a **parent** and lists only the values it changes:
+
+```toml
+# Meow2 material instance: the values it changes from its parent.
+format = "meow2.material"
+version = 1
+parent = "01a21e3c-0bd2-8000-81a2-3d9b6f02c5e4"
+
+[values]
+roughness = 0.8
+baseColorTexture = "01a21e3c-0c77-8000-81a2-3d9b6f02c5e4"
+```
+
+`resolveMaterial(id, load)` gives the values it draws with: the defaults, then each file from the root of its parent chain down, each applying what it overrides. So editing the parent changes every instance that doesn't override that value, and an instance of an instance works too. A chain that loops, or is deeper than 16, is refused.
+
+## Texture import settings
+
+A texture asset (a `.png` or `.jpg` with its `.meta`) is cooked by its `[texture]` table, kept in the same `.meta` as its ID:
+
+```toml
+id = "01a21e3c-0c41-8000-81a2-3d9b6f02c5e4"
+
+[texture]
+compress = false
+kind = 'color'
+mipmaps = true
+```
+
+| Setting | Values | Effect |
+|---|---|---|
+| `kind` | `color` (sRGB), `data` (linear), `normalMap` | Colour for base colour and emissive; data for roughness, metallic, occlusion; normal maps keep X and Y (BC5 when compressed). |
+| `compress` | `true`, `false` (default) | BC7 (BC5 for normal maps): a quarter of the memory; slow to cook in Debug. |
+| `mipmaps` | `true` (default), `false` | The whole mip chain, or only the full size (UI, pixel art). |
+
+`loadTexture(assets, id)` reads, decodes and cooks a texture with its settings; `writeTextureSettings()` rewrites the table and keeps the ID and every other key.
+
+## Overrides on entities: material slots
+
+A model's meshes are made with its materials; each part of a mesh remembers which of the model's materials it came from, its **slot** (`GpuSubmesh::slot`, the glTF material index). `MeshRenderer::materials` overrides by slot:
+
+```toml
+[entity.MeshRenderer]
+mesh = "01a1de35-de27-8000-80a6-32fb36de084a"
+materials = ["", "01a21e3c-0bd2-8000-81a2-3d9b6f02c5e4"]   # slot 0 keeps its own, slot 1 gets the material
+```
+
+- `materials[s]` draws the parts from slot `s` with that material asset; `""` (or a slot past the end) keeps the mesh's own.
+- It's a new field type, an **asset list** (`Scene::FieldType::AssetList`, `std::vector<AssetId>`): a TOML array of ID strings in files, a JSON array in commands. MeshRenderer is version 3 now; version 2 files are upgraded (no overrides) and an older build drops the field.
+
+## On the GPU: MaterialLibrary
+
+`Renderer::MaterialLibrary` loads the material assets a scene uses into its GpuScene: one GPU material per material or instance, built from its resolved values, and each texture uploaded once with its own settings, however many materials use it.
+
+- `prepare(scene)` loads what the scene's MeshRenderers name (cheap when nothing is new, so it runs every frame); `gatherInstances()` takes the library's `lookup()` and uses its GPU materials for overridden slots.
+- `materialChanged(id)` rebuilds a material **in place** (`GpuScene::setMaterial()`) and every loaded instance whose parent chain includes it; the edit shows at the next frame. `textureChanged(id)` uploads a texture again and rebuilds the materials that use it (the old GPU copy stays until the scene closes, as model hot reload does).
+- A material that can't be loaded (missing file, parent loop) is logged once and its parts keep their own material.
+- `GpuScene::setMaterial()` counts as a change to cached shadows (an alpha mask can change what casts).
+- The editor's world and Meow2Renderer's scene views each own one.
+
+## In the editor
+
+- **Assets dock:** materials and textures are listed with their icons. Double-click opens the asset's window; right-click offers *Create material*, *Create material instance* (on a material) and *Open*. New files go in the clicked folder, or `Assets/`.
+- **Asset windows:** one per asset, floating at first; drag one onto any dock area to make it a tab. Opening an asset that's open brings its window forward (`EditorMainWindow::openAssetEditor()`, the `asset.open` command).
+- **Material editor:** a preview sphere and a row per value: colour swatches (a colour picker; emissive has a brightness), numbers, texture drop-downs of the project's textures, alpha mode, double-sided. An instance's rows have an **Override** box: off, the value comes from the parent (greyed); ticking keeps the current value as the instance's own, unticking takes the parent's again. Every edit is saved at once and can be undone.
+  - The preview (`renderMaterialPreview()`) is drawn on the CPU: one sun, a soft sky, GGX highlights, the normal map, occlusion, emissive, alpha over a checkerboard, a filmic curve. It has no shadows or image-based reflections, so a smooth metal looks darker than in the scene.
+- **Texture viewer:** the picture with R, G, B, A buttons (one channel alone shows as grey), a mip drop-down, zoom (Ctrl + wheel, 1/16× to 32×, texels as squares past 1×) and drag to pan; its size, GPU format and memory; and its settings (kind, compression, mipmaps), which cook it again and update every material using it. The picture is the uncompressed mip chain.
+- **Inspector:** MeshRenderer's *materials* shows a row per material slot of the entity's mesh, named after the model's material, each a drop-down of the project's materials.
+
+### Commands
+
+| Command | Kind | Parameters | What it does |
+|---|---|---|---|
+| `material.create` | action | `path` | A new material file with the defaults; returns its ID. |
+| `material.createInstance` | action | `parent`, `path` | A new instance of a material. |
+| `material.get` | query | `material` | Its resolved values, which it overrides, its parent, its textures' paths. |
+| `material.set` | action | `material`, `param`, `value` | Sets (overrides) one value; undoable. |
+| `material.inherit` | action | `material`, `param` | An instance takes a value from its parent again; undoable. |
+| `material.list` | query | — | The project's materials with their IDs. |
+| `texture.info` | query | `texture` | Size, mips, GPU format, memory, settings. |
+| `texture.setSettings` | action | `texture`, `kind`, `compress`, `mipmaps` | Changes import settings (only those given); undoable. |
+| `texture.image` | query | `texture`, `mip`, `channels`, `maxSize` | A mip level as a PNG (MCP shows it as an image). |
+| `mesh.slots` | query | `mesh` | A mesh's material slots and their names. |
+| `asset.open` | action | `path` | Opens the asset's window. |
+
+Materials and textures are named by their asset ID or their path in the project. Material edits are files on disk, so they're saved at once; Edit → Undo writes the file back.
+
+## Why it's done this way
+
+- **Files plus instances, not a node graph** (owner decision 2026-11-28): every material the renderer draws is the same PBR shader with different values and textures, so a file of values covers it, and instances give Unreal's "one master material, many variations" without generating shaders. A node graph needs a shader per material and pipelines per material, against today's single bindless shader; it can be added later, writing these files' values from its outputs.
+- **Overrides by slot**, as Unreal's material slots: a model's parts keep their meaning (Sponza's "fabric" slot) whatever the mesh's triangle order.
+- **Settings in the texture's `.meta`**, next to its ID: they belong to the texture, not to a material, so every material using it agrees.
+- **A CPU preview** instead of a GPU one: the GPU scene is shared by the viewports, so a preview sphere would need a scene and views of its own; a CPU shader of the same model is instant and needs nothing.
+- **In-place GPU updates** (`setMaterial()`): instances keep their material index, so editing doesn't touch instance buffers or slots.
+
+## Tests
+
+| Test | What it checks |
+|---|---|
+| `Assets.MaterialFile.RoundTrip` | Every value survives writing and reading; the text is the same twice. |
+| `Assets.MaterialFile.InstanceOverrides` | An instance changes only what it overrides; the parent's edits and the defaults show through, two levels deep. |
+| `Assets.MaterialFile.BadFiles` | Broken files, wrong types, out-of-range values, unknown keys, a loop and a missing parent are refused with a message. |
+| `Assets.TextureSettingsTest.MetaRoundTrip` | Settings in a `.meta` keep its ID and other keys; bad values are refused. |
+| `Assets.TextureSettingsTest.CookFollowsSettings` | Colour is sRGB RGBA8, data linear, mipmaps off keeps one level, a compressed normal map is BC5. |
+| `Scene.ComponentRegistryTest.AssetListField` | An asset list reads, writes, survives a scene file; a bad ID is a warning. |
+| `Renderer.SceneModel.MobilityComesFromTheTransform` | MeshRenderer is version 3; `materials` migrates up and down. |
+| `RhiGpu.GpuSceneTest.MaterialOverridesApply` (and D3D12) | An override draws its slot with the material, the other slot keeps its own, and a changed file updates the same GPU material. |
+| `Editor.TextureViewer.ChannelsMipsAndSettings` | Size, format, mips and memory; channels and mips change the picture; settings are saved, shown and undoable. |
+| `Editor.MaterialEditor.EditsSaveAndUndo` | Edits are saved and undoable, the preview follows, an instance inherits and overrides. |
+| `Editor.AssetsDockMaterials.CreateMaterialAndInstance` | Materials get `.meta` IDs and are listed; one window per asset. |
+| `Editor.MaterialOverrides.MaterialOverrideCommand` | `MeshRenderer.materials` set and undone through commands, described as an asset list. |

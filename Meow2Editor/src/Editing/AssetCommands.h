@@ -1,0 +1,101 @@
+#pragma once
+
+/// @file
+/// @brief AssetCommands: the commands behind the material editor and texture viewer (`material.*`, `texture.*`,
+///        `mesh.slots`), so the windows and MCP agents make and edit materials and textures the same way.
+
+#include "Commands/EditorCommandRegistry.h"
+
+#include <Meow2/Assets/Material/MaterialFile.h>
+#include <Meow2/Assets/Texture/CookedTexture.h>
+#include <Meow2/Assets/Texture/TextureSettings.h>
+#include <Meow2/Core/Log/Logger.h>
+
+#include <cstdint>
+#include <QString>
+#include <unordered_map>
+#include <vector>
+
+namespace Meow2::Assets
+{
+class AssetManager;
+} // namespace Meow2::Assets
+
+namespace Meow2::Jobs
+{
+class JobSystem;
+} // namespace Meow2::Jobs
+
+namespace Meow2::Editor
+{
+class EditorWorld;
+class SceneDocument;
+
+/// @brief What AssetCommands works with. Plain data; everything must outlive it.
+struct AssetCommandsDeps
+{
+    EditorCommandRegistry& commands; ///< Where its commands are registered.
+    SceneDocument& document;         ///< The project folder: paths are checked against it.
+    Assets::AssetManager& assets;    ///< The project's `.meta` records: asset IDs.
+    EditorWorld& world;              ///< Its MaterialLibrary hears about edits, so the viewports show them at once.
+    Jobs::JobSystem& jobs;           ///< Cooks textures for texture.image.
+    Log::Logger& log;                ///< What happened.
+};
+
+/// @brief Material and texture commands (owner request 2026-11-28: Unreal-style materials and a texture viewer).
+///
+/// Materials and textures are referred to by their asset ID or their path in the project (`Assets/Bricks.m2material`);
+/// a path without a `.meta` gets one. Edits are written to disk at once, and every edit can be undone (the undo writes
+/// the file back as it was). The scene's MaterialLibrary is told, so the viewports change at once.
+///
+/// | Command | Kind | What it does |
+/// |---|---|---|
+/// | `material.create` | action | A new material file with the default values |
+/// | `material.createInstance` | action | A new instance of a material |
+/// | `material.get` | query | Its parent, its resolved values, which it overrides, its own values |
+/// | `material.set` | action | Sets (overrides) one value |
+/// | `material.inherit` | action | An instance takes one value from its parent again |
+/// | `texture.info` | query | Size, mips, format, memory, import settings |
+/// | `texture.setSettings` | action | Changes import settings (kind, compression, mipmaps); the texture is cooked again
+/// | | `texture.image` | query | A mip level as a PNG, with chosen channels (the viewer's picture, an agent's look) |
+/// | `mesh.slots` | query | A mesh's material slots, for MeshRenderer::materials |
+/// @par Thread safety
+/// Not thread-safe; the GUI thread, like every command.
+class AssetCommands
+{
+public:
+    /// @brief Registers the commands.
+    /// @param deps What it works with.
+    explicit AssetCommands(const AssetCommandsDeps& deps);
+
+    /// @brief Removes the commands.
+    ~AssetCommands();
+
+    AssetCommands(const AssetCommands&) = delete;            ///< Registers commands.
+    AssetCommands& operator=(const AssetCommands&) = delete; ///< Registers commands.
+
+    /// @brief Counts changes to material and texture files made through these commands (edits, undo, redo), so the
+    ///        windows know when to show them again.
+    /// @return The count.
+    [[nodiscard]] std::uint64_t revision() const
+    {
+        return m_revision;
+    }
+
+private:
+    /// @brief An asset named by its ID or its project path (with one of `extensions`), registered if it has no `.meta`.
+    [[nodiscard]] Result<AssetId> assetOf(const QString& reference, std::initializer_list<const char*> extensions);
+    /// @brief Writes a material file and tells the library; the revision moves on.
+    void writeMaterialFile(AssetId material, const std::string& text);
+    /// @brief A texture cooked without compression for looking at (cached until its settings change).
+    [[nodiscard]] Result<const Assets::CookedTexture*> previewTexture(AssetId texture);
+    /// @brief The project-relative path of an asset's source file.
+    [[nodiscard]] QString projectPathOf(AssetId asset) const;
+    void registerCommands();
+
+    AssetCommandsDeps m_deps;
+    std::vector<QString> m_names;                                  ///< The commands it registered.
+    std::unordered_map<AssetId, Assets::CookedTexture> m_previews; ///< previewTexture().
+    std::uint64_t m_revision = 0;                                  ///< revision().
+};
+} // namespace Meow2::Editor

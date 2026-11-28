@@ -11,8 +11,10 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
 namespace Meow2::Assets
 {
@@ -154,4 +156,38 @@ using MaterialLoader = std::function<Result<MaterialFile>(AssetId)>;
 /// @return The values; the loader's error for a missing material or parent; ErrorCode::InvalidArgument for a parent
 ///         chain that loops or is deeper than 16 (an instance of an instance of …).
 [[nodiscard]] Result<MaterialParameters> resolveMaterial(AssetId id, const MaterialLoader& load);
+
+/// @brief One value of MaterialParameters, whatever its kind: what editors and commands pass around.
+using MaterialValue = std::variant<Math::Color, float, AssetId, bool, MaterialAlpha>;
+
+/// @brief Reads one value.
+/// @param values The values.
+/// @param param  Which.
+/// @return The value; its alternative matches materialParams()[param].kind.
+[[nodiscard]] MaterialValue materialValue(const MaterialParameters& values, MaterialParam param);
+
+/// @brief Writes one value.
+/// @param values The values.
+/// @param param  Which.
+/// @param value  The value.
+/// @return Nothing, or ErrorCode::InvalidArgument when the value's kind isn't the parameter's, or a number that must
+/// lie
+///         in 0..1 doesn't, or a colour channel is negative or not finite.
+[[nodiscard]] Result<void> setMaterialValue(MaterialParameters& values, MaterialParam param,
+                                            const MaterialValue& value);
+
+/// @brief A MaterialAlpha's name in files and commands: `opaque`, `mask` or `blend`.
+/// @param alpha The mode.
+/// @return Its name.
+[[nodiscard]] std::string_view materialAlphaName(MaterialAlpha alpha);
+
+/// @brief The MaterialAlpha with a name.
+/// @param name `opaque`, `mask` or `blend`.
+/// @return The mode, or empty for another name.
+[[nodiscard]] std::optional<MaterialAlpha> parseMaterialAlpha(std::string_view name);
+
+/// @brief The MaterialParam with a name.
+/// @param name The name in files and commands, e.g. `roughness`.
+/// @return The parameter, or empty for an unknown name.
+[[nodiscard]] std::optional<MaterialParam> findMaterialParam(std::string_view name);
 } // namespace Meow2::Assets

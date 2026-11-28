@@ -333,10 +333,11 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - `Meow2Player` mounts the package and runs the start scene
 - Editor export command
 
-## M14 — Advanced rendering ⬜
+## M14 — Advanced rendering 🟨
 **Goal:** what comes after PBR, once the editor is up (owner decision 2026-11-07).
 **Depends on:** M6, M7
 
+- ✅ **Materials and textures** (owner request 2026-11-28, pulled forward) — #246 / PR #PR: `.m2material` files and material instances (Unreal-style, on the PBR shader), per-slot overrides on MeshRenderer, texture import settings, a material editor and texture viewer window per asset; a node graph later
 - **More shadows** (cascaded sun shadows with a static cache are in M6, #203): shadow casters through the meshlet path, hardware comparison samplers, point and spot light shadows (with lights in the editor), virtual shadow maps if needed
 - **Inferred mobility**: static or movable from the components (rigid bodies, animation, scripts that write transforms, a movable parent), a runtime demotion when a "static" object moves anyway (logged in Debug), an optional override; used by every cache (shadows, ray-tracing BVH, baked data)
 - Animation: skinning, morph targets, an animation system (Renderer's M6 player only poses nodes)
@@ -391,3 +392,4 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - 2026-11-26 — M7 done (0.8.0): the MCP server, headless mode and screenshots (#234 / PR #235).
 - 2026-11-26 — M8 PR 1: the physics interface and Jolt (#236 / PR #238). Owner decisions: Jolt first, Box3D possible later; 2D is its own milestone, the new M9 (Box2D, sprites, 2D projects); Scripting, Audio, Game UI, Export, Advanced rendering and Platforms renumbered M10–M15. M14 gains automatic exposure (owner request).
 - 2026-11-27 — M8 PR 2: physics components, Play/Stop and collider lines in the editor (#244 / PR #245), with the owner's decisions on Stop and colliders.
+- 2026-11-28 — Owner request: materials and textures (#246 / PR #PR) pulled forward into M14: material files and instances, slot overrides, texture settings, Unreal-style asset windows.

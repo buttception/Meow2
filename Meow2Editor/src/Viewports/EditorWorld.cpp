@@ -40,6 +40,7 @@ void EditorWorld::adopt(Fresh fresh)
     m_scene = std::move(fresh.scene);
     m_meshes = {};
     m_meshNames.clear();
+    m_materialSlots.clear();
     m_collisionMeshes.clear();
     m_materialLibrary.reset(); // the new scene's GPU scene starts empty: its materials are made again
     m_materialGpu = nullptr;
@@ -331,7 +332,29 @@ void EditorWorld::nameMeshes(std::string_view source, const Assets::ImportedMode
         const std::string& mesh = model.meshes[i].name;
         const std::string part = mesh.empty() ? std::format("mesh {}", i + 1) : mesh;
         m_meshNames[meshIds[i]] = stem.empty() ? part : stem + ": " + part;
+        // Its material slots: each primitive's material, once, by index.
+        std::vector<MaterialSlot> slots;
+        for (const Assets::ImportedPrimitive& primitive : model.meshes[i].primitives)
+        {
+            if (primitive.material < 0 || std::ranges::any_of(
+                                              slots, [&](const MaterialSlot& s)
+                                              { return s.slot == static_cast<std::uint32_t>(primitive.material); }))
+            {
+                continue;
+            }
+            const auto slot = static_cast<std::uint32_t>(primitive.material);
+            const std::string& name = slot < model.materials.size() ? model.materials[slot].name : std::string{};
+            slots.push_back({.slot = slot, .name = name.empty() ? std::format("Material {}", slot) : name});
+        }
+        std::ranges::sort(slots, {}, &MaterialSlot::slot);
+        m_materialSlots[meshIds[i]] = std::move(slots);
     }
+}
+
+std::vector<EditorWorld::MaterialSlot> EditorWorld::materialSlots(AssetId mesh) const
+{
+    const auto found = m_materialSlots.find(mesh);
+    return found != m_materialSlots.end() ? found->second : std::vector<MaterialSlot>{};
 }
 
 void EditorWorld::keepCollisionMeshes(const Assets::ImportedModel& model, std::span<const AssetId> meshIds)

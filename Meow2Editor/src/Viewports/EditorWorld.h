@@ -198,6 +198,18 @@ public:
     /// @return The meshes.
     [[nodiscard]] std::vector<std::pair<AssetId, std::string>> meshNames() const;
 
+    /// @brief A material slot of a mesh: the model's material it was made with (Unreal's material slots). Plain data.
+    struct MaterialSlot
+    {
+        std::uint32_t slot = 0; ///< The index MeshRenderer::materials overrides (GpuSubmesh::slot).
+        std::string name;       ///< The model's material name, or "Material <slot>" when it has none.
+    };
+
+    /// @brief A mesh's material slots, sorted by slot (the Inspector's material overrides).
+    /// @param mesh The mesh's AssetId.
+    /// @return Them; empty for a mesh without materials or one this scene hasn't loaded.
+    [[nodiscard]] std::vector<MaterialSlot> materialSlots(AssetId mesh) const;
+
     /// @brief Its transform hierarchy.
     /// @return It.
     [[nodiscard]] Scene::TransformHierarchy& hierarchy()
@@ -282,11 +294,12 @@ private:
     void nameMeshes(std::string_view source, const Assets::ImportedModel& model, std::span<const AssetId> meshIds);
 
     EditorWorldDeps m_deps;
-    std::unique_ptr<Scene::Scene> m_scene;                  ///< Behind a pointer: Scene can't move.
-    std::unique_ptr<Scene::TransformHierarchy> m_hierarchy; ///< Likewise; destroyed before the scene.
-    Renderer::RenderMeshes m_meshes;                        ///< Mesh AssetId → GPU mesh and material.
-    std::unordered_map<AssetId, std::string> m_meshNames;   ///< meshName().
-    Physics::CollisionMeshes m_collisionMeshes;             ///< collisionMeshes().
+    std::unique_ptr<Scene::Scene> m_scene;                                  ///< Behind a pointer: Scene can't move.
+    std::unique_ptr<Scene::TransformHierarchy> m_hierarchy;                 ///< Likewise; destroyed before the scene.
+    Renderer::RenderMeshes m_meshes;                                        ///< Mesh AssetId → GPU mesh and material.
+    std::unordered_map<AssetId, std::string> m_meshNames;                   ///< meshName().
+    std::unordered_map<AssetId, std::vector<MaterialSlot>> m_materialSlots; ///< materialSlots().
+    Physics::CollisionMeshes m_collisionMeshes;                             ///< collisionMeshes().
     std::unique_ptr<Renderer::MaterialLibrary>
         m_materialLibrary;                       ///< materials(); made for the GPU scene update() gets.
     Renderer::GpuScene* m_materialGpu = nullptr; ///< The GPU scene m_materialLibrary fills.

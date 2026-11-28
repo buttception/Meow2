@@ -452,4 +452,74 @@ Result<MaterialParameters> resolveMaterial(AssetId id, const MaterialLoader& loa
     }
     return values;
 }
+
+MaterialValue materialValue(const MaterialParameters& values, MaterialParam param)
+{
+    MaterialValue value{0.0F};
+    visitValue(values, param, [&](const auto& member) { value = member; });
+    return value;
+}
+
+Result<void> setMaterialValue(MaterialParameters& values, MaterialParam param, const MaterialValue& value)
+{
+    Result<void> result =
+        fail(ErrorCode::InvalidArgument,
+             std::format("{}: a value of the wrong kind", materialParams()[static_cast<std::size_t>(param)].name));
+    visitValue(values, param,
+               [&](auto& member)
+               {
+                   using Member = std::remove_cvref_t<decltype(member)>;
+                   const Member* given = std::get_if<Member>(&value);
+                   if (given == nullptr)
+                   {
+                       return;
+                   }
+                   if constexpr (std::is_same_v<Member, float>)
+                   {
+                       if (!std::isfinite(*given) || (isUnitRange(param) && (*given < 0.0F || *given > 1.0F)))
+                       {
+                           result = fail(ErrorCode::InvalidArgument,
+                                         std::format("{}: {} is out of range{}",
+                                                     materialParams()[static_cast<std::size_t>(param)].name, *given,
+                                                     isUnitRange(param) ? " (0 to 1)" : ""));
+                           return;
+                       }
+                   }
+                   else if constexpr (std::is_same_v<Member, Math::Color>)
+                   {
+                       for (const float channel : {given->r, given->g, given->b, given->a})
+                       {
+                           if (!std::isfinite(channel) || channel < 0.0F)
+                           {
+                               result = fail(ErrorCode::InvalidArgument,
+                                             std::format("{}: colour channels must be numbers of 0 or more",
+                                                         materialParams()[static_cast<std::size_t>(param)].name));
+                               return;
+                           }
+                       }
+                   }
+                   member = *given;
+                   result = {};
+               });
+    return result;
+}
+
+std::string_view materialAlphaName(MaterialAlpha alpha)
+{
+    return c_alphaNames[static_cast<std::size_t>(alpha)];
+}
+
+std::optional<MaterialAlpha> parseMaterialAlpha(std::string_view name)
+{
+    const auto found = std::ranges::find(c_alphaNames, name);
+    return found != c_alphaNames.end() ? std::optional{static_cast<MaterialAlpha>(found - c_alphaNames.begin())}
+                                       : std::nullopt;
+}
+
+std::optional<MaterialParam> findMaterialParam(std::string_view name)
+{
+    const auto& params = materialParams();
+    const auto found = std::ranges::find(params, name, &MaterialParamInfo::name);
+    return found != params.end() ? std::optional{static_cast<MaterialParam>(found - params.begin())} : std::nullopt;
+}
 } // namespace Meow2::Assets

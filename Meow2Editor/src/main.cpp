@@ -6,6 +6,7 @@
 #include "Commands/EditorCommands.h"
 #include "Commands/EditorSettings.h"
 #include "Commands/UndoStack.h"
+#include "Editing/AssetCommands.h"
 #include "Editing/PlayMode.h"
 #include "Editing/SceneEditor.h"
 #include "EditorMainWindow.h"
@@ -244,6 +245,10 @@ int main(int argc, char** argv)
     // The edit commands (entity.*, component.*, selection.*) the Hierarchy and Inspector docks run.
     Meow2::Editor::SceneEditor editor{{.commands = commands, .world = world, .components = components, .log = appLog}};
 
+    // The material and texture commands (material.*, texture.*, mesh.slots) the asset windows and agents run.
+    Meow2::Editor::AssetCommands assetCommands{
+        {.commands = commands, .document = document, .assets = assets, .world = world, .jobs = jobs, .log = appLog}};
+
     Meow2::Editor::EditorMainWindow window{{.commands = commands,
                                             .settings = settings,
                                             .console = consoleLines,
@@ -254,7 +259,8 @@ int main(int argc, char** argv)
                                             .editor = editor,
                                             .renderer = renderer.get(),
                                             .headlessSize = headlessSize(*arguments, config, renderer.get()),
-                                            .physics = &physics}};
+                                            .physics = &physics,
+                                            .assets = &assetCommands}};
     if (!arguments->headless)
     {
         Meow2::Editor::showWithDesc(

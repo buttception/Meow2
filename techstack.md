@@ -77,7 +77,7 @@ Engine code is grouped by **subsystem**, then **module**, then (in `src/` only) 
 | `Scene` | files directly in `Scene/` (planned, §25) | — |
 | `Math` | files directly in `Math/` | — |
 | `Graphics` | `Rhi`, `Shader`, `Renderer` | `Vulkan`, `D3D12` (Rhi), `Dxc` (Shader) |
-| `Assets` | files directly in `Assets/` (asset core), `Shader`, `Texture`, `Gltf` | — |
+| `Assets` | files directly in `Assets/` (asset core), `Shader`, `Texture`, `Material`, `Gltf` | — |
 | `Physics` | files directly in `Physics/` | one per library (`Box3D`, `Jolt`, `PhysX`; §14) |
 | `Audio` | files directly in `Audio/` (planned, M11) | one per library |
 | `GameUi` | files directly in `GameUi/` | — |
@@ -378,6 +378,7 @@ All three:           SDL gamepads ─► SdlGamepadSource ─┘            │
 - **Source → cooked object:** a source file, a `.meta` sidecar next to it holding its `AssetId` (§24) and import settings, and a cooked file named by the ID. Renaming a source keeps its ID.
 - **`AssetManager`** (concrete, injected, thread-safe): typed handles, loads through the VFS (§3), memory under `MemTag::Assets`. No virtuals: asset types are templates or a `std::variant`.
 - Shader assets come first (M4); meshes, textures and materials use the same core (M6).
+- **Materials** (owner decision 2026-11-28): `.m2material` files hold the PBR values and texture IDs of the one shader; a **material instance** names a parent and overrides some values (Unreal's material instances), resolved root first. Entities override materials **by slot** (`MeshRenderer::materials`, an asset-list field). **Texture import settings** (kind, compression, mipmaps) live in the texture's `.meta`. A node graph that generates shaders is a possible later step on top of these files. See [Materials](docs/wiki/Materials.md).
 
 ## 14. Physics
 
@@ -778,3 +779,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-11-26 — §4/§20: cpp-httplib v0.66.0 added (owner-approved 2026-11-14); the MCP server implemented (both protocol eras, deferred results, localhost + token + Origin), headless mode and viewport screenshots (M7 PR 6). M7 done (0.8.0).
 - 2026-11-26 — §3/§4/§14: Jolt v5.7.0 added (owner-approved) as the first physics backend behind `PhysicsWorld`, `MEOW2_PHYSICS_BACKEND=Jolt|None`; Box3D possible later; 2D through Box2D in its own milestone. Roadmap: 2D is M9, Scripting M10, Audio M11, Game UI M12, Export M13, Advanced rendering M14, Platforms M15.
 - 2026-11-27 — §14: physics components with Unity's collider rules, `PhysicsScene`, and Play/Stop in the editor with Stop restoring the scene (owner decisions).
+- 2026-11-28 — §2/§13a: `Assets/Material` module; material files and instances, slot overrides, texture import settings in the `.meta` (owner decisions).

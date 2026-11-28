@@ -18,8 +18,10 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <QHash>
 #include <QJsonObject>
 #include <QMainWindow>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <utility>
@@ -45,6 +47,7 @@ class RenderGraphDock;
 class SettingsDialog;
 class StatsDock;
 class ViewportController;
+class AssetCommands;
 class PlayMode;
 
 /// @brief The answer to "save the changes?": what the window asks before dropping unsaved changes.
@@ -70,6 +73,8 @@ struct EditorMainWindowDeps
     /// Headless: the viewports' fixed size in pixels (ViewportControllerDeps::headlessSize); unset with a window.
     std::optional<std::pair<std::uint32_t, std::uint32_t>> headlessSize = std::nullopt;
     Physics::PhysicsLibrary* physics = nullptr; ///< For Play; null: Play is refused (tests without physics).
+    AssetCommands* assets =
+        nullptr; ///< Material and texture commands, for the asset windows; null: they never refresh.
 };
 
 /// @brief The editor's main window: the editor viewport in the middle, the game viewport and console docks, menus
@@ -180,6 +185,13 @@ public:
     /// @return True if it was saved.
     bool saveScene();
 
+    /// @brief Opens an asset's editor window (Unreal-style, one per asset): the texture viewer for a `.png`/`.jpg`, the
+    ///        material editor for a `.m2material`. An asset already open is brought to the front. The window floats
+    ///        and can be docked as a tab anywhere.
+    /// @param path Relative to the project.
+    /// @return The window, or null for another kind of file.
+    QDockWidget* openAssetEditor(const QString& path);
+
     /// @brief Replaces how the window asks about unsaved changes (a message box by default); tests answer directly.
     /// @param ask Returns the answer.
     void setUnsavedPrompt(std::function<UnsavedAnswer()> ask)
@@ -217,6 +229,8 @@ private:
 
     /// @brief What a double-click in the Assets dock does with a file: opens a scene, imports a model.
     void activateAsset(const QString& nativePath);
+    /// @brief The Assets dock's right-click menu: create a material, an instance of the one clicked, open.
+    void showAssetMenu(const QString& nativePath, const QPoint& at);
 
     /// @brief Rebuilds File → Open Recent from the document's list.
     void refreshRecent();
@@ -293,5 +307,13 @@ private:
     std::function<UnsavedAnswer()> m_askUnsaved;      ///< setUnsavedPrompt().
     std::function<QString()> m_pickSaveAs;            ///< setSaveAsPrompt().
     std::function<Qt::MouseButtons()> m_mouseButtons; ///< setMouseButtonsSource(); unset: the real buttons.
+    AssetCommands* m_assetCommands = nullptr;         ///< EditorMainWindowDeps::assets.
+    /// @brief An open asset editor window and how to show what changed in it.
+    struct AssetEditor
+    {
+        QPointer<QDockWidget> dock;      ///< Null once the window is closed (it deletes itself).
+        std::function<void()> refresh{}; ///< The window's refresh().
+    };
+    QHash<QString, AssetEditor> m_assetEditors; ///< openAssetEditor(): by path.
 };
 } // namespace Meow2::Editor

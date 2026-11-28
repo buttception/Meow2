@@ -54,6 +54,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Assets (stable IDs, `.meta` sidecars, loading) | [Assets](Assets.md) | ✅ M4 |
 | Scene files (`.m2scene`: merging, versions, migrations, unknown components kept), component field descriptors | [SceneFiles](SceneFiles.md) | 🟨 M7 |
 | glTF import (`.gltf`/`.glb`, images, sample fetch) | [Gltf](Gltf.md) | ✅ M6 |
+| Materials and textures (`.m2material` files and instances, texture import settings, slot overrides, the material editor and texture viewer) | [Materials](Materials.md) | ✅ M14 (pulled forward) |
 | Materials and shading (PBR, normal maps, mips, double-sided, mirrored, blended, meshlets) | [Rendering](Rendering.md) | ✅ M6 |
 | Meow2Renderer (ImGui shell, scene picker, stats, debug views) | [Renderer](Renderer.md) | ✅ M6 |
 | Theme: colours, fonts, app and asset icons (Renderer and Editor) | [Theme](Theme.md) | ✅ |
