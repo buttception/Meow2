@@ -41,6 +41,8 @@ void EditorWorld::adopt(Fresh fresh)
     m_meshes = {};
     m_meshNames.clear();
     m_collisionMeshes.clear();
+    m_materialLibrary.reset(); // the new scene's GPU scene starts empty: its materials are made again
+    m_materialGpu = nullptr;
     m_models.clear();
     m_instances.clear();
     m_bounds = {.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};
@@ -124,8 +126,16 @@ void EditorWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> sele
     {
         return;
     }
-    if (const std::optional<Math::Aabb> box =
-            Renderer::gatherInstances(*m_scene, m_meshes, m_instances, &m_instanceEntities))
+    // Material overrides: the library loads the material assets the scene uses into this GPU scene.
+    if (m_materialLibrary == nullptr || m_materialGpu != gpu)
+    {
+        m_materialLibrary = std::make_unique<Renderer::MaterialLibrary>(Renderer::MaterialLibraryDeps{
+            .gpu = *gpu, .assets = m_deps.assets, .jobs = &m_deps.jobs, .log = m_deps.log});
+        m_materialGpu = gpu;
+    }
+    m_materialLibrary->prepare(*m_scene);
+    if (const std::optional<Math::Aabb> box = Renderer::gatherInstances(
+            *m_scene, m_meshes, m_instances, &m_instanceEntities, m_materialLibrary->lookup()))
     {
         m_bounds = Math::Sphere{.center = box->center,
                                 .radius = std::sqrt(box->extents.x * box->extents.x + box->extents.y * box->extents.y +

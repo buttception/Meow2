@@ -401,6 +401,13 @@ public:
     /// @return Its index, for InstanceDesc::material, or an error when the scene has too many.
     [[nodiscard]] Result<std::uint32_t> addMaterial(const MaterialDesc& material);
 
+    /// @brief Replaces a material's parameters in place (an edited material file): every instance drawn with it
+    ///        changes at the next frame, and cached shadows are drawn again.
+    /// @param index    From addMaterial().
+    /// @param material Its new parameters.
+    /// @return Nothing, or ErrorCode::InvalidArgument for an index that was never added.
+    [[nodiscard]] Result<void> setMaterial(std::uint32_t index, const MaterialDesc& material);
+
     /// @brief Sets every instance: instance i goes in slot i, and slots past the end are freed. Only what differs from
     ///        the slots' current contents is uploaded at the next frame, so calling it every frame with a scene where
     ///        one object moved uploads one record. Any time between frames; the GPU never has to be idle.
@@ -730,11 +737,12 @@ private:
     std::vector<std::uint32_t> m_dirty;      ///< Slots to upload at the next frame (each once).
     /// Free slots below the last one in use, lowest on top (addInstance() takes the lowest); may hold stale entries.
     std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> m_freeSlots;
-    std::uint32_t m_liveInstances = 0;   ///< Slots in use.
-    std::uint32_t m_lastUploads = 0;     ///< instanceUploads().
-    bool m_derivedStale = true;          ///< refreshDerived() must run before the next view.
-    Rhi::BufferHandle m_transformBuffer; ///< InstanceTransform per slot; GPU only.
-    Rhi::BufferHandle m_infoBuffer;      ///< InstanceInfo per slot; GPU only.
+    std::uint32_t m_liveInstances = 0;    ///< Slots in use.
+    std::uint32_t m_lastUploads = 0;      ///< instanceUploads().
+    bool m_derivedStale = true;           ///< refreshDerived() must run before the next view.
+    std::uint64_t m_materialRevision = 0; ///< Counts setMaterial() calls; part of the static shadow fingerprint.
+    Rhi::BufferHandle m_transformBuffer;  ///< InstanceTransform per slot; GPU only.
+    Rhi::BufferHandle m_infoBuffer;       ///< InstanceInfo per slot; GPU only.
     Rhi::ResourceState m_transformState = Rhi::ResourceState::Undefined;
     Rhi::ResourceState m_infoState = Rhi::ResourceState::Undefined;
     GraphResource m_transformResource; ///< This frame's, imported by the first addPasses().

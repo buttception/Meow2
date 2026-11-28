@@ -6,6 +6,7 @@
 #include "Graphics/Rhi/RhiTestBackend.h"
 
 #include <Meow2/Assets/AssetManager.h>
+#include <Meow2/Assets/Material/MaterialFile.h>
 #include <Meow2/Assets/SceneFile.h>
 #include <Meow2/Core/Events/EventBus.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
@@ -15,6 +16,7 @@
 #include <Meow2/Core/Platform.h>
 #include <Meow2/Graphics/Renderer/FrameResources.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
+#include <Meow2/Graphics/Renderer/MaterialLibrary.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Graphics/Renderer/SkyAtmosphere.h>
 #include <Meow2/Math/Bounds.h>
@@ -1549,6 +1551,95 @@ TEST_F(GpuSceneTest, SceneFileLoadsTheModelsItUses)
     const Result<SceneModelsReport> missing = loadSceneModels(*m_scene, world, assets, meshes, m_ids, m_log);
     ASSERT_TRUE(missing);
     EXPECT_EQ(missing->warnings.size(), 1U);
+    fs::remove_all(folder, ignored);
+}
+
+// T7 (#246): a material override on a slot draws that slot's part with the material file's values; the other slot keeps
+// the mesh's own; editing the file updates the same GPU material in place.
+TEST_F(GpuSceneTest, MaterialOverridesApply)
+{
+    makeScene(4);
+    namespace fs = std::filesystem;
+    // One folder per backend: the Vulkan and D3D12 suites run at the same time.
+    const fs::path folder = fs::temp_directory_path() / std::format("meow2-material-override-{}-{}", c_configName,
+                                                                    static_cast<int>(Rhi::c_testBackend));
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+    fs::create_directories(folder);
+    ASSERT_TRUE(m_files.mountDirectory("materials", folder, FileSystem::MountAccess::ReadWrite));
+    Assets::MaterialFile blue = Assets::newMaterial();
+    blue.values.baseColor = {0.0F, 0.0F, 1.0F, 1.0F};
+    ASSERT_TRUE(m_files.writeText("materials/Blue.m2material", Assets::writeMaterial(blue)));
+    const Result<AssetId> blueId = m_assets.importSource("materials/Blue.m2material");
+    ASSERT_TRUE(blueId) << blueId.error().message;
+
+    // One mesh with two red parts side by side, from two material slots, 3 units in front of the camera.
+    Assets::ImportedModel model;
+    for (int i = 0; i < 2; ++i)
+    {
+        Assets::ImportedMaterial red;
+        red.baseColorFactor = {1.0F, 0.0F, 0.0F, 1.0F};
+        red.metallicFactor = 0.0F;
+        model.materials.push_back(red);
+    }
+    const auto quadAt = [](float left, std::int32_t material)
+    {
+        Assets::ImportedPrimitive quad;
+        quad.positions = {
+            {left, -1.0F, 0.0F}, {left, 1.0F, 0.0F}, {left + 2.0F, 1.0F, 0.0F}, {left + 2.0F, -1.0F, 0.0F}};
+        quad.normals.assign(4, Math::Vec3{0.0F, 0.0F, -1.0F});
+        quad.uvs = {{0.0F, 1.0F}, {0.0F, 0.0F}, {1.0F, 0.0F}, {1.0F, 1.0F}};
+        quad.indices = {0, 1, 2, 0, 2, 3};
+        quad.material = material;
+        quad.bounds = {.center = {left + 1.0F, 0.0F, 0.0F}, .extents = {1.0F, 1.0F, 0.0F}};
+        return quad;
+    };
+    model.meshes.push_back({.name = "Two quads", .primitives = {quadAt(-2.0F, 0), quadAt(0.0F, 1)}});
+    Assets::ImportedNode node;
+    node.local.position = Math::WorldPosition{0.0F, 0.0F, 3.0F};
+    node.mesh = 0;
+    model.nodes.push_back(node);
+    RenderMeshes meshes;
+    const Result<std::vector<AssetId>> meshIds = uploadModel(*m_scene, model, m_ids, meshes, m_log);
+    ASSERT_TRUE(meshIds) << meshIds.error().message;
+    const std::span<const GpuSubmesh> parts = meshes.find(meshIds->front());
+    ASSERT_EQ(parts.size(), 2U);
+    EXPECT_EQ(parts[0].slot, 0U);
+    EXPECT_EQ(parts[1].slot, 1U);
+
+    Scene::Scene world{m_ids, Memory::globalTracker()};
+    Scene::TransformHierarchy hierarchy{world, m_jobs};
+    const std::vector<entt::entity> entities = instantiateModel(world, hierarchy, model, *meshIds);
+    hierarchy.update();
+    world.registry().get<MeshRenderer>(entities.front()).materials = {AssetId{}, *blueId};
+
+    MaterialLibrary library{{.gpu = *m_scene, .assets = m_assets, .jobs = &m_jobs, .log = m_log}};
+    library.prepare(world);
+    ASSERT_EQ(library.size(), 1U);
+    const std::optional<std::uint32_t> blueGpu = library.find(*blueId);
+    ASSERT_TRUE(blueGpu);
+    std::vector<InstanceDesc> instances;
+    static_cast<void>(gatherInstances(world, meshes, instances, nullptr, library.lookup()));
+    ASSERT_EQ(instances.size(), 2U);
+    EXPECT_EQ(instances[0].material, parts[0].material) << "slot 0 keeps the mesh's own";
+    EXPECT_EQ(instances[1].material, *blueGpu) << "slot 1 is overridden";
+    m_scene->setInstances(instances);
+    Math::Frustum frustum{};
+    ASSERT_EQ(runFrame(frustum), 2U);
+    const auto left = pixelAt(c_size / 4, c_size / 2);
+    const auto right = pixelAt(c_size * 3 / 4, c_size / 2);
+    EXPECT_GT(left[0], left[2]) << "red on the left";
+    EXPECT_GT(right[2], right[0]) << "blue on the right";
+
+    // The file changes: the same GPU material shows the new colour.
+    blue.values.baseColor = {0.0F, 1.0F, 0.0F, 1.0F};
+    ASSERT_TRUE(m_files.writeText("materials/Blue.m2material", Assets::writeMaterial(blue)));
+    library.materialChanged(*blueId);
+    EXPECT_EQ(library.find(*blueId), blueGpu) << "updated in place";
+    ASSERT_EQ(runFrame(frustum), 2U);
+    const auto green = pixelAt(c_size * 3 / 4, c_size / 2);
+    EXPECT_GT(green[1], green[0]);
+    EXPECT_GT(green[1], green[2]);
     fs::remove_all(folder, ignored);
 }
 } // namespace Meow2::Renderer

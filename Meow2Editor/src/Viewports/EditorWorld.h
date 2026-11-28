@@ -11,6 +11,7 @@
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
+#include <Meow2/Graphics/Renderer/MaterialLibrary.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Bounds.h>
 #include <Meow2/Physics/CollisionMeshes.h>
@@ -213,6 +214,14 @@ public:
 
     /// @brief The triangles of the scene's meshes, for mesh Colliders (kept whenever a model loads or reloads).
     /// @return Them.
+    /// @brief The material assets on the GPU (MeshRenderer::materials overrides): made by update() for the GPU scene it
+    ///        gets, emptied with the scene. Material and texture editors tell it what changed.
+    /// @return The library, or null before the first update() with a GPU scene (or without a GPU).
+    [[nodiscard]] Renderer::MaterialLibrary* materials()
+    {
+        return m_materialLibrary.get();
+    }
+
     [[nodiscard]] const Physics::CollisionMeshes& collisionMeshes() const
     {
         return m_collisionMeshes;
@@ -278,7 +287,10 @@ private:
     Renderer::RenderMeshes m_meshes;                        ///< Mesh AssetId → GPU mesh and material.
     std::unordered_map<AssetId, std::string> m_meshNames;   ///< meshName().
     Physics::CollisionMeshes m_collisionMeshes;             ///< collisionMeshes().
-    bool m_playing = false;                                 ///< playing().
+    std::unique_ptr<Renderer::MaterialLibrary>
+        m_materialLibrary;                       ///< materials(); made for the GPU scene update() gets.
+    Renderer::GpuScene* m_materialGpu = nullptr; ///< The GPU scene m_materialLibrary fills.
+    bool m_playing = false;                      ///< playing().
     /// @brief A loaded model reloadChangedModels() watches. Plain data.
     struct WatchedModel
     {

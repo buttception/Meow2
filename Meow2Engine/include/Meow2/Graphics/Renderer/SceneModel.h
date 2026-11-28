@@ -19,6 +19,7 @@
 #include <Meow2/Scene/TransformHierarchy.h>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -32,14 +33,25 @@ namespace Meow2::Renderer
 struct MeshRenderer
 {
     AssetId mesh{}; ///< Which mesh; looked up in RenderMeshes. Whether it moves is LocalTransform::mobility.
+    /// Material overrides by slot (Unreal's material slots): `materials[s]`, a material asset (`.m2material`), draws
+    /// the mesh's parts from slot `s` (GpuSubmesh::slot) instead of their own material; an invalid ID or a slot past
+    /// the end keeps the mesh's own.
+    std::vector<AssetId> materials{};
 };
+
+/// @brief Finds the GPU material (GpuScene::addMaterial()) a material asset is drawn with; empty if it isn't loaded.
+using MaterialLookup = std::function<std::optional<std::uint32_t>(AssetId)>;
+
+/// @brief GpuSubmesh::slot of a part whose primitive names no material (drawn with the default material).
+inline constexpr std::uint32_t c_noMaterialSlot = 0xFFFFFFFFU;
 
 /// @brief One part of a mesh on the GPU: a GpuScene mesh and the material it's drawn with. Plain data.
 struct GpuSubmesh
 {
-    std::uint32_t mesh = 0;     ///< From GpuScene::addMesh().
-    std::uint32_t material = 0; ///< From GpuScene::addMaterial().
-    Math::Aabb bounds{};        ///< Its box in model space.
+    std::uint32_t mesh = 0;                ///< From GpuScene::addMesh().
+    std::uint32_t material = 0;            ///< From GpuScene::addMaterial().
+    std::uint32_t slot = c_noMaterialSlot; ///< Its material slot: the model's material index (glTF), for overrides.
+    Math::Aabb bounds{};                   ///< Its box in model space.
 };
 
 /// @brief Which GPU meshes draw each mesh AssetId.
@@ -116,10 +128,12 @@ std::vector<entt::entity> instantiateModel(Scene::Scene& scene, Scene::Transform
 /// @param out    Cleared, then filled.
 /// @param entities Cleared, then filled with each instance's entity, in the same order (several parts of one mesh give
 ///                 several entries); null to skip. The editor maps a picked instance back to its entity with it.
+/// @param materialOf The GPU material of a material asset, for MeshRenderer::materials overrides (MaterialLibrary);
+///                   empty, or a material it doesn't know, keeps each part's own material.
 /// @return A box around everything gathered, in world space; empty when nothing was.
 std::optional<Math::Aabb> gatherInstances(Scene::Scene& scene, const RenderMeshes& meshes,
-                                          std::vector<InstanceDesc>& out,
-                                          std::vector<entt::entity>* entities = nullptr);
+                                          std::vector<InstanceDesc>& out, std::vector<entt::entity>* entities = nullptr,
+                                          const MaterialLookup& materialOf = {});
 /// @brief Registers the renderer's scene components (`MeshRenderer`) for scene files.
 /// @param registry Where.
 void registerRenderComponents(Scene::ComponentRegistry& registry);

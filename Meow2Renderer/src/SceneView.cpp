@@ -151,11 +151,22 @@ Result<std::unique_ptr<SceneView>> SceneView::openScene(const SceneViewDeps& dep
     return view;
 }
 
+std::optional<Math::Aabb> SceneView::gather(std::vector<Renderer::InstanceDesc>& out)
+{
+    if (m_materials == nullptr)
+    {
+        m_materials = std::make_unique<Renderer::MaterialLibrary>(Renderer::MaterialLibraryDeps{
+            .gpu = *m_gpu, .assets = m_deps.assets, .jobs = &m_deps.jobs, .log = m_deps.log});
+    }
+    m_materials->prepare(*m_world);
+    return Renderer::gatherInstances(*m_world, m_meshes, out, nullptr, m_materials->lookup());
+}
+
 void SceneView::finishLoading()
 {
     m_hierarchy->update();
     std::vector<Renderer::InstanceDesc> instances;
-    if (const std::optional<Math::Aabb> bounds = Renderer::gatherInstances(*m_world, m_meshes, instances))
+    if (const std::optional<Math::Aabb> bounds = gather(instances))
     {
         m_center = bounds->center;
         const Math::Vec3& e = bounds->extents;
@@ -338,7 +349,7 @@ void SceneView::pose(int animation, float seconds)
     }
     m_hierarchy->update();
     std::vector<Renderer::InstanceDesc> instances;
-    static_cast<void>(Renderer::gatherInstances(*m_world, m_meshes, instances));
+    static_cast<void>(gather(instances));
     m_gpu->setInstances(instances);
 }
 

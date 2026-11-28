@@ -12,6 +12,7 @@
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
+#include <Meow2/Graphics/Renderer/MaterialLibrary.h>
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
 #include <Meow2/Graphics/Renderer/RenderDevice.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
@@ -217,12 +218,19 @@ private:
     /// @brief Uploads the instances and frames the scene, after its entities and meshes are in place.
     void finishLoading();
 
+    /// @brief Every part to draw, with the scene's material overrides (MeshRenderer::materials) loaded into the GPU
+    ///        scene first.
+    /// @param out Cleared, then filled.
+    /// @return A box around everything, or empty when nothing is drawn.
+    std::optional<Math::Aabb> gather(std::vector<Renderer::InstanceDesc>& out);
+
     SceneViewDeps m_deps;
     std::string m_name;
     std::unique_ptr<Scene::Scene> m_world;
     std::unique_ptr<Scene::TransformHierarchy> m_hierarchy;
     Renderer::RenderMeshes m_meshes;
     std::unique_ptr<Renderer::GpuScene> m_gpu;
+    std::unique_ptr<Renderer::MaterialLibrary> m_materials; ///< Material overrides in m_gpu; made on first use.
     Math::Vec3 m_center{0.0F, 0.0F, 0.0F};
     float m_radius = 1.0F;
     double m_importMilliseconds = 0.0;

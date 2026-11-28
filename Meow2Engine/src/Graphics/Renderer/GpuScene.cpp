@@ -908,6 +908,19 @@ Result<std::uint32_t> GpuScene::addMaterial(const MaterialDesc& material)
     return index;
 }
 
+Result<void> GpuScene::setMaterial(std::uint32_t index, const MaterialDesc& material)
+{
+    if (index >= m_materials.size())
+    {
+        return fail(ErrorCode::InvalidArgument, std::format("no material {}", index));
+    }
+    m_materials[index] = material;
+    writeMaterial(m_device.device(), index);
+    ++m_materialRevision;
+    m_derivedStale = true; // blending decides which pass an instance is drawn in
+    return {};
+}
+
 Result<std::uint32_t> GpuScene::addMesh(const MeshData& mesh)
 {
     if (m_meshes.size() == c_maxMeshes)
@@ -1081,6 +1094,8 @@ void GpuScene::refreshDerived()
             staticHash = (staticHash ^ bytes[b]) * 1099511628211ULL;
         }
     };
+    // A material edited in place (setMaterial()) can change how static casters cut out of the shadow (alpha masks).
+    hash(&m_materialRevision, sizeof(m_materialRevision));
     m_hasMovable = false;
     std::uint64_t items = 0;
     m_meshletTotals = {};

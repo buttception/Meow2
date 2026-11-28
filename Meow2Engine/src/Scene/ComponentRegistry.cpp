@@ -130,6 +130,43 @@ FieldValue assetRef(AssetId id)
     return id.isValid() ? id.uuid().toString() : std::string{};
 }
 
+FieldValue assetListRef(const std::vector<AssetId>& ids)
+{
+    std::vector<std::string> texts;
+    texts.reserve(ids.size());
+    for (const AssetId id : ids)
+    {
+        texts.push_back(std::get<std::string>(assetRef(id)));
+    }
+    return texts;
+}
+
+Result<std::vector<AssetId>> resolveAssetList(const FieldValue& value)
+{
+    // An empty TOML array has no element to say what it holds, so it's read as an empty list of numbers.
+    if (const auto* numbers = std::get_if<std::vector<double>>(&value); numbers != nullptr && numbers->empty())
+    {
+        return std::vector<AssetId>{};
+    }
+    const auto* texts = std::get_if<std::vector<std::string>>(&value);
+    if (texts == nullptr)
+    {
+        return fail(ErrorCode::InvalidArgument, "expected a list of asset IDs");
+    }
+    std::vector<AssetId> ids;
+    ids.reserve(texts->size());
+    for (const std::string& text : *texts)
+    {
+        Result<AssetId> id = resolveAsset(FieldValue{text});
+        if (!id)
+        {
+            return fail(ErrorCode::InvalidArgument, std::format("entry {}: {}", ids.size(), id.error().message));
+        }
+        ids.push_back(*id);
+    }
+    return ids;
+}
+
 Result<AssetId> resolveAsset(const FieldValue& value)
 {
     Result<const std::string*> text = toText(value);

@@ -214,6 +214,7 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
                 primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < materialOf.size();
             parts.push_back({.mesh = *uploaded,
                              .material = named ? materialOf[static_cast<std::size_t>(primitive.material)] : *fallback,
+                             .slot = named ? static_cast<std::uint32_t>(primitive.material) : c_noMaterialSlot,
                              .bounds = primitive.bounds});
         }
         const AssetId id = givenIds.empty() ? ids.next<AssetId::c_kind>() : givenIds[meshIds.size()];
@@ -247,7 +248,8 @@ std::vector<entt::entity> instantiateModel(Scene::Scene& scene, Scene::Transform
 }
 
 std::optional<Math::Aabb> gatherInstances(Scene::Scene& scene, const RenderMeshes& meshes,
-                                          std::vector<InstanceDesc>& out, std::vector<entt::entity>* entities)
+                                          std::vector<InstanceDesc>& out, std::vector<entt::entity>* entities,
+                                          const MaterialLookup& materialOf)
 {
     using namespace DirectX;
     out.clear();
@@ -275,7 +277,13 @@ std::optional<Math::Aabb> gatherInstances(Scene::Scene& scene, const RenderMeshe
         const XMMATRIX matrix = XMLoadFloat4x4(&world->matrix);
         for (const GpuSubmesh& part : meshes.find(renderer.mesh))
         {
-            out.push_back({.world = world->matrix, .mesh = part.mesh, .material = part.material, .movable = movable});
+            // A material override for the part's slot, when the entity has one and it's loaded.
+            std::uint32_t material = part.material;
+            if (materialOf && part.slot < renderer.materials.size() && renderer.materials[part.slot].isValid())
+            {
+                material = materialOf(renderer.materials[part.slot]).value_or(part.material);
+            }
+            out.push_back({.world = world->matrix, .mesh = part.mesh, .material = material, .movable = movable});
             if (entities != nullptr)
             {
                 entities->push_back(entity);
@@ -303,7 +311,18 @@ std::optional<Math::Aabb> gatherInstances(Scene::Scene& scene, const RenderMeshe
 void registerRenderComponents(Scene::ComponentRegistry& registry)
 {
     Scene::ComponentDesc meshRenderer = Scene::component<MeshRenderer>(
-        "MeshRenderer", 2, {Scene::field<MeshRenderer>("mesh", [](MeshRenderer& c) -> auto& { return c.mesh; })});
+        "MeshRenderer", 3,
+        {Scene::field<MeshRenderer>("mesh", [](MeshRenderer& c) -> auto& { return c.mesh; }),
+         Scene::field<MeshRenderer>("materials", [](MeshRenderer& c) -> auto& { return c.materials; })});
+    // Version 3 added `materials` (overrides by slot): an older file has none, and an older build drops them.
+    meshRenderer.migrations.push_back(
+        {.from = 2,
+         .up = [](Scene::FieldTable& table) { table.emplace("materials", std::vector<std::string>{}); },
+         .down =
+             [](Scene::FieldTable& table)
+         {
+             table.erase("materials");
+         }});
     // Version 2 dropped `movable`: whether something moves is the transform's `mobility`, one field for every
     // system. A flag in an older file isn't carried over (a migration sees one component only); Meow2Renderer marks
     // animated nodes again each time it loads them.

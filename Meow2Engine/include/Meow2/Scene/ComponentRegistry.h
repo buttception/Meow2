@@ -32,8 +32,8 @@ namespace Meow2::Scene
 /// @brief One field's value in a form every component shares: what a scene file holds, and what migrations edit.
 ///
 /// Numbers are `double` (integers `std::int64_t`); vectors, quaternions and colours are number arrays; asset and
-/// entity references are their IDs as text (empty for none); enums are their names.
-using FieldValue = std::variant<bool, std::int64_t, double, std::string, std::vector<double>>;
+/// entity references are their IDs as text (empty for none); enums are their names; lists of assets are lists of IDs.
+using FieldValue = std::variant<bool, std::int64_t, double, std::string, std::vector<double>, std::vector<std::string>>;
 
 /// @brief A component's fields by name, sorted, as read from or written to a file.
 using FieldTable = std::map<std::string, FieldValue, std::less<>>;
@@ -41,16 +41,17 @@ using FieldTable = std::map<std::string, FieldValue, std::less<>>;
 /// @brief What kind of value a field holds; decides how the inspector edits it and how files store it.
 enum class FieldType : std::uint8_t
 {
-    Bool,   ///< `bool`.
-    Int,    ///< `std::int32_t` or `std::uint32_t`.
-    Float,  ///< `float`.
-    String, ///< `std::string` (UTF-8).
-    Vec3,   ///< `Math::Vec3`: three numbers.
-    Quat,   ///< `Math::Quat`: four numbers, x y z w.
-    Color,  ///< `Math::Color`: four numbers, linear r g b a.
-    Asset,  ///< `AssetId`: the ID as text.
-    Entity, ///< `entt::entity` in the scene: saved as the entity's EntityId.
-    Enum,   ///< An enum with EnumNames: saved as the value's name.
+    Bool,      ///< `bool`.
+    Int,       ///< `std::int32_t` or `std::uint32_t`.
+    Float,     ///< `float`.
+    String,    ///< `std::string` (UTF-8).
+    Vec3,      ///< `Math::Vec3`: three numbers.
+    Quat,      ///< `Math::Quat`: four numbers, x y z w.
+    Color,     ///< `Math::Color`: four numbers, linear r g b a.
+    Asset,     ///< `AssetId`: the ID as text.
+    AssetList, ///< `std::vector<AssetId>`: the IDs as a list of text, "" for an empty entry (material slots).
+    Entity,    ///< `entt::entity` in the scene: saved as the entity's EntityId.
+    Enum,      ///< An enum with EnumNames: saved as the value's name.
 };
 
 /// @brief The names of an enum's values, for files and the inspector: specialise it with a
@@ -162,6 +163,8 @@ namespace Detail
 [[nodiscard]] Result<entt::entity> resolveEntity(const FieldValue& value, const Scene& scene);
 [[nodiscard]] FieldValue assetRef(AssetId id);
 [[nodiscard]] Result<AssetId> resolveAsset(const FieldValue& value);
+[[nodiscard]] FieldValue assetListRef(const std::vector<AssetId>& ids);
+[[nodiscard]] Result<std::vector<AssetId>> resolveAssetList(const FieldValue& value);
 
 template <class T>
 struct FieldTraits;
@@ -337,6 +340,26 @@ struct FieldTraits<AssetId>
             return Unexpected<Error>{id.error()};
         }
         member = *id;
+        return {};
+    }
+};
+
+template <>
+struct FieldTraits<std::vector<AssetId>>
+{
+    static constexpr FieldType c_type = FieldType::AssetList;
+    static FieldValue get(const std::vector<AssetId>& member, const Scene&)
+    {
+        return assetListRef(member);
+    }
+    static Result<void> set(std::vector<AssetId>& member, const FieldValue& value, const Scene&)
+    {
+        Result<std::vector<AssetId>> ids = resolveAssetList(value);
+        if (!ids)
+        {
+            return Unexpected<Error>{ids.error()};
+        }
+        member = std::move(*ids);
         return {};
     }
 };

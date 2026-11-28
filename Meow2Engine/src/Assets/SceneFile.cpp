@@ -105,6 +105,16 @@ void appendValue(std::string& out, const Scene::FieldValue& value)
             {
                 appendString(out, v);
             }
+            else if constexpr (std::is_same_v<T, std::vector<std::string>>)
+            {
+                out += '[';
+                for (std::size_t i = 0; i < v.size(); ++i)
+                {
+                    out += i == 0 ? "" : ", ";
+                    appendString(out, v[i]);
+                }
+                out += ']';
+            }
             else
             {
                 out += '[';
@@ -168,6 +178,22 @@ std::optional<Scene::FieldValue> toFieldValue(const toml::node& node)
     }
     if (const auto* array = node.as_array())
     {
+        // A list of text (asset IDs): every element a string.
+        if (!array->empty() && array->front().is_string())
+        {
+            std::vector<std::string> texts;
+            texts.reserve(array->size());
+            for (const toml::node& element : *array)
+            {
+                const auto* text = element.as_string();
+                if (text == nullptr)
+                {
+                    return std::nullopt;
+                }
+                texts.push_back(text->get());
+            }
+            return Scene::FieldValue{std::move(texts)};
+        }
         std::vector<double> numbers;
         numbers.reserve(array->size());
         for (const toml::node& element : *array)
