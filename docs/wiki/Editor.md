@@ -227,6 +227,7 @@ The **editor viewport** (the window's centre) shows the scene through the editor
 - **A viewport that can't be seen draws nothing:** a hidden dock, a tab behind another, or a zero size. `ViewportController` checks each widget every frame (`isVisible()` and a non-empty visible region) before the renderer culls or draws anything for it.
 - **The dock layout** (where the Game and Console docks are, their sizes, which are hidden) is saved in `editor.layout` at exit and restored at the next start.
 - **The scene** is the open scene file's, or a new one ([Project and scenes](#project-and-scenes)); its `Environment` sets the viewports' sun and exposure. (`EditorWorld::buildDefaultScene()`, a ground slab and coloured cubes, is kept for tests.) Each frame the world's transforms are updated and handed to `GpuScene::setInstances()`, which uploads only what moved.
+- **Sprites** (`SpriteRenderer`, [Sprites](Sprites.md)) are gathered with the instances and drawn in both viewports after the scene, sorted for each camera; in the editor viewport after the ground grid, so it doesn't show through them. Clicking a sprite doesn't select it yet (select it in the Hierarchy).
 - **Without a GPU** (the offscreen platform in tests and CI, or a GPU that can't start), the editor runs without its renderer: the viewports stay empty, and every command still works.
 
 ### Selecting in the viewport

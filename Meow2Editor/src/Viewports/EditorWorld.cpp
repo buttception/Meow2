@@ -133,8 +133,30 @@ void EditorWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> sele
         m_materialLibrary = std::make_unique<Renderer::MaterialLibrary>(Renderer::MaterialLibraryDeps{
             .gpu = *gpu, .assets = m_deps.assets, .jobs = &m_deps.jobs, .log = m_deps.log});
         m_materialGpu = gpu;
+        m_failedSpriteTextures.clear(); // a new library tries them again
     }
     m_materialLibrary->prepare(*m_scene);
+    // Sprites: their textures through the same library (each uploaded once, with its own import settings, and
+    // reloaded when it changes), on this GPU scene's current device.
+    const auto spriteTexture = [this, gpu](AssetId texture) -> std::optional<Renderer::SpriteTexture>
+    {
+        if (m_failedSpriteTextures.contains(texture))
+        {
+            return std::nullopt;
+        }
+        Result<std::uint32_t> index = m_materialLibrary->requireTexture(texture);
+        if (!index)
+        {
+            m_failedSpriteTextures.insert(texture);
+            MEOW2_LOG_WARN(m_deps.log, "Sprite texture {} can't be loaded: {}", texture.uuid().toString(),
+                           index.error());
+            return std::nullopt;
+        }
+        const std::array<std::uint32_t, 2> size = gpu->textureSize(*index);
+        return Renderer::SpriteTexture{.heapIndex = gpu->textureHeapIndex(*index), .width = size[0], .height = size[1]};
+    };
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_spriteClock).count();
+    Renderer::gatherSprites(*m_scene, spriteTexture, seconds, m_sprites);
     if (const std::optional<Math::Aabb> box = Renderer::gatherInstances(
             *m_scene, m_meshes, m_instances, &m_instanceEntities, m_materialLibrary->lookup()))
     {

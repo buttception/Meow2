@@ -531,6 +531,7 @@ void ViewportController::tick(float deltaSeconds)
             renderer->setEnvironment(*environment); // the scene's sun and exposure
         }
         renderer->setHasSelection(m_deps.world.anySelectedInstance());
+        renderer->setSprites(m_deps.world.sprites());
         // A pick from a frame or two ago: the instance slots still name last update's entities, or ones checked gone.
         if (const std::optional<PickResult> picked = renderer->takePickResult())
         {

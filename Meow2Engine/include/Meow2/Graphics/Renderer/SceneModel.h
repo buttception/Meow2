@@ -134,7 +134,8 @@ std::vector<entt::entity> instantiateModel(Scene::Scene& scene, Scene::Transform
 std::optional<Math::Aabb> gatherInstances(Scene::Scene& scene, const RenderMeshes& meshes,
                                           std::vector<InstanceDesc>& out, std::vector<entt::entity>* entities = nullptr,
                                           const MaterialLookup& materialOf = {});
-/// @brief Registers the renderer's scene components (`MeshRenderer`) for scene files.
+/// @brief Registers the renderer's scene components for scene files and the Inspector: `MeshRenderer`, and the
+///        sprites' (registerSpriteComponents()).
 /// @param registry Where.
 void registerRenderComponents(Scene::ComponentRegistry& registry);
 

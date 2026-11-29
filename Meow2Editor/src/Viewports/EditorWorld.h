@@ -13,6 +13,7 @@
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/MaterialLibrary.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
+#include <Meow2/Graphics/Renderer/Sprites.h>
 #include <Meow2/Math/Bounds.h>
 #include <Meow2/Physics/CollisionMeshes.h>
 #include <Meow2/Scene/ComponentRegistry.h>
@@ -30,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -109,7 +111,7 @@ public:
     /// @param entities The entities; ones already gone are skipped.
     void destroyEntities(std::span<const entt::entity> entities);
 
-    /// @brief Updates world transforms, and the GPU scene's instances from them.
+    /// @brief Updates world transforms, and the GPU scene's instances from them, and gathers the sprites (sprites()).
     /// @param gpu      The GPU scene; null to update the transforms only.
     /// @param selected The selection: their instances, and their children's, are marked InstanceDesc::selected (the
     ///                 outline); IDs not in the scene are ignored.
@@ -125,6 +127,15 @@ public:
     [[nodiscard]] bool anySelectedInstance() const
     {
         return m_anySelected;
+    }
+
+    /// @brief The scene's sprites as of the last update() with a GPU scene, in no particular order: what the
+    ///        viewports draw (each sorts them for its camera). Animations play on the editor's clock, in and out of
+    ///        Play.
+    /// @return The quads.
+    [[nodiscard]] const std::vector<Renderer::SpriteQuad>& sprites() const
+    {
+        return m_sprites;
     }
 
     /// @brief A number that changes whenever the scene does (a new or opened scene, an import, an edit command), so
@@ -324,6 +335,9 @@ private:
     std::vector<Renderer::InstanceDesc> m_instances;           ///< Reused each update.
     std::vector<entt::entity> m_instanceEntities;              ///< The entity of each of m_instances (its slot).
     bool m_anySelected = false;                                ///< anySelectedInstance().
+    std::vector<Renderer::SpriteQuad> m_sprites;               ///< sprites().
+    std::unordered_set<AssetId> m_failedSpriteTextures; ///< Sprite textures that can't be loaded (reported once).
+    std::chrono::steady_clock::time_point m_spriteClock = std::chrono::steady_clock::now(); ///< Animations' start.
     Math::Sphere m_bounds{.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};
     std::uint64_t m_revision = 0; ///< revision().
 };

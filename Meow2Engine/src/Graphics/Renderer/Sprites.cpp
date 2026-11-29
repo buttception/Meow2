@@ -1,0 +1,301 @@
+/// @file
+/// @brief Sprites (Sprites.h): regions and animation frames, quads (simple and 9-sliced), gathering and sorting.
+
+#include <Meow2/Graphics/Renderer/Sprites.h>
+#include <Meow2/Scene/TransformHierarchy.h>
+
+#include <DirectXMath.h>
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+#include <tuple>
+
+namespace Meow2::Renderer
+{
+namespace
+{
+/// @brief One cell of a sprite before its transform: a rectangle in the sprite's own space (0..width, 0..height,
+///        y up) and its part of the texture in pixels (y down). Plain data.
+struct Cell
+{
+    float x0, y0, x1, y1; ///< Corners in sprite space, world units.
+    float u0, v0, u1, v1; ///< Texture pixels at (x0, y1) (top left) and (x1, y0) (bottom right).
+};
+
+/// @brief Splits a length into three parts for 9-slicing: the two borders keep their size, shrunk evenly when they
+///        don't fit.
+/// @return The low border and the high border, in the same units as `length`.
+std::pair<float, float> borders(float low, float high, float length)
+{
+    low = std::max(low, 0.0F);
+    high = std::max(high, 0.0F);
+    if (low + high > length && low + high > 0.0F)
+    {
+        const float scale = length / (low + high);
+        return {low * scale, high * scale};
+    }
+    return {low, high};
+}
+} // namespace
+
+std::array<std::int32_t, 4> spriteRegion(const SpriteRenderer& sprite, const SpriteAnimation* animation,
+                                         std::array<std::uint32_t, 2> size, double seconds)
+{
+    const auto textureWidth = static_cast<std::int32_t>(size[0]);
+    const auto textureHeight = static_cast<std::int32_t>(size[1]);
+    std::int32_t x = sprite.regionX;
+    std::int32_t y = sprite.regionY;
+    std::int32_t width = sprite.regionWidth > 0 ? sprite.regionWidth : textureWidth - x;
+    std::int32_t height = sprite.regionHeight > 0 ? sprite.regionHeight : textureHeight - y;
+    if (animation != nullptr && animation->columns > 0 && animation->rows > 0)
+    {
+        const std::int32_t cellWidth = width / animation->columns;
+        const std::int32_t cellHeight = height / animation->rows;
+        const std::int32_t count = std::max(animation->frameCount, 1);
+        std::int32_t step = 0;
+        if (animation->playing && animation->framesPerSecond > 0.0F && seconds > 0.0)
+        {
+            const double frames = std::floor(seconds * static_cast<double>(animation->framesPerSecond));
+            // Past the last frame: round again (loop), or stay on it. fmod keeps a long-running clock in range.
+            step = animation->loop ? static_cast<std::int32_t>(std::fmod(frames, static_cast<double>(count)))
+                                   : static_cast<std::int32_t>(std::min(frames, static_cast<double>(count - 1)));
+        }
+        const std::int32_t frame = std::max(animation->firstFrame, 0) + step;
+        x += (frame % animation->columns) * cellWidth;
+        y += (frame / animation->columns) * cellHeight;
+        width = cellWidth;
+        height = cellHeight;
+    }
+    // Clipped to the texture: a region that runs off it draws only what's there.
+    const std::int32_t left = std::clamp(x, 0, textureWidth);
+    const std::int32_t top = std::clamp(y, 0, textureHeight);
+    const std::int32_t right = std::clamp(x + width, 0, textureWidth);
+    const std::int32_t bottom = std::clamp(y + height, 0, textureHeight);
+    return {left, top, std::max(right - left, 0), std::max(bottom - top, 0)};
+}
+
+void buildSpriteQuads(const SpriteRenderer& sprite, const SpriteAnimation* animation, const SpriteTexture& texture,
+                      const Math::Mat4& world, double seconds, std::uint32_t entity, std::vector<SpriteQuad>& out)
+{
+    const std::array<std::int32_t, 4> region =
+        spriteRegion(sprite, animation, {texture.width, texture.height}, seconds);
+    if (region[2] <= 0 || region[3] <= 0 || !(sprite.pixelsPerUnit > 0.0F) || texture.width == 0 || texture.height == 0)
+    {
+        return;
+    }
+    const auto rx = static_cast<float>(region[0]);
+    const auto ry = static_cast<float>(region[1]);
+    const auto rw = static_cast<float>(region[2]);
+    const auto rh = static_cast<float>(region[3]);
+
+    // The cells in sprite space, from its bottom-left corner.
+    std::array<Cell, 9> cells{};
+    std::size_t count = 0;
+    float width = 0.0F;
+    float height = 0.0F;
+    if (sprite.drawMode == SpriteDrawMode::Sliced)
+    {
+        width = sprite.width;
+        height = sprite.height;
+        if (!(width > 0.0F) || !(height > 0.0F))
+        {
+            return;
+        }
+        const float ppu = sprite.pixelsPerUnit;
+        // Borders in pixels (clipped to the region), then in world units (shrunk if the sprite is too small).
+        const auto [leftPx, rightPx] =
+            borders(static_cast<float>(sprite.borderLeft), static_cast<float>(sprite.borderRight), rw);
+        const auto [bottomPx, topPx] =
+            borders(static_cast<float>(sprite.borderBottom), static_cast<float>(sprite.borderTop), rh);
+        const auto [left, right] = borders(leftPx / ppu, rightPx / ppu, width);
+        const auto [bottom, top] = borders(bottomPx / ppu, topPx / ppu, height);
+        const std::array<float, 4> xs{0.0F, left, width - right, width};
+        const std::array<float, 4> ys{0.0F, bottom, height - top, height};
+        const std::array<float, 4> us{rx, rx + leftPx, rx + rw - rightPx, rx + rw};
+        // Texture rows run down: the sprite's bottom row is the region's bottom.
+        const std::array<float, 4> vs{ry + rh, ry + rh - bottomPx, ry + topPx, ry};
+        for (std::size_t row = 0; row < 3; ++row)
+        {
+            for (std::size_t column = 0; column < 3; ++column)
+            {
+                if (xs[column + 1] - xs[column] <= 0.0F || ys[row + 1] - ys[row] <= 0.0F)
+                {
+                    continue; // a border of 0 (or a middle squeezed out)
+                }
+                cells[count++] = Cell{.x0 = xs[column],
+                                      .y0 = ys[row],
+                                      .x1 = xs[column + 1],
+                                      .y1 = ys[row + 1],
+                                      .u0 = us[column],
+                                      .v0 = vs[row + 1],
+                                      .u1 = us[column + 1],
+                                      .v1 = vs[row]};
+            }
+        }
+    }
+    else
+    {
+        width = rw / sprite.pixelsPerUnit;
+        height = rh / sprite.pixelsPerUnit;
+        cells[count++] =
+            Cell{.x0 = 0.0F, .y0 = 0.0F, .x1 = width, .y1 = height, .u0 = rx, .v0 = ry, .u1 = rx + rw, .v1 = ry + rh};
+    }
+
+    using namespace DirectX;
+    const XMMATRIX matrix = XMLoadFloat4x4(&world);
+    const float pivotX = sprite.pivotX * width;
+    const float pivotY = sprite.pivotY * height;
+    const float toU = 1.0F / static_cast<float>(texture.width);
+    const float toV = 1.0F / static_cast<float>(texture.height);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        Cell cell = cells[i];
+        // A flip mirrors the cells across the sprite and their texture with them.
+        if (sprite.flipX)
+        {
+            cell = Cell{.x0 = width - cell.x1,
+                        .y0 = cell.y0,
+                        .x1 = width - cell.x0,
+                        .y1 = cell.y1,
+                        .u0 = cell.u1,
+                        .v0 = cell.v0,
+                        .u1 = cell.u0,
+                        .v1 = cell.v1};
+        }
+        if (sprite.flipY)
+        {
+            cell = Cell{.x0 = cell.x0,
+                        .y0 = height - cell.y1,
+                        .x1 = cell.x1,
+                        .y1 = height - cell.y0,
+                        .u0 = cell.u0,
+                        .v0 = cell.v1,
+                        .u1 = cell.u1,
+                        .v1 = cell.v0};
+        }
+        // The quad's origin is its bottom-left corner, whose texture coordinate is (u0, v1).
+        const XMVECTOR corner =
+            XMVector3TransformCoord(XMVectorSet(cell.x0 - pivotX, cell.y0 - pivotY, 0.0F, 1.0F), matrix);
+        const XMVECTOR axisX = XMVector3TransformNormal(XMVectorSet(cell.x1 - cell.x0, 0.0F, 0.0F, 0.0F), matrix);
+        const XMVECTOR axisY = XMVector3TransformNormal(XMVectorSet(0.0F, cell.y1 - cell.y0, 0.0F, 0.0F), matrix);
+        SpriteQuad quad{.uv0 = Math::Vec2{cell.u0 * toU, cell.v1 * toV},
+                        .uv1 = Math::Vec2{cell.u1 * toU, cell.v0 * toV},
+                        .color = sprite.color,
+                        .texture = texture.heapIndex,
+                        .filter = sprite.filter,
+                        .sortingLayer = sprite.sortingLayer,
+                        .order = sprite.order,
+                        .entity = entity};
+        XMStoreFloat3(&quad.origin, corner);
+        XMStoreFloat3(&quad.axisX, axisX);
+        XMStoreFloat3(&quad.axisY, axisY);
+        out.push_back(quad);
+    }
+}
+
+void gatherSprites(Scene::Scene& scene, const SpriteTextureLookup& textures, double seconds,
+                   std::vector<SpriteQuad>& out)
+{
+    out.clear();
+    Scene::Scene::Registry& registry = scene.registry();
+    if (!registry.storage<SpriteRenderer>().empty())
+    {
+        // One storage walked, the rest looked up (as gatherInstances() does: a multi-type view needs a
+        // default-constructible allocator, which the scene's isn't).
+        for (const auto [entity, sprite] : registry.view<SpriteRenderer>().each())
+        {
+            const auto* world = registry.try_get<Scene::WorldTransform>(entity);
+            if (world == nullptr || !sprite.texture.isValid())
+            {
+                continue;
+            }
+            const std::optional<SpriteTexture> texture = textures(sprite.texture);
+            if (!texture)
+            {
+                continue;
+            }
+            buildSpriteQuads(sprite, registry.try_get<SpriteAnimation>(entity), *texture, world->matrix, seconds,
+                             static_cast<std::uint32_t>(entity), out);
+        }
+    }
+}
+
+void sortSprites(std::vector<SpriteQuad>& quads, const Math::Vec3& cameraPosition, const Math::Vec3& cameraForward)
+{
+    struct Key
+    {
+        std::int32_t layer;
+        std::int32_t order;
+        float distance;
+        std::uint32_t entity;
+        std::uint32_t index;
+    };
+    std::vector<Key> keys;
+    keys.reserve(quads.size());
+    for (std::size_t i = 0; i < quads.size(); ++i)
+    {
+        const SpriteQuad& quad = quads[i];
+        const float cx = quad.origin.x + 0.5F * (quad.axisX.x + quad.axisY.x) - cameraPosition.x;
+        const float cy = quad.origin.y + 0.5F * (quad.axisX.y + quad.axisY.y) - cameraPosition.y;
+        const float cz = quad.origin.z + 0.5F * (quad.axisX.z + quad.axisY.z) - cameraPosition.z;
+        keys.push_back({.layer = quad.sortingLayer,
+                        .order = quad.order,
+                        .distance = cx * cameraForward.x + cy * cameraForward.y + cz * cameraForward.z,
+                        .entity = quad.entity,
+                        .index = static_cast<std::uint32_t>(i)});
+    }
+    std::ranges::sort(keys,
+                      [](const Key& a, const Key& b)
+                      {
+                          // Farther first: a larger distance sorts earlier.
+                          return std::tuple(a.layer, a.order, -a.distance, a.entity, a.index) <
+                                 std::tuple(b.layer, b.order, -b.distance, b.entity, b.index);
+                      });
+    std::vector<SpriteQuad> sorted;
+    sorted.reserve(quads.size());
+    for (const Key& key : keys)
+    {
+        sorted.push_back(quads[key.index]);
+    }
+    quads = std::move(sorted);
+}
+
+void registerSpriteComponents(Scene::ComponentRegistry& registry)
+{
+    using Scene::component;
+    using Scene::field;
+    using S = SpriteRenderer;
+    registry.add(component<S>("SpriteRenderer", 1,
+                              {field<S>("texture", [](S& c) -> auto& { return c.texture; }),
+                               field<S>("color", [](S& c) -> auto& { return c.color; }),
+                               field<S>("regionX", [](S& c) -> auto& { return c.regionX; }),
+                               field<S>("regionY", [](S& c) -> auto& { return c.regionY; }),
+                               field<S>("regionWidth", [](S& c) -> auto& { return c.regionWidth; }),
+                               field<S>("regionHeight", [](S& c) -> auto& { return c.regionHeight; }),
+                               field<S>("pixelsPerUnit", [](S& c) -> auto& { return c.pixelsPerUnit; }),
+                               field<S>("pivotX", [](S& c) -> auto& { return c.pivotX; }),
+                               field<S>("pivotY", [](S& c) -> auto& { return c.pivotY; }),
+                               field<S>("flipX", [](S& c) -> auto& { return c.flipX; }),
+                               field<S>("flipY", [](S& c) -> auto& { return c.flipY; }),
+                               field<S>("sortingLayer", [](S& c) -> auto& { return c.sortingLayer; }),
+                               field<S>("order", [](S& c) -> auto& { return c.order; }),
+                               field<S>("filter", [](S& c) -> auto& { return c.filter; }),
+                               field<S>("drawMode", [](S& c) -> auto& { return c.drawMode; }),
+                               field<S>("width", [](S& c) -> auto& { return c.width; }),
+                               field<S>("height", [](S& c) -> auto& { return c.height; }),
+                               field<S>("borderLeft", [](S& c) -> auto& { return c.borderLeft; }),
+                               field<S>("borderRight", [](S& c) -> auto& { return c.borderRight; }),
+                               field<S>("borderTop", [](S& c) -> auto& { return c.borderTop; }),
+                               field<S>("borderBottom", [](S& c) -> auto& { return c.borderBottom; })}));
+    using A = SpriteAnimation;
+    registry.add(component<A>("SpriteAnimation", 1,
+                              {field<A>("columns", [](A& c) -> auto& { return c.columns; }),
+                               field<A>("rows", [](A& c) -> auto& { return c.rows; }),
+                               field<A>("firstFrame", [](A& c) -> auto& { return c.firstFrame; }),
+                               field<A>("frameCount", [](A& c) -> auto& { return c.frameCount; }),
+                               field<A>("framesPerSecond", [](A& c) -> auto& { return c.framesPerSecond; }),
+                               field<A>("loop", [](A& c) -> auto& { return c.loop; }),
+                               field<A>("playing", [](A& c) -> auto& { return c.playing; })}));
+}
+} // namespace Meow2::Renderer

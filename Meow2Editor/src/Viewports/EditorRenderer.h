@@ -18,6 +18,7 @@
 #include <Meow2/Graphics/Renderer/RenderDebug.h>
 #include <Meow2/Graphics/Renderer/RenderDevice.h>
 #include <Meow2/Graphics/Renderer/SkyAtmosphere.h>
+#include <Meow2/Graphics/Renderer/SpritePass.h>
 #include <Meow2/Graphics/Renderer/ToneMapPass.h>
 #include <Meow2/Math/Camera.h>
 #include <Meow2/Math/Transform.h>
@@ -244,6 +245,11 @@ public:
     /// @param any True if some InstanceDesc has `selected`.
     void setHasSelection(bool any);
 
+    /// @brief The sprites to draw (EditorWorld::sprites()), copied; each viewport sorts them for its own camera and
+    ///        draws them after the scene, tested against its depth.
+    /// @param sprites The quads.
+    void setSprites(std::span<const Renderer::SpriteQuad> sprites);
+
     /// @brief Which viewport the debug tools (debug views, wireframes, frozen culling, the grid) apply to; the others
     ///        draw as usual. The editor viewport; none until set.
     /// @param viewport The viewport, or nothing for none.
@@ -406,6 +412,9 @@ private:
     std::unique_ptr<Renderer::RenderDebug> m_debug;
     std::unique_ptr<Renderer::InfiniteGrid> m_grid;              ///< The ground grid; made on first use.
     std::unique_ptr<Renderer::DepthPositionView> m_positionView; ///< The Position view's pass; made on first use.
+    std::unique_ptr<Renderer::SpritePass> m_spritePass;          ///< Draws the sprites; made on first use.
+    std::vector<Renderer::SpriteQuad> m_sprites;                 ///< setSprites().
+    std::vector<Renderer::SpriteQuad> m_sortedSprites;           ///< A view's copy, sorted for its camera (reused).
     std::optional<ViewportId> m_debugViewport;                   ///< setDebugViewport().
     bool m_gridOn = false;                                       ///< setGrid().
     std::unique_ptr<Renderer::FrameCapture> m_capture;           ///< The frame capture (F9).

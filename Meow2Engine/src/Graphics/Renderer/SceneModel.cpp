@@ -5,6 +5,7 @@
 
 #include "Meow2/Core/Assert.h"
 #include "Meow2/Graphics/Renderer/MeshProcessing.h"
+#include "Meow2/Graphics/Renderer/Sprites.h"
 
 #include <DirectXMath.h>
 
@@ -334,6 +335,7 @@ void registerRenderComponents(Scene::ComponentRegistry& registry)
                                            table.emplace("movable", false);
                                        }});
     registry.add(std::move(meshRenderer));
+    registerSpriteComponents(registry);
 }
 
 SceneModels importSceneModels(Scene::Scene& scene, Assets::AssetManager& assets, const RenderMeshes& meshes,

@@ -106,7 +106,7 @@ meow2_add_test_suite(
     MODULE    Renderer
     SOURCES   Graphics/Renderer/FramePacketTests.cpp Graphics/Renderer/MeshProcessingTests.cpp
               Graphics/Renderer/RenderGraphTests.cpp Graphics/Renderer/SceneModelTests.cpp
-              Graphics/Renderer/ShadowCascadesTests.cpp)
+              Graphics/Renderer/ShadowCascadesTests.cpp Graphics/Renderer/SpritesTests.cpp)
 
 # RHI: handles and the requirements checks need no GPU, and read the backends' private headers.
 set(meow2RhiTestSources "")
@@ -137,7 +137,7 @@ set(meow2RhiGpuTestSources
     Graphics/Renderer/FrameCaptureTests.cpp
     Graphics/Renderer/FrameResourcesTests.cpp Graphics/Renderer/GpuSceneTests.cpp
     Graphics/Renderer/RenderDeviceTests.cpp Graphics/Renderer/SkyAtmosphereTests.cpp
-    Graphics/Renderer/ToneMapPassTests.cpp Graphics/Rhi/RhiDrawTests.cpp
+    Graphics/Renderer/SpritePassTests.cpp Graphics/Renderer/ToneMapPassTests.cpp Graphics/Rhi/RhiDrawTests.cpp
     Graphics/Rhi/RhiGpuTests.cpp)
 if(MEOW2_RHI_VULKAN AND MEOW2_GPU_TESTS AND MEOW2_SHADER_TOOLS)
     meow2_add_test_suite(

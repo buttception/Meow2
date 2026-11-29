@@ -39,6 +39,7 @@
 #include <Meow2/Graphics/Renderer/RenderDevice.h>
 #include <Meow2/Graphics/Renderer/RenderGraph.h>
 #include <Meow2/Graphics/Renderer/SkyAtmosphere.h>
+#include <Meow2/Graphics/Renderer/SpritePass.h>
 #include <Meow2/Graphics/Renderer/ToneMapPass.h>
 #include <Meow2/Graphics/Rhi/IRhiDevice.h>
 #include <Meow2/Graphics/Rhi/RenderDocCapture.h>
@@ -308,6 +309,7 @@ int main(int argc, char** argv)
     std::unique_ptr<Meow2::RendererApp::FrameInspector> inspector;    // render-graph view, pass view, frame capture
     std::unique_ptr<Meow2::Renderer::InfiniteGrid> grid;              // the ground grid (renderer.grid)
     std::unique_ptr<Meow2::Renderer::DebugLines> debugLines;          // the frozen camera's frustum
+    std::unique_ptr<Meow2::Renderer::SpritePass> spritePass;          // the scene's sprites
     std::unique_ptr<Meow2::Renderer::DepthPositionView> positionView; // the Position debug view's texture
     std::unique_ptr<Meow2::RendererApp::FrameScreenshot> screenshot;  // PrintScreen: the window's pixels to a PNG
     // The starting sun: renderer.sunElevation and renderer.sunDirection, in degrees (the Stats window's sliders).
@@ -433,6 +435,9 @@ int main(int argc, char** argv)
                 *renderDevice, *pipelines, assetId("01a1b5e2-3c1b-8000-80a4-7b19d2e6c05c"), c_sceneFormat, appLog);
             debugLines = std::make_unique<Meow2::Renderer::DebugLines>(
                 *renderDevice, *pipelines, assetId("01a1b5e2-3c1a-8000-80a4-7b19d2e6c05b"), c_sceneFormat, appLog);
+            spritePass = std::make_unique<Meow2::Renderer::SpritePass>(
+                *renderDevice, *pipelines, assetId("01a1b5e2-3c20-8000-80a4-7b19d2e6c061"), c_sceneFormat,
+                Meow2::Rhi::RhiFormat::D32Float, appLog);
             positionView = std::make_unique<Meow2::Renderer::DepthPositionView>(
                 *renderDevice, *pipelines, assetId("01a1b5e2-3c1d-8000-80a4-7b19d2e6c05e"), appLog);
             screenshot = std::make_unique<Meow2::RendererApp::FrameScreenshot>(*renderDevice, appLog);
@@ -630,11 +635,11 @@ int main(int argc, char** argv)
     };
     const auto renderFrame = [&renderDevice, &swapchain, &window, &appLog, &view, &viewDeps, &ui, &sky, &sun, &jobs,
                               &depthTexture, &sceneColor, &toneMap, &renderDebug, &inspector, &grid, &debugLines,
-                              &positionView, &screenshot, &logDirectory, &makeDepth, &renderDoc, &clock, &pendingSwap,
-                              &pendingScene, &sceneError, &sceneStatus, &scenesWindow, &consoleWindow, &settingsWindow,
-                              &config, &orbit, &fly, &cameraState, &startCamera, &cameraScene, &posedAnimation, &input,
-                              &frameTimes, &showUi, &sampleRoot, &switchScene, captureFrame, captureAtFrame,
-                              swapAtFrame, switchSceneAtFrame, screenshotAtFrame, screenshotPath,
+                              &spritePass, &positionView, &screenshot, &logDirectory, &makeDepth, &renderDoc, &clock,
+                              &pendingSwap, &pendingScene, &sceneError, &sceneStatus, &scenesWindow, &consoleWindow,
+                              &settingsWindow, &config, &orbit, &fly, &cameraState, &startCamera, &cameraScene,
+                              &posedAnimation, &input, &frameTimes, &showUi, &sampleRoot, &switchScene, captureFrame,
+                              captureAtFrame, swapAtFrame, switchSceneAtFrame, screenshotAtFrame, screenshotPath,
                               cubeCount = static_cast<std::uint32_t>(
                                   std::clamp<std::int64_t>(config.getInt("renderer.instances", 100'000), 1, 1'000'000))]
     {
@@ -978,6 +983,21 @@ int main(int argc, char** argv)
                 {
                     grid->addPasses(graph, device.frameSlot(), frame, hdr, sceneColor, view->gpu().depthResource(),
                                     depthTexture, swapchain->width(), swapchain->height());
+                }
+                // A scene file's sprites, after the grid (they don't write depth), back to front for this camera, over
+                // the scene's depth; divided by the
+                // exposure the tone map multiplies by, so they keep their texture's colour.
+                if (spritePass)
+                {
+                    std::vector<Meow2::Renderer::SpriteQuad> sprites = view->gatherSprites(clock.totalSeconds());
+                    if (!sprites.empty())
+                    {
+                        Meow2::Renderer::sortSprites(sprites, camera.position,
+                                                     Meow2::Math::rotate(camera.rotation, Meow2::Math::c_forward));
+                        spritePass->addPass(graph, device.frameSlot(), frame.viewProjection, sprites,
+                                            sun.exposure > 0.0F ? 1.0F / sun.exposure : 1.0F, hdr, sceneColor,
+                                            view->gpu().depthResource(), depthTexture);
+                    }
                 }
                 if (renderDebug)
                 {

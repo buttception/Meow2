@@ -272,6 +272,11 @@ void EditorRenderer::setHasSelection(bool any)
     m_hasSelection = any;
 }
 
+void EditorRenderer::setSprites(std::span<const Renderer::SpriteQuad> sprites)
+{
+    m_sprites.assign(sprites.begin(), sprites.end());
+}
+
 void EditorRenderer::setDebugViewport(std::optional<ViewportId> viewport)
 {
     m_debugViewport = viewport;
@@ -776,6 +781,36 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
         m_scene->setView(slot, frame, frustum, viewport.view);
         const Renderer::GraphResource hdr =
             m_scene->addPasses(graph, slot, nullptr, viewport.color, viewport.depth, clear, viewport.view);
+        // The sprites: after the ground grid (they don't write depth, so a grid drawn after them would show through),
+        // before the debug overlays.
+        const auto drawSprites = [&]
+        {
+            if (m_sprites.empty())
+            {
+                return;
+            }
+            if (!m_spritePass)
+            {
+                m_spritePass = std::make_unique<Renderer::SpritePass>(
+                    *m_device, *m_pipelines, shaderId("01a1b5e2-3c20-8000-80a4-7b19d2e6c061"), c_sceneFormat,
+                    Rhi::RhiFormat::D32Float, m_deps.log);
+            }
+            // Back to front for this camera; tested against the scene's depth, so 3D in front hides them. Divided by
+            // the exposure the tone map multiplies by, so they show at their texture's colour.
+            Math::Vec3 forward;
+            DirectX::XMStoreFloat3(&forward,
+                                   DirectX::XMVector3Rotate(DirectX::XMVectorSet(0.0F, 0.0F, 1.0F, 0.0F),
+                                                            DirectX::XMLoadFloat4(&camera.transform.rotation)));
+            m_sortedSprites = m_sprites;
+            Renderer::sortSprites(m_sortedSprites, camera.transform.position, forward);
+            m_spritePass->addPass(graph, slot, matrices.viewProjection, m_sortedSprites,
+                                  m_exposure > 0.0F ? 1.0F / m_exposure : 1.0F, hdr, viewport.color,
+                                  m_scene->depthResource(viewport.view), viewport.depth);
+        };
+        if (!debugging)
+        {
+            drawSprites();
+        }
         std::optional<Renderer::GraphResource> position; // the Position view's texture, shown instead of the scene
         if (debugging)
         {
@@ -790,6 +825,7 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
                 m_grid->addPasses(graph, slot, frame, hdr, viewport.color, m_scene->depthResource(viewport.view),
                                   viewport.depth, viewport.sceneWidth, viewport.sceneHeight);
             }
+            drawSprites();
             m_debug->addOverlays(graph, *m_scene, hdr, viewport.color, viewport.depth, slot, viewport.view);
             if (m_debug->state().view == static_cast<int>(MEOW2_DEBUG_VIEW_POSITION))
             {
