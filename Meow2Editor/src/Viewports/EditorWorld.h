@@ -224,6 +224,13 @@ public:
         return m_deps.jobs;
     }
 
+    /// @brief The asset manager it was made with (Play reads height maps through it).
+    /// @return It.
+    [[nodiscard]] Assets::AssetManager& assets()
+    {
+        return m_deps.assets;
+    }
+
     /// @brief The triangles of the scene's meshes, for mesh Colliders (kept whenever a model loads or reloads).
     /// @return Them.
     /// @brief The material assets on the GPU (MeshRenderer::materials overrides): made by update() for the GPU scene it

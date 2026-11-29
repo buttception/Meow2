@@ -276,7 +276,7 @@ From M7 on, features are tracked as GitHub issues and this file keeps only the m
 
 **Released as `v0.8.0`** (tag on the merge of PR #235, with the owner's go-ahead). An agent building and saving a scene over MCP is the `Editor.McpHeadlessTest.AgentBuildsAScene` test. Not in M7, moved to later PRs: prefabs and cooking textures at import, MCP resources and prompts.
 
-## M8 — Physics 🟨
+## M8 — Physics ✅
 **Goal:** rigid bodies, modular: the backend is chosen at build time and can be turned off entirely. Before scripting, so scripts can use physics (owner decision 2026-11-09).
 **Depends on:** M1, M3
 
@@ -289,7 +289,12 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - ✅ **PR 2 Physics in scenes and the editor** — #244 / PR #245
   - `RigidBody` and `Collider` components (field descriptors, scene files), synced with the world in `fixedUpdate`; Unity-style rules (owner decisions 2026-11-27): a Collider without a RigidBody is static, a RigidBody and its descendants' colliders are one compound, world scale scales colliders, mesh colliders are triangles when static and a convex hull on bodies
   - Editor: physics components in the Inspector, Play/Stop (Stop restores the scene; undo and file commands off while playing), the selection's collision shapes drawn as debug lines, MCP commands
-- Later: joints, height fields, a character controller; double precision with the terrain/streaming work
+- ✅ **PR 3 Characters, joints, terrain and close** — #248 / PR #249
+  - A character controller (walk, jump, steps, slopes, moving platforms) and the `CharacterController` component, driven by W, A, S, D and Space in the editor's Play
+  - Joints (fixed, hinge, slider, distance) and the `Joint` component; height-field terrain from a grayscale texture (`heightField` Collider)
+  - Closing PR bumps the version to **0.9.0**
+
+**Released as `v0.9.0`** once PR #249 is merged and tagged (with the owner's go-ahead). Not in M8: double precision (with the terrain/streaming work), joint motors and breakable joints, Box3D.
 
 ## M9 — 2D ⬜
 **Goal:** 2D games: a 2D scene project in the editor, with 2D physics and sprites, on the same engine (owner decision 2026-11-26).
@@ -393,3 +398,4 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - 2026-11-26 — M8 PR 1: the physics interface and Jolt (#236 / PR #238). Owner decisions: Jolt first, Box3D possible later; 2D is its own milestone, the new M9 (Box2D, sprites, 2D projects); Scripting, Audio, Game UI, Export, Advanced rendering and Platforms renumbered M10–M15. M14 gains automatic exposure (owner request).
 - 2026-11-27 — M8 PR 2: physics components, Play/Stop and collider lines in the editor (#244 / PR #245), with the owner's decisions on Stop and colliders.
 - 2026-11-28 — Owner request: materials and textures (#246 / PR #247) pulled forward into M14: material files and instances, slot overrides, texture settings, Unreal-style asset windows.
+- 2026-11-29 — M8 done (0.9.0): the character controller, joints and height fields (#248 / PR #249).

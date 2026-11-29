@@ -20,6 +20,8 @@
 #include <memory>
 #include <memory_resource>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -56,7 +58,18 @@ protected:
                                  const auto found = m_meshOf.find(entity);
                                  return found != m_meshOf.end() ? std::optional<AssetId>{found->second} : std::nullopt;
                              },
-                             .log = m_log});
+                             .log = m_log,
+                             .heightMapOf = [this](AssetId texture) -> std::optional<HeightMap>
+                             {
+                                 for (const auto& [id, map] : m_heightMaps)
+                                 {
+                                     if (id == texture)
+                                     {
+                                         return map;
+                                     }
+                                 }
+                                 return std::nullopt;
+                             }});
     }
 
     void TearDown() override
@@ -107,6 +120,7 @@ protected:
     Scene::TransformHierarchy m_transforms{m_scene, m_jobs};
     CollisionMeshes m_meshes;
     std::map<entt::entity, AssetId> m_meshOf;
+    std::vector<std::pair<AssetId, HeightMap>> m_heightMaps; ///< What heightMapOf finds.
     std::unique_ptr<PhysicsWorld> m_world;
     std::unique_ptr<PhysicsScene> m_physics;
 };
@@ -269,4 +283,117 @@ TEST_F(PhysicsSceneTest, ComponentsRoundTrip)
     EXPECT_FLOAT_EQ(collider.height, 1.8F);
     EXPECT_FLOAT_EQ(collider.friction, 0.8F);
     EXPECT_TRUE(collider.sensor);
+}
+
+// T5 (#248): Joint components hold bodies to the world and to each other, a CharacterController walks and jumps
+// from setCharacterInput(), its LocalTransform follows, and both components round-trip through scene files.
+TEST_F(PhysicsSceneTest, CharacterAndJointComponents)
+{
+    addFloor();
+    const entt::entity held = make("Held", {.position = {5.0F, 3.0F, 0.0F}, .rotation = {}, .scale = {1, 1, 1}});
+    m_scene.registry().emplace<RigidBody>(held);
+    m_scene.registry().emplace<Collider>(held);
+    m_scene.registry().emplace<Joint>(held, Joint{.type = JointType::Fixed});
+    const entt::entity chained = make("Chained", {.position = {6.5F, 3.0F, 0.0F}, .rotation = {}, .scale = {1, 1, 1}});
+    m_scene.registry().emplace<RigidBody>(chained);
+    m_scene.registry().emplace<Collider>(chained);
+    m_scene.registry().emplace<Joint>(chained, Joint{.type = JointType::Hinge,
+                                                     .connected = held,
+                                                     .anchor = {-0.75F, 0.0F, 0.0F},
+                                                     .limited = true,
+                                                     .minLimit = -10.0F,
+                                                     .maxLimit = 10.0F});
+    const entt::entity loose = make("Loose");
+    m_scene.registry().emplace<Joint>(loose);
+    const entt::entity player = make("Player");
+    m_scene.registry().emplace<CharacterController>(player, CharacterController{.playerInput = true});
+
+    const std::vector<std::string> warnings = m_physics->build();
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_NE(warnings[0].find("Loose: its Joint needs a body"), std::string::npos) << warnings[0];
+    EXPECT_EQ(m_physics->jointCount(), 2U);
+    EXPECT_EQ(m_physics->characterCount(), 1U);
+    ASSERT_TRUE(m_physics->characterOf(player));
+    EXPECT_FALSE(m_physics->characterOf(held));
+
+    m_physics->setCharacterInput(player, Vec3{1.0F, 0.0F, 0.0F}, false);
+    run(1.0F);
+    EXPECT_NEAR(worldPosition(held).y, 3.0F, 0.02F) << "fixed to the world";
+    EXPECT_NEAR(worldPosition(chained).y, 3.0F, 0.1F) << "hinged to the held box, ±10°";
+    const Math::Transform& walked = m_scene.registry().get<Scene::LocalTransform>(player).value;
+    EXPECT_NEAR(walked.position.x, 4.0F, 0.3F) << "1 s at its 4 m/s";
+    EXPECT_NEAR(walked.position.y, 0.0F, 0.05F);
+
+    m_physics->setCharacterInput(player, Vec3{}, true);
+    run(0.3F);
+    EXPECT_GT(m_scene.registry().get<Scene::LocalTransform>(player).value.position.y, 0.6F) << "jumped";
+    run(1.5F);
+    EXPECT_NEAR(m_scene.registry().get<Scene::LocalTransform>(player).value.position.y, 0.0F, 0.05F) << "landed once";
+    EXPECT_NEAR(m_scene.registry().get<Scene::LocalTransform>(player).value.position.x, 4.0F, 0.3F) << "stood still";
+
+    // Scene files.
+    const Result<std::string> text = Assets::writeScene(m_scene, m_components);
+    ASSERT_TRUE(text) << text.error().message;
+    EXPECT_NE(text->find("[entity.Joint]"), std::string::npos) << *text;
+    EXPECT_NE(text->find("[entity.CharacterController]"), std::string::npos) << *text;
+    Scene::Scene copy{m_ids, *std::pmr::new_delete_resource(), m_jobs.threadCount()};
+    Scene::TransformHierarchy copyTransforms{copy, m_jobs};
+    m_components.registerAll(copy);
+    const Result<Assets::SceneReadReport> read = Assets::readScene(*text, copy, copyTransforms, m_components);
+    ASSERT_TRUE(read) << read.error().message;
+    const std::optional<entt::entity> copiedChained = copy.find(m_scene.idOf(chained));
+    const std::optional<entt::entity> copiedHeld = copy.find(m_scene.idOf(held));
+    const std::optional<entt::entity> copiedPlayer = copy.find(m_scene.idOf(player));
+    ASSERT_TRUE(copiedChained && copiedHeld && copiedPlayer);
+    const Joint& joint = copy.registry().get<Joint>(*copiedChained);
+    EXPECT_EQ(joint.type, JointType::Hinge);
+    EXPECT_EQ(joint.connected, *copiedHeld) << "the connected entity found again by its id";
+    EXPECT_FLOAT_EQ(joint.anchor.x, -0.75F);
+    EXPECT_TRUE(joint.limited);
+    EXPECT_FLOAT_EQ(joint.maxLimit, 10.0F);
+    EXPECT_TRUE(copy.registry().get<CharacterController>(*copiedPlayer).playerInput);
+}
+
+// T6 (#248): a picture becomes a height map, and a height-field Collider made from one is static terrain of its
+// size; a missing picture or a height field under a RigidBody is skipped with a reason.
+TEST_F(PhysicsSceneTest, HeightFieldFromTexture)
+{
+    Assets::Image picture{.width = 4, .height = 4, .pixels = std::vector<std::byte>(4 * 4 * 4)};
+    for (std::size_t texel = 0; texel < 16; ++texel)
+    {
+        picture.pixels[texel * 4] = static_cast<std::byte>((texel % 4) * 85); // red rises along X: 0, 85, 170, 255
+    }
+    const HeightMap map = heightMapFromImage(picture);
+    ASSERT_EQ(map.sampleCount, 4U);
+    ASSERT_EQ(map.heights.size(), 16U);
+    EXPECT_FLOAT_EQ(map.heights[0], 0.0F);
+    EXPECT_NEAR(map.heights[1], 1.0F / 3.0F, 1e-6F);
+    EXPECT_FLOAT_EQ(map.heights[15], 1.0F);
+    Assets::Image wide{.width = 16, .height = 8, .pixels = std::vector<std::byte>(16 * 8 * 4)};
+    EXPECT_EQ(heightMapFromImage(wide, 5).sampleCount, 5U) << "capped, and square";
+    EXPECT_EQ(heightMapFromImage(Assets::Image{}).sampleCount, 0U);
+
+    const AssetId texture = m_ids.next<IdKind::Asset>();
+    m_heightMaps.emplace_back(texture, map);
+    const entt::entity terrain = make("Terrain");
+    m_scene.registry().emplace<Collider>(
+        terrain, Collider{.shape = ColliderShape::HeightField, .size = {6.0F, 3.0F, 6.0F}, .heightMap = texture});
+    const entt::entity missing = make("Missing", {.position = {50.0F, 0.0F, 0.0F}, .rotation = {}, .scale = {1, 1, 1}});
+    m_scene.registry().emplace<Collider>(
+        missing, Collider{.shape = ColliderShape::HeightField, .heightMap = m_ids.next<IdKind::Asset>()});
+    const entt::entity body = make("Body", {.position = {-50.0F, 0.0F, 0.0F}, .rotation = {}, .scale = {1, 1, 1}});
+    m_scene.registry().emplace<RigidBody>(body);
+    m_scene.registry().emplace<Collider>(body, Collider{.shape = ColliderShape::HeightField, .heightMap = texture});
+
+    const std::vector<std::string> warnings = m_physics->build();
+    ASSERT_EQ(warnings.size(), 3U) << "Missing, and Body twice: its height field, then no usable Collider";
+    ASSERT_TRUE(m_physics->bodyOf(terrain));
+    // 6 m square centred on the entity, 3 m high at white: x = -3 is height 0, x = 3 is height 3.
+    for (const float x : {-2.0F, 0.0F, 2.0F})
+    {
+        const std::optional<RayHit> hit = m_world->castRay(Vec3{x, 10.0F, 0.5F}, Vec3{0.0F, -20.0F, 0.0F});
+        ASSERT_TRUE(hit) << x;
+        EXPECT_NEAR(hit->point.y, (x + 3.0F) * 0.5F, 0.02F) << x;
+    }
+    EXPECT_FALSE(m_world->castRay(Vec3{4.0F, 10.0F, 0.0F}, Vec3{0.0F, -20.0F, 0.0F})) << "off its edge";
 }

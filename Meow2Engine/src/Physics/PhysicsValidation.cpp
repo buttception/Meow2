@@ -3,8 +3,10 @@
 
 #include "Physics/PhysicsValidation.h"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
+#include <numbers>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -192,6 +194,32 @@ Result<void> validateShape(const ShapeDesc& shape, MotionType motion)
         }
         return {};
     }
+    if (const auto* field = std::get_if<HeightFieldShape>(&shape))
+    {
+        if (motion != MotionType::Static)
+        {
+            return invalid("a height field can only be on a static body");
+        }
+        if (field->sampleCount < 4)
+        {
+            return invalid(std::format("a height field needs at least 4 samples a side, not {}", field->sampleCount));
+        }
+        if (field->heights.size() != std::size_t{field->sampleCount} * field->sampleCount)
+        {
+            return invalid(std::format("a height field of {0} × {0} samples needs {1} heights, not {2}",
+                                       field->sampleCount, std::size_t{field->sampleCount} * field->sampleCount,
+                                       field->heights.size()));
+        }
+        if (!positive(field->spacingX) || !positive(field->spacingZ))
+        {
+            return invalid("a height field's spacing must be above 0");
+        }
+        if (!std::ranges::all_of(field->heights, [](float height) { return std::isfinite(height); }))
+        {
+            return invalid("a height field has a height that isn't a finite number");
+        }
+        return {};
+    }
     if (const auto* compound = std::get_if<CompoundShape>(&shape))
     {
         if (compound->parts.empty())
@@ -217,7 +245,8 @@ Result<void> validateShape(const ShapeDesc& shape, MotionType motion)
         [](const auto& convex) -> Result<void>
         {
             using Shape = std::decay_t<decltype(convex)>;
-            if constexpr (std::is_same_v<Shape, MeshShape> || std::is_same_v<Shape, CompoundShape>)
+            if constexpr (std::is_same_v<Shape, MeshShape> || std::is_same_v<Shape, CompoundShape> ||
+                          std::is_same_v<Shape, HeightFieldShape>)
             {
                 return {}; // handled above
             }
@@ -231,7 +260,8 @@ Result<void> validateShape(const ShapeDesc& shape, MotionType motion)
 
 Result<void> validateQueryShape(const ShapeDesc& shape)
 {
-    if (std::holds_alternative<MeshShape>(shape) || std::holds_alternative<CompoundShape>(shape))
+    if (std::holds_alternative<MeshShape>(shape) || std::holds_alternative<CompoundShape>(shape) ||
+        std::holds_alternative<HeightFieldShape>(shape))
     {
         return invalid("queries take a sphere, box, capsule or convex hull");
     }
@@ -263,6 +293,82 @@ Result<void> validateBodyDesc(const BodyDesc& desc, std::uint32_t layerCount)
         !(desc.restitution >= 0.0F && desc.restitution <= 1.0F) || !std::isfinite(desc.gravityScale))
     {
         return invalid("density must be above 0, mass and damping and friction at least 0, restitution 0 to 1");
+    }
+    return {};
+}
+
+Result<void> validateJointDesc(const JointDesc& desc)
+{
+    if (!isSet(desc.bodyA))
+    {
+        return invalid("a joint needs body A");
+    }
+    if (desc.bodyA == desc.bodyB)
+    {
+        return invalid("a joint needs two different bodies (bodyB unset: the world)");
+    }
+    if (!finite(desc.anchor) || !finite(desc.anchorB) || !finite(desc.axis))
+    {
+        return invalid("a joint's anchors and axis must be finite");
+    }
+    const bool axial = desc.type == JointType::Hinge || desc.type == JointType::Slider;
+    if (axial && dot(desc.axis, desc.axis) < 1e-8F)
+    {
+        return invalid("a hinge or slider joint needs an axis");
+    }
+    if (!std::isfinite(desc.minLimit) || !std::isfinite(desc.maxLimit))
+    {
+        return invalid("a joint's limits must be finite");
+    }
+    constexpr float c_pi = std::numbers::pi_v<float>;
+    switch (desc.type)
+    {
+        case JointType::Hinge:
+            if (desc.limited &&
+                !(desc.minLimit >= -c_pi && desc.minLimit <= 0.0F && desc.maxLimit >= 0.0F && desc.maxLimit <= c_pi))
+            {
+                return invalid("a hinge's limits are radians: min from -pi to 0, max from 0 to pi");
+            }
+            break;
+        case JointType::Slider:
+            if (desc.limited && !(desc.minLimit <= 0.0F && desc.maxLimit >= 0.0F))
+            {
+                return invalid("a slider's limits are metres: min at most 0, max at least 0");
+            }
+            break;
+        case JointType::Distance:
+            if (!(desc.minLimit >= 0.0F && desc.maxLimit >= desc.minLimit && desc.maxLimit > 0.0F))
+            {
+                return invalid("a distance joint needs 0 <= min <= max, max above 0");
+            }
+            break;
+        case JointType::Fixed:
+            break;
+    }
+    return {};
+}
+
+Result<void> validateCharacterDesc(const CharacterDesc& desc, std::uint32_t layerCount)
+{
+    if (!positive(desc.radius) || !positive(desc.height) || desc.height <= 2.0F * desc.radius)
+    {
+        return invalid("a character needs a radius above 0 and a height above twice it");
+    }
+    if (!(desc.maxSlope >= 0.0F && desc.maxSlope <= std::numbers::pi_v<float> * 0.5F))
+    {
+        return invalid("a character's max slope is radians from 0 to pi/2");
+    }
+    if (!(desc.stepHeight >= 0.0F) || !std::isfinite(desc.stepHeight) || !positive(desc.mass))
+    {
+        return invalid("a character's step height must be at least 0 and its mass above 0");
+    }
+    if (!finite(desc.position))
+    {
+        return invalid("a character's position must be finite");
+    }
+    if (desc.layer >= layerCount)
+    {
+        return invalid(std::format("layer {} is outside the world's {} layers", desc.layer, layerCount));
     }
     return {};
 }

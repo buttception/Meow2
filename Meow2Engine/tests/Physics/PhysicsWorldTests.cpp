@@ -6,6 +6,8 @@
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Memory/MemTag.h>
+#include <Meow2/Math/Quaternion.h>
+#include <Meow2/Math/Scalar.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics/PhysicsWorld.h>
 
@@ -15,6 +17,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace
@@ -417,4 +420,202 @@ TEST(PhysicsMemoryTest, MemoryTagged)
             << "the world and its scratch memory";
     }
     EXPECT_EQ(Memory::globalTracker().stats(Memory::MemTag::Physics).currentBytes, before) << "all of it given back";
+}
+
+namespace
+{
+/// @brief Walks a character for `seconds` at a horizontal velocity, adding gravity itself (as PhysicsScene does), and
+///        returns the highest its feet got.
+float walk(PhysicsWorld& world, CharacterId character, Vec3 velocity, float seconds)
+{
+    float fall = 0.0F;
+    float highest = world.characterPosition(character).y;
+    for (int i = 0; i < static_cast<int>(std::lround(seconds / c_step)); ++i)
+    {
+        fall = world.characterGround(character) == GroundState::OnGround ? 0.0F : fall - 9.81F * c_step;
+        world.moveCharacter(character, Vec3{velocity.x, fall, velocity.z}, c_step);
+        highest = std::max(highest, world.characterPosition(character).y);
+    }
+    return highest;
+}
+
+/// @brief A static board tilted about Z by `degrees`, its lower end on the floor near x = 1, rising towards +X.
+BodyDesc ramp(float degrees)
+{
+    const float angle = Math::toRadians(degrees);
+    const float halfLength = 3.0F;
+    const float halfThick = 0.1F;
+    return BodyDesc{.shape = BoxShape{Vec3{halfLength, halfThick, 2.0F}},
+                    .position = Vec3{1.0F + halfLength * std::cos(angle),
+                                     halfLength * std::sin(angle) - halfThick * std::cos(angle), 0.0F},
+                    .rotation = Math::fromAxisAngle(Vec3{0.0F, 0.0F, 1.0F}, angle),
+                    .motion = MotionType::Static};
+}
+} // namespace
+
+// T1 (#248): a character climbs a step lower than its step height, stops at a wall, comes back down past the step,
+// falls when lifted, and bad characters are refused.
+TEST_F(PhysicsWorldTest, CharacterWalksAndClimbs)
+{
+    addFloor(*m_world);
+    ASSERT_TRUE(m_world->createBody({.shape = BoxShape{Vec3{1.0F, 0.125F, 2.0F}}, // a 25 cm step from x = 2 to 4
+                                     .position = Vec3{3.0F, 0.125F, 0.0F},
+                                     .motion = MotionType::Static}));
+    ASSERT_TRUE(m_world->createBody({.shape = BoxShape{Vec3{0.5F, 1.0F, 2.0F}}, // a wall from x = 6
+                                     .position = Vec3{6.5F, 1.0F, 0.0F},
+                                     .motion = MotionType::Static}));
+    const Result<CharacterId> character = m_world->createCharacter({.position = Vec3{0.0F, 0.0F, 0.0F}});
+    ASSERT_TRUE(character) << character.error().message;
+    static_cast<void>(walk(*m_world, *character, Vec3{}, 0.25F)); // settle
+    EXPECT_EQ(m_world->characterGround(*character), GroundState::OnGround);
+
+    const float highest = walk(*m_world, *character, Vec3{3.0F, 0.0F, 0.0F}, 3.0F);
+    EXPECT_NEAR(highest, 0.25F, 0.05F) << "up the step";
+    const Math::WorldPosition at = m_world->characterPosition(*character);
+    EXPECT_NEAR(at.x, 6.0F - 0.3F, 0.1F) << "stopped by the wall, its radius away";
+    EXPECT_NEAR(at.y, 0.0F, 0.05F) << "back down on the floor past the step";
+    EXPECT_EQ(m_world->characterGround(*character), GroundState::OnGround);
+
+    // Lifted into the air, it falls and lands.
+    m_world->setCharacterPosition(*character, Vec3{0.0F, 3.0F, -1.0F});
+    static_cast<void>(walk(*m_world, *character, Vec3{}, 0.05F));
+    EXPECT_EQ(m_world->characterGround(*character), GroundState::InAir);
+    static_cast<void>(walk(*m_world, *character, Vec3{}, 1.5F));
+    EXPECT_NEAR(m_world->characterPosition(*character).y, 0.0F, 0.05F) << "landed";
+    EXPECT_EQ(m_world->characterGround(*character), GroundState::OnGround);
+
+    m_world->destroyCharacter(*character);
+    EXPECT_FALSE(m_world->createCharacter({.height = 0.5F, .radius = 0.3F})) << "shorter than it's wide";
+    EXPECT_FALSE(m_world->createCharacter({.maxSlope = 2.0F})) << "steeper than vertical";
+    EXPECT_FALSE(m_world->createCharacter({.layer = 40}));
+}
+
+// T2 (#248): a gentle slope can be walked up; one steeper than the max slope can't.
+TEST_F(PhysicsWorldTest, CharacterSlopes)
+{
+    addFloor(*m_world);
+    ASSERT_TRUE(m_world->createBody(ramp(20.0F)));
+    const Result<CharacterId> walker = m_world->createCharacter({.position = Vec3{0.0F, 0.0F, 0.0F}});
+    ASSERT_TRUE(walker);
+    EXPECT_GT(walk(*m_world, *walker, Vec3{3.0F, 0.0F, 0.0F}, 2.0F), 1.0F) << "up the 20° ramp";
+
+    Result<std::unique_ptr<PhysicsWorld>> steepWorld = makeWorld();
+    ASSERT_TRUE(steepWorld);
+    addFloor(**steepWorld);
+    ASSERT_TRUE((*steepWorld)->createBody(ramp(70.0F)));
+    const Result<CharacterId> climber = (*steepWorld)->createCharacter({.position = Vec3{0.0F, 0.0F, 0.0F}});
+    ASSERT_TRUE(climber);
+    EXPECT_LT(walk(**steepWorld, *climber, Vec3{3.0F, 0.0F, 0.0F}, 2.0F), 0.6F)
+        << "a 70° face is steeper than its 50° max slope: a step's height is all it gets";
+}
+
+// T3 (#248): hinges turn about their axis within limits, fixed joints hold, distance joints keep their range,
+// sliders move only along their axis; destroying a joint lets go; bad joints are refused.
+TEST_F(PhysicsWorldTest, Joints)
+{
+    const auto box = [this](Vec3 at, Vec3 half)
+    {
+        const Result<BodyId> made = m_world->createBody({.shape = BoxShape{half}, .position = at, .allowSleep = false});
+        EXPECT_TRUE(made);
+        return made.value_or(BodyId{});
+    };
+    constexpr float c_limit = 0.5236F; // 30°
+    // A door hinged to the world about Y at its edge, limited to ±30°, pushed hard.
+    const BodyId door = box(Vec3{1.0F, 2.0F, 0.0F}, Vec3{1.0F, 1.0F, 0.1F});
+    ASSERT_TRUE(m_world->createJoint({.type = JointType::Hinge,
+                                      .bodyA = door,
+                                      .anchor = Vec3{0.0F, 2.0F, 0.0F},
+                                      .axis = Vec3{0.0F, 1.0F, 0.0F},
+                                      .limited = true,
+                                      .minLimit = -c_limit,
+                                      .maxLimit = c_limit}));
+    // Welded to the world.
+    const BodyId welded = box(Vec3{5.0F, 3.0F, 0.0F}, Vec3{0.5F, 0.5F, 0.5F});
+    const Result<JointId> weld =
+        m_world->createJoint({.type = JointType::Fixed, .bodyA = welded, .anchor = Vec3{5.0F, 3.0F, 0.0F}});
+    ASSERT_TRUE(weld);
+    // Hanging on a 2 m rope from a point above it.
+    const BodyId hanging = box(Vec3{10.0F, 4.0F, 0.0F}, Vec3{0.25F, 0.25F, 0.25F});
+    ASSERT_TRUE(m_world->createJoint({.type = JointType::Distance,
+                                      .bodyA = hanging,
+                                      .anchor = Vec3{10.0F, 4.0F, 0.0F},
+                                      .anchorB = Vec3{10.0F, 5.0F, 0.0F},
+                                      .minLimit = 0.0F,
+                                      .maxLimit = 2.0F}));
+    // A slider along X, between -1 and +1 m.
+    const BodyId sliding = box(Vec3{15.0F, 3.0F, 0.0F}, Vec3{0.25F, 0.25F, 0.25F});
+    ASSERT_TRUE(m_world->createJoint({.type = JointType::Slider,
+                                      .bodyA = sliding,
+                                      .anchor = Vec3{15.0F, 3.0F, 0.0F},
+                                      .axis = Vec3{1.0F, 0.0F, 0.0F},
+                                      .limited = true,
+                                      .minLimit = -1.0F,
+                                      .maxLimit = 1.0F}));
+
+    m_world->addImpulse(door, Vec3{0.0F, 0.0F, 4000.0F});
+    m_world->setLinearVelocity(sliding, Vec3{5.0F, 0.0F, 0.0F});
+    run(*m_world, 1.5F);
+    const Math::WorldPosition doorAt = m_world->position(door);
+    EXPECT_NEAR(doorAt.y, 2.0F, 0.05F) << "held up by its hinge";
+    EXPECT_NEAR(std::hypot(doorAt.x, doorAt.z), 1.0F, 0.05F) << "its centre stays 1 m from the hinge";
+    EXPECT_LE(std::abs(std::atan2(doorAt.z, doorAt.x)), c_limit + 0.05F) << "within its ±30° limit";
+    EXPECT_GT(std::abs(doorAt.z), 0.2F) << "it did turn";
+    EXPECT_NEAR(m_world->position(welded).y, 3.0F, 0.02F) << "welded";
+    const Math::WorldPosition hangingAt = m_world->position(hanging);
+    EXPECT_NEAR(std::hypot(hangingAt.x - 10.0F, hangingAt.y - 5.0F, hangingAt.z), 2.0F, 0.05F)
+        << "fell until the rope went taut";
+    const Math::WorldPosition slidAt = m_world->position(sliding);
+    EXPECT_NEAR(slidAt.y, 3.0F, 0.02F) << "only along X, gravity notwithstanding";
+    EXPECT_NEAR(slidAt.x, 16.0F, 0.05F) << "stopped at its +1 m limit";
+
+    // Letting go: the welded box falls.
+    m_world->destroyJoint(*weld);
+    EXPECT_FALSE(m_world->contains(*weld));
+    run(*m_world, 0.5F);
+    EXPECT_LT(m_world->position(welded).y, 2.5F);
+    // A body's joints go with it.
+    EXPECT_TRUE(m_world->destroyBody(door));
+
+    // Bad joints.
+    const BodyId other = box(Vec3{20.0F, 3.0F, 0.0F}, Vec3{0.5F, 0.5F, 0.5F});
+    EXPECT_FALSE(m_world->createJoint({.type = JointType::Fixed, .bodyA = other, .bodyB = other})) << "itself";
+    EXPECT_FALSE(m_world->createJoint({.type = JointType::Fixed})) << "no body";
+    EXPECT_FALSE(m_world->createJoint({.type = JointType::Hinge, .bodyA = other, .axis = Vec3{}})) << "no axis";
+    EXPECT_FALSE(
+        m_world->createJoint({.type = JointType::Distance, .bodyA = other, .minLimit = 2.0F, .maxLimit = 1.0F}))
+        << "min above max";
+    const BodyId floor = addFloor(*m_world);
+    EXPECT_FALSE(m_world->createJoint({.type = JointType::Fixed, .bodyA = floor})) << "nothing moves";
+}
+
+// T4 (#248): a box rests on a height field at the sampled height, a ray finds the surface, bad fields are refused.
+TEST_F(PhysicsWorldTest, HeightField)
+{
+    HeightFieldShape field{.sampleCount = 8, .heights = {}, .spacingX = 1.0F, .spacingZ = 1.0F};
+    for (std::uint32_t z = 0; z < 8; ++z)
+    {
+        for (std::uint32_t x = 0; x < 8; ++x)
+        {
+            field.heights.push_back(static_cast<float>(x) * 0.1F); // a slope rising along X, 10 cm per metre
+        }
+    }
+    ASSERT_TRUE(m_world->createBody({.shape = field, .motion = MotionType::Static}));
+    const std::optional<RayHit> hit = m_world->castRay(Vec3{5.0F, 10.0F, 3.0F}, Vec3{0.0F, -20.0F, 0.0F});
+    ASSERT_TRUE(hit);
+    EXPECT_NEAR(hit->point.y, 0.5F, 0.02F) << "0.1 × x at x = 5";
+
+    const Result<BodyId> crate = m_world->createBody(
+        {.shape = BoxShape{Vec3{0.25F, 0.25F, 0.25F}}, .position = Vec3{3.0F, 2.0F, 3.0F}, .friction = 1.0F});
+    ASSERT_TRUE(crate);
+    run(*m_world, 2.0F);
+    EXPECT_NEAR(m_world->position(*crate).y, 0.3F + 0.25F, 0.1F) << "on the field at about x = 3";
+
+    EXPECT_FALSE(m_world->createBody(
+        {.shape = HeightFieldShape{.sampleCount = 3, .heights = std::vector<float>(9)}, .motion = MotionType::Static}))
+        << "too few samples";
+    EXPECT_FALSE(m_world->createBody(
+        {.shape = HeightFieldShape{.sampleCount = 8, .heights = std::vector<float>(10)}, .motion = MotionType::Static}))
+        << "the wrong number of heights";
+    EXPECT_FALSE(m_world->createBody({.shape = field, .motion = MotionType::Dynamic})) << "static only";
+    EXPECT_FALSE(m_world->overlap(field, Vec3{}, Math::Quat{})) << "not a query shape";
 }

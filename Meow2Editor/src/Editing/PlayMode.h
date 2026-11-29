@@ -12,6 +12,7 @@
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics/PhysicsScene.h>
 #include <Meow2/Physics/PhysicsWorld.h>
+#include <Meow2/Platform/Input/InputSystem.h>
 
 #include <memory>
 #include <string>
@@ -22,12 +23,13 @@ namespace Meow2::Editor
 /// @brief What PlayMode works with. Plain data; everything must outlive it.
 struct PlayModeDeps
 {
-    EditorCommandRegistry& commands;  ///< Where `play.*` are registered.
-    UndoStack& history;               ///< Paused while playing.
-    EditorWorld& world;               ///< The scene that plays.
-    Jobs::JobSystem& jobs;            ///< Runs the physics step.
-    Physics::PhysicsLibrary* physics; ///< The physics library; null: Play is refused (no physics in this run).
-    Log::Logger& log;                 ///< Receives what couldn't be simulated.
+    EditorCommandRegistry& commands;     ///< Where `play.*` are registered.
+    UndoStack& history;                  ///< Paused while playing.
+    EditorWorld& world;                  ///< The scene that plays.
+    Jobs::JobSystem& jobs;               ///< Runs the physics step.
+    Physics::PhysicsLibrary* physics;    ///< The physics library; null: Play is refused (no physics in this run).
+    Log::Logger& log;                    ///< Receives what couldn't be simulated.
+    Input::InputSystem* input = nullptr; ///< Drives `playerInput` characters (W, A, S, D, Space); null: nothing does.
 };
 
 /// @brief Play and Stop (owner decision 2026-11-27: Stop restores the scene, like Unity and Unreal).
@@ -92,6 +94,8 @@ public:
 private:
     /// @brief Registers `play.start`, `play.stop`, `play.pause`, `play.resume` and `play.state`.
     void registerCommands();
+    /// @brief Hands the keyboard (W, A, S, D relative to the game camera, Space) to the `playerInput` characters.
+    void feedPlayerInput();
 
     PlayModeDeps m_deps;
     std::string m_snapshot;                                ///< The scene as it was at Play.

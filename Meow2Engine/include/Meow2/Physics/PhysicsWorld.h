@@ -218,6 +218,72 @@ public:
     /// @pre contains(body) (asserted).
     [[nodiscard]] std::uint64_t userData(BodyId body) const;
 
+    /// @brief Joins two bodies, or a body and the world (JointDesc::bodyB unset). The bodies keep the joint's
+    ///        relation from then on; destroying either body destroys its joints.
+    /// @param desc The joint.
+    /// @return Its id, or ErrorCode::InvalidArgument for a body that doesn't exist, the same body twice, two
+    ///         bodies neither of which moves, a zero axis or limits in the wrong order; Unsupported in a build
+    ///         without physics.
+    [[nodiscard]] Result<JointId> createJoint(const JointDesc& desc);
+
+    /// @brief Removes a joint; the bodies move freely again.
+    /// @param joint The joint; an id that isn't (or is no longer) a joint is ignored.
+    void destroyJoint(JointId joint);
+
+    /// @brief Whether a joint exists (it's destroyed with either of its bodies).
+    /// @param joint The joint.
+    /// @return True if it does.
+    [[nodiscard]] bool contains(JointId joint) const;
+
+    /// @brief Makes a character controller (CharacterDesc).
+    /// @param desc The character.
+    /// @return Its id, or ErrorCode::InvalidArgument for bad sizes, slope, step or layer; Unsupported in a build
+    ///         without physics.
+    [[nodiscard]] Result<CharacterId> createCharacter(const CharacterDesc& desc);
+
+    /// @brief Removes a character.
+    /// @param character The character; an id that isn't (or is no longer) one is ignored.
+    void destroyCharacter(CharacterId character);
+
+    /// @brief Moves a character for one step at a velocity, colliding with bodies: it slides along walls, climbs
+    ///        steps up to its step height, sticks to the ground going down slopes and stairs, and pushes dynamic
+    ///        bodies. Gravity is the caller's: include it in `velocity` (characters aren't simulated).
+    /// @param character The character.
+    /// @param velocity  m/s, world space, gravity included.
+    /// @param seconds   The step, > 0.
+    /// @pre The character exists (asserted).
+    void moveCharacter(CharacterId character, Math::Vec3 velocity, float seconds);
+
+    /// @brief Where a character's feet are.
+    /// @param character The character.
+    /// @return Its position.
+    /// @pre The character exists (asserted).
+    [[nodiscard]] Math::WorldPosition characterPosition(CharacterId character) const;
+
+    /// @brief Puts a character somewhere at once (a teleport).
+    /// @param character The character.
+    /// @param position  Where its feet go.
+    /// @pre The character exists (asserted).
+    void setCharacterPosition(CharacterId character, Math::WorldPosition position);
+
+    /// @brief The velocity a character moved at in its last moveCharacter() (after collisions).
+    /// @param character The character.
+    /// @return m/s.
+    /// @pre The character exists (asserted).
+    [[nodiscard]] Math::Vec3 characterVelocity(CharacterId character) const;
+
+    /// @brief What a character stands on, after its last moveCharacter().
+    /// @param character The character.
+    /// @return Its ground state.
+    /// @pre The character exists (asserted).
+    [[nodiscard]] GroundState characterGround(CharacterId character) const;
+
+    /// @brief The velocity of what a character stands on (a moving platform), for the caller to add when walking.
+    /// @param character The character.
+    /// @return m/s; zero in the air or on something still.
+    /// @pre The character exists (asserted).
+    [[nodiscard]] Math::Vec3 characterGroundVelocity(CharacterId character) const;
+
     /// @brief The backend's state.
     struct Impl;
 

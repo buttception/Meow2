@@ -16,6 +16,8 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Body/BodyLockMulti.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
@@ -24,10 +26,16 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <algorithm>
@@ -285,6 +293,19 @@ Result<JPH::RefConst<JPH::Shape>> makeShape(const ShapeDesc& shape, float densit
         }
         return JPH::RefConst<JPH::Shape>(result.Get());
     }
+    if (const auto* field = std::get_if<HeightFieldShape>(&shape))
+    {
+        // Jolt's surface is offset + scale × (x, height, y) for sample (x, y): x along X, y along Z, as ours. It
+        // rounds the sample count up to its block size itself, so any count from 4 works.
+        JPH::HeightFieldShapeSettings settings(field->heights.data(), JPH::Vec3::sZero(),
+                                               JPH::Vec3(field->spacingX, 1.0F, field->spacingZ), field->sampleCount);
+        const JPH::Shape::ShapeResult result = settings.Create();
+        if (result.HasError())
+        {
+            return shapeError(result);
+        }
+        return JPH::RefConst<JPH::Shape>(result.Get());
+    }
     if (const auto* compound = std::get_if<CompoundShape>(&shape))
     {
         JPH::StaticCompoundShapeSettings settings;
@@ -308,7 +329,8 @@ Result<JPH::RefConst<JPH::Shape>> makeShape(const ShapeDesc& shape, float densit
         [density](const auto& convex) -> Result<JPH::RefConst<JPH::Shape>>
         {
             using Shape = std::decay_t<decltype(convex)>;
-            if constexpr (std::is_same_v<Shape, MeshShape> || std::is_same_v<Shape, CompoundShape>)
+            if constexpr (std::is_same_v<Shape, MeshShape> || std::is_same_v<Shape, CompoundShape> ||
+                          std::is_same_v<Shape, HeightFieldShape>)
             {
                 return fail(ErrorCode::InvalidArgument); // handled above
             }
@@ -445,6 +467,28 @@ struct PhysicsWorld::Impl
     std::uint32_t addedSinceOptimize = 0; ///< Bodies added since the broad phase was last rebuilt.
     bool warnedFull = false;              ///< A full pair or contact buffer was logged (once).
     JPH::PhysicsSystem system;
+
+    // Below `system`, so they go first: joints and characters point into it.
+
+    /// @brief A joint and the bodies it holds (destroyBody() removes a body's joints first).
+    struct Joint
+    {
+        JPH::Ref<JPH::Constraint> constraint; ///< In the system.
+        BodyId a{};                           ///< Body A.
+        BodyId b{};                           ///< Body B; unset for the world.
+    };
+    std::map<std::uint64_t, Joint> joints; ///< By JointId::value.
+    std::uint64_t nextJoint = 1;           ///< The next JointId (never reused).
+
+    /// @brief A character controller.
+    struct Character
+    {
+        JPH::Ref<JPH::CharacterVirtual> character; ///< Jolt's virtual character: moved by us, not simulated.
+        JPH::ObjectLayer layer = 0;                ///< What it collides with.
+        float stepHeight = 0.0F;                   ///< CharacterDesc::stepHeight.
+    };
+    std::map<std::uint64_t, Character> characters; ///< By CharacterId::value.
+    std::uint64_t nextCharacter = 1;               ///< The next CharacterId (never reused).
 };
 
 void PhysicsWorld::Impl::addEvent(EventType type, const PairKey& key, const Touch& touch, const RawContact* contact)
@@ -587,6 +631,13 @@ PhysicsWorld::~PhysicsWorld()
     {
         return;
     }
+    // Joints and characters go before the bodies they hold or stand on.
+    for (auto& [id, joint] : m_impl->joints)
+    {
+        m_impl->system.RemoveConstraint(joint.constraint);
+    }
+    m_impl->joints.clear();
+    m_impl->characters.clear();
     // Remove and destroy every body before the system goes (Jolt asserts that none are left in the broad phase).
     JPH::BodyIDVector bodies;
     m_impl->system.GetBodies(bodies);
@@ -650,6 +701,19 @@ Result<void> PhysicsWorld::destroyBody(BodyId body)
     if (!contains(body))
     {
         return fail(ErrorCode::NotFound, "no such body in this world");
+    }
+    // Its joints go first: a constraint must not outlive a body it holds.
+    for (auto it = m_impl->joints.begin(); it != m_impl->joints.end();)
+    {
+        if (it->second.a == body || it->second.b == body)
+        {
+            m_impl->system.RemoveConstraint(it->second.constraint);
+            it = m_impl->joints.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
     }
     const JPH::BodyID id = toJolt(body);
     // Its touches end now: Jolt would report them only after the next step, and only by id.
@@ -927,5 +991,245 @@ std::uint64_t PhysicsWorld::userData(BodyId body) const
 {
     MEOW2_ASSERT(contains(body));
     return m_impl->system.GetBodyInterface().GetUserData(toJolt(body));
+}
+
+// ---- Joints --------------------------------------------------------------------------------------------------------
+
+Result<JointId> PhysicsWorld::createJoint(const JointDesc& desc)
+{
+    if (Result<void> valid = validateJointDesc(desc); !valid)
+    {
+        return Unexpected<Error>{valid.error()};
+    }
+    const bool toWorld = !isSet(desc.bodyB);
+    if (!contains(desc.bodyA) || (!toWorld && !contains(desc.bodyB)))
+    {
+        return fail(ErrorCode::InvalidArgument, "a joint's body doesn't exist in this world");
+    }
+    JPH::BodyInterface& bodies = m_impl->system.GetBodyInterface();
+    const auto moving = [&bodies](BodyId body)
+    {
+        return bodies.GetMotionType(toJolt(body)) != JPH::EMotionType::Static;
+    };
+    if (!moving(desc.bodyA) && (toWorld || !moving(desc.bodyB)))
+    {
+        return fail(ErrorCode::InvalidArgument, "a joint between things that never move does nothing");
+    }
+
+    // Every joint in world space: the anchor and axis as given, the same point and axis on both bodies.
+    const JPH::RVec3 anchor = toJolt(desc.anchor);
+    const JPH::Vec3 axis = toJolt(desc.axis).NormalizedOr(JPH::Vec3::sAxisY());
+    const JPH::Vec3 normal = axis.GetNormalizedPerpendicular();
+    std::unique_ptr<JPH::TwoBodyConstraintSettings> settings;
+    switch (desc.type)
+    {
+        case JointType::Fixed:
+        {
+            auto fixed = std::make_unique<JPH::FixedConstraintSettings>();
+            fixed->mSpace = JPH::EConstraintSpace::WorldSpace;
+            fixed->mAutoDetectPoint = false;
+            fixed->mPoint1 = fixed->mPoint2 = anchor;
+            settings = std::move(fixed);
+            break;
+        }
+        case JointType::Hinge:
+        {
+            auto hinge = std::make_unique<JPH::HingeConstraintSettings>();
+            hinge->mSpace = JPH::EConstraintSpace::WorldSpace;
+            hinge->mPoint1 = hinge->mPoint2 = anchor;
+            hinge->mHingeAxis1 = hinge->mHingeAxis2 = axis;
+            hinge->mNormalAxis1 = hinge->mNormalAxis2 = normal;
+            if (desc.limited)
+            {
+                hinge->mLimitsMin = desc.minLimit;
+                hinge->mLimitsMax = desc.maxLimit;
+            }
+            settings = std::move(hinge);
+            break;
+        }
+        case JointType::Slider:
+        {
+            auto slider = std::make_unique<JPH::SliderConstraintSettings>();
+            slider->mSpace = JPH::EConstraintSpace::WorldSpace;
+            slider->mAutoDetectPoint = false;
+            slider->mPoint1 = slider->mPoint2 = anchor;
+            slider->mSliderAxis1 = slider->mSliderAxis2 = axis;
+            slider->mNormalAxis1 = slider->mNormalAxis2 = normal;
+            if (desc.limited)
+            {
+                slider->mLimitsMin = desc.minLimit;
+                slider->mLimitsMax = desc.maxLimit;
+            }
+            settings = std::move(slider);
+            break;
+        }
+        case JointType::Distance:
+        {
+            auto distance = std::make_unique<JPH::DistanceConstraintSettings>();
+            distance->mSpace = JPH::EConstraintSpace::WorldSpace;
+            distance->mPoint1 = anchor;
+            distance->mPoint2 = toJolt(desc.anchorB);
+            distance->mMinDistance = desc.minLimit;
+            distance->mMaxDistance = desc.maxLimit;
+            settings = std::move(distance);
+            break;
+        }
+    }
+
+    JPH::Ref<JPH::Constraint> constraint;
+    {
+        // Both bodies locked while the constraint reads their transforms; the world is Jolt's fixed body.
+        const std::array<JPH::BodyID, 2> ids{toJolt(desc.bodyA), toJolt(desc.bodyB)};
+        JPH::BodyLockMultiWrite lock(m_impl->system.GetBodyLockInterface(), ids.data(), toWorld ? 1 : 2);
+        JPH::Body* bodyA = lock.GetBody(0);
+        JPH::Body* bodyB = toWorld ? &JPH::Body::sFixedToWorld : lock.GetBody(1);
+        if (bodyA == nullptr || bodyB == nullptr)
+        {
+            return fail(ErrorCode::InvalidArgument, "a joint's body doesn't exist in this world");
+        }
+        constraint = settings->Create(*bodyA, *bodyB);
+    }
+    m_impl->system.AddConstraint(constraint);
+    bodies.ActivateBody(toJolt(desc.bodyA));
+    if (!toWorld)
+    {
+        bodies.ActivateBody(toJolt(desc.bodyB));
+    }
+    const JointId id{m_impl->nextJoint++};
+    m_impl->joints.emplace(id.value, Impl::Joint{.constraint = constraint, .a = desc.bodyA, .b = desc.bodyB});
+    return id;
+}
+
+void PhysicsWorld::destroyJoint(JointId joint)
+{
+    const auto found = m_impl->joints.find(joint.value);
+    if (found == m_impl->joints.end())
+    {
+        return;
+    }
+    m_impl->system.RemoveConstraint(found->second.constraint);
+    // The bodies were held still by the joint; let them move (and fall) at once.
+    JPH::BodyInterface& bodies = m_impl->system.GetBodyInterface();
+    for (const BodyId body : {found->second.a, found->second.b})
+    {
+        if (contains(body))
+        {
+            bodies.ActivateBody(toJolt(body));
+        }
+    }
+    m_impl->joints.erase(found);
+}
+
+bool PhysicsWorld::contains(JointId joint) const
+{
+    return m_impl->joints.contains(joint.value);
+}
+
+// ---- Characters ----------------------------------------------------------------------------------------------------
+
+namespace
+{
+/// @brief A character of a world, asserted to exist.
+template <class Impl>
+auto& characterOf(Impl& impl, CharacterId character)
+{
+    const auto found = impl.characters.find(character.value);
+    MEOW2_ASSERT(found != impl.characters.end(), "no such character in this world");
+    return found->second;
+}
+} // namespace
+
+Result<CharacterId> PhysicsWorld::createCharacter(const CharacterDesc& desc)
+{
+    if (Result<void> valid = validateCharacterDesc(desc, m_impl->desc.layerCount); !valid)
+    {
+        return Unexpected<Error>{valid.error()};
+    }
+    // The capsule stands on the character's position: its feet are there, so it's lifted by half its height.
+    JPH::CapsuleShapeSettings capsule(desc.height * 0.5F - desc.radius, desc.radius);
+    const JPH::Shape::ShapeResult capsuleShape = capsule.Create();
+    if (capsuleShape.HasError())
+    {
+        return shapeError(capsuleShape);
+    }
+    JPH::RotatedTranslatedShapeSettings standing(JPH::Vec3(0.0F, desc.height * 0.5F, 0.0F), JPH::Quat::sIdentity(),
+                                                 capsuleShape.Get());
+    const JPH::Shape::ShapeResult shape = standing.Create();
+    if (shape.HasError())
+    {
+        return shapeError(shape);
+    }
+    // On the stack and embedded: CharacterVirtual copies what it needs from its settings and keeps no reference.
+    JPH::CharacterVirtualSettings settings;
+    settings.SetEmbedded();
+    settings.mShape = shape.Get();
+    settings.mMaxSlopeAngle = desc.maxSlope;
+    settings.mMass = desc.mass;
+    // Only contacts with the lower sphere hold it up (not the sides of the capsule against a wall).
+    settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -desc.radius);
+    const JPH::ObjectLayer layer = objectLayer(desc.layer, MotionType::Dynamic);
+    // Jolt's reference-counted objects are made with `new` and freed by their last JPH::Ref (its operator new/delete
+    // go through Jolt's allocator hook, under MemTag::Physics): the one way Jolt allows them to be created.
+    JPH::Ref<JPH::CharacterVirtual> character = new JPH::CharacterVirtual(
+        &settings, toJolt(desc.position), JPH::Quat::sIdentity(), desc.userData, &m_impl->system);
+    const CharacterId id{m_impl->nextCharacter++};
+    m_impl->characters.emplace(id.value,
+                               Impl::Character{.character = character, .layer = layer, .stepHeight = desc.stepHeight});
+    return id;
+}
+
+void PhysicsWorld::destroyCharacter(CharacterId character)
+{
+    m_impl->characters.erase(character.value);
+}
+
+void PhysicsWorld::moveCharacter(CharacterId character, Math::Vec3 velocity, float seconds)
+{
+    MEOW2_ASSERT(seconds > 0.0F, "a move needs a time above 0");
+    Impl::Character& entry = characterOf(*m_impl, character);
+    entry.character->SetLinearVelocity(toJolt(velocity));
+    // ExtendedUpdate: the move, then walking up steps (up to the step height) and sticking to the floor going down
+    // slopes and stairs, so it doesn't bounce off every step on the way down.
+    JPH::CharacterVirtual::ExtendedUpdateSettings update;
+    update.mWalkStairsStepUp = JPH::Vec3(0.0F, entry.stepHeight, 0.0F);
+    update.mStickToFloorStepDown = JPH::Vec3(0.0F, -std::max(entry.stepHeight, 0.1F), 0.0F);
+    entry.character->ExtendedUpdate(seconds, m_impl->system.GetGravity(), update,
+                                    m_impl->system.GetDefaultBroadPhaseLayerFilter(entry.layer),
+                                    m_impl->system.GetDefaultLayerFilter(entry.layer), {}, {}, m_impl->temp);
+}
+
+Math::WorldPosition PhysicsWorld::characterPosition(CharacterId character) const
+{
+    return fromJolt(JPH::Vec3(characterOf(*m_impl, character).character->GetPosition()));
+}
+
+void PhysicsWorld::setCharacterPosition(CharacterId character, Math::WorldPosition position)
+{
+    characterOf(*m_impl, character).character->SetPosition(toJolt(position));
+}
+
+Math::Vec3 PhysicsWorld::characterVelocity(CharacterId character) const
+{
+    return fromJolt(characterOf(*m_impl, character).character->GetLinearVelocity());
+}
+
+GroundState PhysicsWorld::characterGround(CharacterId character) const
+{
+    switch (characterOf(*m_impl, character).character->GetGroundState())
+    {
+        case JPH::CharacterBase::EGroundState::OnGround:
+            return GroundState::OnGround;
+        case JPH::CharacterBase::EGroundState::OnSteepGround:
+            return GroundState::OnSteepGround;
+        case JPH::CharacterBase::EGroundState::NotSupported:
+        case JPH::CharacterBase::EGroundState::InAir:
+            break;
+    }
+    return GroundState::InAir;
+}
+
+Math::Vec3 PhysicsWorld::characterGroundVelocity(CharacterId character) const
+{
+    return fromJolt(characterOf(*m_impl, character).character->GetGroundVelocity());
 }
 } // namespace Meow2::Physics
