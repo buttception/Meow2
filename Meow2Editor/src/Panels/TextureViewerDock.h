@@ -36,6 +36,10 @@ namespace Meow2::Editor
 ///
 /// The picture is the uncompressed mip chain (compression changes the pixels only slightly). The dock refreshes when
 /// `revision` changes (an undo, an agent's edit).
+///
+/// **Speed:** the current mip's picture is kept, every channel as stored, and fetched again only when the mip or the
+/// revision changes; the channel buttons only re-mask it (showChannels()). It comes from `mipPicture`
+/// (AssetCommands::textureMip(), no PNG), or from `texture.image` when that isn't given.
 /// @par Thread safety
 /// Not thread-safe; GUI thread only, like every widget.
 class TextureViewerDock final : public QDockWidget
@@ -46,10 +50,12 @@ public:
     /// @param texture  The texture's asset ID.
     /// @param revision Counts edits to assets (AssetCommands::revision()); a change shows the texture again. Unset:
     ///                 only the dock's own edits refresh it.
+    /// @param mipPicture A mip level's picture, every channel (AssetCommands::textureMip() for this texture). Unset:
+    ///                   read through `texture.image`, which is much slower (a PNG each time).
     /// @param log      Receives commands that fail.
     /// @param parent   Qt owner, usually the main window.
     TextureViewerDock(EditorCommandRegistry& commands, QString texture, std::function<std::uint64_t()> revision,
-                      Log::Logger& log, QWidget* parent = nullptr);
+                      std::function<Result<QImage>(int mip)> mipPicture, Log::Logger& log, QWidget* parent = nullptr);
 
     TextureViewerDock(const TextureViewerDock&) = delete;            ///< A widget.
     TextureViewerDock& operator=(const TextureViewerDock&) = delete; ///< A widget.
@@ -118,8 +124,10 @@ protected:
 private:
     /// @brief Reads the info and settings and shows the picture.
     void load();
-    /// @brief Asks for the picture of the current mip and channels and shows it.
+    /// @brief Shows the current mip with the chosen channels, fetching the mip's picture only if it isn't kept.
     void showPicture();
+    /// @brief The current mip's picture, every channel: from `mipPicture`, or `texture.image` without it.
+    [[nodiscard]] Result<QImage> fetchMip(int mip);
     /// @brief Shows m_picture at the zoom.
     void showZoomed();
     /// @brief Runs texture.setSettings with the controls' values.
@@ -128,7 +136,10 @@ private:
     EditorCommandRegistry& m_commands;
     QString m_texture;
     std::function<std::uint64_t()> m_revision;
+    std::function<Result<QImage>(int mip)> m_mipPicture;
     Log::Logger& m_log;
+    QImage m_mip;        ///< The kept mip's picture, every channel (null: none kept).
+    int m_mipShown = -1; ///< Which mip m_mip is; -1 after a load(), so the next showPicture() fetches.
     std::uint64_t m_shownRevision = ~std::uint64_t{0}; ///< The revision last shown.
     bool m_updating = false;                           ///< Set while the controls change from code, not the user.
     double m_zoom = 1.0;                               ///< setZoom().

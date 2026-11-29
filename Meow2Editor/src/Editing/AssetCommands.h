@@ -12,6 +12,7 @@
 #include <Meow2/Core/Log/Logger.h>
 
 #include <cstdint>
+#include <QImage>
 #include <QString>
 #include <unordered_map>
 #include <vector>
@@ -83,6 +84,13 @@ public:
     {
         return m_revision;
     }
+
+    /// @brief One mip level of a texture's preview cook as a picture, every channel as stored: what the texture
+    ///        viewer shows, without `texture.image`'s PNG round trip (seconds for a 2048² texture in Debug).
+    /// @param texture The texture: its asset ID or project path.
+    /// @param mip     The level; clamped to the texture's levels.
+    /// @return The picture (`QImage::Format_RGBA8888`, its own copy), or why the texture can't be read.
+    [[nodiscard]] Result<QImage> textureMip(const QString& texture, int mip);
 
 private:
     /// @brief An asset named by its ID or its project path (with one of `extensions`), registered if it has no `.meta`.

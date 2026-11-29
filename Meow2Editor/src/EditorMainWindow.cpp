@@ -911,7 +911,16 @@ QDockWidget* EditorMainWindow::openAssetEditor(const QString& path)
     const QString lower = path.toLower();
     if (lower.endsWith(u".png"_s) || lower.endsWith(u".jpg"_s) || lower.endsWith(u".jpeg"_s))
     {
-        auto* texture = new TextureViewerDock(m_commands, path, revision, m_log, this);
+        // The viewer reads mips straight from the asset commands' preview cook: no PNG per change.
+        std::function<Result<QImage>(int)> mipPicture;
+        if (m_assetCommands != nullptr)
+        {
+            mipPicture = [this, path](int mip)
+            {
+                return m_assetCommands->textureMip(path, mip);
+            };
+        }
+        auto* texture = new TextureViewerDock(m_commands, path, revision, std::move(mipPicture), m_log, this);
         refresh = [texture]
         {
             texture->refresh();

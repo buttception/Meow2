@@ -2,6 +2,7 @@
 /// @brief Tests for the material and texture commands and windows (#246, T8–T11): offscreen, no GPU.
 
 #include "Editing/AssetCommands.h"
+#include "Editing/TextureChannels.h"
 #include "EditorTestRig.h"
 #include "Panels/AssetsDock.h"
 #include "Panels/MaterialEditorDock.h"
@@ -47,6 +48,17 @@ protected:
         return ran ? ran->toObject() : QJsonObject{};
     }
 
+    /// @brief The viewer's direct mip reader for Bricks.png, counting its calls in m_mipFetches.
+    std::function<Meow2::Result<QImage>(int)> mipPicture()
+    {
+        return [this](int mip)
+        {
+            ++m_mipFetches;
+            return m_assetCommands.textureMip(u"Assets/Bricks.png"_s, mip);
+        };
+    }
+
+    int m_mipFetches = 0; ///< mipPicture()'s calls.
     Meow2::Editor::AssetCommands m_assetCommands{{.commands = m_commands,
                                                   .document = *m_document,
                                                   .assets = m_assets,
@@ -74,7 +86,7 @@ TEST_F(TextureViewer, ChannelsMipsAndSettings)
     {
         return m_assetCommands.revision();
     };
-    Meow2::Editor::TextureViewerDock viewer{m_commands, u"Assets/Bricks.png"_s, revision, m_log};
+    Meow2::Editor::TextureViewerDock viewer{m_commands, u"Assets/Bricks.png"_s, revision, mipPicture(), m_log};
     EXPECT_EQ(viewer.windowTitle(), u"Bricks.png"_s);
     EXPECT_TRUE(viewer.info().text().contains(u"8 × 4"_s)) << viewer.info().text().toStdString();
     EXPECT_EQ(viewer.mips().count(), 4);
@@ -115,6 +127,82 @@ TEST_F(TextureViewer, ChannelsMipsAndSettings)
         << "inside the project only";
     EXPECT_FALSE(
         m_commands.execute(u"texture.setSettings", {{u"texture"_s, u"Assets/Bricks.png"_s}, {u"kind"_s, u"albedo"_s}}));
+}
+
+// T2 (#250): the channel buttons re-mask the kept mip and fetch nothing; a different mip, or the texture cooked again,
+// fetches once. Without the direct reader, the viewer still works through texture.image.
+TEST_F(TextureViewer, ChannelsDontRefetch)
+{
+    std::function<std::uint64_t()> revision = [this]
+    {
+        return m_assetCommands.revision();
+    };
+    Meow2::Editor::TextureViewerDock viewer{m_commands, u"Assets/Bricks.png"_s, revision, mipPicture(), m_log};
+    EXPECT_EQ(m_mipFetches, 1) << "the first mip, once";
+    for (int c = 0; c < 4; ++c)
+    {
+        viewer.channel(c).setChecked(false);
+        viewer.channel(c).setChecked(true);
+    }
+    viewer.channel(3).setChecked(false);
+    EXPECT_EQ(m_mipFetches, 1) << "channels only re-mask";
+    EXPECT_EQ(qAlpha(viewer.picture().pixel(0, 0)), 255) << "alpha off: opaque";
+    viewer.setZoom(4.0);
+    EXPECT_EQ(m_mipFetches, 1) << "zoom neither";
+
+    viewer.mips().setCurrentIndex(2);
+    EXPECT_EQ(m_mipFetches, 2);
+    EXPECT_EQ(viewer.picture().width(), 2);
+    viewer.channel(1).setChecked(false);
+    EXPECT_EQ(m_mipFetches, 2);
+
+    viewer.refresh();
+    EXPECT_EQ(m_mipFetches, 2) << "nothing changed: nothing fetched";
+    ok(u"texture.setSettings", {{u"texture"_s, u"Assets/Bricks.png"_s}, {u"kind"_s, u"data"_s}});
+    viewer.refresh();
+    EXPECT_EQ(m_mipFetches, 3) << "cooked again: the mip is fetched afresh";
+
+    // On its own (no direct reader): the same picture through the command.
+    Meow2::Editor::TextureViewerDock alone{m_commands, u"Assets/Bricks.png"_s, revision, {}, m_log};
+    ASSERT_EQ(alone.picture().width(), 8);
+    EXPECT_EQ(qRed(alone.picture().pixel(0, 0)), 255);
+    EXPECT_EQ(qAlpha(alone.picture().pixel(0, 0)), 128);
+}
+
+// T3 (#250): every channel is the picture itself; none is nothing; one is grey and opaque; some keep their colours,
+// black out the others, and show alpha only when chosen.
+TEST(TextureChannels, MasksChannels)
+{
+    QImage picture(3, 2, QImage::Format_RGBA8888);
+    picture.fill(QColor(200, 100, 50, 25));
+    const QImage all = Meow2::Editor::showChannels(picture, {true, true, true, true});
+    EXPECT_EQ(all.constBits(), picture.constBits()) << "shared, not copied";
+    EXPECT_TRUE(Meow2::Editor::showChannels(picture, {false, false, false, false}).isNull());
+    EXPECT_TRUE(Meow2::Editor::showChannels(QImage{}, {true, false, false, false}).isNull());
+
+    const QRgb blue = Meow2::Editor::showChannels(picture, {false, false, true, false}).pixel(2, 1);
+    EXPECT_EQ(qRed(blue), 50);
+    EXPECT_EQ(qGreen(blue), 50);
+    EXPECT_EQ(qBlue(blue), 50);
+    EXPECT_EQ(qAlpha(blue), 255);
+    const QRgb alpha = Meow2::Editor::showChannels(picture, {false, false, false, true}).pixel(0, 0);
+    EXPECT_EQ(qRed(alpha), 25) << "alpha alone as grey";
+    EXPECT_EQ(qAlpha(alpha), 255);
+
+    const QRgb redAlpha = Meow2::Editor::showChannels(picture, {true, false, false, true}).pixel(1, 0);
+    EXPECT_EQ(qRed(redAlpha), 200);
+    EXPECT_EQ(qGreen(redAlpha), 0);
+    EXPECT_EQ(qBlue(redAlpha), 0);
+    EXPECT_EQ(qAlpha(redAlpha), 25);
+    const QRgb redGreen = Meow2::Editor::showChannels(picture, {true, true, false, false}).pixel(1, 1);
+    EXPECT_EQ(qRed(redGreen), 200);
+    EXPECT_EQ(qGreen(redGreen), 100);
+    EXPECT_EQ(qBlue(redGreen), 0);
+    EXPECT_EQ(qAlpha(redGreen), 255);
+
+    // Another format is converted first.
+    const QImage argb = picture.convertToFormat(QImage::Format_ARGB32);
+    EXPECT_EQ(qGreen(Meow2::Editor::showChannels(argb, {false, true, false, false}).pixel(0, 0)), 100);
 }
 
 // T9: edits are saved in the file and can be undone; the preview follows; an instance shows its parent's values and

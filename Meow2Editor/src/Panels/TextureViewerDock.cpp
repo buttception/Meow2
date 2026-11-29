@@ -3,8 +3,11 @@
 
 #include "Panels/TextureViewerDock.h"
 
+#include "Editing/TextureChannels.h"
+
 #include <algorithm>
 #include <cmath>
+#include <QBrush>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
@@ -49,11 +52,14 @@ QString bytesText(double bytes)
 } // namespace
 
 TextureViewerDock::TextureViewerDock(EditorCommandRegistry& commands, QString texture,
-                                     std::function<std::uint64_t()> revision, Log::Logger& log, QWidget* parent)
+                                     std::function<std::uint64_t()> revision,
+                                     std::function<Result<QImage>(int mip)> mipPicture, Log::Logger& log,
+                                     QWidget* parent)
     : QDockWidget(u"Texture"_s, parent)
     , m_commands(commands)
     , m_texture(std::move(texture))
     , m_revision(std::move(revision))
+    , m_mipPicture(std::move(mipPicture))
     , m_log(log)
 {
     setObjectName(u"Texture "_s + m_texture); // unique, so QMainWindow::saveState() can tell the viewers apart
@@ -165,6 +171,8 @@ void TextureViewerDock::refresh()
 void TextureViewerDock::load()
 {
     m_shownRevision = m_revision ? m_revision() : 0;
+    m_mipShown = -1; // the texture may have been cooked again: its mips are fetched afresh
+    m_mip = {};
     const Result<QJsonValue> info = m_commands.execute(u"texture.info", {{u"texture"_s, m_texture}});
     if (!info)
     {
@@ -201,34 +209,43 @@ void TextureViewerDock::load()
 
 void TextureViewerDock::showPicture()
 {
-    QString channels;
-    const QString letters = u"rgba"_s;
+    const int mip = std::max(0, m_mips->currentIndex());
+    if (m_mipShown != mip)
+    {
+        Result<QImage> fetched = fetchMip(mip);
+        if (!fetched)
+        {
+            MEOW2_LOG_WARN(m_log, "{}: mip {} can't be shown: {}", m_texture.toStdString(), mip, fetched.error());
+            return;
+        }
+        m_mip = std::move(*fetched);
+        m_mipShown = mip;
+    }
+    std::array<bool, 4> show{};
     for (std::size_t c = 0; c < 4; ++c)
     {
-        if (m_channels[c]->isChecked())
-        {
-            channels += letters[static_cast<qsizetype>(c)];
-        }
+        show[c] = m_channels[c]->isChecked();
     }
-    if (channels.isEmpty())
+    m_picture = showChannels(m_mip, show);
+    showZoomed();
+}
+
+Result<QImage> TextureViewerDock::fetchMip(int mip)
+{
+    if (m_mipPicture)
     {
-        m_picture = {};
-        showZoomed();
-        return;
+        return m_mipPicture(mip);
     }
-    const Result<QJsonValue> image =
-        m_commands.execute(u"texture.image", {{u"texture"_s, m_texture},
-                                              {u"mip"_s, std::max(0, m_mips->currentIndex())},
-                                              {u"channels"_s, channels},
-                                              {u"maxSize"_s, 8192}});
+    // Without the direct path (a viewer on its own, in a test): the command, every channel, at full size.
+    const Result<QJsonValue> image = m_commands.execute(
+        u"texture.image",
+        {{u"texture"_s, m_texture}, {u"mip"_s, mip}, {u"channels"_s, u"rgba"_s}, {u"maxSize"_s, 1 << 14}});
     if (!image)
     {
-        MEOW2_LOG_WARN(m_log, "texture.image: {}", image.error());
-        return;
+        return Unexpected<Error>{image.error()};
     }
     const QByteArray png = QByteArray::fromBase64(image->toObject().value(u"png").toString().toLatin1());
-    m_picture = QImage::fromData(png, "PNG").convertToFormat(QImage::Format_RGBA8888);
-    showZoomed();
+    return QImage::fromData(png, "PNG").convertToFormat(QImage::Format_RGBA8888);
 }
 
 void TextureViewerDock::showZoomed()
@@ -243,16 +260,16 @@ void TextureViewerDock::showZoomed()
                      std::max(1, static_cast<int>(std::lround(m_picture.height() * m_zoom))));
     QPixmap shown(size);
     QPainter painter(&shown);
-    // A checkerboard behind, so transparent texels show as transparent.
-    for (int y = 0; y < size.height(); y += c_checker)
+    // A checkerboard behind, so transparent texels show as transparent: one tiled fill (a square per fillRect was
+    // tens of thousands of calls for a large texture, on every change and zoom).
+    QPixmap tile(2 * c_checker, 2 * c_checker);
+    tile.fill(QColor(0x2A, 0x2A, 0x2E));
     {
-        for (int x = 0; x < size.width(); x += c_checker)
-        {
-            painter.fillRect(x, y, c_checker, c_checker,
-                             ((x / c_checker + y / c_checker) % 2) == 0 ? QColor(0x2A, 0x2A, 0x2E)
-                                                                        : QColor(0x3A, 0x3A, 0x40));
-        }
+        QPainter tilePainter(&tile);
+        tilePainter.fillRect(c_checker, 0, c_checker, c_checker, QColor(0x3A, 0x3A, 0x40));
+        tilePainter.fillRect(0, c_checker, c_checker, c_checker, QColor(0x3A, 0x3A, 0x40));
     }
+    painter.fillRect(QRect(QPoint(0, 0), size), QBrush(tile));
     // Magnified texels as squares (nearest), minified smoothly.
     painter.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 1.0);
     painter.drawImage(QRect(QPoint(0, 0), size), m_picture);
