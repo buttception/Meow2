@@ -187,6 +187,9 @@ target_sources(Meow2Engine
             include/Meow2/Physics/PhysicsScene.h
             include/Meow2/Physics/PhysicsTypes.h
             include/Meow2/Physics/PhysicsWorld.h
+            include/Meow2/Physics2D/PhysicsLibrary2D.h
+            include/Meow2/Physics2D/PhysicsTypes2D.h
+            include/Meow2/Physics2D/PhysicsWorld2D.h
             include/Meow2/Platform/FileSystem/FileSystem.h
             include/Meow2/Platform/Input/InputEvents.h
             include/Meow2/Platform/Input/InputSystem.h
@@ -303,6 +306,20 @@ if(MEOW2_PHYSICS_BACKEND STREQUAL "Jolt")
     target_link_libraries(Meow2Engine PRIVATE Jolt)
 else()
     target_sources(Meow2Engine PRIVATE src/Physics/None/PhysicsNone.cpp)
+endif()
+
+# 2D physics (techstack.md §14): its own module and backend, MEOW2_PHYSICS2D_BACKEND (cmake/Meow2External.cmake),
+# behind Meow2/Physics2D; the checks every backend shares are always built.
+target_sources(Meow2Engine PRIVATE
+    src/Physics2D/PhysicsValidation2D.cpp
+    src/Physics2D/PhysicsValidation2D.h)
+if(MEOW2_PHYSICS2D_BACKEND STREQUAL "Box2D")
+    target_sources(Meow2Engine PRIVATE
+        src/Physics2D/Box2D/PhysicsLibrary2DBox2D.cpp
+        src/Physics2D/Box2D/PhysicsWorld2DBox2D.cpp)
+    target_link_libraries(Meow2Engine PRIVATE meow2_box2d)
+else()
+    target_sources(Meow2Engine PRIVATE src/Physics2D/None/Physics2DNone.cpp)
 endif()
 
 # Meow2Shared.hlsli, the structs shared with HLSL, is included by Meow2/Graphics/Shader/BindlessLayout.h.

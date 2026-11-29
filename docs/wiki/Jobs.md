@@ -56,6 +56,7 @@ jobs.runPinnedTasks(); // main thread: run main-thread tasks now (waiting also r
 ## Not yet
 
 - Jolt's job interface on top of this (M8).
+- Box2D's task callbacks on top of this (M9, [Physics2D](Physics2D.md)).
 - Dependencies between jobs and priorities, when a user needs them. enkiTS supports both.
 
 See also: techstack.md §19, [Memory](Memory.md).

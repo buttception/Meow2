@@ -296,11 +296,11 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 
 **Released as `v0.9.0`** once PR #249 is merged and tagged (with the owner's go-ahead). Not in M8: double precision (with the terrain/streaming work), joint motors and breakable joints, Box3D.
 
-## M9 — 2D ⬜
+## M9 — 2D 🟨
 **Goal:** 2D games: a 2D scene project in the editor, with 2D physics and sprites, on the same engine (owner decision 2026-11-26).
 **Depends on:** M7, M8
 
-- **Box2D** (v3.2, MIT, submodule; needs approval) in a `Physics2D` module (`PhysicsWorld2D`), modular like the 3D one: chain shapes for terrain, one-way platforms, 2D queries and events
+- ✅ **PR 1 2D physics** — #252 / PR #253: **Box2D** v3.2 (MIT, submodule, owner-approved 2026-11-29) in a `Physics2D` module (`PhysicsWorld2D`), modular like the 3D one (`MEOW2_PHYSICS2D_BACKEND=Box2D|None`): chain shapes for terrain, one-way platforms, 2D queries and events; scene components, joints and a 2D character come with 2D projects
 - A **sprite and tilemap pass** in the render graph (instanced quads from the instance buffer, bindless textures, sorted by layer, alpha-blended); sprite atlases and animation, 9-slice
 - **2D projects**: an orthographic main camera, pixels per unit, the 3D passes (sky, shadows, G-buffer) off when a scene has no 3D content
 - Editor: 2D gizmos and camera, a sprite inspector, MCP commands
@@ -399,3 +399,4 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - 2026-11-27 — M8 PR 2: physics components, Play/Stop and collider lines in the editor (#244 / PR #245), with the owner's decisions on Stop and colliders.
 - 2026-11-28 — Owner request: materials and textures (#246 / PR #247) pulled forward into M14: material files and instances, slot overrides, texture settings, Unreal-style asset windows.
 - 2026-11-29 — M8 done (0.9.0): the character controller, joints and height fields (#248 / PR #249).
+- 2026-11-29 — M9 PR 1: 2D physics on Box2D (#252 / PR #253), owner-approved.

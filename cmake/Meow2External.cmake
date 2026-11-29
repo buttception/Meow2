@@ -377,3 +377,38 @@ endfunction()
 if(MEOW2_PHYSICS_BACKEND STREQUAL "Jolt")
     meow2_add_jolt()
 endif()
+
+# ---- 2D physics backend (techstack.md §14) -------------------------------------------------------------------------
+# MEOW2_PHYSICS2D_BACKEND picks which src/Physics2D/<Backend>/ the engine compiles: Box2D (default), or None (the
+# engine without 2D physics; PhysicsWorld2D::create() then reports Unsupported). Independent of the 3D backend.
+set(MEOW2_PHYSICS2D_BACKEND "Box2D" CACHE STRING "2D physics library: Box2D or None")
+set_property(CACHE MEOW2_PHYSICS2D_BACKEND PROPERTY STRINGS Box2D None)
+if(NOT MEOW2_PHYSICS2D_BACKEND MATCHES "^(Box2D|None)$")
+    message(FATAL_ERROR "MEOW2_PHYSICS2D_BACKEND must be Box2D or None, not '${MEOW2_PHYSICS2D_BACKEND}'")
+endif()
+message(STATUS "Physics 2D: ${MEOW2_PHYSICS2D_BACKEND}")
+
+# ---- Box2D (the 2D physics backend) ---------------------------------------------------------------------------------
+# A C17 library, built from its sources without its CMake project (install rules, samples, unit tests and a Tracy it
+# fetches itself), outside the engine's warnings. Its SIMD paths follow the flags MEOW2_SIMD sets for every target;
+# its 8-wide contact solver needs AVX2 on MSVC, as its own build does, and Box2D picks it at runtime only on a CPU
+# that has AVX2. Asserts in Debug (no NDEBUG) and, as in Box2D's own build, RelWithDebInfo; they go to ours
+# (src/Physics2D/Box2D/PhysicsLibrary2DBox2D.cpp). Only src/Physics2D/Box2D/ includes it.
+if(MEOW2_PHYSICS2D_BACKEND STREQUAL "Box2D")
+    enable_language(C)
+    set(meow2Box2dDir "${PROJECT_SOURCE_DIR}/external/box2d")
+    meow2_require_submodule(box2d "${meow2Box2dDir}/src")
+    file(GLOB meow2Box2dSources CONFIGURE_DEPENDS "${meow2Box2dDir}/src/*.c")
+    add_library(meow2_box2d STATIC ${meow2Box2dSources})
+    target_include_directories(meow2_box2d SYSTEM PUBLIC "${meow2Box2dDir}/include")
+    target_include_directories(meow2_box2d PRIVATE "${meow2Box2dDir}/src")
+    target_compile_definitions(meow2_box2d PUBLIC "$<$<CONFIG:RelWithDebInfo>:B2_ENABLE_ASSERT>")
+    set_target_properties(meow2_box2d PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS ON
+                                                 FOLDER "External")
+    if(MSVC AND meow2SimdIsX64)
+        set_source_files_properties("${meow2Box2dDir}/src/contact_solver_w8.c" PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    endif()
+    if(UNIX)
+        target_link_libraries(meow2_box2d PUBLIC m)
+    endif()
+endif()
