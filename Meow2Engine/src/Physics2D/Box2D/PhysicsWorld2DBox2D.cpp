@@ -46,15 +46,6 @@ std::uint64_t packId(Id id)
            (static_cast<std::uint64_t>(id.generation) << 32U) | (static_cast<std::uint64_t>(id.world0) << 48U);
 }
 
-b2BodyId unpackBody(BodyId id)
-{
-    b2BodyId body{};
-    body.index1 = static_cast<std::int32_t>(id.value & 0xFFFFFFFFU);
-    body.generation = static_cast<std::uint16_t>((id.value >> 32U) & 0xFFFFU);
-    body.world0 = static_cast<std::uint16_t>(id.value >> 48U);
-    return body;
-}
-
 /// @brief Our own record of a body: what Box2D doesn't keep for us, and what its callbacks read (through the shapes'
 ///        user data) while a step runs on several threads, so it's never written during a step.
 struct BodyRecord
