@@ -62,6 +62,8 @@ add_library(Meow2EditorCore STATIC
     src/Editing/PlayMode.h
     src/Editing/SceneEditor.cpp
     src/Editing/SceneEditor.h
+    src/Editing/TextureChannels.cpp
+    src/Editing/TextureChannels.h
     src/EditorMainWindow.cpp
     src/EditorMainWindow.h
     src/EditorTheme.cpp

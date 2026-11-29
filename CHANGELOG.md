@@ -21,6 +21,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - The roadmap gains a 2D milestone (M9: Box2D physics, sprites and tilemaps, 2D projects), so Scripting, Audio, Game UI, Export, Advanced rendering and Platforms move to M10–M15 (#238).
 
 ### Fixed
+- Meow2Editor's texture viewer responds at once: switching channels (R, G, B, A) or mip levels took about 2 seconds on a 2048 × 2048 texture in a Debug editor, because every change made a full-size PNG of the texture and read it back. The viewer now keeps the mip's pixels and only re-colours them, about 25 ms a change (#251).
 - The ThreadSanitizer CI job no longer fails at random while cooking shaders: a false race report from inside the prebuilt DXC library is suppressed, and the cook step now gets the same TSan settings as the tests (#245).
 - Meow2Editor's docks can be dragged to other places again: a docked panel that shares tabs had no title bar left to drag and its tab couldn't be pulled out, so it couldn't move at all. Now you drag a tab to move that panel, or a title bar to move the whole group (#245).
 - Meow2Editor's Hierarchy and Assets docks show a fold arrow on every row with children (the theme had hidden them, so a folded entity looked like one without children), and rows you fold stay folded when the scene changes instead of opening again (#245).

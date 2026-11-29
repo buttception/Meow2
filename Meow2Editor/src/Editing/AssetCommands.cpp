@@ -5,6 +5,7 @@
 
 #include "Commands/CommandSchema.h"
 #include "Editing/MaterialPreview.h"
+#include "Editing/TextureChannels.h"
 #include "Project/SceneDocument.h"
 #include "Viewports/EditorWorld.h"
 
@@ -131,41 +132,12 @@ QJsonObject settingsJson(const Assets::TextureSettings& settings)
             {u"mipmaps"_s, settings.mipmaps}};
 }
 
-/// @brief A mip level as a picture with only some channels: one channel alone as grey (opaque), so alpha or roughness
-///        can be read at a glance; others blacked out; alpha opaque unless shown.
-QImage mipImage(const Assets::CookedMip& mip, const std::array<bool, 4>& show)
+/// @brief A mip level as a picture, every channel as stored: one copy of its bytes (they are RGBA8 rows already).
+QImage mipPicture(const Assets::CookedMip& mip)
 {
-    const int shown = static_cast<int>(std::ranges::count(show, true));
-    QImage image(static_cast<int>(mip.width), static_cast<int>(mip.height), QImage::Format_RGBA8888);
-    for (std::uint32_t y = 0; y < mip.height; ++y)
-    {
-        auto* row = image.scanLine(static_cast<int>(y));
-        for (std::uint32_t x = 0; x < mip.width; ++x)
-        {
-            const std::size_t at = (std::size_t{y} * mip.width + x) * 4;
-            std::array<unsigned char, 4> pixel{};
-            for (std::size_t c = 0; c < 4; ++c)
-            {
-                pixel[c] = std::to_integer<unsigned char>(mip.bytes[at + c]);
-            }
-            std::array<unsigned char, 4> out{0, 0, 0, 255};
-            if (shown == 1)
-            {
-                const auto channel = static_cast<std::size_t>(std::ranges::find(show, true) - show.begin());
-                out = {pixel[channel], pixel[channel], pixel[channel], 255};
-            }
-            else
-            {
-                for (std::size_t c = 0; c < 3; ++c)
-                {
-                    out[c] = show[c] ? pixel[c] : 0;
-                }
-                out[3] = show[3] ? pixel[3] : 255;
-            }
-            std::copy(out.begin(), out.end(), row + std::size_t{x} * 4);
-        }
-    }
-    return image;
+    const QImage view(reinterpret_cast<const uchar*>(mip.bytes.data()), static_cast<int>(mip.width),
+                      static_cast<int>(mip.height), static_cast<qsizetype>(mip.width) * 4, QImage::Format_RGBA8888);
+    return view.copy(); // the view points into the preview cache, which a settings change replaces
 }
 
 /// @brief A picture as a base64 PNG, the form MCP shows as an image (the `png` key of a result).
@@ -282,6 +254,19 @@ Result<const Assets::CookedTexture*> AssetCommands::previewTexture(AssetId textu
         cooked->mips.resize(1);
     }
     return &m_previews.insert_or_assign(texture, std::move(*cooked)).first->second;
+}
+
+Result<QImage> AssetCommands::textureMip(const QString& texture, int mip)
+{
+    Result<AssetId> id = assetOf(texture, c_textureExtensions);
+    Result<const Assets::CookedTexture*> preview =
+        id ? previewTexture(*id) : Result<const Assets::CookedTexture*>{Unexpected<Error>{id.error()}};
+    if (!preview)
+    {
+        return Unexpected<Error>{preview.error()};
+    }
+    const auto& mips = (*preview)->mips;
+    return mipPicture(mips[static_cast<std::size_t>(std::clamp(mip, 0, static_cast<int>(mips.size()) - 1))]);
 }
 
 void AssetCommands::registerCommands()
@@ -665,8 +650,12 @@ void AssetCommands::registerCommands()
             const int level = std::clamp(parameters.value(u"mip").toInt(0), 0, static_cast<int>(mips.size()) - 1);
             const Assets::CookedMip& mip = mips[static_cast<std::size_t>(level)];
             const QString channels = parameters.value(u"channels").toString(u"rgba"_s).toLower();
-            QImage image = mipImage(mip, {channels.contains(u'r'), channels.contains(u'g'), channels.contains(u'b'),
-                                          channels.contains(u'a')});
+            QImage image = showChannels(mipPicture(mip), {channels.contains(u'r'), channels.contains(u'g'),
+                                                          channels.contains(u'b'), channels.contains(u'a')});
+            if (image.isNull())
+            {
+                return fail(ErrorCode::InvalidArgument, "channels: none of r, g, b, a");
+            }
             const int maxSize = std::max(1, parameters.value(u"maxSize").toInt(2048));
             if (image.width() > maxSize || image.height() > maxSize)
             {
@@ -709,7 +698,7 @@ void AssetCommands::registerCommands()
                     return &found->second;
                 }
                 Result<const Assets::CookedTexture*> cooked = previewTexture(texture);
-                QImage picture = cooked ? mipImage((*cooked)->mips.front(), {true, true, true, true}) : QImage{};
+                QImage picture = cooked ? mipPicture((*cooked)->mips.front()) : QImage{};
                 return &pictures.insert_or_assign(texture, std::move(picture)).first->second;
             };
             const int size = std::clamp(parameters.value(u"size").toInt(256), 16, 1024);
