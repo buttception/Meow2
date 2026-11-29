@@ -7,10 +7,21 @@
 #include <Meow2/Math/Types.h>
 #include <Meow2/Scene/Scene.h>
 
+#include <array>
+#include <cstdint>
 #include <optional>
+#include <string_view>
 
 namespace Meow2::Scene
 {
+/// @brief Whether a scene is a 3D or a 2D one.
+enum class SceneMode : std::uint8_t
+{
+    ThreeD, ///< A 3D scene: the sky behind it, the editor's orbit and fly cameras.
+    TwoD, ///< A 2D scene in the XY plane: Environment::background behind it instead of the sky, and the editor views it
+          ///< from the front, orthographic, panning and zooming (sprites, tilemaps, 2D physics).
+};
+
 /// @brief A scene's sun, sky light and exposure: a scene setting (environment(), setEnvironment()), one per scene,
 ///        saved as the scene file's `[settings.Environment]`. Plain data.
 ///
@@ -22,6 +33,9 @@ struct Environment
     Math::Color sunColor{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear colour; the sky tints it further.
     float sunIntensity = 3.0F;                    ///< Multiplies sunColor (the sun's illuminance in scene units).
     float exposure = 1.0F;                        ///< Scales the final colour before the tone curve.
+    SceneMode mode = SceneMode::ThreeD;           ///< 3D or 2D (what's drawn behind it, how editors view it).
+    Math::Color background{0.19F, 0.3F, 0.47F,
+                           1.0F}; ///< 2D: the colour behind everything, linear (a 3D scene has the sky).
 };
 
 /// @brief The unit direction towards the sun.
@@ -43,6 +57,14 @@ void setEnvironment(Scene& scene, const Environment& environment);
 /// @param scene The scene.
 /// @return True if it has.
 [[nodiscard]] bool hasEnvironment(const Scene& scene);
+
+/// @brief Whether a scene is 2D (its Environment's mode).
+/// @param scene The scene.
+/// @return True for a 2D scene.
+[[nodiscard]] inline bool is2D(const Scene& scene)
+{
+    return environment(scene).mode == SceneMode::TwoD;
+}
 
 /// @brief An entity with an Environment component: how scene files before Environment became a setting kept it
 ///        (readScene() folds it into the setting).

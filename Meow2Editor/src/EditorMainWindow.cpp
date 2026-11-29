@@ -222,7 +222,8 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                                                          .jobs = deps.world.jobs(),
                                                          .physics = deps.physics,
                                                          .log = deps.log,
-                                                         .input = &deps.input});
+                                                         .input = &deps.input,
+                                                         .physics2D = deps.physics2D});
     connect(
         &m_gameDock->renderScaleBox(), &QComboBox::activated, this, [this](int index)
         { run(u"viewport.setRenderScale"_s, {{u"percent"_s, m_gameDock->renderScaleBox().itemData(index).toInt()}}); });
@@ -420,6 +421,8 @@ void EditorMainWindow::createMenusAndToolbar()
     auto* newAction = new QAction(u"New scene"_s, this);
     newAction->setShortcut(QKeySequence::New);
     connect(newAction, &QAction::triggered, this, [this] { newScene(); });
+    auto* new2DAction = new QAction(u"New 2D scene"_s, this);
+    connect(new2DAction, &QAction::triggered, this, [this] { newScene(true); });
     auto* open = new QAction(u"Open scene…"_s, this);
     open->setShortcut(QKeySequence::Open);
     connect(open, &QAction::triggered, this,
@@ -659,6 +662,7 @@ void EditorMainWindow::createMenusAndToolbar()
 
     QMenu* file = menuBar()->addMenu(u"&File"_s);
     file->addAction(newAction);
+    file->addAction(new2DAction);
     file->addAction(open);
     m_recentMenu = file->addMenu(u"Open recent"_s);
     file->addAction(save);
@@ -853,10 +857,10 @@ bool EditorMainWindow::resolveUnsaved()
     return false;
 }
 
-bool EditorMainWindow::newScene()
+bool EditorMainWindow::newScene(bool twoD)
 {
     // The user answered (or nothing was unsaved), so the command may drop what's left.
-    return resolveUnsaved() && tryRun(u"scene.new"_s, {{u"discard"_s, true}});
+    return resolveUnsaved() && tryRun(u"scene.new"_s, {{u"discard"_s, true}, {u"mode"_s, twoD ? u"2d"_s : u"3d"_s}});
 }
 
 bool EditorMainWindow::openScene(const QString& path)

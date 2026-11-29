@@ -200,13 +200,31 @@ entt::entity EditorWorld::instanceEntity(std::uint32_t slot) const
     return slot < m_instanceEntities.size() ? m_instanceEntities[slot] : entt::entity{entt::null};
 }
 
-void EditorWorld::newScene(const FreshGpu& freshGpu)
+void EditorWorld::newScene(const FreshGpu& freshGpu, Scene::SceneMode mode)
 {
     if (freshGpu)
     {
         static_cast<void>(freshGpu()); // the old scene's meshes go
     }
     Fresh fresh = makeScene();
+    if (mode == Scene::SceneMode::TwoD)
+    {
+        // Looking at the XY plane from the front: orthographic, so sprites keep their size wherever they are.
+        const entt::entity camera = fresh.scene->create("Main camera");
+        fresh.hierarchy->add(camera, {.position = {0.0F, 0.0F, -10.0F}, .rotation = {}, .scale = {1.0F, 1.0F, 1.0F}});
+        Math::CameraLens lens{};
+        lens.type = Math::ProjectionType::Orthographic;
+        lens.orthographicHeight = 10.0F;
+        lens.nearZ = 0.1F;
+        lens.farZ = 1000.0F;
+        fresh.scene->registry().emplace<Scene::Camera>(camera, Scene::Camera{.lens = lens, .main = true});
+        Scene::Environment environment = c_newSceneEnvironment;
+        environment.mode = Scene::SceneMode::TwoD;
+        environment.exposure = 1.0F; // a 2D scene's colours are its sprites' and its background's
+        Scene::setEnvironment(*fresh.scene, environment);
+        adopt(std::move(fresh));
+        return;
+    }
     // A camera to see the game through, 8 m back on -Z and a little up, looking at the origin; and the sun.
     const entt::entity camera = fresh.scene->create("Main camera");
     const Math::Vec3 eye{0.0F, 2.5F, -8.0F};

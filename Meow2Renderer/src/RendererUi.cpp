@@ -153,6 +153,8 @@ Scene::Environment environmentFrom(const SunControls& sun)
     environment.sunAzimuth = sun.azimuthDegrees;
     environment.sunIntensity = sun.intensity;
     environment.exposure = sun.exposure;
+    environment.mode = sun.mode;
+    environment.background = sun.background;
     return environment;
 }
 
@@ -162,6 +164,8 @@ void applyEnvironment(const Scene::Environment& environment, SunControls& sun)
     sun.azimuthDegrees = environment.sunAzimuth;
     sun.intensity = environment.sunIntensity;
     sun.exposure = environment.exposure;
+    sun.mode = environment.mode;
+    sun.background = environment.background;
 }
 
 StatsActions drawStatsWindow(const StatsInfo& info, const UiFonts& fonts, SunControls* sun)

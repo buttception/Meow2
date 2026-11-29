@@ -5,6 +5,7 @@
 
 #include <Meow2/Math/Scalar.h>
 #include <Meow2/Math/Transform.h>
+#include <Meow2/Physics2D/PhysicsComponents2D.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
 #include <algorithm>
@@ -221,6 +222,63 @@ std::vector<Renderer::DebugLine> colliderLines(const Scene::Scene& scene, std::s
             }
         }
         outline(collider, *split, mesh, lines);
+    }
+
+    // 2D colliders: their outline in the entity's XY plane (its world matrix places and scales it).
+    for (const auto [entity, collider] : registry.view<Physics2D::Collider2D>().each())
+    {
+        const auto* world = registry.try_get<Scene::WorldTransform>(entity);
+        if (world == nullptr || !isSelected(entity))
+        {
+            continue;
+        }
+        const DirectX::XMMATRIX matrix = DirectX::XMLoadFloat4x4(&world->matrix);
+        const auto at = [&matrix, &collider](float x, float y)
+        {
+            Math::Vec3 out;
+            DirectX::XMStoreFloat3(
+                &out, DirectX::XMVector3TransformCoord(
+                          DirectX::XMVectorSet(collider.offsetX + x, collider.offsetY + y, 0.0F, 1.0F), matrix));
+            return out;
+        };
+        std::vector<std::array<float, 2>> loop; // the outline, closed
+        constexpr int c_segments = 32;
+        const auto arc = [&loop](float cx, float cy, float radius, float from, float to)
+        {
+            for (int i = 0; i <= c_segments / 2; ++i)
+            {
+                const float angle = from + (to - from) * static_cast<float>(i) / static_cast<float>(c_segments / 2);
+                loop.push_back({cx + radius * std::cos(angle), cy + radius * std::sin(angle)});
+            }
+        };
+        constexpr float c_pi = std::numbers::pi_v<float>;
+        switch (collider.shape)
+        {
+            case Physics2D::ColliderShape2D::Box:
+            {
+                const float w = collider.width * 0.5F;
+                const float h = collider.height * 0.5F;
+                loop = {{-w, -h}, {w, -h}, {w, h}, {-w, h}};
+                break;
+            }
+            case Physics2D::ColliderShape2D::Circle:
+                arc(0.0F, 0.0F, collider.radius, 0.0F, c_pi);
+                arc(0.0F, 0.0F, collider.radius, c_pi, 2.0F * c_pi);
+                break;
+            case Physics2D::ColliderShape2D::Capsule:
+            {
+                const float straight = std::max(collider.height * 0.5F - collider.radius, 0.0F);
+                arc(0.0F, straight, collider.radius, 0.0F, c_pi);         // the top cap
+                arc(0.0F, -straight, collider.radius, c_pi, 2.0F * c_pi); // the bottom cap
+                break;
+            }
+        }
+        for (std::size_t i = 0; i < loop.size(); ++i)
+        {
+            const auto& from = loop[i];
+            const auto& to = loop[(i + 1) % loop.size()];
+            lines.push_back({.from = at(from[0], from[1]), .to = at(to[0], to[1]), .color = c_colliderColor});
+        }
     }
 
     // Characters: their capsule, standing on the entity's origin, upright whatever the entity's rotation.

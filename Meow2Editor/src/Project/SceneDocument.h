@@ -142,7 +142,8 @@ private:
     /// @brief Fails when there are unsaved changes and `discard` isn't set.
     [[nodiscard]] Result<void> checkUnsaved(const QJsonObject& parameters) const;
     /// @brief Starts a new, untitled scene.
-    void startNewScene();
+    /// @param mode A 3D scene, or a 2D one (EditorWorld::newScene()).
+    void startNewScene(Scene::SceneMode mode = Scene::SceneMode::ThreeD);
     /// @brief Opens a scene file of the project (already checked).
     [[nodiscard]] Result<void> openScene(const QString& path);
     /// @brief Saves to a scene file of the project (already checked) and makes it the scene's file.

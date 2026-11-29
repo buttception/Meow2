@@ -241,7 +241,7 @@ meow2_add_test_suite(
 meow2_add_test_suite(
     TARGET    Meow2EnginePhysics2DTests
     MODULE    Physics2D
-    SOURCES   Physics2D/PhysicsWorld2DTests.cpp)
+    SOURCES   Physics2D/PhysicsScene2DTests.cpp Physics2D/PhysicsWorld2DTests.cpp)
 
 # Scene (entities and components on EnTT).
 meow2_add_test_suite(

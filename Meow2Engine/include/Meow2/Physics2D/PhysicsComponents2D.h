@@ -1,0 +1,77 @@
+#pragma once
+
+/// @file
+/// @brief The 2D physics components: RigidBody2D and Collider2D, turned into PhysicsWorld2D bodies by PhysicsScene2D.
+
+#include <Meow2/Physics2D/PhysicsTypes2D.h>
+#include <Meow2/Scene/ComponentRegistry.h>
+
+#include <array>
+#include <cstdint>
+#include <string_view>
+
+namespace Meow2::Physics2D
+{
+/// @brief Makes an entity a 2D rigid body: its Collider2D, and its descendants' (those not under another RigidBody2D),
+///        become one body in the XY plane. Unity's rules, as in 3D (Physics::RigidBody). A component: plain data.
+struct RigidBody2D
+{
+    MotionType motion = MotionType::Dynamic; ///< Moved by the simulation, by its transform (kinematic), or never.
+    float mass = 0.0F;                       ///< kg; 0: from the colliders' area and density.
+    float linearDamping = 0.0F;              ///< Slows its movement (1/s); ≥ 0.
+    float angularDamping = 0.0F;             ///< Slows its spin (1/s); ≥ 0.
+    float gravityScale = 1.0F;               ///< Multiplies gravity (0: floats).
+    bool fixedRotation = false;              ///< Never turns: platformer characters.
+    bool continuous = false;                 ///< A bullet: doesn't tunnel through other moving bodies.
+    bool allowSleep = true;                  ///< May sleep at rest.
+};
+
+/// @brief The shape of a Collider2D.
+enum class ColliderShape2D : std::uint8_t
+{
+    Box,     ///< `width` × `height`.
+    Circle,  ///< `radius`.
+    Capsule, ///< Upright: `height` overall (round ends included), `radius` wide.
+};
+
+/// @brief A collision shape in the entity's local XY plane, scaled by its world scale (X and Y). Without a
+///        RigidBody2D on it or an ancestor it's static scenery. A component: plain data.
+struct Collider2D
+{
+    ColliderShape2D shape = ColliderShape2D::Box; ///< Which shape.
+    float offsetX = 0.0F;                         ///< Its centre across the entity, local units.
+    float offsetY = 0.0F;                         ///< Its centre up the entity.
+    float width = 1.0F;                           ///< Box: width; > 0.
+    float height = 1.0F;                          ///< Box: height; capsule: overall height; > 0.
+    float radius = 0.5F;                          ///< Circle and capsule; > 0.
+    float density = 1.0F;                         ///< kg/m²; its body's mass is area × density unless set.
+    float friction = 0.6F;                        ///< 0 (ice) and up.
+    float restitution = 0.0F;                     ///< Bounciness, 0 to 1.
+    bool sensor = false;                          ///< Detects bodies without pushing them.
+    bool oneWay = false;                          ///< A one-way platform: bodies land on it from above (its local +Y)
+                                                  ///< and pass through from below and the sides.
+};
+
+/// @brief Registers RigidBody2D and Collider2D for scene files, the Inspector and MCP.
+/// @param registry Where.
+void registerPhysics2DComponents(Scene::ComponentRegistry& registry);
+} // namespace Meow2::Physics2D
+
+namespace Meow2::Scene
+{
+/// @brief Physics2D::MotionType's names in files and the Inspector.
+template <>
+struct EnumNames<Physics2D::MotionType>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 3> c_names{"static", "kinematic", "dynamic"};
+};
+
+/// @brief ColliderShape2D's names in files and the Inspector.
+template <>
+struct EnumNames<Physics2D::ColliderShape2D>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 3> c_names{"box", "circle", "capsule"};
+};
+} // namespace Meow2::Scene

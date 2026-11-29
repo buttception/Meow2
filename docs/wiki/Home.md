@@ -44,6 +44,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Physics (`PhysicsWorld`: bodies, shapes, layers, queries, contact events, joints, height fields, characters; Jolt or None) | [Physics](Physics.md) | ✅ M8 |
 | Physics 2D (`PhysicsWorld2D`: bodies, circles to chains, one-way platforms, layers, queries, contact events; Box2D or None) | [Physics2D](Physics2D.md) | 🟨 M9 |
 | Sprites (`SpriteRenderer`, `SpriteAnimation`, `SpritePass`: atlases, sprite sheets, 9-slice, sorting) | [Sprites](Sprites.md) | 🟨 M9 |
+| 2D scenes (`mode = "2d"`, the 2D editor view and gizmo, `RigidBody2D` and `Collider2D` in Play, test scenes) | [Scenes2D](Scenes2D.md) | 🟨 M9 |
 | Window (SDL3, settings in the config) | [Window](Window.md) | ✅ M2 |
 | Editor (Qt main window, viewports, commands and undo, scenes, editing docks, gizmos, debug tools, frame capture) | [Editor](Editor.md) | ✅ M7 |
 | MCP server: the editor driven by AI agents, headless mode, screenshots | [Mcp](Mcp.md) | ✅ M7 |

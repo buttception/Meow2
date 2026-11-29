@@ -12,6 +12,14 @@
 
 namespace Meow2::Scene
 {
+/// @brief SceneMode's names in files and the Scene settings dock (only the Environment setting uses it).
+template <>
+struct EnumNames<SceneMode>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 2> c_names{"3d", "2d"};
+};
+
 namespace Detail
 {
 double floatToDouble(float value)
@@ -300,12 +308,29 @@ void registerSceneComponents(ComponentRegistry& registry)
     // A scene setting (in the registry's context, Environment.h), described here like a component so files, the
     // Scene settings dock and agents read and write its fields the same way.
     ComponentDesc environmentDesc = component<Environment>(
-        "Environment", 1,
+        "Environment", 2,
         {field<Environment>("sunElevation", [](Environment& c) -> auto& { return c.sunElevation; }),
          field<Environment>("sunAzimuth", [](Environment& c) -> auto& { return c.sunAzimuth; }),
          field<Environment>("sunColor", [](Environment& c) -> auto& { return c.sunColor; }),
          field<Environment>("sunIntensity", [](Environment& c) -> auto& { return c.sunIntensity; }),
-         field<Environment>("exposure", [](Environment& c) -> auto& { return c.exposure; })});
+         field<Environment>("exposure", [](Environment& c) -> auto& { return c.exposure; }),
+         field<Environment>("mode", [](Environment& c) -> auto& { return c.mode; }),
+         field<Environment>("background", [](Environment& c) -> auto& { return c.background; })});
+    // Version 2 added 2D scenes (`mode`, `background`): an older file is a 3D scene; an older build drops them, and
+    // sees a 2D scene as a 3D one.
+    environmentDesc.migrations.push_back({.from = 1,
+                                          .up =
+                                              [](FieldTable& table)
+                                          {
+                                              table.emplace("mode", std::string{"3d"});
+                                              table.emplace("background", std::vector<double>{0.19, 0.3, 0.47, 1.0});
+                                          },
+                                          .down =
+                                              [](FieldTable& table)
+                                          {
+                                              table.erase("mode");
+                                              table.erase("background");
+                                          }});
     environmentDesc.setting = true;
     registry.add(std::move(environmentDesc));
 }

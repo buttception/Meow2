@@ -67,7 +67,8 @@ The frame is chosen when drawing, from the app's clock, so the SpriteRenderer is
 ## Not yet
 
 - **Tilemaps**: they need a list-of-integers field type in the component registry (the tiles), so they're their own PR.
-- **2D projects**: an orthographic main camera, the 3D passes off in a scene with no 3D content, 2D gizmos and camera in the editor, and 2D physics components (the next M9 PR).
+- **Atlas bleeding**: a linear-filtered sprite from a mipmapped atlas picks up a little of its neighbours when drawn small (smaller mip levels blend across region edges). Leave a few pixels of padding between regions, or turn mipmaps off for the atlas (the `Animation2D` test scene shows it).
+- **2D scenes** are on their own page: [2D scenes](Scenes2D.md).
 - **Picking sprites** in the editor viewport (clicking one to select it), and their bounds for framing the camera on them (F).
 
 ## Tests

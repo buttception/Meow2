@@ -24,6 +24,7 @@
 #include <Meow2/Core/Platform.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Physics/PhysicsComponents.h>
+#include <Meow2/Physics2D/PhysicsComponents2D.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
@@ -108,6 +109,7 @@ protected:
         Scene::registerSceneComponents(registry);
         Renderer::registerRenderComponents(registry);
         Physics::registerPhysicsComponents(registry);
+        Physics2D::registerPhysics2DComponents(registry);
         return registry;
     }();
     /// @brief Without a GPU: entities and cameras only.

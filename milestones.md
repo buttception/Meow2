@@ -303,8 +303,9 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - ✅ **PR 1 2D physics** — #252 / PR #253: **Box2D** v3.2 (MIT, submodule, owner-approved 2026-11-29) in a `Physics2D` module (`PhysicsWorld2D`), modular like the 3D one (`MEOW2_PHYSICS2D_BACKEND=Box2D|None`): chain shapes for terrain, one-way platforms, 2D queries and events; scene components, joints and a 2D character come with 2D projects
 - ✅ **PR 2 Sprites** — #254 / PR #255: `SpriteRenderer` (atlas regions, tint, pivot, flips, sorting layer and order, nearest or linear, 9-slice) and `SpriteAnimation` (sprite sheets), drawn by an engine `SpritePass` in the editor and Meow2Renderer after the 3D scene, tested against its depth. Built on the CPU and drawn in one instanced draw from a per-frame buffer rather than through the instance buffer (see techstack §11)
 - **Tilemaps** (a list-of-integers field type for the tiles), in their own PR
-- **2D projects**: an orthographic main camera, pixels per unit, the 3D passes (sky, shadows, G-buffer) off when a scene has no 3D content
-- Editor: 2D gizmos and camera, a sprite inspector, MCP commands
+- ✅ **PR 3 2D scenes** — #256 / PR #257 (owner request 2026-11-29): a scene setting (`Environment.mode`, `background`), File → New 2D scene, the editor's orthographic front view and planar gizmo, the background instead of the sky; `RigidBody2D` and `Collider2D` (box, circle, capsule, one-way, sensor) run by Play on Box2D; test scenes in the local test project
+- Later: polygon and chain colliders (with tilemaps), 2D joints and a 2D character, an XY grid, picking sprites
+- Later: **Live2D-style animation**, our own (owner decision 2026-11-29): layered 2D meshes that deform with parameters (breathing, blinking, head turns) and bones, edited in the editor; no Cubism SDK
 
 ## M10 — Scripting ⬜
 **Goal:** gameplay code outside the engine: scripts that drive entities and physics, edited and reloaded from the editor (owner request 2026-11-09).
@@ -402,3 +403,4 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - 2026-11-29 — M8 done (0.9.0): the character controller, joints and height fields (#248 / PR #249).
 - 2026-11-29 — M9 PR 1: 2D physics on Box2D (#252 / PR #253), owner-approved.
 - 2026-11-29 — M9 PR 2: sprites (#254 / PR #255); tilemaps split into their own PR; sprites drawn from their own buffer, not the instance buffer.
+- 2026-11-29 — M9 PR 3: 2D scenes and 2D physics components (#256 / PR #257); Live2D-style animation added to M9 as our own, later (owner decision).
