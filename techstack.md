@@ -79,6 +79,7 @@ Engine code is grouped by **subsystem**, then **module**, then (in `src/` only) 
 | `Graphics` | `Rhi`, `Shader`, `Renderer` | `Vulkan`, `D3D12` (Rhi), `Dxc` (Shader) |
 | `Assets` | files directly in `Assets/` (asset core), `Shader`, `Texture`, `Material`, `Gltf` | — |
 | `Physics` | files directly in `Physics/` | one per library (`Box3D`, `Jolt`, `PhysX`; §14) |
+| `Physics2D` | files directly in `Physics2D/` | one per library (`Box2D`; §14) |
 | `Audio` | files directly in `Audio/` (planned, M11) | one per library |
 | `GameUi` | files directly in `GameUi/` | — |
 | `Packaging` | files directly in `Packaging/` | — |
@@ -110,6 +111,7 @@ Examples:
 | `MEOW2_BUILD_TESTS` | ON | |
 | `MEOW2_GPU_TESTS` | OFF | Tests needing a GPU (labels `gpu`, `visual`) |
 | `MEOW2_PHYSICS_BACKEND` | `Jolt` | The physics library (§14): `Jolt`, or `None` to build the engine without physics (`PhysicsWorld::create()` then fails with `Unsupported`) |
+| `MEOW2_PHYSICS2D_BACKEND` | `Box2D` | The 2D physics library (§14): `Box2D`, or `None` to build the engine without 2D physics (`PhysicsWorld2D::create()` then fails with `Unsupported`); independent of the 3D one |
 | `MEOW2_SIMD` | `AVX2` | x64 instruction set for the whole build: `AVX2` (+ FMA3, F16C) or `SSE4.2`; every app checks the CPU at startup (§10) |
 | `MEOW2_SHADER_TOOLS` | ON | Downloads the pinned DXC (`MEOW2_DXC_DIR` uses an unpacked release instead); off, shaders can't be compiled, only loaded |
 | `MEOW2_MSVC_MP` | OFF | MSVC `/MP` for Visual Studio solutions (owner request 2026-11-14); no effect with Ninja, which compiles files in parallel itself |
@@ -150,6 +152,7 @@ ctest --preset windows-msvc-debug -L unit
 | Renderer | `Renderer`, render graph | on RHI only | |
 | Assets | `AssetManager`, `importGltf`, `decodeImage` | asset core and shader assets (M4, §13a); glTF **2.0** importer, `.gltf` and `.glb`, through **cgltf**; PNG/JPEG through **stb_image**; textures cooked to BC7/BC5 `.m2texture` through **DirectXTex** | §13, §13a |
 | Physics | `PhysicsLibrary`, `PhysicsWorld` (bodies, shapes, layers, queries, contact and sensor events) | **Jolt** (M8); Box3D possible later | selected at build time, or `None` (§14); 2D through Box2D in its own module (M9) |
+| Physics2D | `PhysicsLibrary2D`, `PhysicsWorld2D` (bodies, shapes incl. chains, layers, one-way platforms, queries, contact and sensor events) | **Box2D** v3.2 (M9) | selected at build time, or `None` (§14) |
 | GameUI | `UiContext`, widgets | in-house, drawn via Renderer | Used by `Meow2Player` |
 | Packaging | `GamePackager` | in-house | Editor export |
 | Audio | `AudioSystem`, `AudioSource`, `AudioListener` | **⚠ OPEN** (M11): miniaudio considered | selected at build time; mixing off the main thread, `MemTag::Audio` |
@@ -179,6 +182,7 @@ Upgrading one is its own `chore/` PR. **Adding any submodule requires owner perm
 | DirectXMath may2026 | math | MIT | submodule; header-only, own INTERFACE target (`DirectXMath::DirectXMath`, linked PUBLIC: the `Meow2/Math` public-header exception); a `sal.h` shim (`Meow2Engine/shims/`) on its include path off Windows |
 | spdlog v1.17.0 | logging (bundled fmt; static library, no default logger, wchar file names on Windows) | MIT | submodule |
 | Jolt Physics v5.7.0 | rigid-body physics (§14) | MIT | submodule (owner-approved 2026-11-26); built from its own `Jolt/Jolt.cmake` (inside a CMake function, since it sets `CMAKE_CXX_STANDARD` 17 for its scope) as a SYSTEM target outside the engine's warnings; asserts on in Debug and RelWithDebInfo; its SIMD level comes from our global flags (`MEOW2_SIMD`), its memory under `MemTag::Physics`, its jobs on our JobSystem. Only included under `src/Physics/Jolt/` |
+| Box2D v3.2.0 | 2D rigid-body physics (§14) | MIT | submodule (owner-approved 2026-11-29); a C17 library built from its sources as its own target (`meow2_box2d`, without its CMake project: install rules, samples and a Tracy it fetches) outside the engine's warnings; asserts in Debug and RelWithDebInfo, routed to ours; its SIMD follows `MEOW2_SIMD` (its 8-wide solver needs `/arch:AVX2` on MSVC and is picked at runtime); its memory under `MemTag::Physics`, its tasks on our JobSystem. Only included under `src/Physics2D/Box2D/` |
 | Dear ImGui v1.93.0-docking | Meow2Renderer UI | MIT | submodule (owner request, 2026-11-07); built as `meow2_imgui` only with the Renderer, never in the engine or Player; memory under `MemTag::ImGui`; its own backends aren't used: input comes from engine events and it draws through the RHI (`shaders/ImGui.hlsl`). `IMGUI_DISABLE_OBSOLETE_FUNCTIONS` |
 | Vulkan-Headers, volk vulkan-sdk-1.4.363.0 | Vulkan headers + loader-less function loading | Apache-2.0 / MIT | submodule; volk static, own target, X11 and Wayland types declared by volk (no X headers needed) |
 | VulkanMemoryAllocator v3.5.0 | VK memory | MIT | submodule; implementation in its own library, outside the engine's warnings |
@@ -385,7 +389,7 @@ All three:           SDL gamepads ─► SdlGamepadSource ─┘            │
 - **Modular** (owner decision 2026-11-09): `PhysicsWorld` etc. are designed around concepts shared by Box3D, Jolt and PhysX (bodies, shapes, layers/filters, queries, character controller); the backend is chosen at build time (§3) and can be `None`, which builds the engine without physics. Shared contract tests run on every backend.
 - **Jolt first** (owner decision 2026-11-26): mature, used in shipped games and Godot, a job interface that maps onto our JobSystem, and a double-precision mode for large worlds. Box3D (Erin Catto, MIT, alpha since 2026-06) may replace it later: the interface uses only what both libraries offer, so that's a new `src/Physics/Box3D/` folder and an option value. PhysX stays a later option.
 - **Events** mean physical touching: one Begin and one End per body pair, sorted by id so every run gives the same order. A backend that drops contacts when bodies fall asleep (Jolt) keeps the pair touching until a body wakes and has parted.
-- **2D** (owner decision 2026-11-26): a native 2D library (Box2D v3) in its own `Physics2D` module, in the 2D milestone (M9), rather than a 3D world locked to a plane: 2D shapes and tools (chain shapes, one-way platforms) and roughly 2–4× less work per contact. See [Physics](docs/wiki/Physics.md).
+- **2D** (owner decision 2026-11-26): a native 2D library (Box2D v3) in its own `Physics2D` module, in the 2D milestone (M9), rather than a 3D world locked to a plane: 2D shapes and tools (chain shapes, one-way platforms) and roughly 2–4× less work per contact. Box2D v3.2 (owner-approved 2026-11-29) behind `PhysicsWorld2D`, with the 3D rules (events per body pair, refused input, a `None` backend); chains are solid on their left, so ground drawn left to right has a solid top. See [Physics](docs/wiki/Physics.md) and [Physics2D](docs/wiki/Physics2D.md).
 - **In scenes** (owner decisions 2026-11-27): `RigidBody` and `Collider` components with Unity's rules (a Collider without a RigidBody is static; a RigidBody and the colliders of its descendants make one compound body; world scale scales colliders; mesh colliders are triangles when static and a convex hull on a body), turned into bodies by `PhysicsScene`, which writes dynamic poses back into `LocalTransform` each fixed step. The editor's **Play** runs it and **Stop** restores the scene from a snapshot taken at Play (as Unity and Unreal do); undo and file commands are off while playing.
 - **Characters, joints and terrain** (M8, #248): the character controller is a kinematic virtual character (Jolt's `CharacterVirtual`) moved by the caller's velocity, gravity included, standing on its feet; joints (fixed, hinge, slider, distance) are made in world space; height fields are static only. In scenes they are the `CharacterController` and `Joint` components and a `heightField` Collider shape whose heights come from a grayscale texture through a callback the app provides.
 - Engine-side types only in the interface; each library's types stay in its `src/Physics/<Backend>/` folder.
@@ -782,3 +786,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-11-27 — §14: physics components with Unity's collider rules, `PhysicsScene`, and Play/Stop in the editor with Stop restoring the scene (owner decisions).
 - 2026-11-28 — §2/§13a: `Assets/Material` module; material files and instances, slot overrides, texture import settings in the `.meta` (owner decisions).
 - 2026-11-29 — §14: a virtual character controller, joints in world space and static height fields (with their components); M8 done (0.9.0).
+- 2026-11-29 — §2/§3/§4/§14: Box2D v3.2.0 added (owner-approved) behind a `Physics2D` module (`PhysicsWorld2D`), `MEOW2_PHYSICS2D_BACKEND=Box2D|None` (M9 PR 1).

@@ -8,6 +8,9 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+- 2D physics for 2D games: rigid bodies on Box2D 3.2 behind the engine's own `PhysicsWorld2D`, the 2D twin of the 3D physics. Circles, boxes, capsules, polygons, line segments and compounds; chain shapes for terrain, which bodies slide along without catching on the seams; one-way platforms you jump up through and land on; collision layers; forces, torque, impulses, kinematic moves and fixed rotation for platformer characters; ray, shape-cast and overlap queries; and contact and sensor events, one begin and one end per pair of bodies. It runs on the engine's job threads, gives the same results on every machine and thread count, its memory shows up as "Physics", and `MEOW2_PHYSICS2D_BACKEND=None` builds the engine without it. Scene components and the editor follow (#253).
+
 ## [0.9.0] — 2026-11-29
 
 M8, physics: rigid bodies, joints, terrain and a walking character on Jolt Physics, played in the editor.
