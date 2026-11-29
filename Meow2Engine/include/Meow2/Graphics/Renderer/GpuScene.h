@@ -540,6 +540,33 @@ public:
         return static_cast<std::uint32_t>(m_materials.size());
     }
 
+    /// @brief A texture added with addTexture(), on the current device: what passes outside the scene (sprites) sample
+    ///        through its bindless index. Its pixels are uploaded by the next addPasses(), before any later pass.
+    /// @param index From addTexture().
+    /// @return Its handle; unset for an index out of range.
+    [[nodiscard]] Rhi::TextureHandle texture(std::uint32_t index) const
+    {
+        return index < m_textures.size() ? m_textures[index].texture : Rhi::TextureHandle{};
+    }
+
+    /// @brief A texture's bindless index on the current device, for shaders outside the scene (sprites).
+    /// @param index From addTexture().
+    /// @return Its heap index; Rhi::c_invalidBindlessIndex for an index out of range.
+    [[nodiscard]] std::uint32_t textureHeapIndex(std::uint32_t index) const;
+
+    /// @brief A texture's full-size width and height.
+    /// @param index From addTexture().
+    /// @return Pixels; zero for an index out of range.
+    [[nodiscard]] std::array<std::uint32_t, 2> textureSize(std::uint32_t index) const
+    {
+        if (index >= m_textures.size() || m_textures[index].cooked.mips.empty())
+        {
+            return {0, 0};
+        }
+        const auto& top = m_textures[index].cooked.mips.front();
+        return {top.width, top.height};
+    }
+
     /// @brief How many textures were added, for statistics.
     /// @return The count.
     [[nodiscard]] std::uint32_t textureCount() const

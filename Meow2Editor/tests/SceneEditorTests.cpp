@@ -3,6 +3,7 @@
 
 #include "EditorTestRig.h"
 
+#include <Meow2/Graphics/Renderer/Sprites.h>
 #include <Meow2/Scene/Camera.h>
 #include <Meow2/Scene/Environment.h>
 
@@ -166,6 +167,61 @@ TEST_F(SceneEditorTest, ComponentsAddRemoveSetField)
     // A transform with children stays.
     ok(m_commands, u"entity.create", {{u"name"_s, u"Child"_s}, {u"parent"_s, id}});
     EXPECT_FALSE(m_commands.execute(u"component.remove", {{u"id"_s, id}, {u"component"_s, u"LocalTransform"_s}}));
+}
+
+// #254 T10: sprites through the same commands as every component (so the Inspector and MCP have them): listed with
+// their fields and enum values, added, edited and undone.
+TEST_F(SceneEditorTest, SpriteComponentsThroughCommands)
+{
+    const QJsonArray components = ok(m_commands, u"component.list").value(u"components").toArray();
+    QJsonObject sprite;
+    bool animation = false;
+    for (const QJsonValue& component : components)
+    {
+        const QString name = component.toObject().value(u"name").toString();
+        sprite = name == u"SpriteRenderer"_s ? component.toObject() : sprite;
+        animation = animation || name == u"SpriteAnimation"_s;
+    }
+    ASSERT_FALSE(sprite.isEmpty()) << "SpriteRenderer is listed";
+    EXPECT_TRUE(animation) << "and SpriteAnimation";
+    bool filterListed = false;
+    for (const QJsonValue& field : sprite.value(u"fields").toArray())
+    {
+        if (field.toObject().value(u"name").toString() == u"filter"_s)
+        {
+            filterListed = true;
+            EXPECT_EQ(field.toObject().value(u"values").toArray(), (QJsonArray{u"linear"_s, u"nearest"_s}));
+        }
+    }
+    EXPECT_TRUE(filterListed);
+
+    const QString id = ok(m_commands, u"entity.create", {{u"name"_s, u"Hero"_s}}).value(u"id").toString();
+    const entt::entity entity = entityOf(m_world, id);
+    ok(m_commands, u"component.add", {{u"id"_s, id}, {u"component"_s, u"SpriteRenderer"_s}});
+    ok(m_commands, u"component.add", {{u"id"_s, id}, {u"component"_s, u"SpriteAnimation"_s}});
+    const QString texture = QString::fromStdString(m_ids.next<Meow2::IdKind::Asset>().uuid().toString());
+    ok(m_commands, u"component.setField",
+       {{u"id"_s, id}, {u"component"_s, u"SpriteRenderer"_s}, {u"field"_s, u"texture"_s}, {u"value"_s, texture}});
+    ok(m_commands, u"component.setField",
+       {{u"id"_s, id}, {u"component"_s, u"SpriteRenderer"_s}, {u"field"_s, u"filter"_s}, {u"value"_s, u"nearest"_s}});
+    ok(m_commands, u"component.setField",
+       {{u"id"_s, id}, {u"component"_s, u"SpriteAnimation"_s}, {u"field"_s, u"columns"_s}, {u"value"_s, 8}});
+    const auto& registry = m_world.scene().registry();
+    EXPECT_EQ(registry.get<Meow2::Renderer::SpriteRenderer>(entity).texture.uuid().toString(), texture.toStdString());
+    EXPECT_EQ(registry.get<Meow2::Renderer::SpriteRenderer>(entity).filter, Meow2::Renderer::SpriteFilter::Nearest);
+    EXPECT_EQ(registry.get<Meow2::Renderer::SpriteAnimation>(entity).columns, 8);
+    EXPECT_FALSE(m_commands.execute(
+        u"component.setField",
+        {{u"id"_s, id}, {u"component"_s, u"SpriteRenderer"_s}, {u"field"_s, u"drawMode"_s}, {u"value"_s, u"tiled"_s}}))
+        << "not one of the draw modes";
+    ASSERT_TRUE(m_commands.execute(u"edit.undo")); // the columns
+    ASSERT_TRUE(m_commands.execute(u"edit.undo")); // the filter
+    EXPECT_EQ(registry.get<Meow2::Renderer::SpriteRenderer>(entity).filter, Meow2::Renderer::SpriteFilter::Linear);
+    EXPECT_EQ(registry.get<Meow2::Renderer::SpriteAnimation>(entity).columns, 1);
+
+    // Without a GPU scene nothing is gathered; the world keeps no sprites.
+    m_world.update(nullptr);
+    EXPECT_TRUE(m_world.sprites().empty());
 }
 
 TEST_F(SceneEditorTest, QueriesDescribeTheScene)

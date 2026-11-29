@@ -832,6 +832,15 @@ Result<std::uint32_t> GpuScene::addTexture(Assets::CookedTexture texture, std::s
     return index;
 }
 
+std::uint32_t GpuScene::textureHeapIndex(std::uint32_t index) const
+{
+    if (index >= m_textures.size() || !m_device.hasDevice())
+    {
+        return Rhi::c_invalidBindlessIndex;
+    }
+    return m_device.device().bindlessIndex(m_textures[index].texture);
+}
+
 void GpuScene::writeMaterial(Rhi::IRhiDevice& device, std::uint32_t index)
 {
     const MaterialDesc& material = m_materials[index];

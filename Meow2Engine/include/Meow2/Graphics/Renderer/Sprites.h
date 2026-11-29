@@ -1,0 +1,171 @@
+#pragma once
+
+/// @file
+/// @brief Sprites: the SpriteRenderer and SpriteAnimation components, and turning them into quads to draw
+///        (SpritePass draws them).
+
+#include <Meow2/Core/Id/Uuid.h>
+#include <Meow2/Math/Color.h>
+#include <Meow2/Math/Types.h>
+#include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scene/Scene.h>
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+namespace Meow2::Renderer
+{
+/// @brief How a sprite fills its rectangle.
+enum class SpriteDrawMode : std::uint8_t
+{
+    Simple, ///< The region stretched over the sprite, its size the region's pixels over pixelsPerUnit.
+    Sliced, ///< 9-slice: the corners keep their size, the edges stretch one way and the middle both, to fill
+            ///< `width` × `height` (panels, buttons, speech bubbles).
+};
+
+/// @brief How a sprite's texture is sampled.
+enum class SpriteFilter : std::uint8_t
+{
+    Linear,  ///< Smooth (painted art).
+    Nearest, ///< The closest texel: pixel art stays crisp at any size.
+};
+
+/// @brief Draws a texture, or a region of it, as a flat rectangle in the entity's local XY plane, facing −Z (towards
+///        a camera looking along +Z). Unlit, alpha-blended and sorted (see sortSprites()). A component: plain data.
+///
+/// Its size in world units is the region's pixels divided by `pixelsPerUnit` (Simple), or `width` × `height`
+/// (Sliced); the entity's transform moves, turns and scales it.
+struct SpriteRenderer
+{
+    AssetId texture{};                         ///< The texture asset; nothing is drawn without one.
+    Math::Color color{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear tint, multiplied with the texture; `a` is its opacity.
+    std::int32_t regionX = 0;                  ///< The region's left edge in the texture, pixels from the left.
+    std::int32_t regionY = 0;                  ///< The region's top edge, pixels from the top.
+    std::int32_t regionWidth = 0;              ///< The region's width in pixels; 0: the whole texture (and its height).
+    std::int32_t regionHeight = 0;             ///< The region's height in pixels; 0: the whole texture.
+    float pixelsPerUnit = 100.0F;              ///< Texture pixels per world unit (metre); > 0.
+    float pivotX = 0.5F;                       ///< Where the entity's origin is across the sprite: 0 left, 1 right.
+    float pivotY = 0.5F;                       ///< Where it is up the sprite: 0 bottom, 1 top.
+    bool flipX = false;                        ///< Mirrors it left to right (a character turning round).
+    bool flipY = false;                        ///< Mirrors it top to bottom.
+    std::int32_t sortingLayer = 0;             ///< Drawn in order of layer (background low, foreground high).
+    std::int32_t order = 0;                    ///< Then of order within the layer.
+    SpriteFilter filter = SpriteFilter::Linear;       ///< Smooth or pixel-art sampling.
+    SpriteDrawMode drawMode = SpriteDrawMode::Simple; ///< Stretched or 9-sliced.
+    float width = 1.0F;                               ///< Sliced: its width in world units.
+    float height = 1.0F;                              ///< Sliced: its height in world units.
+    std::int32_t borderLeft = 0;                      ///< Sliced: the left column's width in region pixels.
+    std::int32_t borderRight = 0;                     ///< Sliced: the right column's width in region pixels.
+    std::int32_t borderTop = 0;                       ///< Sliced: the top row's height in region pixels.
+    std::int32_t borderBottom = 0;                    ///< Sliced: the bottom row's height in region pixels.
+};
+
+/// @brief Plays a sprite sheet on the entity's SpriteRenderer: the region (or the whole texture) is a grid of
+///        `columns` × `rows` frames, numbered left to right and top to bottom, and frames `firstFrame` to
+///        `firstFrame + frameCount − 1` are shown in turn. The SpriteRenderer itself isn't changed (the frame is
+///        chosen when drawing), so saving a scene never saves an animation's moment. A component: plain data.
+struct SpriteAnimation
+{
+    std::int32_t columns = 1;      ///< Frames across the sheet; ≥ 1.
+    std::int32_t rows = 1;         ///< Frames down the sheet; ≥ 1.
+    std::int32_t firstFrame = 0;   ///< The first frame shown.
+    std::int32_t frameCount = 1;   ///< How many frames it plays; ≥ 1.
+    float framesPerSecond = 12.0F; ///< Speed; ≥ 0.
+    bool loop = true;              ///< Starts again after the last frame; otherwise stays on it.
+    bool playing = true;           ///< Whether it moves; stopped, it shows `firstFrame`.
+};
+
+/// @brief A texture as sprites see it: where shaders find it and its size. Plain data.
+struct SpriteTexture
+{
+    std::uint32_t heapIndex = 0; ///< Its bindless index (IRhiDevice::bindlessIndex()).
+    std::uint32_t width = 0;     ///< Full size, pixels.
+    std::uint32_t height = 0;    ///< Full size, pixels.
+};
+
+/// @brief Finds a texture asset's GPU texture for sprites, loading it if need be; empty if it can't be had (the sprite
+///        isn't drawn).
+using SpriteTextureLookup = std::function<std::optional<SpriteTexture>(AssetId)>;
+
+/// @brief One rectangle to draw: its corner and two edges in world space, its part of a texture, its tint, and what
+///        it sorts by. A Simple sprite is one; a Sliced one up to nine. Plain data.
+struct SpriteQuad
+{
+    Math::Vec3 origin{};                        ///< World position of its corner at texture coordinates `uv0`.
+    Math::Vec3 axisX{};                         ///< From that corner to the next along the sprite's width.
+    Math::Vec3 axisY{};                         ///< From that corner to the next up its height.
+    Math::Vec2 uv0{};                           ///< Texture coordinates at `origin` (u right, v down the image).
+    Math::Vec2 uv1{};                           ///< Texture coordinates at `origin + axisX + axisY`.
+    Math::Color color{1.0F, 1.0F, 1.0F, 1.0F};  ///< Linear tint and opacity.
+    std::uint32_t texture = 0;                  ///< SpriteTexture::heapIndex.
+    SpriteFilter filter = SpriteFilter::Linear; ///< How it's sampled.
+    std::int32_t sortingLayer = 0;              ///< SpriteRenderer::sortingLayer.
+    std::int32_t order = 0;                     ///< SpriteRenderer::order.
+    std::uint32_t entity = 0; ///< The entity's runtime number: the last tie-break, so ties keep one order.
+};
+
+/// @brief A sprite's part of its texture, in pixels: the region (or the whole texture), and the animation's frame of
+///        it if it has one.
+/// @param sprite    The sprite.
+/// @param animation Its animation, or null.
+/// @param size      The texture's width and height.
+/// @param seconds   The time the animation has played, in seconds.
+/// @return x, y (top left), width and height in pixels; a zero width or height when there's nothing to draw.
+[[nodiscard]] std::array<std::int32_t, 4> spriteRegion(const SpriteRenderer& sprite, const SpriteAnimation* animation,
+                                                       std::array<std::uint32_t, 2> size, double seconds);
+
+/// @brief The quads that draw a sprite: one (Simple), or up to nine (Sliced), with the entity's transform applied.
+/// @param sprite    The sprite.
+/// @param animation Its animation, or null.
+/// @param texture   Its texture.
+/// @param world     Its entity's local-to-world matrix (row vectors).
+/// @param seconds   The time its animation has played.
+/// @param entity    The entity's runtime number (SpriteQuad::entity).
+/// @param[out] out  The quads are added here; nothing is for an empty region or a size not above 0.
+void buildSpriteQuads(const SpriteRenderer& sprite, const SpriteAnimation* animation, const SpriteTexture& texture,
+                      const Math::Mat4& world, double seconds, std::uint32_t entity, std::vector<SpriteQuad>& out);
+
+/// @brief Every SpriteRenderer of a scene as quads, for entities with a WorldTransform and a texture the lookup finds.
+/// @param scene    The scene.
+/// @param textures Finds the sprites' textures.
+/// @param seconds  The time animations have played (the app's clock).
+/// @param[out] out Cleared, then filled.
+void gatherSprites(Scene::Scene& scene, const SpriteTextureLookup& textures, double seconds,
+                   std::vector<SpriteQuad>& out);
+
+/// @brief Puts quads in drawing order: by sorting layer, then order, then farthest from the camera first (so nearer
+///        transparent sprites blend over farther ones), then entity and the order they were added in (a sliced
+///        sprite's parts).
+/// @param quads          The quads.
+/// @param cameraPosition The camera's position.
+/// @param cameraForward  The direction it looks; the distance is measured along it, as depth is.
+void sortSprites(std::vector<SpriteQuad>& quads, const Math::Vec3& cameraPosition, const Math::Vec3& cameraForward);
+
+/// @brief Registers `SpriteRenderer` and `SpriteAnimation` for scene files and the Inspector (called by
+///        registerRenderComponents()).
+/// @param registry Where.
+void registerSpriteComponents(Scene::ComponentRegistry& registry);
+} // namespace Meow2::Renderer
+
+namespace Meow2::Scene
+{
+/// @brief SpriteDrawMode's names in files and the Inspector.
+template <>
+struct EnumNames<Renderer::SpriteDrawMode>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 2> c_names{"simple", "sliced"};
+};
+
+/// @brief SpriteFilter's names in files and the Inspector.
+template <>
+struct EnumNames<Renderer::SpriteFilter>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 2> c_names{"linear", "nearest"};
+};
+} // namespace Meow2::Scene

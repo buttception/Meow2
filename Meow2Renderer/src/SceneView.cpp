@@ -162,6 +162,35 @@ std::optional<Math::Aabb> SceneView::gather(std::vector<Renderer::InstanceDesc>&
     return Renderer::gatherInstances(*m_world, m_meshes, out, nullptr, m_materials->lookup());
 }
 
+std::vector<Renderer::SpriteQuad> SceneView::gatherSprites(double seconds)
+{
+    std::vector<Renderer::SpriteQuad> sprites;
+    if (m_materials == nullptr)
+    {
+        return sprites; // made by gather(), when the scene was loaded
+    }
+    const auto lookup = [this](AssetId texture) -> std::optional<Renderer::SpriteTexture>
+    {
+        if (m_failedSpriteTextures.contains(texture))
+        {
+            return std::nullopt;
+        }
+        Result<std::uint32_t> index = m_materials->requireTexture(texture);
+        if (!index)
+        {
+            m_failedSpriteTextures.insert(texture);
+            MEOW2_LOG_WARN(m_deps.log, "Sprite texture {} can't be loaded: {}", texture.uuid().toString(),
+                           index.error());
+            return std::nullopt;
+        }
+        const std::array<std::uint32_t, 2> size = m_gpu->textureSize(*index);
+        return Renderer::SpriteTexture{
+            .heapIndex = m_gpu->textureHeapIndex(*index), .width = size[0], .height = size[1]};
+    };
+    Renderer::gatherSprites(*m_world, lookup, seconds, sprites);
+    return sprites;
+}
+
 void SceneView::finishLoading()
 {
     m_hierarchy->update();

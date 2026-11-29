@@ -69,6 +69,8 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/SceneModel.cpp
         src/Graphics/Renderer/ShadowCascades.cpp
         src/Graphics/Renderer/SkyAtmosphere.cpp
+        src/Graphics/Renderer/SpritePass.cpp
+        src/Graphics/Renderer/Sprites.cpp
         src/Graphics/Renderer/ToneMapPass.cpp
         src/Graphics/Rhi/RenderDocCapture.cpp
         src/Graphics/Rhi/RhiDevice.cpp
@@ -157,6 +159,8 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/SceneModel.h
             include/Meow2/Graphics/Renderer/ShadowCascades.h
             include/Meow2/Graphics/Renderer/SkyAtmosphere.h
+            include/Meow2/Graphics/Renderer/SpritePass.h
+            include/Meow2/Graphics/Renderer/Sprites.h
             include/Meow2/Graphics/Renderer/ToneMapPass.h
             include/Meow2/Graphics/Rhi/IRhiCommandList.h
             include/Meow2/Graphics/Rhi/IRhiDevice.h
