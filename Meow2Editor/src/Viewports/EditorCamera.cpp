@@ -43,6 +43,11 @@ EditorCamera::EditorCamera()
 
 void EditorCamera::update(const Math::CameraInput& input, float deltaSeconds)
 {
+    if (m_2d)
+    {
+        update2D(input, deltaSeconds);
+        return;
+    }
     const bool fly = m_mode == CameraMode::Fly || input.rightDrag;
     if (fly && !m_flying)
     {
@@ -69,6 +74,9 @@ void EditorCamera::update(const Math::CameraInput& input, float deltaSeconds)
 void EditorCamera::focus(const Math::Vec3& center, float radius)
 {
     m_radius = std::max(radius, 1e-3F);
+    // 2D: centred on it, the whole sphere high, with a 10 % margin.
+    m_center2D = {center.x, center.y};
+    m_height2D = std::clamp(m_radius * 2.2F, c_minHeight2D, c_maxHeight2D);
     m_orbit = Math::frameScene(center, m_radius);
     // Far enough back for the whole sphere to fit the view: a sphere of radius r fills a lens of vertical field of
     // view f at r / sin(f / 2) (2 r at 60°); 10 % more leaves a margin. (frameScene()'s 1.7 r clipped tall models.)
@@ -80,6 +88,10 @@ void EditorCamera::focus(const Math::Vec3& center, float radius)
 
 void EditorCamera::viewAlong(const Math::Vec3& forward)
 {
+    if (m_2d)
+    {
+        return; // a 2D scene is always seen from the front
+    }
     const float length = std::sqrt(forward.x * forward.x + forward.y * forward.y + forward.z * forward.z);
     if (length <= 0.0F)
     {
@@ -124,6 +136,57 @@ void EditorCamera::setMode(CameraMode mode)
 
 Math::Transform EditorCamera::transform() const
 {
+    if (m_2d)
+    {
+        // Far back on −Z looking along +Z (the identity rotation), so the XY plane faces it.
+        return {.position = {m_center2D.x, m_center2D.y, -c_distance2D}, .rotation = {}, .scale = {1.0F, 1.0F, 1.0F}};
+    }
     return m_flying ? Math::flyTransform(m_fly) : Math::orbitTransform(m_orbit);
+}
+Math::CameraLens EditorCamera::lens() const
+{
+    if (!m_2d)
+    {
+        return Math::sceneLens(m_radius);
+    }
+    Math::CameraLens lens{};
+    lens.type = Math::ProjectionType::Orthographic;
+    lens.orthographicHeight = m_height2D;
+    lens.nearZ = 0.1F;
+    lens.farZ = c_distance2D * 100.0F;
+    return lens;
+}
+
+void EditorCamera::set2D(bool twoD)
+{
+    m_2d = twoD;
+}
+
+void EditorCamera::setViewportHeight(float pixels)
+{
+    m_viewportHeight = std::max(pixels, 1.0F);
+}
+
+void EditorCamera::update2D(const Math::CameraInput& input, float deltaSeconds)
+{
+    // A drag moves the plane with the cursor: one pixel is the view's height over the viewport's.
+    const float perPixel = m_height2D / m_viewportHeight;
+    if (input.leftDrag || input.middleDrag || input.rightDrag)
+    {
+        m_center2D.x -= input.mouseDelta.x * perPixel;
+        m_center2D.y += input.mouseDelta.y * perPixel; // the mouse's y runs down, the world's up
+    }
+    // WASD while the right button is held, as in 3D: a view's height per second (four with Shift).
+    if (input.rightDrag)
+    {
+        const float speed = m_height2D * (input.fast ? 4.0F : 1.0F) * deltaSeconds;
+        m_center2D.x += input.move.x * speed;
+        m_center2D.y += (input.move.z + input.move.y) * speed; // W and E up, S and Q down
+    }
+    // Each wheel notch away zooms in by 15 %.
+    if (input.wheel != 0.0F)
+    {
+        m_height2D = std::clamp(m_height2D * std::pow(0.85F, input.wheel), c_minHeight2D, c_maxHeight2D);
+    }
 }
 } // namespace Meow2::Editor

@@ -2,7 +2,7 @@
 
 2D rigid bodies for 2D games (M9): `Meow2::Physics2D::PhysicsWorld2D`, on [Box2D](https://box2d.org) v3.2 behind the engine's own interface. It's the 2D twin of [Physics](Physics.md): the same rules for bodies, layers, queries and events, in the XY plane, with what 2D games need that a 3D world locked to a plane doesn't have: chain shapes for terrain and one-way platforms.
 
-Scene components and the editor come with M9's later PRs (sprites and 2D projects); this page is the engine API.
+The scene components (`RigidBody2D`, `Collider2D`) and Play in the editor are on [2D scenes](Scenes2D.md#2d-physics-components); this page is the engine API.
 
 ## Using it
 

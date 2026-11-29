@@ -12,6 +12,9 @@
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics/PhysicsScene.h>
 #include <Meow2/Physics/PhysicsWorld.h>
+#include <Meow2/Physics2D/PhysicsLibrary2D.h>
+#include <Meow2/Physics2D/PhysicsScene2D.h>
+#include <Meow2/Physics2D/PhysicsWorld2D.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 
 #include <memory>
@@ -30,6 +33,8 @@ struct PlayModeDeps
     Physics::PhysicsLibrary* physics;    ///< The physics library; null: Play is refused (no physics in this run).
     Log::Logger& log;                    ///< Receives what couldn't be simulated.
     Input::InputSystem* input = nullptr; ///< Drives `playerInput` characters (W, A, S, D, Space); null: nothing does.
+    Physics2D::PhysicsLibrary2D* physics2D =
+        nullptr; ///< 2D physics (RigidBody2D, Collider2D); null: 2D bodies don't move.
 };
 
 /// @brief Play and Stop (owner decision 2026-11-27: Stop restores the scene, like Unity and Unreal).
@@ -75,6 +80,13 @@ public:
         return m_physicsScene != nullptr;
     }
 
+    /// @brief How many 2D bodies are playing (RigidBody2D and Collider2D).
+    /// @return The count; 0 when not playing, or without 2D physics.
+    [[nodiscard]] std::size_t bodies2D() const
+    {
+        return m_physicsScene2D != nullptr ? m_physicsScene2D->bodyCount() : 0;
+    }
+
     /// @brief Whether playing is paused: the scene stays as it is, still playing (Stop still restores it).
     /// @return True between pause() and resume() or stop().
     [[nodiscard]] bool paused() const
@@ -98,11 +110,13 @@ private:
     void feedPlayerInput();
 
     PlayModeDeps m_deps;
-    std::string m_snapshot;                                ///< The scene as it was at Play.
-    std::unique_ptr<Physics::PhysicsWorld> m_physicsWorld; ///< While playing.
-    std::unique_ptr<Physics::PhysicsScene> m_physicsScene; ///< While playing; goes before the world.
-    std::vector<std::string> m_warnings;                   ///< From the last build.
-    double m_seconds = 0.0;                                ///< Played so far.
-    bool m_paused = false;                                 ///< Paused while playing; cleared by start() and stop().
+    std::string m_snapshot;                                      ///< The scene as it was at Play.
+    std::unique_ptr<Physics::PhysicsWorld> m_physicsWorld;       ///< While playing.
+    std::unique_ptr<Physics::PhysicsScene> m_physicsScene;       ///< While playing; goes before the world.
+    std::unique_ptr<Physics2D::PhysicsWorld2D> m_physicsWorld2D; ///< While playing, with 2D physics.
+    std::unique_ptr<Physics2D::PhysicsScene2D> m_physicsScene2D; ///< While playing; goes before its world.
+    std::vector<std::string> m_warnings;                         ///< From the last build.
+    double m_seconds = 0.0;                                      ///< Played so far.
+    bool m_paused = false; ///< Paused while playing; cleared by start() and stop().
 };
 } // namespace Meow2::Editor

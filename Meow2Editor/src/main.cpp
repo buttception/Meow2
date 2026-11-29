@@ -41,6 +41,8 @@
 #include <Meow2/Core/Version.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
+#include <Meow2/Physics2D/PhysicsComponents2D.h>
+#include <Meow2/Physics2D/PhysicsLibrary2D.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Platform/Window/WindowConfig.h>
@@ -208,9 +210,11 @@ int main(int argc, char** argv)
     Meow2::Scene::registerSceneComponents(components);
     Meow2::Renderer::registerRenderComponents(components);
     Meow2::Physics::registerPhysicsComponents(components);
+    Meow2::Physics2D::registerPhysics2DComponents(components);
     // The physics library's process-wide state (techstack.md §14), for Play; it outlives the window, whose Play uses
     // it.
     Meow2::Physics::PhysicsLibrary physics{engineLog};
+    Meow2::Physics2D::PhysicsLibrary2D physics2D{engineLog};
     Meow2::Editor::EditorWorld world{
         {.ids = ids, .jobs = jobs, .components = components, .assets = assets, .log = engineLog}};
     std::unique_ptr<Meow2::Editor::EditorRenderer> renderer;
@@ -260,6 +264,7 @@ int main(int argc, char** argv)
                                             .renderer = renderer.get(),
                                             .headlessSize = headlessSize(*arguments, config, renderer.get()),
                                             .physics = &physics,
+                                            .physics2D = &physics2D,
                                             .assets = &assetCommands}};
     if (!arguments->headless)
     {

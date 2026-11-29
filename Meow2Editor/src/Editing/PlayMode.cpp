@@ -9,6 +9,7 @@
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Scene/Camera.h>
 
+#include <format>
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -86,11 +87,34 @@ Result<void> PlayMode::start()
             return Physics::heightMapFromImage(*image);
         }});
     m_warnings = m_physicsScene->build();
+    // 2D bodies (RigidBody2D, Collider2D) in their own world, when the scene has any.
+    auto& registry = m_deps.world.scene().registry();
+    if (m_deps.physics2D != nullptr &&
+        (!registry.view<Physics2D::RigidBody2D>().empty() || !registry.view<Physics2D::Collider2D>().empty()))
+    {
+        Result<std::unique_ptr<Physics2D::PhysicsWorld2D>> world2D = Physics2D::PhysicsWorld2D::create(
+            {.library = *m_deps.physics2D, .jobs = m_deps.jobs, .log = m_deps.log}, {});
+        if (world2D)
+        {
+            m_physicsWorld2D = std::move(*world2D);
+            m_physicsScene2D = std::make_unique<Physics2D::PhysicsScene2D>(
+                Physics2D::PhysicsScene2DDeps{.scene = m_deps.world.scene(),
+                                              .transforms = m_deps.world.hierarchy(),
+                                              .world = *m_physicsWorld2D,
+                                              .log = m_deps.log});
+            std::vector<std::string> warnings2D = m_physicsScene2D->build();
+            m_warnings.insert(m_warnings.end(), warnings2D.begin(), warnings2D.end());
+        }
+        else
+        {
+            m_warnings.push_back(std::format("2D physics: {}", world2D.error().message));
+        }
+    }
     m_seconds = 0.0;
     m_paused = false;
     m_deps.history.setPaused(true);
     m_deps.world.setPlaying(true);
-    MEOW2_LOG_INFO(m_deps.log, "Play: {} bodies", m_physicsScene->bodyCount());
+    MEOW2_LOG_INFO(m_deps.log, "Play: {} bodies, {} 2D bodies", m_physicsScene->bodyCount(), bodies2D());
     return {};
 }
 
@@ -101,6 +125,8 @@ Result<void> PlayMode::stop()
         return fail(ErrorCode::InvalidArgument, "not playing");
     }
     // The bodies point into the scene that's about to be replaced: they go first.
+    m_physicsScene2D.reset();
+    m_physicsWorld2D.reset();
     m_physicsScene.reset();
     m_physicsWorld.reset();
     m_paused = false;
@@ -140,6 +166,10 @@ void PlayMode::fixedUpdate(float seconds)
             feedPlayerInput();
         }
         m_physicsScene->step(seconds);
+        if (m_physicsScene2D)
+        {
+            m_physicsScene2D->step(seconds);
+        }
         m_seconds += static_cast<double>(seconds);
         // No markChanged(): the docks would rebuild every step. The viewports gather transforms every frame anyway.
     }
@@ -215,6 +245,7 @@ void PlayMode::registerCommands()
                 warnings.append(QString::fromStdString(warning));
             }
             return CommandOutcome{.result = QJsonObject{{u"bodies"_s, static_cast<qint64>(m_physicsScene->bodyCount())},
+                                                        {u"bodies2D"_s, static_cast<qint64>(bodies2D())},
                                                         {u"warnings"_s, warnings}}};
         });
     [[maybe_unused]] const Result<void> stopped =
@@ -277,6 +308,7 @@ void PlayMode::registerCommands()
                                 {u"paused"_s, paused()},
                                 {u"seconds"_s, m_seconds},
                                 {u"bodies"_s, playing() ? static_cast<qint64>(m_physicsScene->bodyCount()) : qint64{0}},
+                                {u"bodies2D"_s, static_cast<qint64>(bodies2D())},
                                 {u"warnings"_s, warnings}}};
         });
 }

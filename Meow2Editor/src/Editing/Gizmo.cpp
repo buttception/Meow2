@@ -234,6 +234,34 @@ Math::Vec3 cameraPosition(const GizmoView& view)
 }
 } // namespace
 
+bool Gizmo::shows(GizmoHandle handle) const
+{
+    if (!m_planar)
+    {
+        return true;
+    }
+    // A 2D scene lives in the XY plane: moves along X and Y and across the plane, turns about Z, scales X, Y or both.
+    switch (m_mode)
+    {
+        case GizmoMode::Translate:
+            return handle == GizmoHandle::X || handle == GizmoHandle::Y || handle == GizmoHandle::PlaneXY;
+        case GizmoMode::Rotate:
+            return handle == GizmoHandle::Z;
+        case GizmoMode::Scale:
+            return handle == GizmoHandle::X || handle == GizmoHandle::Y || handle == GizmoHandle::Uniform;
+    }
+    return true;
+}
+
+void Gizmo::setPlanar(bool planar)
+{
+    if (planar != m_planar)
+    {
+        m_planar = planar;
+        m_handle = GizmoHandle::None;
+    }
+}
+
 const char* gizmoModeName(GizmoMode mode)
 {
     switch (mode)
@@ -301,6 +329,10 @@ std::vector<Renderer::DebugLine> Gizmo::lines(const GizmoView& view, const Math:
 
     for (const GizmoHandle handle : c_axes)
     {
+        if (!shows(handle))
+        {
+            continue;
+        }
         const Math::Vec3 axis = axisOf(handle, target.rotation, local);
         const auto [u, v] = basisAround(axis);
         const Math::Color color = colorOf(handle, highlight);
@@ -367,6 +399,10 @@ GizmoHandle Gizmo::hitTest(const GizmoView& view, const Math::Transform& target,
         // The plane squares first: they sit between the arrows, away from them.
         for (const GizmoHandle plane : c_planes)
         {
+            if (!shows(plane))
+            {
+                continue;
+            }
             const auto [first, second] = planeAxes(plane);
             const std::array<Math::Vec3, 4> corners = planeCorners(center, axisOf(first, target.rotation, local),
                                                                    axisOf(second, target.rotation, local), size);
@@ -389,6 +425,10 @@ GizmoHandle Gizmo::hitTest(const GizmoView& view, const Math::Transform& target,
     float bestDistance = c_hitPixels;
     for (const GizmoHandle handle : c_axes)
     {
+        if (!shows(handle))
+        {
+            continue;
+        }
         const Math::Vec3 axis = axisOf(handle, target.rotation, local);
         float distance = bestDistance + 1.0F;
         if (m_mode == GizmoMode::Rotate)
@@ -426,7 +466,7 @@ GizmoHandle Gizmo::hitTest(const GizmoView& view, const Math::Transform& target,
 bool Gizmo::beginDrag(const GizmoView& view, const Math::Transform& target, GizmoHandle handle, float x, float y)
 {
     m_handle = GizmoHandle::None;
-    if (handle == GizmoHandle::None)
+    if (handle == GizmoHandle::None || !shows(handle))
     {
         return false;
     }
@@ -609,6 +649,10 @@ GizmoShapes Gizmo::shapes(const GizmoView& view, const Math::Transform& target, 
 
     for (const GizmoHandle handle : c_axes)
     {
+        if (!shows(handle))
+        {
+            continue;
+        }
         const Math::Vec3 axis = axisOf(handle, target.rotation, local);
         const auto [u, v] = basisAround(axis);
         const Math::Color color = colorOf(handle, highlight);
@@ -664,6 +708,10 @@ GizmoShapes Gizmo::shapes(const GizmoView& view, const Math::Transform& target, 
         // The move planes: see-through squares in the colour of the axis they lie across, with a solid edge.
         for (const GizmoHandle plane : c_planes)
         {
+            if (!shows(plane))
+            {
+                continue;
+            }
             const auto [first, second] = planeAxes(plane);
             const std::array<Math::Vec3, 4> corners = planeCorners(center, axisOf(first, target.rotation, local),
                                                                    axisOf(second, target.rotation, local), size);

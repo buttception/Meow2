@@ -448,6 +448,8 @@ void EditorRenderer::setEnvironment(const Scene::Environment& environment)
     m_sunDirection = Scene::sunDirection(environment);
     m_sunIntensity = environment.sunIntensity;
     m_exposure = environment.exposure;
+    m_twoD = environment.mode == Scene::SceneMode::TwoD;
+    m_background = environment.background;
     m_scene->setLighting({.sunDirection = m_sunDirection,
                           .sunColor = environment.sunColor,
                           .sunIntensity = m_sunIntensity,
@@ -778,6 +780,18 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
         {
             Renderer::RenderDebug::restore(*m_scene);
         }
+        if (m_twoD)
+        {
+            // A 2D scene: its background colour instead of the sky, divided by the exposure the tone map multiplies
+            // by, so it shows as chosen (debug views keep their own plain background).
+            m_scene->setSkyPass(false);
+            if (!debugging || !m_debug->active())
+            {
+                const float unexpose = m_exposure > 0.0F ? 1.0F / m_exposure : 1.0F;
+                clear =
+                    Math::Color{m_background.r * unexpose, m_background.g * unexpose, m_background.b * unexpose, 1.0F};
+            }
+        }
         m_scene->setView(slot, frame, frustum, viewport.view);
         const Renderer::GraphResource hdr =
             m_scene->addPasses(graph, slot, nullptr, viewport.color, viewport.depth, clear, viewport.view);
@@ -814,7 +828,7 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
         std::optional<Renderer::GraphResource> position; // the Position view's texture, shown instead of the scene
         if (debugging)
         {
-            if (m_gridOn)
+            if (m_gridOn && !m_twoD) // the ground grid lies in XZ: edge-on in a 2D view
             {
                 if (!m_grid)
                 {

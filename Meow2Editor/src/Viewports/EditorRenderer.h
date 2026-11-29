@@ -392,10 +392,12 @@ private:
     std::unique_ptr<Renderer::GpuScene> m_scene;
     std::map<Rhi::RhiFormat, std::unique_ptr<Renderer::ToneMapPass>> m_toneMaps; ///< By target format.
     AssetId m_toneMapShader{};
-    Math::Vec3 m_sunDirection{0.4F, 0.8F, -0.6F}; ///< Towards the sun (setEnvironment()).
-    float m_sunIntensity = 3.0F;                  ///< The sun's illuminance.
-    float m_exposure = 1.0F;                      ///< Before the tone curve.
-    std::vector<Viewport> m_viewports;            ///< By ViewportId.
+    Math::Vec3 m_sunDirection{0.4F, 0.8F, -0.6F};       ///< Towards the sun (setEnvironment()).
+    float m_sunIntensity = 3.0F;                        ///< The sun's illuminance.
+    bool m_twoD = false;                                ///< A 2D scene (setEnvironment()): no sky, the background.
+    Math::Color m_background{0.19F, 0.3F, 0.47F, 1.0F}; ///< A 2D scene's background (setEnvironment()).
+    float m_exposure = 1.0F;                            ///< Before the tone curve.
+    std::vector<Viewport> m_viewports;                  ///< By ViewportId.
 
     Renderer::DrawPipelines m_pickPipelines{}; ///< psPick, in the current GPU scene.
     Renderer::DrawPipelines m_maskPipelines{}; ///< psSelectionMask, in the current GPU scene.

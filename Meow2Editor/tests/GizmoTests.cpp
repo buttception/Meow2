@@ -300,3 +300,32 @@ TEST(GizmoTest, ViewAxesPickASide)
     camera.viewAlong({0.0F, -1.0F, 0.0F});
     EXPECT_LT(Math::rotate(camera.transform().rotation, Math::c_forward).y, -0.99F) << "from above, looking down";
 }
+
+// #256 T6: planar (2D scenes): only what moves in the XY plane is shown and can be grabbed.
+TEST(GizmoTest, PlanarShowsOnlyThePlane)
+{
+    // Seen from the front, as a 2D view is.
+    const GizmoView front = viewFrom({0.0F, 0.0F, -10.0F});
+    Gizmo gizmo;
+    gizmo.setPlanar(true);
+    EXPECT_TRUE(gizmo.planar());
+    gizmo.setMode(GizmoMode::Translate);
+    const std::size_t planarLines = gizmo.lines(front, c_origin, GizmoHandle::None).size();
+    gizmo.setPlanar(false);
+    const std::size_t allLines = gizmo.lines(front, c_origin, GizmoHandle::None).size();
+    EXPECT_LT(planarLines, allLines) << "no Z arrow and no YZ or ZX squares";
+    gizmo.setPlanar(true);
+    EXPECT_FALSE(gizmo.beginDrag(front, c_origin, GizmoHandle::Z, 400.0F, 300.0F)) << "Z can't be grabbed";
+    EXPECT_FALSE(gizmo.beginDrag(front, c_origin, GizmoHandle::PlaneYZ, 400.0F, 300.0F));
+
+    // The X arrow still moves along X.
+    const Math::Vec3 tip = screenOf(front, Math::Vec3{0.5F, 0.0F, 0.0F});
+    EXPECT_EQ(gizmo.hitTest(front, c_origin, tip.x, tip.y), GizmoHandle::X);
+
+    // Rotate: only the Z ring.
+    gizmo.setMode(GizmoMode::Rotate);
+    for (const GizmoHandle handle : {GizmoHandle::X, GizmoHandle::Y})
+    {
+        EXPECT_FALSE(gizmo.beginDrag(front, c_origin, handle, 400.0F, 300.0F));
+    }
+}

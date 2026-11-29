@@ -102,3 +102,39 @@ TEST(EditorCameraTest, OrbitNeedsAlt)
     input.beginFrame();
     EXPECT_TRUE(Meow2::Editor::cameraInputFrom(input).leftDrag) << "either Alt";
 }
+
+// #256 T5: in a 2D scene the camera looks at the XY plane from the front, orthographic; a drag moves the plane with
+// the cursor, the wheel zooms, focus() centres, and the orbit is back where it was in 3D.
+TEST(EditorCameraTest, TwoDView)
+{
+    EditorCamera camera;
+    const Math::Transform orbit = camera.transform();
+    camera.set2D(true);
+    camera.setViewportHeight(500.0F);
+    camera.focus({3.0F, 2.0F, 0.0F}, 5.0F);
+    EXPECT_FALSE(camera.flying());
+    const Math::Transform front = camera.transform();
+    EXPECT_FLOAT_EQ(front.position.x, 3.0F);
+    EXPECT_FLOAT_EQ(front.position.y, 2.0F);
+    EXPECT_LT(front.position.z, 0.0F) << "on −Z";
+    const Math::Vec3 forward = forwardOf(front);
+    EXPECT_NEAR(forward.z, 1.0F, 1e-6F) << "looking along +Z";
+    const Math::CameraLens lens = camera.lens();
+    EXPECT_EQ(lens.type, Math::ProjectionType::Orthographic);
+    EXPECT_FLOAT_EQ(lens.orthographicHeight, 11.0F) << "the sphere's diameter and 10 %";
+
+    // Dragging 50 pixels right and 25 down, with 11 m shown on 500 pixels: the view moves 1.1 m left and 0.55 m up.
+    camera.update({.mouseDelta = {50.0F, 25.0F}, .middleDrag = true}, 1.0F / 60.0F);
+    EXPECT_NEAR(camera.transform().position.x, 3.0F - 1.1F, 1e-4F);
+    EXPECT_NEAR(camera.transform().position.y, 2.0F + 0.55F, 1e-4F);
+    camera.update({.wheel = 1.0F}, 1.0F / 60.0F);
+    EXPECT_NEAR(camera.lens().orthographicHeight, 11.0F * 0.85F, 1e-4F) << "zoomed in";
+    camera.viewAlong({1.0F, 0.0F, 0.0F});
+    EXPECT_NEAR(forwardOf(camera.transform()).z, 1.0F, 1e-6F) << "a 2D view doesn't turn";
+
+    camera.set2D(false);
+    EXPECT_EQ(camera.lens().type, Math::ProjectionType::Perspective);
+    EXPECT_LT(distance(camera.transform().position, Math::Vec3{3.0F, 2.0F, 0.0F}), 100.0F)
+        << "back to an orbit (framed on the last focus)";
+    static_cast<void>(orbit);
+}

@@ -12,6 +12,7 @@
 #include <Meow2/Core/Log/ConsoleBuffer.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
+#include <Meow2/Physics2D/PhysicsLibrary2D.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 
 #include <cstdint>
@@ -72,7 +73,8 @@ struct EditorMainWindowDeps
     EditorRenderer* renderer = nullptr; ///< Draws the viewports; null without a GPU (offscreen platform, tests).
     /// Headless: the viewports' fixed size in pixels (ViewportControllerDeps::headlessSize); unset with a window.
     std::optional<std::pair<std::uint32_t, std::uint32_t>> headlessSize = std::nullopt;
-    Physics::PhysicsLibrary* physics = nullptr; ///< For Play; null: Play is refused (tests without physics).
+    Physics::PhysicsLibrary* physics = nullptr;       ///< For Play; null: Play is refused (tests without physics).
+    Physics2D::PhysicsLibrary2D* physics2D = nullptr; ///< For Play's 2D bodies; null: they don't move.
     AssetCommands* assets =
         nullptr; ///< Material and texture commands, for the asset windows; null: they never refresh.
 };
@@ -172,9 +174,10 @@ public:
     /// @return It.
     [[nodiscard]] RenderGraphDock& renderGraphDock();
 
-    /// @brief Starts a new scene, asking about unsaved changes first (File → New).
+    /// @brief Starts a new scene, asking about unsaved changes first (File → New scene, File → New 2D scene).
+    /// @param twoD A 2D scene instead of a 3D one.
     /// @return True if a new scene was started.
-    bool newScene();
+    bool newScene(bool twoD = false);
 
     /// @brief Opens a scene file, asking about unsaved changes first (File → Open, the Assets dock).
     /// @param path Relative to the project.

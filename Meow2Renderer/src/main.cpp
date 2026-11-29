@@ -499,6 +499,10 @@ int main(int argc, char** argv)
             {
                 Meow2::RendererApp::applyEnvironment(*environment, sun); // a scene file brings its own sun
             }
+            else
+            {
+                sun.mode = Meow2::Scene::SceneMode::ThreeD; // a model, or a scene without one: the sky again
+            }
         }
         else
         {
@@ -705,6 +709,10 @@ int main(int argc, char** argv)
                 if (const std::optional<Meow2::Scene::Environment> environment = view->environment())
                 {
                     Meow2::RendererApp::applyEnvironment(*environment, sun); // a scene file brings its own sun
+                }
+                else
+                {
+                    sun.mode = Meow2::Scene::SceneMode::ThreeD; // a model, or a scene without one: the sky again
                 }
             }
             else
@@ -975,6 +983,18 @@ int main(int argc, char** argv)
                     renderDebug->apply(view->gpu(), frame); // the view mode, its pipelines, the sky pass
                     frustum = renderDebug->cullingFrustum(frustum, frame);
                     clear = renderDebug->clearColor(c_clear);
+                }
+                if (sun.mode == Meow2::Scene::SceneMode::TwoD)
+                {
+                    // A 2D scene: its background instead of the sky, divided by the exposure the tone map applies
+                    // (debug views keep their plain background).
+                    view->gpu().setSkyPass(false);
+                    if (!renderDebug || !renderDebug->active())
+                    {
+                        const float unexpose = sun.exposure > 0.0F ? 1.0F / sun.exposure : 1.0F;
+                        clear = {sun.background.r * unexpose, sun.background.g * unexpose, sun.background.b * unexpose,
+                                 1.0F};
+                    }
                 }
                 view->gpu().setView(device.frameSlot(), frame, frustum);
                 const Meow2::Renderer::GraphResource hdr =

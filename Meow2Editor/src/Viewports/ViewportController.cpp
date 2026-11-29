@@ -382,8 +382,10 @@ bool ViewportController::handleGizmo(bool editorFocused)
     {
         return false;
     }
-    // The view-axis gizmo in the corner first: a click on one of its balls turns the camera.
-    if (const std::optional<GizmoView> corner = gizmoView())
+    // The view-axis gizmo in the corner first: a click on one of its balls turns the camera (not in 2D: there's no
+    // turning a 2D view, so it isn't shown).
+    m_axisHover.reset();
+    if (const std::optional<GizmoView> corner = m_camera.is2D() ? std::nullopt : gizmoView())
     {
         const auto [cornerX, cornerY] = cursorPixels();
         m_axisHover = ViewAxes::hitTest(*corner, cornerX, cornerY);
@@ -488,7 +490,7 @@ void ViewportController::updateGizmoLines()
         overlay.lines.insert(overlay.lines.end(), shapes.lines.begin(), shapes.lines.end());
         overlay.triangles.insert(overlay.triangles.end(), shapes.triangles.begin(), shapes.triangles.end());
     }
-    if (view)
+    if (view && !m_camera.is2D())
     {
         GizmoShapes axes = ViewAxes::shapes(*view, m_axisHover);
         overlay.screenLines = std::move(axes.lines);
@@ -504,6 +506,19 @@ void ViewportController::tick(float deltaSeconds)
     m_drew = false;
     m_debugTools.addFrame(deltaSeconds); // the Stats dock's frame times
     const bool editorFocused = m_deps.inputSource.activeViewport() == &m_deps.editorViewport;
+    // A 2D scene: the camera looks at the XY plane from the front, and the gizmo moves things in it.
+    const bool twoD = Scene::is2D(m_deps.world.scene());
+    if (twoD && !m_camera.is2D())
+    {
+        // Entering a 2D scene: framed on what's in it (the origin, 5 m around, in an empty one).
+        const Math::Sphere bounds = m_deps.world.bounds();
+        m_camera.focus(bounds.center, bounds.radius);
+    }
+    m_camera.set2D(twoD);
+    m_gizmo.setPlanar(twoD);
+    const auto [viewportWidth, viewportHeight] = sizeOf(m_deps.editorViewport);
+    static_cast<void>(viewportWidth);
+    m_camera.setViewportHeight(static_cast<float>(viewportHeight));
     m_camera.update(editorFocused ? cameraInputFrom(m_deps.input) : Math::CameraInput{}, deltaSeconds);
     // The gizmo first: a press on one of its handles is a drag, not a click that picks.
     if (handleGizmo(editorFocused))
@@ -529,6 +544,11 @@ void ViewportController::tick(float deltaSeconds)
         if (const std::optional<Scene::Environment> environment = m_deps.world.environment())
         {
             renderer->setEnvironment(*environment); // the scene's sun and exposure
+        }
+        else
+        {
+            // A scene file without one gets the defaults, not the last scene's light (or its 2D mode).
+            renderer->setEnvironment(Scene::Environment{});
         }
         renderer->setHasSelection(m_deps.world.anySelectedInstance());
         renderer->setSprites(m_deps.world.sprites());

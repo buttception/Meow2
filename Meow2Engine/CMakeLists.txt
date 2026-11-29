@@ -191,7 +191,9 @@ target_sources(Meow2Engine
             include/Meow2/Physics/PhysicsScene.h
             include/Meow2/Physics/PhysicsTypes.h
             include/Meow2/Physics/PhysicsWorld.h
+            include/Meow2/Physics2D/PhysicsComponents2D.h
             include/Meow2/Physics2D/PhysicsLibrary2D.h
+            include/Meow2/Physics2D/PhysicsScene2D.h
             include/Meow2/Physics2D/PhysicsTypes2D.h
             include/Meow2/Physics2D/PhysicsWorld2D.h
             include/Meow2/Platform/FileSystem/FileSystem.h
@@ -315,6 +317,7 @@ endif()
 # 2D physics (techstack.md §14): its own module and backend, MEOW2_PHYSICS2D_BACKEND (cmake/Meow2External.cmake),
 # behind Meow2/Physics2D; the checks every backend shares are always built.
 target_sources(Meow2Engine PRIVATE
+    src/Physics2D/PhysicsScene2D.cpp
     src/Physics2D/PhysicsValidation2D.cpp
     src/Physics2D/PhysicsValidation2D.h)
 if(MEOW2_PHYSICS2D_BACKEND STREQUAL "Box2D")

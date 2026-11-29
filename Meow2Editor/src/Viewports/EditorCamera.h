@@ -65,12 +65,26 @@ public:
     /// @return Its transform.
     [[nodiscard]] Math::Transform transform() const;
 
-    /// @brief The lens: the default one with a near plane suited to the framed size.
+    /// @brief The lens: the default one with a near plane suited to the framed size; in 2D, orthographic, the view's
+    ///        height in world units.
     /// @return The lens.
-    [[nodiscard]] Math::CameraLens lens() const
+    [[nodiscard]] Math::CameraLens lens() const;
+
+    /// @brief Switches to a 2D scene's view: from the front (looking along +Z), orthographic; drags pan, the wheel
+    ///        zooms, focus() centres. Back in 3D, the orbit or flight is where it was. Cheap to call every frame.
+    /// @param twoD Whether the scene is 2D.
+    void set2D(bool twoD);
+
+    /// @brief Whether it shows the 2D view (set2D()).
+    /// @return True in 2D.
+    [[nodiscard]] bool is2D() const
     {
-        return Math::sceneLens(m_radius);
+        return m_2d;
     }
+
+    /// @brief The viewport's height, so a 2D pan moves the plane exactly with the cursor.
+    /// @param pixels Its height in pixels.
+    void setViewportHeight(float pixels);
 
     /// @brief Turns the camera to look along a direction, around the point it looks at and from as far, e.g. from +X
     ///        towards −X (the view-axis gizmo). Straight up or down stops just short, at the rigs' pitch limit.
@@ -82,14 +96,25 @@ public:
     /// @return True while flying.
     [[nodiscard]] bool flying() const
     {
-        return m_flying || m_mode == CameraMode::Fly;
+        return !m_2d && (m_flying || m_mode == CameraMode::Fly);
     }
 
 private:
+    static constexpr float c_distance2D = 100.0F;  ///< 2D: how far back on −Z the camera stands.
+    static constexpr float c_minHeight2D = 0.01F;  ///< 2D: the most it zooms in (view height, world units).
+    static constexpr float c_maxHeight2D = 1.0e5F; ///< 2D: the most it zooms out.
+
+    /// @brief A frame of 2D input: pans and zooms.
+    void update2D(const Math::CameraInput& input, float deltaSeconds);
+
     CameraMode m_mode = CameraMode::Orbit;
     Math::OrbitCamera m_orbit;
     Math::FlyCamera m_fly;
-    bool m_flying = false; ///< Flying now: Fly mode, or the right button held in Orbit mode.
-    float m_radius = 5.0F; ///< The size last framed, for the lens and the fly speed.
+    bool m_flying = false;             ///< Flying now: Fly mode, or the right button held in Orbit mode.
+    float m_radius = 5.0F;             ///< The size last framed, for the lens and the fly speed.
+    bool m_2d = false;                 ///< set2D().
+    Math::Vec2 m_center2D{0.0F, 0.0F}; ///< 2D: the point of the plane at the view's centre.
+    float m_height2D = 11.0F;          ///< 2D: the view's height in world units.
+    float m_viewportHeight = 720.0F;   ///< setViewportHeight().
 };
 } // namespace Meow2::Editor

@@ -116,6 +116,18 @@ public:
         return m_space;
     }
 
+    /// @brief Planar (2D scenes): only what moves in the XY plane is shown and can be grabbed: the X and Y arrows
+    ///        and the XY square, the Z ring, the X and Y boxes and the centre box. Ends a drag.
+    /// @param planar Whether the scene is 2D.
+    void setPlanar(bool planar);
+
+    /// @brief Whether it's planar (setPlanar()).
+    /// @return True in a 2D scene.
+    [[nodiscard]] bool planar() const
+    {
+        return m_planar;
+    }
+
     /// @brief The handles as lines in world space, X red, Y green, Z blue, the highlighted one yellow.
     /// @param view      The camera.
     /// @param target    The entity's world transform.
@@ -180,7 +192,11 @@ public:
     }
 
 private:
+    /// @brief Whether a handle is shown and can be grabbed in this mode (all of them unless planar).
+    [[nodiscard]] bool shows(GizmoHandle handle) const;
+
     GizmoMode m_mode = GizmoMode::Translate;
+    bool m_planar = false; ///< setPlanar().
     GizmoSpace m_space = GizmoSpace::World;
     GizmoHandle m_handle = GizmoHandle::None; ///< Being dragged.
     Math::Transform m_start{};                ///< The world transform when the drag began.

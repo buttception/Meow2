@@ -85,8 +85,12 @@ public:
     using FreshGpu = std::function<Renderer::GpuScene*()>;
 
     /// @brief Replaces the scene with a new one: a main camera looking at the origin, and c_newSceneEnvironment.
+    ///
+    /// A 2D scene's camera stands 10 m back on −Z looking straight along +Z, orthographic, 10 m of the XY plane high;
+    /// its Environment is 2D (a background colour instead of the sky) with an exposure of 1.
     /// @param freshGpu Empties the GPU scene; unset without a GPU.
-    void newScene(const FreshGpu& freshGpu = {});
+    /// @param mode     3D or 2D.
+    void newScene(const FreshGpu& freshGpu = {}, Scene::SceneMode mode = Scene::SceneMode::ThreeD);
 
     /// @brief Replaces the scene with a scene file's, and uploads the models it uses.
     /// @param path Virtual path of the `.m2scene` (its models' `.meta` files must be registered with the assets).

@@ -1,0 +1,79 @@
+# 2D scenes
+
+A project can have 2D scenes next to its 3D ones (M9). A 2D scene lives in the world's XY plane and is seen from the front: an orthographic camera, a background colour instead of the sky, sprites ([Sprites](Sprites.md)), and 2D physics ([Physics2D](Physics2D.md)) in Play. It's an ordinary `.m2scene` file whose Environment says `mode = "2d"`.
+
+## Making one
+
+- **File → New 2D scene**, or `scene.new` with `{"mode": "2d"}` over MCP. It starts with:
+  - a main camera 10 m back on −Z, looking along +Z, orthographic, 10 m of the plane high;
+  - an Environment with `mode = "2d"`, a dark blue `background` and an exposure of 1.
+- **Any scene** becomes 2D by setting its Environment's `mode` to `2d` in Scene settings (or `scene.setSetting`), and back to 3D the same way.
+- **Save** as usual: the mode and background are saved in `[settings.Environment]`. Files from before 2D scenes are 3D scenes (the setting's version 1 is migrated to 2).
+
+## In the editor
+
+- **The editor viewport** looks at the plane from the front, orthographic, framed on the scene when it opens:
+
+  | Input | 2D view |
+  |---|---|
+  | Middle drag, right drag, or Alt + left drag | pan: the plane moves with the cursor |
+  | Wheel | zoom (15 % a notch) |
+  | WASD (with the right button held) | pan, a view's height a second (Shift: four) |
+  | F | frame the selection or the scene |
+
+  The view-axis gizmo is hidden (a 2D view doesn't turn) and so is the ground grid (it lies in XZ). Back in a 3D scene the orbit is where it was.
+- **The gizmo** works in the plane: X and Y arrows and the XY square (move), the Z ring (turn), X, Y and the centre box (scale).
+- **The game viewport** shows the main camera: orthographic for a new 2D scene. Its `orthographicHeight` is how much of the plane it shows.
+- **Rendering:** the background colour is drawn instead of the sky, divided by the exposure so it shows as chosen. 3D meshes in a 2D scene are still drawn (lit by the sun); sprites draw over them in their own order.
+- **Physics:** `RigidBody2D` and `Collider2D` components (below) are built into a Box2D world when Play starts and stepped with the 3D one; Stop puts the scene back. The selection's Collider2D shapes are drawn as green outlines.
+
+## 2D physics components
+
+| Component | Fields |
+|---|---|
+| `RigidBody2D` | `motion` (static, kinematic, dynamic), `mass` (0: from area × density), `linearDamping`, `angularDamping`, `gravityScale`, `fixedRotation` (platformer characters), `continuous` (bullets), `allowSleep` |
+| `Collider2D` | `shape` (box, circle, capsule), `offsetX`, `offsetY`, `width`, `height`, `radius`, `density` (kg/m²), `friction`, `restitution`, `sensor`, `oneWay` (a platform you land on from above and pass through from below) |
+
+They follow Unity's rules, as the 3D ones do ([Physics → In scenes](Physics.md#in-scenes-rigidbody-and-collider)):
+- A Collider2D without a RigidBody2D on its entity or an ancestor is static scenery.
+- A RigidBody2D's body is its own Collider2D and its descendants' as one compound, so a level piece can be one collider with tile sprites as children.
+- The entity's world scale sizes the shapes (a circle by the larger of X and Y).
+
+`PhysicsScene2D` does the work: an entity's position is its world X and Y, its angle the direction its X axis points. Each step, kinematic bodies go where their entities are, the world steps, and awake dynamic bodies write their position and angle back to their entities' LocalTransform. Their Z and scale are kept, and the rotation becomes a turn about Z.
+
+## Test scenes
+
+The local test project (`F:/Meow2/TestProject`, `Scenes/2D/`) has a scene for each part, built over MCP from generated art in `Assets/Sprites/`:
+
+| Scene | Shows |
+|---|---|
+| `Sprites2D` | nearest against linear filtering, flipped, tinted and half-transparent sprites, the eight regions of a tile atlas, sorting by layer and order, a turned sprite pivoted at its feet, a background on layer −10 |
+| `Animation2D` | a 4 × 2 sprite sheet at three speeds, coins spinning, stopped and played once, frames 2–4 of a sheet flipped. The smallest ball shows a sliver of the frame above it: a mipmapped atlas without padding between frames bleeds at small sizes |
+| `NineSlice2D` | one 48-pixel panel 9-sliced to five sizes (two small enough for the borders to shrink), and stretched for comparison |
+| `Platformer2D` | tiled ground, a brick wall, one-way wooden platforms, a stone ramp, crates, bouncing balls, spinning coins (sensors) and the pixel hero (a capsule with fixed rotation); press Play |
+
+## How it works
+
+- **The mode is a field of the Environment setting**, not a setting of its own: scene files, Scene settings, the reader's migrations and `scene.setSetting` handle it with no new code. The Environment was already "how the scene is lit and seen", and settings were written for one table.
+- **`Scene::is2D(scene)`** is what everything asks. The editor's `ViewportController` sets the camera's 2D view and the gizmo's planar mode from it each frame. `EditorRenderer` and Meow2Renderer turn the sky pass off and clear to the background (`GpuScene::setSkyPass(false)`).
+- **The 2D camera** is a separate state in `EditorCamera`: a centre and a height. It stands 100 m back on −Z, with a far plane at 10 km. A pan converts pixels to world units by the view's height over the viewport's, so the plane follows the cursor exactly.
+
+## Not yet
+
+- Polygon and chain colliders (they need a list-of-points field, with tilemaps), 2D joints and a 2D character controller.
+- A grid in the XY plane for 2D views.
+- Clicking sprites to select them.
+- **Live2D-style animation** (owner decision 2026-11-29: our own, later): a drawing split into layered meshes that deform with parameters (breathing, blinking, head turns), edited in the editor.
+
+## Tests
+
+| Test | What it checks |
+|---|---|
+| `Physics2D.PhysicsScene2DTest.BodyFallsOntoGround` | A RigidBody2D falls onto a static Collider2D, its LocalTransform follows, its Z is kept; one without a collider is skipped with a warning. |
+| `Physics2D.PhysicsScene2DTest.ShapesChildrenAndRotation` | Scale sizes shapes; children's colliders join the body; a wheel rolls down a turned slope and its entity turns. |
+| `Physics2D.PhysicsScene2DTest.KinematicAndOneWay` | A kinematic body follows its entity and pushes a crate; a one-way collider lets a body jump up through it. |
+| `Physics2D.PhysicsScene2DTest.ComponentsRoundTrip` | Both components through a scene file. |
+| `Editor.EditorCameraTest.TwoDView` | The front view, orthographic; a drag pans exactly with the cursor; the wheel zooms; no turning; back to 3D. |
+| `Editor.GizmoTest.PlanarShowsOnlyThePlane` | Only the XY handles are drawn and can be grabbed. |
+| `Editor.PlayModeTest.TwoDSceneAndPhysics` | `scene.new` 2D: a 2D Environment and an orthographic camera; 2D bodies fall in Play; Stop restores. |
+| `Assets.SceneFileTest.TwoDSceneSetting` | Mode and background round-trip; a version-1 file is a 3D scene. |

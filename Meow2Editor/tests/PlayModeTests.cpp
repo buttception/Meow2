@@ -8,6 +8,8 @@
 #include <Meow2/Math/Scalar.h>
 #include <Meow2/Math/Transform.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
+#include <Meow2/Physics2D/PhysicsLibrary2D.h>
+#include <Meow2/Scene/Camera.h>
 
 #include <algorithm>
 #include <cmath>
@@ -441,4 +443,63 @@ TEST_F(PlayModeTest, JointAndCharacterLines)
                                               { return isJoint(line) && std::abs(line.to.y + 0.5F) < 1e-4F; });
     ASSERT_NE(toFloor, lines.end()) << "ends at the floor's origin";
     EXPECT_NEAR(toFloor->from.y, 4.0F, 1e-4F) << "from the anchor, 1 m above the box at 3 m";
+}
+
+// #256 T7: a new 2D scene (scene.new mode 2d) has a 2D Environment and an orthographic main camera; a RigidBody2D
+// with a Collider2D falls onto a static Collider2D in Play, and Stop puts it back.
+TEST_F(PlayModeTest, TwoDSceneAndPhysics)
+{
+    ok(m_commands, u"scene.new", {{u"discard"_s, true}, {u"mode"_s, u"2d"_s}});
+    ASSERT_TRUE(Meow2::Scene::is2D(m_world.scene()));
+    bool orthographic = false;
+    for (const auto [entity, camera] : m_world.scene().registry().view<Meow2::Scene::Camera>().each())
+    {
+        orthographic = camera.main && camera.lens.type == Meow2::Math::ProjectionType::Orthographic;
+    }
+    EXPECT_TRUE(orthographic) << "the main camera looks at the plane, orthographic";
+    EXPECT_FALSE(m_commands.execute(u"scene.new", {{u"discard"_s, true}, {u"mode"_s, u"4d"_s}})) << "3d or 2d only";
+
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Physics2D::PhysicsLibrary2D physics2D{m_log};
+    Meow2::Editor::PlayMode play{{.commands = m_commands,
+                                  .history = m_history,
+                                  .world = m_world,
+                                  .jobs = m_jobs,
+                                  .physics = &physics,
+                                  .log = m_log,
+                                  .physics2D = &physics2D}};
+    const QString ground = ok(m_commands, u"entity.create", {{u"name"_s, u"Ground"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, ground}, {u"component"_s, u"Collider2D"_s}});
+    setField(m_commands, ground, u"Collider2D"_s, u"width"_s, 20.0);
+    setField(m_commands, ground, u"LocalTransform"_s, u"position"_s, QJsonArray{0.0, -0.5, 0.0});
+    const QString crate = ok(m_commands, u"entity.create", {{u"name"_s, u"Crate"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, crate}, {u"component"_s, u"Collider2D"_s}});
+    ok(m_commands, u"component.add", {{u"id"_s, crate}, {u"component"_s, u"RigidBody2D"_s}});
+    setField(m_commands, crate, u"LocalTransform"_s, u"position"_s, QJsonArray{0.0, 3.0, 0.0});
+    m_world.update(nullptr);
+
+    const Meow2::Result<QJsonValue> started = m_commands.execute(u"play.start");
+    if (!started && started.error().code == Meow2::ErrorCode::Unsupported)
+    {
+        GTEST_SKIP() << "built without physics";
+    }
+    ASSERT_TRUE(started) << started.error().message;
+    if (!Meow2::Physics2D::physicsAvailable())
+    {
+        EXPECT_EQ(started->toObject().value(u"bodies2D").toInt(), 0);
+        GTEST_SKIP() << "built without 2D physics";
+    }
+    EXPECT_EQ(started->toObject().value(u"bodies2D").toInt(), 2);
+    for (int i = 0; i < 120; ++i)
+    {
+        play.fixedUpdate(1.0F / 60.0F);
+    }
+    const entt::entity fallen = entityOf(m_world, crate);
+    EXPECT_NEAR(m_world.scene().registry().get<Meow2::Scene::LocalTransform>(fallen).value.position.y, 0.5F, 0.05F);
+    EXPECT_EQ(ok(m_commands, u"play.state").value(u"bodies2D").toInt(), 2);
+    ok(m_commands, u"play.stop");
+    EXPECT_FLOAT_EQ(
+        m_world.scene().registry().get<Meow2::Scene::LocalTransform>(entityOf(m_world, crate)).value.position.y, 3.0F)
+        << "Stop puts it back";
+    EXPECT_TRUE(Meow2::Scene::is2D(m_world.scene())) << "and the scene is still 2D";
 }

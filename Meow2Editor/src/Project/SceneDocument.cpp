@@ -257,9 +257,9 @@ Renderer::GpuScene* SceneDocument::freshGpu()
     return &m_deps.renderer->scene();
 }
 
-void SceneDocument::startNewScene()
+void SceneDocument::startNewScene(Scene::SceneMode mode)
 {
-    m_deps.world.newScene([this] { return freshGpu(); });
+    m_deps.world.newScene([this] { return freshGpu(); }, mode);
     m_scenePath.clear();
     m_deps.history.clear(); // undo steps refer to the old scene's entities
 }
@@ -369,16 +369,23 @@ void SceneDocument::registerCommands()
             return CommandOutcome{};
         });
 
+    QJsonObject sceneMode = propertySchema(
+        u"string"_s,
+        u"3d (the default): a sky, a perspective camera; 2d: a background colour, an orthographic camera."_s);
+    sceneMode.insert(u"enum", QJsonArray{u"3d"_s, u"2d"_s});
     add({.name = u"scene.new"_s,
-         .description = u"Starts a new, untitled scene with a main camera and an Environment (sun and exposure)."_s,
-         .parameters = objectSchema({{.name = u"discard"_s, .schema = discardParameter(), .required = false}})},
+         .description = u"Starts a new, untitled scene with a main camera and an Environment: a 3D one, or a 2D one "
+                        u"viewed from the front."_s,
+         .parameters = objectSchema({{.name = u"discard"_s, .schema = discardParameter(), .required = false},
+                                     {.name = u"mode"_s, .schema = sceneMode, .required = false}})},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
             if (Result<void> unsaved = checkUnsaved(parameters); !unsaved)
             {
                 return Unexpected<Error>{unsaved.error()};
             }
-            startNewScene();
+            startNewScene(parameters.value(u"mode").toString() == u"2d" ? Scene::SceneMode::TwoD
+                                                                        : Scene::SceneMode::ThreeD);
             return CommandOutcome{};
         });
 
