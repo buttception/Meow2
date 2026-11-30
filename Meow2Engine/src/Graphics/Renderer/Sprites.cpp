@@ -231,34 +231,41 @@ void buildTilemapQuads(const Tilemap& map, const SpriteTexture& texture, const M
     XMStoreFloat3(&axisY, XMVector3TransformNormal(XMVectorSet(0.0F, cell, 0.0F, 0.0F), matrix));
     const float toU = 1.0F / static_cast<float>(texture.width);
     const float toV = 1.0F / static_cast<float>(texture.height);
-    for (std::int32_t row = 0; row < map.height; ++row)
+    if (map.width <= 0 || map.height <= 0)
     {
-        for (std::int32_t column = 0; column < map.width; ++column)
+        return;
+    }
+    // Walk the listed cells only, not width × height: the size is a free field, and a typo there (a million columns)
+    // must not cost a loop over every empty cell each frame.
+    const std::size_t cellCount =
+        std::min(map.tiles.size(), static_cast<std::size_t>(map.width) * static_cast<std::size_t>(map.height));
+    for (std::size_t index = 0; index < cellCount; ++index)
+    {
+        const std::int32_t tile = map.tiles[index];
+        if (tile < 0 || tile >= columns * rows)
         {
-            const std::int32_t tile = tileAt(map, column, row);
-            if (tile < 0 || tile >= columns * rows)
-            {
-                continue;
-            }
-            const auto u0 = static_cast<float>((tile % columns) * (map.tileWidth + map.spacing));
-            const auto v0 = static_cast<float>((tile / columns) * (map.tileHeight + map.spacing));
-            // The cell's bottom-left corner: rows go down from the origin.
-            SpriteQuad quad{.axisX = axisX,
-                            .axisY = axisY,
-                            .uv0 = Math::Vec2{u0 * toU, (v0 + static_cast<float>(map.tileHeight)) * toV},
-                            .uv1 = Math::Vec2{(u0 + static_cast<float>(map.tileWidth)) * toU, v0 * toV},
-                            .color = map.color,
-                            .texture = texture.heapIndex,
-                            .filter = map.filter,
-                            .sortingLayer = map.sortingLayer,
-                            .order = map.order,
-                            .entity = entity};
-            XMStoreFloat3(&quad.origin,
-                          XMVector3TransformCoord(XMVectorSet(static_cast<float>(column) * cell,
-                                                              -static_cast<float>(row + 1) * cell, 0.0F, 1.0F),
-                                                  matrix));
-            out.push_back(quad);
+            continue;
         }
+        const auto column = static_cast<std::int32_t>(index % static_cast<std::size_t>(map.width));
+        const auto row = static_cast<std::int32_t>(index / static_cast<std::size_t>(map.width));
+        const auto u0 = static_cast<float>((tile % columns) * (map.tileWidth + map.spacing));
+        const auto v0 = static_cast<float>((tile / columns) * (map.tileHeight + map.spacing));
+        // The cell's bottom-left corner: rows go down from the origin.
+        SpriteQuad quad{.axisX = axisX,
+                        .axisY = axisY,
+                        .uv0 = Math::Vec2{u0 * toU, (v0 + static_cast<float>(map.tileHeight)) * toV},
+                        .uv1 = Math::Vec2{(u0 + static_cast<float>(map.tileWidth)) * toU, v0 * toV},
+                        .color = map.color,
+                        .texture = texture.heapIndex,
+                        .filter = map.filter,
+                        .sortingLayer = map.sortingLayer,
+                        .order = map.order,
+                        .entity = entity};
+        XMStoreFloat3(&quad.origin,
+                      XMVector3TransformCoord(XMVectorSet(static_cast<float>(column) * cell,
+                                                          -static_cast<float>(row + 1) * cell, 0.0F, 1.0F),
+                                              matrix));
+        out.push_back(quad);
     }
 }
 

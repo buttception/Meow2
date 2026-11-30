@@ -7,6 +7,7 @@
 
 #include <Meow2/Core/Assert.h>
 
+#include <algorithm>
 #include <format>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -15,10 +16,20 @@ namespace Meow2::Editor
 {
 using namespace Qt::StringLiterals;
 
+namespace
+{
+/// @brief The largest map a resize makes, cells a side: big enough for any level, small enough that a typo can't
+///        ask for billions of cells. The collision grid is capped at it too, since `width` and `height` are also
+///        free fields in the Inspector.
+constexpr std::int32_t c_maxSide = 4096;
+} // namespace
+
 Physics2D::TileGrid tileGridOf(const Renderer::Tilemap& map)
 {
-    Physics2D::TileGrid grid{
-        .width = std::max(map.width, 0), .height = std::max(map.height, 0), .cellSize = map.cellSize, .solid = {}};
+    Physics2D::TileGrid grid{.width = std::clamp(map.width, 0, c_maxSide),
+                             .height = std::clamp(map.height, 0, c_maxSide),
+                             .cellSize = map.cellSize,
+                             .solid = {}};
     grid.solid.resize(static_cast<std::size_t>(grid.width) * static_cast<std::size_t>(grid.height));
     for (std::int32_t row = 0; row < grid.height; ++row)
     {
@@ -33,10 +44,6 @@ Physics2D::TileGrid tileGridOf(const Renderer::Tilemap& map)
 
 namespace
 {
-/// @brief The largest map a resize makes, cells a side: big enough for any level, small enough that a typo can't
-///        ask for billions of cells.
-constexpr std::int32_t c_maxSide = 4096;
-
 /// @brief A map's tiles as a full width × height list (a short list padded with empty cells), so cells can be set by
 ///        index.
 std::vector<std::int32_t> fullTiles(const Renderer::Tilemap& map)
@@ -188,7 +195,7 @@ TilemapCommands::TilemapCommands(EditorCommandRegistry& commands, EditorWorld& w
             }
             Renderer::Tilemap after = before;
             after.tiles = fullTiles(before);
-            const int tile = parameters.value(u"tile").toInt();
+            const int tile = std::max(parameters.value(u"tile").toInt(), -1);
             for (int r = row; r < row + height; ++r)
             {
                 for (int c = column; c < column + width; ++c)

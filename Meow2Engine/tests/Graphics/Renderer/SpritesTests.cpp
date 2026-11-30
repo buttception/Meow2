@@ -353,6 +353,15 @@ TEST(Sprites, TilemapQuads)
     EXPECT_EQ(quads[2].sortingLayer, 4);
     EXPECT_EQ(quads[2].entity, 5U);
     EXPECT_EQ(quads[2].filter, SpriteFilter::Nearest) << "pixel art by default";
+
+    // A size typed far too large costs only the listed cells, not a loop over a trillion empty ones.
+    Tilemap huge = map;
+    huge.width = 1'000'000;
+    huge.height = 1'000'000;
+    huge.tiles = {1};
+    quads.clear();
+    buildTilemapQuads(huge, SpriteTexture{.heapIndex = 3, .width = 34, .height = 16}, identity(), 5, quads);
+    ASSERT_EQ(quads.size(), 1U);
 }
 
 // #258 T2: a Tilemap round-trips through a scene file, its tiles written as whole numbers, a fixed count per line.
