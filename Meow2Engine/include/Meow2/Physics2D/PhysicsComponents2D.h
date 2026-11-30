@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 namespace Meow2::Physics2D
 {
@@ -32,6 +33,11 @@ enum class ColliderShape2D : std::uint8_t
     Box,     ///< `width` × `height`.
     Circle,  ///< `radius`.
     Capsule, ///< Upright: `height` overall (round ends included), `radius` wide.
+    Polygon, ///< The convex hull of `points` (3 to 8 of them).
+    Chain,   ///< A line through `points`, closed with `loop`: terrain. Static scenery only; solid on its left, walking
+             ///< from one point to the next (ground listed left to right has a solid top).
+    Tilemap, ///< The outline of the entity's Tilemap's non-empty cells, as chains bodies slide along without catching
+             ///< on seams. Static scenery only.
 };
 
 /// @brief A collision shape in the entity's local XY plane, scaled by its world scale (X and Y). Without a
@@ -50,6 +56,8 @@ struct Collider2D
     bool sensor = false;                          ///< Detects bodies without pushing them.
     bool oneWay = false;                          ///< A one-way platform: bodies land on it from above (its local +Y)
                                                   ///< and pass through from below and the sides.
+    std::vector<float> points{};                  ///< Polygon and chain: x, y, x, y, … in the entity's local units.
+    bool loop = false;                            ///< Chain: joins the last point back to the first.
 };
 
 /// @brief Registers RigidBody2D and Collider2D for scene files, the Inspector and MCP.
@@ -72,6 +80,6 @@ template <>
 struct EnumNames<Physics2D::ColliderShape2D>
 {
     /// @brief By value.
-    static constexpr std::array<std::string_view, 3> c_names{"box", "circle", "capsule"};
+    static constexpr std::array<std::string_view, 6> c_names{"box", "circle", "capsule", "polygon", "chain", "tilemap"};
 };
 } // namespace Meow2::Scene

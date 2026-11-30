@@ -10,6 +10,7 @@
 #include "Commands/EditorSettings.h"
 #include "Commands/UndoStack.h"
 #include "Editing/SceneEditor.h"
+#include "Editing/TilemapCommands.h"
 #include "EditorMainWindow.h"
 #include "Project/SceneDocument.h"
 #include "QtTestApplication.h"
@@ -118,7 +119,8 @@ protected:
     /// @brief The edit commands, as the editor makes them.
     Editor::SceneEditor m_sceneEditor{
         {.commands = m_commands, .world = m_world, .components = m_components, .log = m_log}};
-    std::filesystem::path m_project;                   ///< The project folder (temporary, per test).
+    Editor::TilemapCommands m_tilemapCommands{m_commands, m_world}; ///< The tilemap commands.
+    std::filesystem::path m_project;                                ///< The project folder (temporary, per test).
     std::unique_ptr<Editor::SceneDocument> m_document; ///< Made in the constructor, after the project is set.
 
 private:

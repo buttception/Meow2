@@ -7,10 +7,12 @@
 #include <DirectXMath.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <map>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 
 namespace Meow2::Physics2D
@@ -30,18 +32,44 @@ void registerPhysics2DComponents(Scene::ComponentRegistry& registry)
                                field<R>("continuous", [](R& c) -> auto& { return c.continuous; }),
                                field<R>("allowSleep", [](R& c) -> auto& { return c.allowSleep; })}));
     using C = Collider2D;
-    registry.add(component<C>("Collider2D", 1,
-                              {field<C>("shape", [](C& c) -> auto& { return c.shape; }),
-                               field<C>("offsetX", [](C& c) -> auto& { return c.offsetX; }),
-                               field<C>("offsetY", [](C& c) -> auto& { return c.offsetY; }),
-                               field<C>("width", [](C& c) -> auto& { return c.width; }),
-                               field<C>("height", [](C& c) -> auto& { return c.height; }),
-                               field<C>("radius", [](C& c) -> auto& { return c.radius; }),
-                               field<C>("density", [](C& c) -> auto& { return c.density; }),
-                               field<C>("friction", [](C& c) -> auto& { return c.friction; }),
-                               field<C>("restitution", [](C& c) -> auto& { return c.restitution; }),
-                               field<C>("sensor", [](C& c) -> auto& { return c.sensor; }),
-                               field<C>("oneWay", [](C& c) -> auto& { return c.oneWay; })}));
+    Scene::ComponentDesc collider = component<C>("Collider2D", 2,
+                                                 {field<C>("shape", [](C& c) -> auto& { return c.shape; }),
+                                                  field<C>("offsetX", [](C& c) -> auto& { return c.offsetX; }),
+                                                  field<C>("offsetY", [](C& c) -> auto& { return c.offsetY; }),
+                                                  field<C>("width", [](C& c) -> auto& { return c.width; }),
+                                                  field<C>("height", [](C& c) -> auto& { return c.height; }),
+                                                  field<C>("radius", [](C& c) -> auto& { return c.radius; }),
+                                                  field<C>("density", [](C& c) -> auto& { return c.density; }),
+                                                  field<C>("friction", [](C& c) -> auto& { return c.friction; }),
+                                                  field<C>("restitution", [](C& c) -> auto& { return c.restitution; }),
+                                                  field<C>("sensor", [](C& c) -> auto& { return c.sensor; }),
+                                                  field<C>("oneWay", [](C& c) -> auto& { return c.oneWay; }),
+                                                  field<C>("points", [](C& c) -> auto& { return c.points; }),
+                                                  field<C>("loop", [](C& c) -> auto& { return c.loop; })});
+    // Version 2 added polygons, chains and tilemap outlines (`points`, `loop`, three shapes). An older build sees one
+    // of those as a box of the collider's size.
+    collider.migrations.push_back({.from = 1,
+                                   .up =
+                                       [](Scene::FieldTable& table)
+                                   {
+                                       table.emplace("points", std::vector<double>{});
+                                       table.emplace("loop", false);
+                                   },
+                                   .down =
+                                       [](Scene::FieldTable& table)
+                                   {
+                                       table.erase("points");
+                                       table.erase("loop");
+                                       const auto shape = table.find("shape");
+                                       if (shape != table.end() &&
+                                           shape->second != Scene::FieldValue{std::string{"box"}} &&
+                                           shape->second != Scene::FieldValue{std::string{"circle"}} &&
+                                           shape->second != Scene::FieldValue{std::string{"capsule"}})
+                                       {
+                                           shape->second = std::string{"box"};
+                                       }
+                                   }});
+    registry.add(std::move(collider));
 }
 
 namespace
@@ -121,6 +149,23 @@ Result<CompoundPartShape> shapeOf(const Collider2D& collider, Math::Vec2 scale)
             }
             return CompoundPartShape{CapsuleShape{.halfHeight = halfHeight, .radius = radius}};
         }
+        case ColliderShape2D::Polygon:
+        {
+            if (collider.points.size() % 2 != 0)
+            {
+                return fail(ErrorCode::InvalidArgument, "a polygon's points come in pairs (x, y)");
+            }
+            PolygonShape polygon;
+            for (std::size_t i = 0; i + 1 < collider.points.size(); i += 2)
+            {
+                polygon.points.push_back({collider.points[i] * scale.x, collider.points[i + 1] * scale.y});
+            }
+            return CompoundPartShape{std::move(polygon)};
+        }
+        case ColliderShape2D::Chain:
+        case ColliderShape2D::Tilemap:
+            return fail(ErrorCode::InvalidArgument,
+                        "a chain or tilemap collider can only be static scenery (not under a RigidBody2D)");
     }
     return fail(ErrorCode::InvalidArgument, "unknown shape");
 }
@@ -135,6 +180,137 @@ ShapeDesc combine(std::vector<CompoundPart> parts)
     return CompoundShape{std::move(parts)};
 }
 } // namespace
+
+std::vector<std::vector<Math::Vec2>> tileOutlines(const TileGrid& grid)
+{
+    std::vector<std::vector<Math::Vec2>> loops;
+    if (grid.width <= 0 || grid.height <= 0)
+    {
+        return loops;
+    }
+    const auto solid = [&grid](std::int32_t column, std::int32_t row)
+    {
+        if (column < 0 || row < 0 || column >= grid.width || row >= grid.height)
+        {
+            return false;
+        }
+        const auto index =
+            static_cast<std::size_t>(row) * static_cast<std::size_t>(grid.width) + static_cast<std::size_t>(column);
+        return index < grid.solid.size() && grid.solid[index] != 0;
+    };
+
+    // The boundary as directed edges between grid corners (column, row), each with open space on its left and solid
+    // on its right (rows run down, so "up" in the world is row − 1). Clockwise around solid, as chains need.
+    struct Edge
+    {
+        std::int32_t fromX, fromY, toX, toY;
+        bool used = false;
+    };
+    std::vector<Edge> edges;
+    for (std::int32_t row = 0; row < grid.height; ++row)
+    {
+        for (std::int32_t column = 0; column < grid.width; ++column)
+        {
+            if (!solid(column, row))
+            {
+                continue;
+            }
+            if (!solid(column, row - 1)) // the top side, walked left to right
+            {
+                edges.push_back({column, row, column + 1, row});
+            }
+            if (!solid(column + 1, row)) // the right side, walked down
+            {
+                edges.push_back({column + 1, row, column + 1, row + 1});
+            }
+            if (!solid(column, row + 1)) // the bottom side, walked right to left
+            {
+                edges.push_back({column + 1, row + 1, column, row + 1});
+            }
+            if (!solid(column - 1, row)) // the left side, walked up
+            {
+                edges.push_back({column, row + 1, column, row});
+            }
+        }
+    }
+    // Edges leaving each corner (two where solid cells touch only at that corner).
+    const auto key = [&grid](std::int32_t x, std::int32_t y)
+    {
+        return static_cast<std::int64_t>(y) * (static_cast<std::int64_t>(grid.width) + 1) + x;
+    };
+    std::unordered_multimap<std::int64_t, std::size_t> leaving;
+    for (std::size_t i = 0; i < edges.size(); ++i)
+    {
+        leaving.emplace(key(edges[i].fromX, edges[i].fromY), i);
+    }
+
+    for (std::size_t start = 0; start < edges.size(); ++start)
+    {
+        if (edges[start].used)
+        {
+            continue;
+        }
+        std::vector<std::array<std::int32_t, 2>> corners;
+        std::size_t at = start;
+        while (!edges[at].used)
+        {
+            Edge& edge = edges[at];
+            edge.used = true;
+            corners.push_back({edge.fromX, edge.fromY});
+            // The next edge from where this one ends. Where there are two, the sharpest right turn (towards the
+            // solid side) keeps to this cell, so cells touching only at a corner stay separate loops.
+            const std::int32_t inX = edge.toX - edge.fromX;
+            const std::int32_t inY = edge.toY - edge.fromY;
+            std::optional<std::size_t> next;
+            int bestTurn = 2;
+            const auto [first, last] = leaving.equal_range(key(edge.toX, edge.toY));
+            for (auto it = first; it != last; ++it)
+            {
+                const Edge& candidate = edges[it->second];
+                if (candidate.used && it->second != start)
+                {
+                    continue;
+                }
+                const std::int32_t outX = candidate.toX - candidate.fromX;
+                const std::int32_t outY = candidate.toY - candidate.fromY;
+                // Rows run down, so in grid coordinates a right turn is a positive cross product.
+                const std::int32_t cross = inX * outY - inY * outX;
+                const int turn = cross > 0 ? 0 : (cross == 0 ? 1 : 2);
+                if (!next || turn < bestTurn)
+                {
+                    next = it->second;
+                    bestTurn = turn;
+                }
+            }
+            if (!next)
+            {
+                break; // can't happen for a closed boundary; stops rather than loops forever
+            }
+            at = *next;
+        }
+        // Straight runs become one segment: corners where the direction doesn't change go.
+        std::vector<Math::Vec2> loop;
+        const std::size_t count = corners.size();
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const auto& previous = corners[(i + count - 1) % count];
+            const auto& corner = corners[i];
+            const auto& following = corners[(i + 1) % count];
+            const std::int32_t cross = (corner[0] - previous[0]) * (following[1] - corner[1]) -
+                                       (corner[1] - previous[1]) * (following[0] - corner[0]);
+            if (cross != 0)
+            {
+                loop.push_back(Math::Vec2{static_cast<float>(corner[0]) * grid.cellSize,
+                                          -static_cast<float>(corner[1]) * grid.cellSize});
+            }
+        }
+        if (loop.size() >= 4)
+        {
+            loops.push_back(std::move(loop));
+        }
+    }
+    return loops;
+}
 
 PhysicsScene2D::PhysicsScene2D(PhysicsScene2DDeps deps)
     : m_deps(deps)
@@ -258,12 +434,63 @@ std::vector<std::string> PhysicsScene2D::build()
             warnings.push_back(std::format("{}: its transform can't be used (a scale of 0?); skipped", nameOf(entity)));
             continue;
         }
+        const Collider2D& collider = registry.get<Collider2D>(entity);
+        // A point of the entity's local plane in the body's frame: the body sits at the entity, so only the scale
+        // (and the collider's offset) applies.
+        const auto local = [&collider, &pose](float x, float y)
+        {
+            return Math::Vec2{(x + collider.offsetX) * pose->scale.x, (y + collider.offsetY) * pose->scale.y};
+        };
+        if (collider.shape == ColliderShape2D::Chain)
+        {
+            if (collider.points.size() % 2 != 0)
+            {
+                warnings.push_back(std::format("{}: a chain's points come in pairs (x, y); skipped", nameOf(entity)));
+                continue;
+            }
+            ChainShape chain{.points = {}, .loop = collider.loop};
+            for (std::size_t i = 0; i + 1 < collider.points.size(); i += 2)
+            {
+                chain.points.push_back(local(collider.points[i], collider.points[i + 1]));
+            }
+            if (pose->scale.x * pose->scale.y < 0.0F)
+            {
+                std::ranges::reverse(chain.points); // mirrored: keep the solid side where it was drawn
+            }
+            addBody(entity, surfaceDesc(collider, *pose, std::move(chain)));
+            continue;
+        }
+        if (collider.shape == ColliderShape2D::Tilemap)
+        {
+            const std::optional<TileGrid> grid = m_deps.tilesOf ? m_deps.tilesOf(scene, entity) : std::nullopt;
+            if (!grid)
+            {
+                warnings.push_back(
+                    std::format("{}: a tilemap collider needs a Tilemap on its entity; skipped", nameOf(entity)));
+                continue;
+            }
+            // One body per outline: each a closed chain around solid cells (or around a hole in them).
+            for (const std::vector<Math::Vec2>& outline : tileOutlines(*grid))
+            {
+                ChainShape chain{.points = {}, .loop = true};
+                for (const Math::Vec2& point : outline)
+                {
+                    chain.points.push_back(local(point.x, point.y));
+                }
+                if (pose->scale.x * pose->scale.y < 0.0F)
+                {
+                    std::ranges::reverse(chain.points);
+                }
+                addBody(entity, surfaceDesc(collider, *pose, std::move(chain)));
+            }
+            continue;
+        }
         std::optional<CompoundPart> part = partOf(entity, *pose);
         if (!part)
         {
             continue;
         }
-        addBody(entity, surfaceDesc(registry.get<Collider2D>(entity), *pose, combine({std::move(*part)})));
+        addBody(entity, surfaceDesc(collider, *pose, combine({std::move(*part)})));
     }
 
     // RigidBody2Ds: their Collider2Ds as one shape.

@@ -79,6 +79,39 @@ struct SpriteAnimation
     bool playing = true;           ///< Whether it moves; stopped, it shows `firstFrame`.
 };
 
+/// @brief A grid of tiles drawn from a tileset texture: level layouts for 2D games. A component: plain data.
+///
+/// - **Tiles** are numbered across the tileset left to right, then top to bottom: tile 0 is its top-left
+///   `tileWidth` × `tileHeight` pixels, the next one to its right (with `spacing` pixels between tiles). `tiles` holds
+///   one number per cell, row by row from the top row, left to right; −1 (or a list too short) is an empty cell.
+/// - **Placement:** the map's top-left corner is at the entity's origin; columns go along its +X and rows down its −Y,
+///   each cell `cellSize` world units square, so cell (column c, row r) covers x from c to c + 1 and y from −r − 1 to
+///   −r, in cells. Resizing keeps every tile where it is.
+/// - **Drawing:** each tile is a sprite quad with the map's tint, sorting layer and order, and filter.
+/// - **Collision:** a Collider2D with the `tilemap` shape on the same entity outlines its non-empty cells.
+struct Tilemap
+{
+    AssetId tileset{};                           ///< The tileset texture.
+    std::int32_t tileWidth = 16;                 ///< A tile's width in the tileset, pixels; > 0.
+    std::int32_t tileHeight = 16;                ///< A tile's height, pixels; > 0.
+    std::int32_t spacing = 0;                    ///< Pixels between tiles in the tileset (padding against bleeding).
+    std::int32_t width = 16;                     ///< Cells across; ≥ 0.
+    std::int32_t height = 9;                     ///< Cells down; ≥ 0.
+    float cellSize = 1.0F;                       ///< A cell's size in world units; > 0.
+    std::vector<std::int32_t> tiles{};           ///< width × height tile numbers, row by row from the top; −1 empty.
+    Math::Color color{1.0F, 1.0F, 1.0F, 1.0F};   ///< Linear tint.
+    std::int32_t sortingLayer = 0;               ///< As SpriteRenderer::sortingLayer.
+    std::int32_t order = 0;                      ///< As SpriteRenderer::order.
+    SpriteFilter filter = SpriteFilter::Nearest; ///< Pixel art by default.
+};
+
+/// @brief The tile at a cell of a tilemap.
+/// @param map    The map.
+/// @param column 0 to width − 1.
+/// @param row    0 (the top row) to height − 1.
+/// @return Its tile number, or −1 for an empty cell or one outside the map.
+[[nodiscard]] std::int32_t tileAt(const Tilemap& map, std::int32_t column, std::int32_t row);
+
 /// @brief A texture as sprites see it: where shaders find it and its size. Plain data.
 struct SpriteTexture
 {
@@ -129,7 +162,17 @@ struct SpriteQuad
 void buildSpriteQuads(const SpriteRenderer& sprite, const SpriteAnimation* animation, const SpriteTexture& texture,
                       const Math::Mat4& world, double seconds, std::uint32_t entity, std::vector<SpriteQuad>& out);
 
-/// @brief Every SpriteRenderer of a scene as quads, for entities with a WorldTransform and a texture the lookup finds.
+/// @brief The quads that draw a tilemap: one per non-empty cell whose tile is in the tileset.
+/// @param map     The map.
+/// @param texture Its tileset.
+/// @param world   Its entity's local-to-world matrix.
+/// @param entity  The entity's runtime number (SpriteQuad::entity).
+/// @param[out] out The quads are added here.
+void buildTilemapQuads(const Tilemap& map, const SpriteTexture& texture, const Math::Mat4& world, std::uint32_t entity,
+                       std::vector<SpriteQuad>& out);
+
+/// @brief Every SpriteRenderer and Tilemap of a scene as quads, for entities with a WorldTransform and a texture the
+///        lookup finds.
 /// @param scene    The scene.
 /// @param textures Finds the sprites' textures.
 /// @param seconds  The time animations have played (the app's clock).
@@ -145,7 +188,7 @@ void gatherSprites(Scene::Scene& scene, const SpriteTextureLookup& textures, dou
 /// @param cameraForward  The direction it looks; the distance is measured along it, as depth is.
 void sortSprites(std::vector<SpriteQuad>& quads, const Math::Vec3& cameraPosition, const Math::Vec3& cameraForward);
 
-/// @brief Registers `SpriteRenderer` and `SpriteAnimation` for scene files and the Inspector (called by
+/// @brief Registers `SpriteRenderer`, `SpriteAnimation` and `Tilemap` for scene files and the Inspector (called by
 ///        registerRenderComponents()).
 /// @param registry Where.
 void registerSpriteComponents(Scene::ComponentRegistry& registry);

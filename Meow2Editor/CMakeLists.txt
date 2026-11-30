@@ -64,6 +64,8 @@ add_library(Meow2EditorCore STATIC
     src/Editing/SceneEditor.h
     src/Editing/TextureChannels.cpp
     src/Editing/TextureChannels.h
+    src/Editing/TilemapCommands.cpp
+    src/Editing/TilemapCommands.h
     src/EditorMainWindow.cpp
     src/EditorMainWindow.h
     src/EditorTheme.cpp

@@ -3,6 +3,8 @@
 
 #include "Editing/ColliderLines.h"
 
+#include "Editing/TilemapCommands.h"
+
 #include <Meow2/Math/Scalar.h>
 #include <Meow2/Math/Transform.h>
 #include <Meow2/Physics2D/PhysicsComponents2D.h>
@@ -272,8 +274,33 @@ std::vector<Renderer::DebugLine> colliderLines(const Scene::Scene& scene, std::s
                 arc(0.0F, -straight, collider.radius, c_pi, 2.0F * c_pi); // the bottom cap
                 break;
             }
+            case Physics2D::ColliderShape2D::Polygon:
+            case Physics2D::ColliderShape2D::Chain:
+                for (std::size_t i = 0; i + 1 < collider.points.size(); i += 2)
+                {
+                    loop.push_back({collider.points[i], collider.points[i + 1]});
+                }
+                break;
+            case Physics2D::ColliderShape2D::Tilemap:
+                // Each outline of the entity's Tilemap, as the colliders Play builds (offset included by at()).
+                if (const auto* map = registry.try_get<Renderer::Tilemap>(entity))
+                {
+                    for (const std::vector<Math::Vec2>& outline : Physics2D::tileOutlines(tileGridOf(*map)))
+                    {
+                        for (std::size_t i = 0; i < outline.size(); ++i)
+                        {
+                            const Math::Vec2& from = outline[i];
+                            const Math::Vec2& to = outline[(i + 1) % outline.size()];
+                            lines.push_back(
+                                {.from = at(from.x, from.y), .to = at(to.x, to.y), .color = c_colliderColor});
+                        }
+                    }
+                }
+                break;
         }
-        for (std::size_t i = 0; i < loop.size(); ++i)
+        // An open chain isn't closed back to its first point; everything else is.
+        const bool closed = collider.shape != Physics2D::ColliderShape2D::Chain || collider.loop;
+        for (std::size_t i = 0; i + 1 < loop.size() || (closed && i < loop.size() && loop.size() > 1); ++i)
         {
             const auto& from = loop[i];
             const auto& to = loop[(i + 1) % loop.size()];

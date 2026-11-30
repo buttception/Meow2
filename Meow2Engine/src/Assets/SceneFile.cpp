@@ -117,13 +117,32 @@ void appendValue(std::string& out, const Scene::FieldValue& value)
             }
             else
             {
-                out += '[';
+                // Vectors and colours (up to 4 numbers) stay floats on one line, as always. Longer lists (a
+                // tilemap's tiles, a polygon's points) are written as whole numbers when they all are, and wrapped a
+                // fixed count per line, so changing one entry changes one line of the file and git merges the rest.
+                const bool whole =
+                    v.size() > 4 &&
+                    std::ranges::all_of(v, [](double number)
+                                        { return std::floor(number) == number && std::abs(number) < 9.0e15; });
+                const std::size_t perLine = whole ? 32 : 16;
+                const bool wrapped = v.size() > perLine;
+                out += wrapped ? "[\n    " : "[";
                 for (std::size_t i = 0; i < v.size(); ++i)
                 {
-                    out += i == 0 ? "" : ", ";
-                    appendNumber(out, v[i]);
+                    if (i != 0)
+                    {
+                        out += wrapped && i % perLine == 0 ? ",\n    " : ", ";
+                    }
+                    if (whole)
+                    {
+                        out += std::format("{}", static_cast<std::int64_t>(v[i]));
+                    }
+                    else
+                    {
+                        appendNumber(out, v[i]);
+                    }
                 }
-                out += ']';
+                out += wrapped ? ",\n]" : "]";
             }
         },
         value);

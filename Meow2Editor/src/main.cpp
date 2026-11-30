@@ -9,6 +9,7 @@
 #include "Editing/AssetCommands.h"
 #include "Editing/PlayMode.h"
 #include "Editing/SceneEditor.h"
+#include "Editing/TilemapCommands.h"
 #include "EditorMainWindow.h"
 #include "EditorTheme.h"
 #include "Mcp/EditorArguments.h"
@@ -248,6 +249,7 @@ int main(int argc, char** argv)
 
     // The edit commands (entity.*, component.*, selection.*) the Hierarchy and Inspector docks run.
     Meow2::Editor::SceneEditor editor{{.commands = commands, .world = world, .components = components, .log = appLog}};
+    Meow2::Editor::TilemapCommands tilemaps{commands, world};
 
     // The material and texture commands (material.*, texture.*, mesh.slots) the asset windows and agents run.
     Meow2::Editor::AssetCommands assetCommands{
