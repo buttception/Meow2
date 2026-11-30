@@ -14,6 +14,7 @@
 #include <Meow2/Scene/TransformHierarchy.h>
 
 #include <array>
+#include <cmath>
 #include <concepts>
 #include <cstdint>
 #include <format>
@@ -52,6 +53,8 @@ enum class FieldType : std::uint8_t
     AssetList, ///< `std::vector<AssetId>`: the IDs as a list of text, "" for an empty entry (material slots).
     Entity,    ///< `entt::entity` in the scene: saved as the entity's EntityId.
     Enum,      ///< An enum with EnumNames: saved as the value's name.
+    IntList,   ///< `std::vector<std::int32_t>`: a list of whole numbers (a tilemap's tiles).
+    FloatList, ///< `std::vector<float>`: a list of numbers (a polygon's points, x then y).
 };
 
 /// @brief The names of an enum's values, for files and the inspector: specialise it with a
@@ -380,6 +383,73 @@ struct FieldTraits<entt::entity>
             return Unexpected<Error>{entity.error()};
         }
         member = *entity;
+        return {};
+    }
+};
+
+/// Lists of numbers, any length: whole numbers (checked, in range) or floats.
+template <>
+struct FieldTraits<std::vector<std::int32_t>>
+{
+    static constexpr FieldType c_type = FieldType::IntList;
+    static FieldValue get(const std::vector<std::int32_t>& member, const Scene&)
+    {
+        return std::vector<double>(member.begin(), member.end());
+    }
+    static Result<void> set(std::vector<std::int32_t>& member, const FieldValue& value, const Scene&)
+    {
+        const auto* numbers = std::get_if<std::vector<double>>(&value);
+        if (numbers == nullptr)
+        {
+            return fail(ErrorCode::InvalidArgument, "expected a list of whole numbers");
+        }
+        std::vector<std::int32_t> out;
+        out.reserve(numbers->size());
+        for (const double number : *numbers)
+        {
+            if (std::floor(number) != number || number < -2147483648.0 || number > 2147483647.0)
+            {
+                return fail(ErrorCode::InvalidArgument, std::format("{} isn't a whole number in range", number));
+            }
+            out.push_back(static_cast<std::int32_t>(number));
+        }
+        member = std::move(out);
+        return {};
+    }
+};
+
+template <>
+struct FieldTraits<std::vector<float>>
+{
+    static constexpr FieldType c_type = FieldType::FloatList;
+    static FieldValue get(const std::vector<float>& member, const Scene&)
+    {
+        std::vector<double> numbers;
+        numbers.reserve(member.size());
+        for (const float number : member)
+        {
+            numbers.push_back(floatToDouble(number));
+        }
+        return numbers;
+    }
+    static Result<void> set(std::vector<float>& member, const FieldValue& value, const Scene&)
+    {
+        const auto* numbers = std::get_if<std::vector<double>>(&value);
+        if (numbers == nullptr)
+        {
+            return fail(ErrorCode::InvalidArgument, "expected a list of numbers");
+        }
+        std::vector<float> out;
+        out.reserve(numbers->size());
+        for (const double number : *numbers)
+        {
+            if (!std::isfinite(number))
+            {
+                return fail(ErrorCode::InvalidArgument, "numbers must be finite");
+            }
+            out.push_back(static_cast<float>(number));
+        }
+        member = std::move(out);
         return {};
     }
 };

@@ -26,6 +26,7 @@
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSpinBox>
@@ -594,6 +595,49 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
             rows->addRow(name, box);
         }
         return list;
+    }
+    if (type == u"intList"_s || type == u"floatList"_s)
+    {
+        // A short list (a polygon's points) is a line of numbers separated by spaces or commas. A long one (a tilemap's
+        // tiles) is too big to type: its size is shown, and it's changed by its own commands (tilemap.*).
+        const QJsonArray numbers = value.toArray();
+        constexpr qsizetype c_editableCount = 64;
+        if (numbers.size() > c_editableCount)
+        {
+            auto* label = new QLabel(u"%1 numbers"_s.arg(numbers.size()), parent);
+            label->setObjectName(objectName);
+            return label;
+        }
+        QStringList parts;
+        for (const QJsonValue& number : numbers)
+        {
+            parts.append(QString::number(number.toDouble(), 'g', 7));
+        }
+        auto* edit = new QLineEdit(parts.join(u' '), parent);
+        edit->setObjectName(objectName);
+        edit->setPlaceholderText(type == u"floatList"_s ? u"x y x y …"_s : u"1 2 3 …"_s);
+        connect(edit, &QLineEdit::editingFinished, this,
+                [this, edit, component, fieldName, before = edit->text()]() mutable
+                {
+                    if (edit->text() == before)
+                    {
+                        return;
+                    }
+                    before = edit->text();
+                    QJsonArray next;
+                    for (const QString& part : edit->text().split(QRegularExpression(u"[\\s,]+"_s), Qt::SkipEmptyParts))
+                    {
+                        bool ok = false;
+                        const double number = part.toDouble(&ok);
+                        if (!ok)
+                        {
+                            return; // not a number: nothing changes (the command would refuse it anyway)
+                        }
+                        next.append(number);
+                    }
+                    setField(component, fieldName, next);
+                });
+        return edit;
     }
     // string: text.
     auto* edit = new QLineEdit(value.toString(), parent);

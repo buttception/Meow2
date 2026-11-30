@@ -9,12 +9,35 @@
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
+#include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace Meow2::Physics2D
 {
+/// @brief Which cells of a tilemap are solid, for a `tilemap` Collider2D: the grid without its tiles. Plain data.
+struct TileGrid
+{
+    std::int32_t width = 0;            ///< Cells across.
+    std::int32_t height = 0;           ///< Cells down.
+    float cellSize = 1.0F;             ///< A cell's size in the entity's local units.
+    std::vector<std::uint8_t> solid{}; ///< width × height flags, row by row from the top row; non-zero is solid.
+};
+
+/// @brief Finds an entity's tile grid (the renderer's Tilemap: Physics2D doesn't depend on the renderer, so the app
+///        says how to find it); empty when the entity has none.
+using TilesOfEntity = std::function<std::optional<TileGrid>(const Scene::Scene& scene, entt::entity entity)>;
+
+/// @brief The outlines of a grid's solid cells as closed loops, in the grid's local space (the top-left corner at the
+///        origin, rows going down −Y, `cellSize` per cell), each turning clockwise around solid and counter-clockwise
+///        around holes: as chains, solid on their left, they keep bodies out of the solid cells. Straight runs are one
+///        segment; cells touching only at a corner make separate loops.
+/// @param grid The grid.
+/// @return The loops, each 4 points or more; none for a grid without solid cells.
+[[nodiscard]] std::vector<std::vector<Math::Vec2>> tileOutlines(const TileGrid& grid);
+
 /// @brief What a PhysicsScene2D works on. Plain data (references); everything must outlive it.
 struct PhysicsScene2DDeps
 {
@@ -22,6 +45,7 @@ struct PhysicsScene2DDeps
     Scene::TransformHierarchy& transforms; ///< Their transforms: read for bodies, written back for dynamic ones.
     PhysicsWorld2D& world;                 ///< Where the bodies go.
     Log::Logger& log;                      ///< Receives what couldn't be built.
+    TilesOfEntity tilesOf{};               ///< `tilemap` Colliders' grids; unset: they're skipped.
 };
 
 /// @brief Turns a scene's RigidBody2D and Collider2D components into PhysicsWorld2D bodies, and keeps the two in step
@@ -30,6 +54,7 @@ struct PhysicsScene2DDeps
 /// - **The plane:** an entity's position is its world X and Y, its angle its turn about Z (from its world matrix: the
 ///   direction its X axis points). Its Z is kept as it is (the drawing order of sprites is their own, but a Z still
 ///   says what's in front of 3D things).
+/// - **Chains and tilemaps** are static scenery only (one body per chain, and one per outline loop of a tilemap).
 /// - **Bodies** (build()): a Collider2D with no RigidBody2D on its entity or an ancestor is a static body of its own;
 ///   a RigidBody2D's body takes its own Collider2D and its descendants' as one compound, each placed where its entity
 ///   is relative to the body. Sizes follow the entity's world scale (a circle's radius the larger of X and Y). Bodies

@@ -790,3 +790,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-11-29 — §2/§3/§4/§14: Box2D v3.2.0 added (owner-approved) behind a `Physics2D` module (`PhysicsWorld2D`), `MEOW2_PHYSICS2D_BACKEND=Box2D|None` (M9 PR 1).
 - 2026-11-29 — §11: sprites (M9 PR 2): a CPU-built quad list in one instanced draw, sorted, depth-tested without writes; not through the instance buffer.
 - 2026-11-29 — §14/§25: 2D scenes (M9 PR 3): `Environment.mode` (3d/2d) and `background` (the setting at version 2), RigidBody2D/Collider2D with PhysicsScene2D in Play; Live2D-style animation planned as our own (owner decision).
+- 2026-11-30 — §14/§25: tilemaps (M9 PR 4): drawn as sprite quads; tilemap colliders traced into chain outlines through an app callback, so physics stays free of renderer types; int-list and float-list field types.

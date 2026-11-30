@@ -3,6 +3,8 @@
 
 #include "Editing/PlayMode.h"
 
+#include "Editing/TilemapCommands.h"
+
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Assets/Texture/Image.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
@@ -97,11 +99,21 @@ Result<void> PlayMode::start()
         if (world2D)
         {
             m_physicsWorld2D = std::move(*world2D);
-            m_physicsScene2D = std::make_unique<Physics2D::PhysicsScene2D>(
-                Physics2D::PhysicsScene2DDeps{.scene = m_deps.world.scene(),
-                                              .transforms = m_deps.world.hierarchy(),
-                                              .world = *m_physicsWorld2D,
-                                              .log = m_deps.log});
+            m_physicsScene2D = std::make_unique<Physics2D::PhysicsScene2D>(Physics2D::PhysicsScene2DDeps{
+                .scene = m_deps.world.scene(),
+                .transforms = m_deps.world.hierarchy(),
+                .world = *m_physicsWorld2D,
+                .log = m_deps.log,
+                // Tilemap colliders: the renderer's Tilemap, its non-empty cells solid.
+                .tilesOf = [](const Scene::Scene& scene, entt::entity entity) -> std::optional<Physics2D::TileGrid>
+                {
+                    const auto* map = scene.registry().try_get<Renderer::Tilemap>(entity);
+                    if (map == nullptr)
+                    {
+                        return std::nullopt;
+                    }
+                    return tileGridOf(*map);
+                }});
             std::vector<std::string> warnings2D = m_physicsScene2D->build();
             m_warnings.insert(m_warnings.end(), warnings2D.begin(), warnings2D.end());
         }

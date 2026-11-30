@@ -319,3 +319,82 @@ TEST(Sprites, ComponentsRoundTrip)
     EXPECT_FLOAT_EQ(animation.framesPerSecond, 8.0F);
     EXPECT_FALSE(animation.loop);
 }
+
+// #258 T1: a tilemap is one quad per non-empty cell, its top-left corner at the entity, rows going down; tiles are
+// numbered across the tileset (with its spacing); empty, unknown and missing cells draw nothing.
+TEST(Sprites, TilemapQuads)
+{
+    // A 3 × 2 map on a 34 × 16 tileset of 16-pixel tiles with 2 pixels between them: two tiles, 0 and 1.
+    const Tilemap map{.tileWidth = 16,
+                      .tileHeight = 16,
+                      .spacing = 2,
+                      .width = 3,
+                      .height = 2,
+                      .cellSize = 0.5F,
+                      .tiles = {0, -1, 1, 1, 7}, // the last cell missing; 7 isn't in the tileset
+                      .sortingLayer = 4};
+    EXPECT_EQ(tileAt(map, 0, 0), 0);
+    EXPECT_EQ(tileAt(map, 1, 0), -1);
+    EXPECT_EQ(tileAt(map, 2, 1), -1) << "past the end of the list: empty";
+    EXPECT_EQ(tileAt(map, 3, 0), -1) << "outside the map";
+    std::vector<SpriteQuad> quads;
+    buildTilemapQuads(map, SpriteTexture{.heapIndex = 3, .width = 34, .height = 16}, identity(), 5, quads);
+    ASSERT_EQ(quads.size(), 3U) << "tiles 0, 1 and 1";
+    // Cell (0, 0): x 0 to 0.5, y −0.5 to 0; tile 0's pixels 0–16.
+    expectVec3(quads[0].origin, 0.0F, -0.5F, 0.0F, "cell (0, 0)");
+    expectVec3(quads[0].axisX, 0.5F, 0.0F, 0.0F, "cell width");
+    expectVec2(quads[0].uv0, 0.0F, 1.0F, "tile 0 uv0");
+    expectVec2(quads[0].uv1, 16.0F / 34.0F, 0.0F, "tile 0 uv1");
+    // Cell (2, 0): tile 1, 18 pixels in (16 + the spacing).
+    expectVec3(quads[1].origin, 1.0F, -0.5F, 0.0F, "cell (2, 0)");
+    expectVec2(quads[1].uv0, 18.0F / 34.0F, 1.0F, "tile 1 uv0");
+    // Cell (0, 1): one row down.
+    expectVec3(quads[2].origin, 0.0F, -1.0F, 0.0F, "cell (0, 1)");
+    EXPECT_EQ(quads[2].sortingLayer, 4);
+    EXPECT_EQ(quads[2].entity, 5U);
+    EXPECT_EQ(quads[2].filter, SpriteFilter::Nearest) << "pixel art by default";
+
+    // A size typed far too large costs only the listed cells, not a loop over a trillion empty ones.
+    Tilemap huge = map;
+    huge.width = 1'000'000;
+    huge.height = 1'000'000;
+    huge.tiles = {1};
+    quads.clear();
+    buildTilemapQuads(huge, SpriteTexture{.heapIndex = 3, .width = 34, .height = 16}, identity(), 5, quads);
+    ASSERT_EQ(quads.size(), 1U);
+}
+
+// #258 T2: a Tilemap round-trips through a scene file, its tiles written as whole numbers, a fixed count per line.
+TEST(Sprites, TilemapRoundTrip)
+{
+    Log::LogSystem logSystem{{.appName = "Test", .directory = {}, .console = false}};
+    Log::Logger log = logSystem.createLogger("Engine");
+    Jobs::JobSystem jobs{{.threadCount = 1}, log};
+    UuidGenerator ids;
+    Scene::ComponentRegistry components;
+    Scene::registerSceneComponents(components);
+    registerRenderComponents(components);
+    Scene::Scene scene{ids, *std::pmr::new_delete_resource()};
+    components.registerAll(scene);
+    Tilemap map{.tileset = ids.next<IdKind::Asset>(), .width = 40, .height = 2, .tiles = {}};
+    for (int i = 0; i < 80; ++i)
+    {
+        map.tiles.push_back(i % 5 - 1);
+    }
+    const entt::entity entity = scene.create();
+    scene.registry().emplace<Tilemap>(entity, map);
+    const Result<std::string> text = Assets::writeScene(scene, components);
+    ASSERT_TRUE(text) << text.error().message;
+    EXPECT_NE(text->find("tiles = [\n    -1, 0, 1, 2, 3, -1,"), std::string::npos) << *text;
+    EXPECT_EQ(text->find("-1.0"), std::string::npos) << "whole numbers, not floats";
+
+    Scene::Scene copy{ids, *std::pmr::new_delete_resource()};
+    Scene::TransformHierarchy transforms{copy, jobs};
+    components.registerAll(copy);
+    const Result<Assets::SceneReadReport> read = Assets::readScene(*text, copy, transforms, components);
+    ASSERT_TRUE(read) << read.error().message;
+    const Tilemap& loaded = copy.registry().get<Tilemap>(*copy.find(scene.idOf(entity)));
+    EXPECT_EQ(loaded.tiles, map.tiles);
+    EXPECT_EQ(loaded.width, 40);
+    EXPECT_EQ(loaded.tileset, map.tileset);
+}

@@ -194,7 +194,9 @@ What belongs to the scene rather than to an entity: today the `Environment`, the
 | `entity.setTransform` | action (`preview`: not recorded) | `id`, `position` [3], `rotation` [4, a quaternion], `scale` [3] (each optional), `preview`, `from` | Sets the local transform; undo goes back to `from` (where a drag began), or to what it was. The gizmos' command |
 | `component.add` | action | `id`, `component` | Adds a component with defaults (`Parent` goes through `entity.setParent`) |
 | `component.remove` | action | `id`, `component` | Removes it (a transform with a parent or children stays) |
-| `component.setField` | action | `id`, `component`, `field`, `value` | Sets one field: a number, true/false, text, or an array of 3 or 4 numbers |
+| `component.setField` | action | `id`, `component`, `field`, `value` | Sets one field: a number, true/false, text, an array of 3 or 4 numbers, or a list of numbers (int-list and float-list fields) |
+| `tilemap.setTiles`, `tilemap.fill`, `tilemap.resize` | action | `id` and cells, a rectangle or a size | Change a Tilemap's cells, one undo step each (`TilemapCommands`, [Tilemaps](Tilemaps.md#commands)) |
+| `tilemap.get` | query | `id` | A Tilemap's size and its tiles, one array per row |
 | `selection.set` | action, not recorded | `ids` | Selects entities |
 | `selection.get` | query | — | The selected IDs |
 | `scene.hierarchy` | query | — | The entities as a tree of `{id, name, children}` |

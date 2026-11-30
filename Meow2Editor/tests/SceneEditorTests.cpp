@@ -350,3 +350,58 @@ TEST_F(SceneEditorTest, EnvironmentIsASceneSetting)
     EXPECT_FALSE(m_commands.execute(u"scene.setSetting",
                                     {{u"setting"_s, u"Weather"_s}, {u"field"_s, u"rain"_s}, {u"value"_s, 1.0}}));
 }
+
+// #258 T5: the tilemap commands set, fill and resize cells in one undo step each, tilemap.get reads them back, and
+// cells outside the map are refused; the tiles field is an int list through component.setField.
+TEST_F(SceneEditorTest, TilemapCommands)
+{
+    const QString id = ok(m_commands, u"entity.create", {{u"name"_s, u"Level"_s}}).value(u"id").toString();
+    EXPECT_FALSE(m_commands.execute(u"tilemap.get", {{u"id"_s, id}})) << "no Tilemap yet";
+    ok(m_commands, u"component.add", {{u"id"_s, id}, {u"component"_s, u"Tilemap"_s}});
+    ok(m_commands, u"component.setField",
+       {{u"id"_s, id}, {u"component"_s, u"Tilemap"_s}, {u"field"_s, u"width"_s}, {u"value"_s, 4}});
+    ok(m_commands, u"component.setField",
+       {{u"id"_s, id}, {u"component"_s, u"Tilemap"_s}, {u"field"_s, u"height"_s}, {u"value"_s, 3}});
+    ok(m_commands, u"component.setField",
+       {{u"id"_s, id}, {u"component"_s, u"Tilemap"_s}, {u"field"_s, u"tiles"_s}, {u"value"_s, QJsonArray{2, -1, 5}}});
+    EXPECT_FALSE(m_commands.execute(
+        u"component.setField",
+        {{u"id"_s, id}, {u"component"_s, u"Tilemap"_s}, {u"field"_s, u"tiles"_s}, {u"value"_s, QJsonArray{1.5}}}))
+        << "tiles are whole numbers";
+    const auto& registry = m_world.scene().registry();
+    const entt::entity entity = entityOf(m_world, id);
+    EXPECT_EQ(registry.get<Meow2::Renderer::Tilemap>(entity).tiles, (std::vector<std::int32_t>{2, -1, 5}));
+
+    ok(m_commands, u"tilemap.fill",
+       {{u"id"_s, id}, {u"column"_s, 0}, {u"row"_s, 2}, {u"width"_s, 4}, {u"height"_s, 1}, {u"tile"_s, 7}});
+    ok(m_commands, u"tilemap.setTiles",
+       {{u"id"_s, id},
+        {u"tiles"_s, QJsonArray{QJsonObject{{u"column"_s, 3}, {u"row"_s, 1}, {u"tile"_s, 9}},
+                                QJsonObject{{u"column"_s, 0}, {u"row"_s, 0}, {u"tile"_s, -1}}}}});
+    const QJsonObject got = ok(m_commands, u"tilemap.get", {{u"id"_s, id}});
+    EXPECT_EQ(got.value(u"width").toInt(), 4);
+    EXPECT_EQ(got.value(u"rows").toArray(),
+              (QJsonArray{QJsonArray{-1, -1, 5, -1}, QJsonArray{-1, -1, -1, 9}, QJsonArray{7, 7, 7, 7}}));
+
+    EXPECT_FALSE(m_commands.execute(
+        u"tilemap.setTiles",
+        {{u"id"_s, id}, {u"tiles"_s, QJsonArray{QJsonObject{{u"column"_s, 4}, {u"row"_s, 0}, {u"tile"_s, 1}}}}}))
+        << "outside the map";
+    EXPECT_FALSE(m_commands.execute(
+        u"tilemap.fill",
+        {{u"id"_s, id}, {u"column"_s, 2}, {u"row"_s, 0}, {u"width"_s, 3}, {u"height"_s, 1}, {u"tile"_s, 1}}))
+        << "runs off the right";
+
+    // Resizing keeps every tile in its cell.
+    ok(m_commands, u"tilemap.resize", {{u"id"_s, id}, {u"width"_s, 2}, {u"height"_s, 4}});
+    EXPECT_EQ(ok(m_commands, u"tilemap.get", {{u"id"_s, id}}).value(u"rows").toArray(),
+              (QJsonArray{QJsonArray{-1, -1}, QJsonArray{-1, -1}, QJsonArray{7, 7}, QJsonArray{-1, -1}}));
+
+    ASSERT_TRUE(m_commands.execute(u"edit.undo")); // the resize
+    EXPECT_EQ(registry.get<Meow2::Renderer::Tilemap>(entity).width, 4);
+    ASSERT_TRUE(m_commands.execute(u"edit.undo")); // the cells
+    ASSERT_TRUE(m_commands.execute(u"edit.undo")); // the fill
+    EXPECT_EQ(registry.get<Meow2::Renderer::Tilemap>(entity).tiles, (std::vector<std::int32_t>{2, -1, 5}));
+    ASSERT_TRUE(m_commands.execute(u"edit.redo"));
+    EXPECT_EQ(Meow2::Renderer::tileAt(registry.get<Meow2::Renderer::Tilemap>(entity), 1, 2), 7);
+}

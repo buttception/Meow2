@@ -142,6 +142,10 @@ QString fieldTypeName(Scene::FieldType type)
             return u"entity"_s;
         case Scene::FieldType::Enum:
             return u"enum"_s;
+        case Scene::FieldType::IntList:
+            return u"intList"_s;
+        case Scene::FieldType::FloatList:
+            return u"floatList"_s;
     }
     return u"?"_s;
 }
@@ -252,6 +256,28 @@ Result<Scene::FieldValue> fromJson(const QJsonValue& json, Scene::FieldType type
                 texts.push_back(element.toString().toStdString());
             }
             return Scene::FieldValue{std::move(texts)};
+        }
+        case FieldType::IntList:
+        case FieldType::FloatList:
+        {
+            const bool whole = type == FieldType::IntList;
+            if (!json.isArray())
+            {
+                return fail(ErrorCode::InvalidArgument,
+                            whole ? "expected an array of whole numbers" : "expected an array of numbers");
+            }
+            std::vector<double> numbers;
+            for (const QJsonValue& element : json.toArray())
+            {
+                const double number = element.toDouble(std::nan(""));
+                if (!element.isDouble() || (whole && std::floor(number) != number))
+                {
+                    return fail(ErrorCode::InvalidArgument,
+                                whole ? "expected an array of whole numbers" : "expected an array of numbers");
+                }
+                numbers.push_back(number);
+            }
+            return Scene::FieldValue{std::move(numbers)};
         }
         case FieldType::String:
         case FieldType::Asset:

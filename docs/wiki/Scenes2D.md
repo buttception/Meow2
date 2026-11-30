@@ -32,12 +32,14 @@ A project can have 2D scenes next to its 3D ones (M9). A 2D scene lives in the w
 | Component | Fields |
 |---|---|
 | `RigidBody2D` | `motion` (static, kinematic, dynamic), `mass` (0: from area × density), `linearDamping`, `angularDamping`, `gravityScale`, `fixedRotation` (platformer characters), `continuous` (bullets), `allowSleep` |
-| `Collider2D` | `shape` (box, circle, capsule), `offsetX`, `offsetY`, `width`, `height`, `radius`, `density` (kg/m²), `friction`, `restitution`, `sensor`, `oneWay` (a platform you land on from above and pass through from below) |
+| `Collider2D` | `shape` (box, circle, capsule, polygon, chain, tilemap), `points` (x, y pairs for a polygon or a chain), `loop` (a chain that closes), `offsetX`, `offsetY`, `width`, `height`, `radius`, `density` (kg/m²), `friction`, `restitution`, `sensor`, `oneWay` (a platform you land on from above and pass through from below) |
 
 They follow Unity's rules, as the 3D ones do ([Physics → In scenes](Physics.md#in-scenes-rigidbody-and-collider)):
 - A Collider2D without a RigidBody2D on its entity or an ancestor is static scenery.
 - A RigidBody2D's body is its own Collider2D and its descendants' as one compound, so a level piece can be one collider with tile sprites as children.
 - The entity's world scale sizes the shapes (a circle by the larger of X and Y).
+
+**Polygons** are convex, up to 8 points (their convex hull is used). **Chains** are lines of segments for ground and walls, solid on their left: draw ground left to right and its top is solid. A mirrored entity reverses the points so the same side stays solid. **Tilemap** colliders outline the entity's Tilemap's cells ([Tilemaps](Tilemaps.md#collision)). Chains and tilemaps are static scenery only: under a RigidBody2D they're refused with a warning. `Collider2D` is at version 2. A version-1 file reads unchanged, and an older build reading a newer file sees the new shapes as boxes.
 
 `PhysicsScene2D` does the work: an entity's position is its world X and Y, its angle the direction its X axis points. Each step, kinematic bodies go where their entities are, the world steps, and awake dynamic bodies write their position and angle back to their entities' LocalTransform. Their Z and scale are kept, and the rotation becomes a turn about Z.
 
@@ -51,6 +53,7 @@ The local test project (`F:/Meow2/TestProject`, `Scenes/2D/`) has a scene for ea
 | `Animation2D` | a 4 × 2 sprite sheet at three speeds, coins spinning, stopped and played once, frames 2–4 of a sheet flipped. The smallest ball shows a sliver of the frame above it: a mipmapped atlas without padding between frames bleeds at small sizes |
 | `NineSlice2D` | one 48-pixel panel 9-sliced to five sizes (two small enough for the borders to shrink), and stretched for comparison |
 | `Platformer2D` | tiled ground, a brick wall, one-way wooden platforms, a stone ramp, crates, bouncing balls, spinning coins (sensors) and the pixel hero (a capsule with fixed rotation); press Play |
+| `Tilemap2D` | one 24 × 12 Tilemap with its tilemap collider: walls, grass, a stone shelf, a stepped pyramid, a block with a hole (its own outline; a ball sits inside), two ice cells touching only at a corner (separate outlines); crates, balls and the hero to drop on it. Play builds 6 outlines and 11 bodies |
 
 ## How it works
 
@@ -60,7 +63,7 @@ The local test project (`F:/Meow2/TestProject`, `Scenes/2D/`) has a scene for ea
 
 ## Not yet
 
-- Polygon and chain colliders (they need a list-of-points field, with tilemaps), 2D joints and a 2D character controller.
+- 2D joints and a 2D character controller.
 - A grid in the XY plane for 2D views.
 - Clicking sprites to select them.
 - **Live2D-style animation** (owner decision 2026-11-29: our own, later): a drawing split into layered meshes that deform with parameters (breathing, blinking, head turns), edited in the editor.
@@ -72,6 +75,7 @@ The local test project (`F:/Meow2/TestProject`, `Scenes/2D/`) has a scene for ea
 | `Physics2D.PhysicsScene2DTest.BodyFallsOntoGround` | A RigidBody2D falls onto a static Collider2D, its LocalTransform follows, its Z is kept; one without a collider is skipped with a warning. |
 | `Physics2D.PhysicsScene2DTest.ShapesChildrenAndRotation` | Scale sizes shapes; children's colliders join the body; a wheel rolls down a turned slope and its entity turns. |
 | `Physics2D.PhysicsScene2DTest.KinematicAndOneWay` | A kinematic body follows its entity and pushes a crate; a one-way collider lets a body jump up through it. |
+| `Physics2D.PhysicsScene2DTest.TilemapPolygonAndChain` | A box rests on a tilemap collider; a polygon lands on a chain; a chain under a RigidBody2D is refused. |
 | `Physics2D.PhysicsScene2DTest.ComponentsRoundTrip` | Both components through a scene file. |
 | `Editor.EditorCameraTest.TwoDView` | The front view, orthographic; a drag pans exactly with the cursor; the wheel zooms; no turning; back to 3D. |
 | `Editor.GizmoTest.PlanarShowsOnlyThePlane` | Only the XY handles are drawn and can be grabbed. |

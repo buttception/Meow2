@@ -17,7 +17,9 @@
 #include <DirectXMath.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <memory>
 #include <memory_resource>
 #include <numbers>
@@ -240,4 +242,116 @@ TEST_F(PhysicsScene2DTest, ComponentsRoundTrip)
     EXPECT_FLOAT_EQ(collider.radius, 0.4F);
     EXPECT_FLOAT_EQ(collider.friction, 0.2F);
     EXPECT_TRUE(collider.oneWay);
+}
+
+namespace
+{
+/// @brief A grid from rows of text: '#' solid, anything else empty.
+TileGrid gridOf(std::initializer_list<std::string_view> rows)
+{
+    TileGrid grid{.width = static_cast<std::int32_t>(rows.begin()->size()),
+                  .height = static_cast<std::int32_t>(rows.size()),
+                  .cellSize = 1.0F,
+                  .solid = {}};
+    for (const std::string_view row : rows)
+    {
+        for (const char cell : row)
+        {
+            grid.solid.push_back(cell == '#' ? 1 : 0);
+        }
+    }
+    return grid;
+}
+
+/// @brief A loop's signed area: negative when it turns clockwise (in the world, +Y up).
+float signedArea(const std::vector<Math::Vec2>& loop)
+{
+    float area = 0.0F;
+    for (std::size_t i = 0; i < loop.size(); ++i)
+    {
+        const Math::Vec2& a = loop[i];
+        const Math::Vec2& b = loop[(i + 1) % loop.size()];
+        area += a.x * b.y - b.x * a.y;
+    }
+    return area * 0.5F;
+}
+} // namespace
+
+// #258 T3: tile outlines: one loop around a run of cells with straight edges merged; an L has six corners; a ring has
+// its outside clockwise and its hole counter-clockwise; cells touching only at a corner are separate loops.
+TEST(TileOutlines, Shapes)
+{
+    EXPECT_TRUE(tileOutlines(gridOf({"...", "..."})).empty());
+
+    const auto run = tileOutlines(gridOf({"####"}));
+    ASSERT_EQ(run.size(), 1U);
+    EXPECT_EQ(run[0].size(), 4U) << "one row of four: a rectangle, the inner corners merged";
+    EXPECT_FLOAT_EQ(signedArea(run[0]), -4.0F) << "clockwise, four cells";
+
+    const auto ell = tileOutlines(gridOf({"#.", "##"}));
+    ASSERT_EQ(ell.size(), 1U);
+    EXPECT_EQ(ell[0].size(), 6U);
+    EXPECT_FLOAT_EQ(signedArea(ell[0]), -3.0F);
+    // The top-left corner of the map is at the origin, rows going down.
+    float lowest = 0.0F;
+    for (const Math::Vec2& point : ell[0])
+    {
+        lowest = std::min(lowest, point.y);
+    }
+    EXPECT_FLOAT_EQ(lowest, -2.0F);
+
+    const auto ring = tileOutlines(gridOf({"###", "#.#", "###"}));
+    ASSERT_EQ(ring.size(), 2U);
+    const float a = signedArea(ring[0]);
+    const float b = signedArea(ring[1]);
+    EXPECT_FLOAT_EQ(std::min(a, b), -9.0F) << "the outside, clockwise";
+    EXPECT_FLOAT_EQ(std::max(a, b), 1.0F) << "the hole, counter-clockwise";
+
+    const auto diagonal = tileOutlines(gridOf({"#.", ".#"}));
+    ASSERT_EQ(diagonal.size(), 2U);
+    EXPECT_EQ(diagonal[0].size(), 4U);
+    EXPECT_EQ(diagonal[1].size(), 4U);
+}
+
+// #258 T4: a tilemap collider outlines its grid (one body per loop) and a box rests on it; a polygon falls and lands;
+// a chain holds it; a chain under a RigidBody2D is refused with a warning.
+TEST_F(PhysicsScene2DTest, TilemapPolygonAndChain)
+{
+    // A floor of tiles: the bottom row of a 6 × 3 map whose top-left corner is at (−3, 0), so its top is at y = −2.
+    const entt::entity tiles = make("Tiles", at(-3.0F, 0.0F));
+    m_scene.registry().emplace<Collider2D>(tiles, Collider2D{.shape = ColliderShape2D::Tilemap});
+    const TileGrid grid = gridOf({"......", "#....#", "######"});
+    m_physics = std::make_unique<PhysicsScene2D>(PhysicsScene2DDeps{
+        .scene = m_scene,
+        .transforms = m_transforms,
+        .world = *m_world,
+        .log = m_log,
+        .tilesOf = [&grid, tiles](const Scene::Scene&, entt::entity entity) -> std::optional<TileGrid>
+        {
+            return entity == tiles ? std::optional{grid} : std::nullopt;
+        }});
+    const entt::entity box = make("Box", at(0.0F, 2.0F));
+    m_scene.registry().emplace<RigidBody2D>(box, RigidBody2D{.fixedRotation = true});
+    m_scene.registry().emplace<Collider2D>(box, Collider2D{.width = 1.0F, .height = 1.0F});
+    // A triangle, point up, at x = 10 over a chain floor at y = 0.
+    const entt::entity triangle = make("Triangle", at(10.0F, 3.0F));
+    m_scene.registry().emplace<RigidBody2D>(triangle);
+    m_scene.registry().emplace<Collider2D>(
+        triangle, Collider2D{.shape = ColliderShape2D::Polygon, .points = {-0.5F, 0.0F, 0.5F, 0.0F, 0.0F, 0.8F}});
+    const entt::entity floor = make("Floor", at(10.0F, 0.0F));
+    m_scene.registry().emplace<Collider2D>(
+        floor, Collider2D{.shape = ColliderShape2D::Chain, .points = {-5.0F, 0.0F, 0.0F, 0.0F, 5.0F, 0.0F}});
+    const entt::entity bad = make("Moving chain", at(20.0F, 0.0F));
+    m_scene.registry().emplace<RigidBody2D>(bad);
+    m_scene.registry().emplace<Collider2D>(
+        bad, Collider2D{.shape = ColliderShape2D::Chain, .points = {0.0F, 0.0F, 1.0F, 0.0F}});
+
+    const std::vector<std::string> warnings = m_physics->build();
+    ASSERT_EQ(warnings.size(), 2U) << "the moving chain's collider, and its body without a usable one";
+    EXPECT_NE(warnings[0].find("static scenery"), std::string::npos) << warnings[0];
+    EXPECT_EQ(m_physics->bodyCount(), 4U) << "one tile outline, the box, the triangle, the chain floor";
+
+    run(3.0F);
+    EXPECT_NEAR(worldPosition(box).y, -1.5F, 0.02F) << "on the tiles' top (y = −2), between the two raised ends";
+    EXPECT_NEAR(worldPosition(triangle).y, 0.0F, 0.03F) << "its base on the chain";
 }

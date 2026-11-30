@@ -194,6 +194,81 @@ void buildSpriteQuads(const SpriteRenderer& sprite, const SpriteAnimation* anima
     }
 }
 
+std::int32_t tileAt(const Tilemap& map, std::int32_t column, std::int32_t row)
+{
+    if (column < 0 || row < 0 || column >= map.width || row >= map.height)
+    {
+        return -1;
+    }
+    const auto index =
+        static_cast<std::size_t>(row) * static_cast<std::size_t>(map.width) + static_cast<std::size_t>(column);
+    return index < map.tiles.size() ? map.tiles[index] : -1;
+}
+
+void buildTilemapQuads(const Tilemap& map, const SpriteTexture& texture, const Math::Mat4& world, std::uint32_t entity,
+                       std::vector<SpriteQuad>& out)
+{
+    if (map.tileWidth <= 0 || map.tileHeight <= 0 || map.spacing < 0 || !(map.cellSize > 0.0F) || texture.width == 0 ||
+        texture.height == 0)
+    {
+        return;
+    }
+    // How many tiles the tileset holds across and down (the last tile needs no spacing after it).
+    const auto textureWidth = static_cast<std::int32_t>(texture.width);
+    const auto textureHeight = static_cast<std::int32_t>(texture.height);
+    const std::int32_t columns = (textureWidth + map.spacing) / (map.tileWidth + map.spacing);
+    const std::int32_t rows = (textureHeight + map.spacing) / (map.tileHeight + map.spacing);
+    if (columns <= 0 || rows <= 0)
+    {
+        return;
+    }
+    using namespace DirectX;
+    const XMMATRIX matrix = XMLoadFloat4x4(&world);
+    const float cell = map.cellSize;
+    Math::Vec3 axisX;
+    Math::Vec3 axisY;
+    XMStoreFloat3(&axisX, XMVector3TransformNormal(XMVectorSet(cell, 0.0F, 0.0F, 0.0F), matrix));
+    XMStoreFloat3(&axisY, XMVector3TransformNormal(XMVectorSet(0.0F, cell, 0.0F, 0.0F), matrix));
+    const float toU = 1.0F / static_cast<float>(texture.width);
+    const float toV = 1.0F / static_cast<float>(texture.height);
+    if (map.width <= 0 || map.height <= 0)
+    {
+        return;
+    }
+    // Walk the listed cells only, not width × height: the size is a free field, and a typo there (a million columns)
+    // must not cost a loop over every empty cell each frame.
+    const std::size_t cellCount =
+        std::min(map.tiles.size(), static_cast<std::size_t>(map.width) * static_cast<std::size_t>(map.height));
+    for (std::size_t index = 0; index < cellCount; ++index)
+    {
+        const std::int32_t tile = map.tiles[index];
+        if (tile < 0 || tile >= columns * rows)
+        {
+            continue;
+        }
+        const auto column = static_cast<std::int32_t>(index % static_cast<std::size_t>(map.width));
+        const auto row = static_cast<std::int32_t>(index / static_cast<std::size_t>(map.width));
+        const auto u0 = static_cast<float>((tile % columns) * (map.tileWidth + map.spacing));
+        const auto v0 = static_cast<float>((tile / columns) * (map.tileHeight + map.spacing));
+        // The cell's bottom-left corner: rows go down from the origin.
+        SpriteQuad quad{.axisX = axisX,
+                        .axisY = axisY,
+                        .uv0 = Math::Vec2{u0 * toU, (v0 + static_cast<float>(map.tileHeight)) * toV},
+                        .uv1 = Math::Vec2{(u0 + static_cast<float>(map.tileWidth)) * toU, v0 * toV},
+                        .color = map.color,
+                        .texture = texture.heapIndex,
+                        .filter = map.filter,
+                        .sortingLayer = map.sortingLayer,
+                        .order = map.order,
+                        .entity = entity};
+        XMStoreFloat3(&quad.origin,
+                      XMVector3TransformCoord(XMVectorSet(static_cast<float>(column) * cell,
+                                                          -static_cast<float>(row + 1) * cell, 0.0F, 1.0F),
+                                              matrix));
+        out.push_back(quad);
+    }
+}
+
 void gatherSprites(Scene::Scene& scene, const SpriteTextureLookup& textures, double seconds,
                    std::vector<SpriteQuad>& out)
 {
@@ -217,6 +292,21 @@ void gatherSprites(Scene::Scene& scene, const SpriteTextureLookup& textures, dou
             }
             buildSpriteQuads(sprite, registry.try_get<SpriteAnimation>(entity), *texture, world->matrix, seconds,
                              static_cast<std::uint32_t>(entity), out);
+        }
+    }
+    if (!registry.storage<Tilemap>().empty())
+    {
+        for (const auto [entity, map] : registry.view<Tilemap>().each())
+        {
+            const auto* world = registry.try_get<Scene::WorldTransform>(entity);
+            if (world == nullptr || !map.tileset.isValid())
+            {
+                continue;
+            }
+            if (const std::optional<SpriteTexture> texture = textures(map.tileset))
+            {
+                buildTilemapQuads(map, *texture, world->matrix, static_cast<std::uint32_t>(entity), out);
+            }
         }
     }
 }
@@ -297,5 +387,19 @@ void registerSpriteComponents(Scene::ComponentRegistry& registry)
                                field<A>("framesPerSecond", [](A& c) -> auto& { return c.framesPerSecond; }),
                                field<A>("loop", [](A& c) -> auto& { return c.loop; }),
                                field<A>("playing", [](A& c) -> auto& { return c.playing; })}));
+    using T = Tilemap;
+    registry.add(component<T>("Tilemap", 1,
+                              {field<T>("tileset", [](T& c) -> auto& { return c.tileset; }),
+                               field<T>("tileWidth", [](T& c) -> auto& { return c.tileWidth; }),
+                               field<T>("tileHeight", [](T& c) -> auto& { return c.tileHeight; }),
+                               field<T>("spacing", [](T& c) -> auto& { return c.spacing; }),
+                               field<T>("width", [](T& c) -> auto& { return c.width; }),
+                               field<T>("height", [](T& c) -> auto& { return c.height; }),
+                               field<T>("cellSize", [](T& c) -> auto& { return c.cellSize; }),
+                               field<T>("color", [](T& c) -> auto& { return c.color; }),
+                               field<T>("sortingLayer", [](T& c) -> auto& { return c.sortingLayer; }),
+                               field<T>("order", [](T& c) -> auto& { return c.order; }),
+                               field<T>("filter", [](T& c) -> auto& { return c.filter; }),
+                               field<T>("tiles", [](T& c) -> auto& { return c.tiles; })}));
 }
 } // namespace Meow2::Renderer
