@@ -55,7 +55,7 @@ The collider's `offsetX` and `offsetY` and the entity's scale apply as for any o
 - **One component for the whole map**, not an entity per tile. A level has thousands of tiles; entities would cost a transform, an ID and a line in the scene file each. Unity and Godot do the same.
 - **Through the sprite pass.** Tiles are sprites in a grid: the same texture coordinates, sorting, blending and tint. A separate pass would duplicate all of it. A tilemap's quads could later live in a persistent buffer, uploaded once ("static and dynamic sprites" in the M9 performance list).
 - **Outlines, not a box per cell.** Boxes side by side catch moving bodies on their inner corners (the "ghost collision" problem). Chains along the outline have no inner corners and use far fewer shapes. Box2D's chain shapes are made for this.
-- **The tile data in the scene file**, not a separate asset: one file per scene stays true, and the integer list diffs and merges line by line. Large maps may move to their own file later.
+- **The tile data in the scene file**, not a separate asset: one file per scene stays true, and the integer list is wrapped at a fixed count, so changing one cell changes one line and git merges edits to different parts of the map. Large maps may move to their own file later.
 - **A callback for the grid** keeps the physics module free of renderer types, so the engine can still be built without either.
 
 ## Not yet

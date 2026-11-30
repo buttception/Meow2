@@ -53,6 +53,7 @@ The local test project (`F:/Meow2/TestProject`, `Scenes/2D/`) has a scene for ea
 | `Animation2D` | a 4 × 2 sprite sheet at three speeds, coins spinning, stopped and played once, frames 2–4 of a sheet flipped. The smallest ball shows a sliver of the frame above it: a mipmapped atlas without padding between frames bleeds at small sizes |
 | `NineSlice2D` | one 48-pixel panel 9-sliced to five sizes (two small enough for the borders to shrink), and stretched for comparison |
 | `Platformer2D` | tiled ground, a brick wall, one-way wooden platforms, a stone ramp, crates, bouncing balls, spinning coins (sensors) and the pixel hero (a capsule with fixed rotation); press Play |
+| `Tilemap2D` | one 24 × 12 Tilemap with its tilemap collider: walls, grass, a stone shelf, a stepped pyramid, a block with a hole (its own outline; a ball sits inside), two ice cells touching only at a corner (separate outlines); crates, balls and the hero to drop on it. Play builds 6 outlines and 11 bodies |
 
 ## How it works
 

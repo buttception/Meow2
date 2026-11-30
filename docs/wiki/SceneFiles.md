@@ -99,7 +99,7 @@ registry.add(component<Camera>("Camera", 1,
 ```
 
 - **A field's type comes from the C++ member** the lambda returns (bool, `std::int32_t`/`std::uint32_t`, float, `std::string`, `Vec3`, `Quat`, `Color`, `AssetId`, `std::vector<AssetId>` (an asset list: material slots), `std::vector<std::int32_t>` (an int list: a tilemap's tiles), `std::vector<float>` (a float list: a polygon's points), `entt::entity`, or an enum with `EnumNames`), so a description can't disagree with the struct. The lambda can reach nested members (`c.lens.type`).
-- **Long number lists wrap:** more than four whole numbers are written as integers, 32 to a line (other numbers 16 to a line), so a tilemap's rows diff and merge line by line.
+- **Long number lists wrap:** more than four whole numbers are written as integers, 32 to a line (other numbers 16 to a line), so changing one cell of a tilemap changes one line of the file (the lines don't follow the map's rows: the writer doesn't know the width).
 - **Values in a shared form** (`FieldValue`: bool, integer, double, text, number array, text array) are what files hold and what migrations edit.
 - **Who registers what:** `registerSceneComponents()` (engine: `LocalTransform`, `Parent`, `Camera`, `Environment`), `Renderer::registerRenderComponents()` (`MeshRenderer`); each app's composition root makes the registry and calls those it needs.
 - `registerAll(scene)` creates every registered component's storage up front ([Scene](Scene.md#rules): no pool may be created by a job).
