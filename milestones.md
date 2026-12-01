@@ -418,4 +418,4 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - 2026-11-29 — Roadmap: 2D performance in M9 (culling, static buffers, GPU animation, atlas packing, overdraw, texture formats, level streaming); virtual texturing in M14, only if a game needs it (owner request).
 - 2026-11-30 — M9 PR 4: tilemaps, polygon and chain colliders (#258 / PR #259); painting tiles is the next PR.
 - 2026-12-01 — M9 PR 5 (owner request): the 2D view toggle, sprite picking and parallax depth (#260 / PR #261), before painting tiles.
-- 2026-12-01 — Owner request: drag number fields in the Inspector to change them (#262 / PR #263), an editor improvement alongside M9.
+- 2026-12-01 — Owner request: drag number fields in the Inspector to change them (#262 / PR #264), an editor improvement alongside M9.
