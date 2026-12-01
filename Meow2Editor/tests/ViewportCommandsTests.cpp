@@ -166,3 +166,47 @@ TEST_F(ViewportCommandsTest, ViewFromASide)
     EXPECT_FALSE(m_commands.execute(u"viewport.viewFrom", {{u"side"_s, u"top"_s}}));
     EXPECT_FALSE(m_history.canUndo()) << "how the scene is viewed, not an edit";
 }
+
+// #260 T2: viewport.set2DView turns a 2D scene's view and gizmo between the 2D view and 3D; the toolbar's 2D button
+// follows and runs it; a 2D scene opened later starts in the 2D view again; in a 3D scene it changes nothing.
+TEST_F(ViewportCommandsTest, Set2DView)
+{
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    QAction* button = window.findChild<QAction*>(u"View2DAction"_s);
+    ASSERT_NE(button, nullptr);
+    window.tick();
+    EXPECT_FALSE(button->isEnabled()) << "a 3D scene";
+    ASSERT_TRUE(m_commands.execute(u"viewport.set2DView", {{u"enabled"_s, true}}));
+    EXPECT_FALSE(window.viewports().camera().is2D()) << "no 2D view in a 3D scene";
+
+    ASSERT_TRUE(m_commands.execute(u"scene.new", {{u"discard"_s, true}, {u"mode"_s, u"2d"_s}}));
+    window.tick();
+    EXPECT_TRUE(button->isEnabled());
+    EXPECT_TRUE(button->isChecked());
+    EXPECT_TRUE(window.viewports().camera().is2D());
+    EXPECT_TRUE(window.viewports().gizmo().planar());
+
+    ASSERT_TRUE(m_commands.execute(u"viewport.set2DView", {{u"enabled"_s, false}}));
+    EXPECT_FALSE(window.viewports().camera().is2D()) << "at once";
+    EXPECT_FALSE(window.viewports().gizmo().planar()) << "the full gizmo, to move things in depth";
+    const Meow2::Result<QJsonValue> info = m_commands.execute(u"viewport.info");
+    ASSERT_TRUE(info);
+    EXPECT_FALSE((*info)[u"view2D"].toBool());
+    window.tick();
+    EXPECT_FALSE(window.viewports().camera().is2D()) << "and it stays so";
+    EXPECT_FALSE(button->isChecked());
+    EXPECT_FALSE(m_history.canUndo()) << "a view setting, not a document change";
+
+    button->trigger();
+    EXPECT_TRUE(window.viewports().camera().is2D()) << "the button runs the command";
+    button->trigger();
+    EXPECT_FALSE(window.viewports().camera().is2D());
+
+    // Another 2D scene starts in the 2D view.
+    ASSERT_TRUE(m_commands.execute(u"scene.new", {{u"discard"_s, true}}));
+    window.tick();
+    ASSERT_TRUE(m_commands.execute(u"scene.new", {{u"discard"_s, true}, {u"mode"_s, u"2d"_s}}));
+    window.tick();
+    EXPECT_TRUE(window.viewports().camera().is2D());
+    EXPECT_FALSE(m_commands.execute(u"viewport.set2DView", {})) << "enabled is required";
+}

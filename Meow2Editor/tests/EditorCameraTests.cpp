@@ -138,3 +138,39 @@ TEST(EditorCameraTest, TwoDView)
         << "back to an orbit (framed on the last focus)";
     static_cast<void>(orbit);
 }
+
+// #260 T1: turning a 2D scene's view off shows the same place in perspective, from the front; the camera can then
+// turn; turning it back on is the same orthographic view of what the 3D camera looks at.
+TEST(EditorCameraTest, TwoDViewToggle)
+{
+    EditorCamera camera;
+    camera.set2D(true);
+    camera.setViewportHeight(500.0F);
+    camera.focus({3.0F, 2.0F, 0.0F}, 5.0F);
+    ASSERT_FLOAT_EQ(camera.lens().orthographicHeight, 11.0F);
+
+    camera.set2D(false);
+    const Math::CameraLens lens = camera.lens();
+    EXPECT_EQ(lens.type, Math::ProjectionType::Perspective);
+    const Math::Transform front = camera.transform();
+    EXPECT_NEAR(forwardOf(front).z, 1.0F, 1e-5F) << "still from the front";
+    EXPECT_NEAR(front.position.x, 3.0F, 1e-4F);
+    EXPECT_NEAR(front.position.y, 2.0F, 1e-4F);
+    // At the plane (z = 0) the perspective view shows 2 d tan(fov / 2): the 11 m the 2D view showed.
+    const float shown = 2.0F * -front.position.z * std::tan(lens.verticalFov * 0.5F);
+    EXPECT_NEAR(shown, 11.0F, 1e-3F);
+
+    // In 3D it turns (an orbit drag), round the same point.
+    camera.update({.mouseDelta = {80.0F, 0.0F}, .leftDrag = true}, 1.0F / 60.0F);
+    EXPECT_LT(forwardOf(camera.transform()).z, 0.999F) << "turned";
+    EXPECT_NEAR(distance(camera.transform().position, Math::Vec3{3.0F, 2.0F, 0.0F}), -front.position.z, 1e-3F);
+
+    camera.set2D(true);
+    EXPECT_EQ(camera.lens().type, Math::ProjectionType::Orthographic);
+    EXPECT_NEAR(camera.transform().position.x, 3.0F, 1e-4F) << "centred on what the orbit looked at";
+    EXPECT_NEAR(camera.transform().position.y, 2.0F, 1e-4F);
+    EXPECT_NEAR(camera.lens().orthographicHeight, 11.0F, 1e-3F) << "as high as the 3D view showed there";
+    EXPECT_NEAR(forwardOf(camera.transform()).z, 1.0F, 1e-6F);
+    camera.set2D(true); // every frame: nothing changes
+    EXPECT_NEAR(camera.lens().orthographicHeight, 11.0F, 1e-3F);
+}

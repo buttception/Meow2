@@ -316,6 +316,19 @@ void EditorRenderer::setOverlay(ViewportId viewport, ViewportOverlay overlay)
     m_viewports.at(viewport).overlay = std::move(overlay);
 }
 
+bool pickedBefore(const PickHit& a, const PickHit& b)
+{
+    if (a.distance != b.distance)
+    {
+        return a.distance < b.distance; // what covers the cursor's pixel first
+    }
+    if (a.sprite != b.sprite)
+    {
+        return a.sprite > b.sprite; // the one drawn later is on top (meshes all have 0)
+    }
+    return a.depth != b.depth ? a.depth > b.depth : a.instance < b.instance;
+}
+
 void EditorRenderer::readPick(std::uint32_t slot)
 {
     std::optional<PickRequest> request = std::exchange(m_pickInFlight[slot], std::nullopt);
@@ -334,35 +347,59 @@ void EditorRenderer::readPick(std::uint32_t slot)
     // cursor and its nearest depth there: what covers the cursor's own pixel beats something nearer that only covers
     // a pixel beside it (the window is there for thin things, not to reorder what's right under the cursor).
     const std::uint32_t count = std::min(word(0), static_cast<std::uint32_t>(MEOW2_PICK_CAPACITY));
-    PickResult result{.viewport = request->viewport, .x = request->x, .y = request->y};
+    std::vector<PickHit> records;
+    records.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i)
     {
         const std::size_t offset = MEOW2_PICK_HEADER_BYTES + static_cast<std::size_t>(i) * MEOW2_PICK_RECORD_BYTES;
-        const PickHit record{
-            .instance = word(offset), .depth = std::bit_cast<float>(word(offset + 4)), .distance = word(offset + 8)};
-        const auto found = std::ranges::find_if(result.hits, [&record](const PickHit& hit)
-                                                { return hit.instance == record.instance; });
-        if (found == result.hits.end())
+        records.push_back({.instance = word(offset),
+                           .depth = std::bit_cast<float>(word(offset + 4)),
+                           .distance = word(offset + 8),
+                           .sprite = word(offset + 12)});
+    }
+    m_pickResult =
+        PickResult{.viewport = request->viewport, .x = request->x, .y = request->y, .hits = orderPickHits(records)};
+}
+
+std::vector<PickHit> orderPickHits(std::span<const PickHit> records)
+{
+    std::vector<PickHit> meshes;
+    std::vector<PickHit> sprites;
+    for (const PickHit& record : records)
+    {
+        // A sprite's id is its entity, so a tilemap's tiles and a 9-slice's cells are one hit.
+        std::vector<PickHit>& hits = record.sprite != 0 ? sprites : meshes;
+        const auto found =
+            std::ranges::find_if(hits, [&record](const PickHit& hit) { return hit.instance == record.instance; });
+        if (found == hits.end())
         {
-            result.hits.push_back(record);
+            hits.push_back(record);
         }
-        else if (record.distance < found->distance ||
-                 (record.distance == found->distance && record.depth > found->depth))
+        else if (pickedBefore(record, *found))
         {
             *found = record;
         }
     }
-    // Closest to the cursor first, then nearest (reversed Z: the larger depth); ties stable by instance.
-    std::ranges::sort(result.hits,
-                      [](const PickHit& a, const PickHit& b)
-                      {
-                          if (a.distance != b.distance)
-                          {
-                              return a.distance < b.distance;
-                          }
-                          return a.depth != b.depth ? a.depth > b.depth : a.instance < b.instance;
-                      });
-    m_pickResult = std::move(result);
+    // Closest to the cursor first, then on top. Meshes and sprites are each sorted by their own rule (meshes by depth,
+    // sprites by draw order: they don't write depth, and those on one plane have the same depth), then interleaved by
+    // distance and depth, so a mesh in front of a sprite still comes first. Interleaving two sorted lists keeps each
+    // list's order, which one sort over both couldn't: the two rules don't make one consistent order. (A hand-written
+    // loop, not std::merge: the sprite list isn't sorted by depth, which std::merge would require of both.)
+    std::ranges::sort(meshes, pickedBefore);
+    std::ranges::sort(sprites, pickedBefore);
+    std::vector<PickHit> hits;
+    hits.reserve(meshes.size() + sprites.size());
+    std::size_t mesh = 0;
+    std::size_t sprite = 0;
+    while (mesh < meshes.size() || sprite < sprites.size())
+    {
+        const bool takeMesh =
+            sprite == sprites.size() || (mesh < meshes.size() && (meshes[mesh].distance != sprites[sprite].distance
+                                                                      ? meshes[mesh].distance < sprites[sprite].distance
+                                                                      : meshes[mesh].depth >= sprites[sprite].depth));
+        hits.push_back(takeMesh ? meshes[mesh++] : sprites[sprite++]);
+    }
+    return hits;
 }
 
 bool EditorRenderer::ensureMask(Viewport& viewport)
@@ -707,6 +744,10 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
     readPick(slot);              // beginFrame() waited for this slot's last frame, so its copy has landed
     readScreenshot(slot);        // and its screenshot
     m_capture->beginFrame(slot); // and so has a capture picture drawn in it
+    if (m_spritePass)
+    {
+        m_spritePass->beginFrame(slot); // and its sprite buffers are free
+    }
     Renderer::RenderGraph graph;
     bool skyAdded = false;
     // Resources whose states carry over to the next frame, read back after compile().
@@ -797,26 +838,33 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
             m_scene->addPasses(graph, slot, nullptr, viewport.color, viewport.depth, clear, viewport.view);
         // The sprites: after the ground grid (they don't write depth, so a grid drawn after them would show through),
         // before the debug overlays.
-        const auto drawSprites = [&]
+        // The sprites back to front for this camera (m_sortedSprites), and the pass made on first use: the same order
+        // for drawing and for picking, so the pick knows which sprite is on top.
+        const auto sortSpritesForView = [&]
         {
-            if (m_sprites.empty())
-            {
-                return;
-            }
             if (!m_spritePass)
             {
                 m_spritePass = std::make_unique<Renderer::SpritePass>(
                     *m_device, *m_pipelines, shaderId("01a1b5e2-3c20-8000-80a4-7b19d2e6c061"), c_sceneFormat,
-                    Rhi::RhiFormat::D32Float, m_deps.log);
+                    Rhi::RhiFormat::D32Float, m_deps.log, c_maskFormat);
+                m_spritePass->beginFrame(slot);
             }
-            // Back to front for this camera; tested against the scene's depth, so 3D in front hides them. Divided by
-            // the exposure the tone map multiplies by, so they show at their texture's colour.
             Math::Vec3 forward;
             DirectX::XMStoreFloat3(&forward,
                                    DirectX::XMVector3Rotate(DirectX::XMVectorSet(0.0F, 0.0F, 1.0F, 0.0F),
                                                             DirectX::XMLoadFloat4(&camera.transform.rotation)));
             m_sortedSprites = m_sprites;
             Renderer::sortSprites(m_sortedSprites, camera.transform.position, forward);
+        };
+        const auto drawSprites = [&]
+        {
+            if (m_sprites.empty())
+            {
+                return;
+            }
+            // Tested against the scene's depth, so 3D in front hides them. Divided by the exposure the tone map
+            // multiplies by, so they show at their texture's colour.
+            sortSpritesForView();
             m_spritePass->addPass(graph, slot, matrices.viewProjection, m_sortedSprites,
                                   m_exposure > 0.0F ? 1.0F / m_exposure : 1.0F, hdr, viewport.color,
                                   m_scene->depthResource(viewport.view), viewport.depth);
@@ -874,6 +922,13 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
                     Renderer::GraphAccess{*pickResource, Rhi::ResourceState::ShaderWrite}};
                 m_scene->addOverlayPass(graph, "Pick", m_pickPipelines, mask, viewport.mask, viewport.depth, slot, true,
                                         viewport.view, writes);
+                // The sprites into the same records, in the order they're drawn (Sprites.hlsl psPick).
+                if (!m_sprites.empty())
+                {
+                    sortSpritesForView();
+                    m_spritePass->addPickPass(graph, slot, matrices.viewProjection, m_sortedSprites, mask,
+                                              viewport.mask, frame.pickBuffer, frame.pickPixel, writes);
+                }
                 graph.addPass({.name = "Pick copy",
                                .accesses = {{*pickResource, Rhi::ResourceState::CopySource},
                                             {readback, Rhi::ResourceState::CopyTarget}},

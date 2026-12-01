@@ -1009,6 +1009,7 @@ int main(int argc, char** argv)
                 // exposure the tone map multiplies by, so they keep their texture's colour.
                 if (spritePass)
                 {
+                    spritePass->beginFrame(device.frameSlot());
                     std::vector<Meow2::Renderer::SpriteQuad> sprites = view->gatherSprites(clock.totalSeconds());
                     if (!sprites.empty())
                     {

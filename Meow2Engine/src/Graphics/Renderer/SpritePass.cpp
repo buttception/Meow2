@@ -1,7 +1,9 @@
 /// @file
-/// @brief SpritePass (SpritePass.h): the sprite buffer, its samplers and the pass that draws it.
+/// @brief SpritePass (SpritePass.h): the sprite buffers, its samplers and the passes that draw and pick sprites.
 
 #include "Meow2/Graphics/Renderer/SpritePass.h"
+
+#include <Meow2/Core/Assert.h>
 
 #include <algorithm>
 #include <bit>
@@ -20,7 +22,7 @@ struct SpriteGpu
 {
     Math::Vec4 origin; ///< w: the texture's heap index, as bits.
     Math::Vec4 axisX;  ///< w: the sampler's heap index, as bits.
-    Math::Vec4 axisY;  ///< w unused.
+    Math::Vec4 axisY;  ///< w: the entity, as bits (the pick's record).
     Math::Vec4 uv;     ///< uv0, uv1.
     Math::Vec4 color;  ///< Linear tint and opacity.
 };
@@ -28,7 +30,7 @@ static_assert(sizeof(SpriteGpu) == 80, "Sprites.hlsl reads 80 bytes per sprite")
 } // namespace
 
 SpritePass::SpritePass(RenderDevice& device, PipelineLibrary& pipelines, AssetId shader, Rhi::RhiFormat colorFormat,
-                       Rhi::RhiFormat depthFormat, Log::Logger& log)
+                       Rhi::RhiFormat depthFormat, Log::Logger& log, Rhi::RhiFormat pickFormat)
     : m_device(device)
     , m_pipelines(pipelines)
     , m_log(log)
@@ -51,6 +53,26 @@ SpritePass::SpritePass(RenderDevice& device, PipelineLibrary& pipelines, AssetId
     else
     {
         MEOW2_LOG_ERROR(log, "Sprite pipeline not built: {}", pipeline.error());
+    }
+    if (pickFormat != Rhi::RhiFormat::Unknown)
+    {
+        // The pick: no depth and no blending; its pixels only append records (Sprites.hlsl psPick).
+        Result<PipelineId> pick = pipelines.add(GraphicsPipelineRequest{.shader = shader,
+                                                                        .pixelEntry = "psPick",
+                                                                        .colorFormat = pickFormat,
+                                                                        .depthFormat = Rhi::RhiFormat::Unknown,
+                                                                        .depthTest = false,
+                                                                        .depthWrite = false,
+                                                                        .cull = Rhi::CullMode::None,
+                                                                        .name = "Sprites pick"});
+        if (pick)
+        {
+            m_pickPipeline = *pick;
+        }
+        else
+        {
+            MEOW2_LOG_ERROR(log, "Sprite pick pipeline not built: {}", pick.error());
+        }
     }
     if (device.hasDevice())
     {
@@ -99,16 +121,79 @@ Result<void> SpritePass::makeSamplers(Rhi::IRhiDevice& device)
 
 void SpritePass::release(Rhi::IRhiDevice& device)
 {
-    for (std::size_t i = 0; i < m_buffers.size(); ++i)
+    for (std::size_t slot = 0; slot < m_buffers.size(); ++slot)
     {
-        device.destroy(m_buffers[i]); // deferred until the GPU is done with it
-        m_buffers[i] = {};
-        m_bufferBytes[i] = 0;
+        for (const Rhi::BufferHandle buffer : m_buffers[slot])
+        {
+            device.destroy(buffer); // deferred until the GPU is done with it
+        }
+        m_buffers[slot].clear();
+        m_bufferBytes[slot].clear();
+        m_used[slot] = 0;
     }
     device.destroy(m_linear);
     device.destroy(m_nearest);
     m_linear = {};
     m_nearest = {};
+}
+
+void SpritePass::beginFrame(std::uint32_t frameSlot)
+{
+    m_used[frameSlot] = 0;
+}
+
+std::optional<std::uint32_t> SpritePass::upload(std::uint32_t frameSlot, const Math::Mat4& viewProjection,
+                                                std::span<const SpriteQuad> sprites, const Math::Vec4& parameters)
+{
+    Rhi::IRhiDevice& device = m_device.device();
+    // This call's own buffer: an earlier pass of the frame (another view) still reads its own when the GPU runs.
+    const std::size_t call = m_used[frameSlot]++;
+    // A handful of views a frame at most; more means beginFrame() isn't being called, and the list would grow forever.
+    MEOW2_ASSERT(call < 64, "SpritePass::beginFrame() must be called once a frame");
+    std::vector<Rhi::BufferHandle>& buffers = m_buffers[frameSlot];
+    std::vector<std::uint64_t>& sizes = m_bufferBytes[frameSlot];
+    if (call >= buffers.size())
+    {
+        buffers.resize(call + 1);
+        sizes.resize(call + 1, 0);
+    }
+    const std::uint64_t needed = c_headerBytes + sprites.size() * sizeof(SpriteGpu);
+    Rhi::BufferHandle& buffer = buffers[call];
+    if (!buffer.isSet() || sizes[call] < needed)
+    {
+        // Grown to the next power of two, so a slowly growing scene doesn't remake it every frame.
+        const std::uint64_t bytes = std::bit_ceil(std::max<std::uint64_t>(needed, 64U * 1024U));
+        device.destroy(buffer); // deferred: this slot's last frame may still read it
+        buffer = {};
+        sizes[call] = 0;
+        Result<Rhi::BufferHandle> made = device.createBuffer(
+            {.size = bytes, .memory = Rhi::RhiMemory::Upload, .tag = Memory::MemTag::Renderer, .name = "Sprites"});
+        if (!made)
+        {
+            MEOW2_LOG_WARN(m_log, "Sprite buffer of {} bytes not made: {}", bytes, made.error());
+            return std::nullopt;
+        }
+        buffer = *made;
+        sizes[call] = bytes;
+    }
+    // This slot's last frame is done (the device's beginFrame() waited for it), so its buffers can be rewritten.
+    std::byte* memory = device.mappedMemory(buffer).data();
+    std::memcpy(memory, &viewProjection, sizeof(Math::Mat4));
+    std::memcpy(memory + sizeof(Math::Mat4), &parameters, sizeof(parameters));
+    const float linear = std::bit_cast<float>(device.bindlessIndex(m_linear));
+    const float nearest = std::bit_cast<float>(device.bindlessIndex(m_nearest));
+    auto* out = reinterpret_cast<SpriteGpu*>(memory + c_headerBytes);
+    for (const SpriteQuad& sprite : sprites)
+    {
+        *out++ = SpriteGpu{
+            .origin = {sprite.origin.x, sprite.origin.y, sprite.origin.z, std::bit_cast<float>(sprite.texture)},
+            .axisX = {sprite.axisX.x, sprite.axisX.y, sprite.axisX.z,
+                      sprite.filter == SpriteFilter::Nearest ? nearest : linear},
+            .axisY = {sprite.axisY.x, sprite.axisY.y, sprite.axisY.z, std::bit_cast<float>(sprite.entity)},
+            .uv = {sprite.uv0.x, sprite.uv0.y, sprite.uv1.x, sprite.uv1.y},
+            .color = {sprite.color.r, sprite.color.g, sprite.color.b, sprite.color.a}};
+    }
+    return device.bindlessIndex(buffer);
 }
 
 void SpritePass::addPass(RenderGraph& graph, std::uint32_t frameSlot, const Math::Mat4& viewProjection,
@@ -129,46 +214,14 @@ void SpritePass::addPass(RenderGraph& graph, std::uint32_t frameSlot, const Math
         }
         sprites = sprites.first(c_maxSprites);
     }
-    Rhi::IRhiDevice& device = m_device.device();
-    const std::uint64_t needed = c_headerBytes + sprites.size() * sizeof(SpriteGpu);
-    Rhi::BufferHandle& buffer = m_buffers[frameSlot];
-    if (!buffer.isSet() || m_bufferBytes[frameSlot] < needed)
+    const std::optional<std::uint32_t> buffer =
+        upload(frameSlot, viewProjection, sprites, Math::Vec4{brightness, 0.0F, 0.0F, 0.0F});
+    if (!buffer)
     {
-        // Grown to the next power of two, so a slowly growing scene doesn't remake it every frame.
-        const std::uint64_t bytes = std::bit_ceil(std::max<std::uint64_t>(needed, 64U * 1024U));
-        device.destroy(buffer); // deferred: this slot's last frame may still read it
-        buffer = {};
-        m_bufferBytes[frameSlot] = 0;
-        Result<Rhi::BufferHandle> made = device.createBuffer(
-            {.size = bytes, .memory = Rhi::RhiMemory::Upload, .tag = Memory::MemTag::Renderer, .name = "Sprites"});
-        if (!made)
-        {
-            MEOW2_LOG_WARN(m_log, "Sprite buffer of {} bytes not made: {}", bytes, made.error());
-            return;
-        }
-        buffer = *made;
-        m_bufferBytes[frameSlot] = bytes;
-    }
-    // This slot's last frame is done (beginFrame() waited for it), so its buffer can be rewritten.
-    std::byte* memory = device.mappedMemory(buffer).data();
-    std::memcpy(memory, &viewProjection, sizeof(Math::Mat4));
-    const Math::Vec4 parameters{brightness, 0.0F, 0.0F, 0.0F};
-    std::memcpy(memory + sizeof(Math::Mat4), &parameters, sizeof(parameters));
-    const float linear = std::bit_cast<float>(device.bindlessIndex(m_linear));
-    const float nearest = std::bit_cast<float>(device.bindlessIndex(m_nearest));
-    auto* out = reinterpret_cast<SpriteGpu*>(memory + c_headerBytes);
-    for (const SpriteQuad& sprite : sprites)
-    {
-        *out++ = SpriteGpu{
-            .origin = {sprite.origin.x, sprite.origin.y, sprite.origin.z, std::bit_cast<float>(sprite.texture)},
-            .axisX = {sprite.axisX.x, sprite.axisX.y, sprite.axisX.z,
-                      sprite.filter == SpriteFilter::Nearest ? nearest : linear},
-            .axisY = {sprite.axisY.x, sprite.axisY.y, sprite.axisY.z, 0.0F},
-            .uv = {sprite.uv0.x, sprite.uv0.y, sprite.uv1.x, sprite.uv1.y},
-            .color = {sprite.color.r, sprite.color.g, sprite.color.b, sprite.color.a}};
+        return;
     }
     Shader::PushConstants push{};
-    push.userData = device.bindlessIndex(buffer);
+    push.userData = *buffer;
     const auto vertices = static_cast<std::uint32_t>(sprites.size() * 6);
     std::vector<GraphAccess> accesses{{color, Rhi::ResourceState::ColorTarget}};
     if (m_depthTested)
@@ -189,5 +242,42 @@ void SpritePass::addPass(RenderGraph& graph, std::uint32_t frameSlot, const Math
                        list.endRendering();
                    },
                    .small = true});
+}
+
+void SpritePass::addPickPass(RenderGraph& graph, std::uint32_t frameSlot, const Math::Mat4& viewProjection,
+                             std::span<const SpriteQuad> sprites, GraphResource target,
+                             Rhi::TextureHandle targetTexture, std::uint32_t pickBuffer, std::uint32_t pickPixel,
+                             std::span<const GraphAccess> writes)
+{
+    if (sprites.empty() || !m_pickPipeline)
+    {
+        return;
+    }
+    sprites = sprites.first(std::min<std::size_t>(sprites.size(), c_maxSprites));
+    const std::optional<std::uint32_t> buffer =
+        upload(frameSlot, viewProjection, sprites,
+               Math::Vec4{1.0F, std::bit_cast<float>(pickBuffer), std::bit_cast<float>(pickPixel), 0.0F});
+    if (!buffer)
+    {
+        return;
+    }
+    Shader::PushConstants push{};
+    push.userData = *buffer;
+    const auto vertices = static_cast<std::uint32_t>(sprites.size() * 6);
+    std::vector<GraphAccess> accesses{{target, Rhi::ResourceState::ColorTarget}};
+    accesses.insert(accesses.end(), writes.begin(), writes.end());
+    graph.addPass({.name = "Sprites pick",
+                   .accesses = std::move(accesses),
+                   .record =
+                       [this, push, vertices, targetTexture](Rhi::IRhiCommandList& list)
+                   {
+                       list.beginRendering(Rhi::RenderTargets{.color = targetTexture});
+                       list.setPipeline(m_pipelines.get(*m_pickPipeline));
+                       list.setPushConstants(push);
+                       list.draw(vertices);
+                       list.endRendering();
+                   },
+                   .small = true,
+                   .debug = true});
 }
 } // namespace Meow2::Renderer

@@ -159,6 +159,34 @@ Math::CameraLens EditorCamera::lens() const
 
 void EditorCamera::set2D(bool twoD)
 {
+    if (twoD == m_2d)
+    {
+        return;
+    }
+    // Switching keeps the framing, so turning the 2D view off shows the same place in perspective and turning it back
+    // on returns to what the 3D camera was looking at. A perspective lens of vertical field of view f shows a height
+    // of 2 d tan(f / 2) at distance d, so that is what converts the 2D view's height to an orbit distance and back.
+    const float halfFovTan = std::tan(Math::sceneLens(m_radius).verticalFov * 0.5F);
+    if (twoD)
+    {
+        if (m_flying)
+        {
+            m_orbit = Math::orbitFrom(Math::flyTransform(m_fly), m_orbit.distance);
+        }
+        m_center2D = {m_orbit.target.x, m_orbit.target.y};
+        m_height2D = std::clamp(2.0F * m_orbit.distance * halfFovTan, c_minHeight2D, c_maxHeight2D);
+    }
+    else
+    {
+        // From the front, as the 2D view was: looking along +Z at the plane's point at the view's centre.
+        m_orbit.target = {m_center2D.x, m_center2D.y, 0.0F};
+        m_orbit.yaw = 0.0F;
+        m_orbit.pitch = 0.0F;
+        m_orbit.distance = m_height2D / (2.0F * halfFovTan);
+        m_orbit.spin = false;
+        m_fly = Math::flyFrom(Math::orbitTransform(m_orbit), m_fly.speed);
+        m_flying = m_mode == CameraMode::Fly;
+    }
     m_2d = twoD;
 }
 
