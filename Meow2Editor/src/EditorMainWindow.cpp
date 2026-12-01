@@ -19,6 +19,7 @@
 #include "Panels/SettingsDialog.h"
 #include "Panels/StatsDock.h"
 #include "Panels/TextureViewerDock.h"
+#include "Panels/TilePaletteDock.h"
 #include "Panels/WheelGuard.h"
 #include "Project/SceneDocument.h"
 #include "Viewports/GameViewportDock.h"
@@ -115,6 +116,7 @@ constexpr QLatin1StringView c_sceneSettingsPanel{"sceneSettings"};
 constexpr QLatin1StringView c_debugPanel{"debug"};
 constexpr QLatin1StringView c_statsPanel{"stats"};
 constexpr QLatin1StringView c_renderGraphPanel{"renderGraph"};
+constexpr QLatin1StringView c_tilePalettePanel{"tilePalette"};
 /// @brief Where the dock layout is kept (QMainWindow::saveState(), base64).
 constexpr std::string_view c_layoutKey = "editor.layout";
 } // namespace
@@ -162,6 +164,26 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     tabifyDockWidget(m_sceneSettingsDock, m_debugDock);         // the debug tools there too
     tabifyDockWidget(m_console, m_statsDock);                   // and the stats beside the console
     tabifyDockWidget(m_statsDock, m_renderGraphDock);           // and the frame capture
+    if (deps.tilePainter != nullptr)
+    {
+        // The Tile palette, a tab beside the Inspector: the selected Tilemap's tiles and the paint tools.
+        AssetCommands* const assets = deps.assets;
+        m_tilePaletteDock = new TilePaletteDock(
+            {.commands = deps.commands,
+             .editor = deps.editor,
+             .world = deps.world,
+             .painter = *deps.tilePainter,
+             .picture = assets != nullptr
+                            ? std::function<Result<QImage>(const QString&)>{[assets](const QString& texture)
+                                                                            {
+                                                                                return assets->textureMip(texture, 0);
+                                                                            }}
+                            : std::function<Result<QImage>(const QString&)>{},
+             .log = deps.log},
+            this);
+        addDockWidget(Qt::RightDockWidgetArea, m_tilePaletteDock);
+        tabifyDockWidget(m_debugDock, m_tilePaletteDock);
+    }
     m_console->raise();
     m_inspectorDock->raise();
     // Minimum sizes (owner request): a panel can't be squeezed until it stops working. The Inspector and Scene
@@ -215,7 +237,8 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                                                                               .editorViewport = *m_viewport,
                                                                               .gameViewport = m_gameDock->viewport(),
                                                                               .log = deps.log,
-                                                                              .headlessSize = deps.headlessSize});
+                                                                              .headlessSize = deps.headlessSize,
+                                                                              .tilePainter = deps.tilePainter});
     m_playMode = std::make_unique<PlayMode>(PlayModeDeps{.commands = deps.commands,
                                                          .history = deps.commands.history(),
                                                          .world = deps.world,
@@ -249,6 +272,10 @@ void EditorMainWindow::tick(float deltaSeconds)
     m_viewports->tick(deltaSeconds);
     m_debugDock->refresh(); // after the tick: a command run there shows at once
     m_statsDock->refresh();
+    if (m_tilePaletteDock != nullptr)
+    {
+        m_tilePaletteDock->refresh();
+    }
     m_renderGraphDock->refresh();
     // The open texture and material windows show edits made elsewhere (undo, an agent).
     for (const AssetEditor& editor : std::as_const(m_assetEditors))
@@ -332,6 +359,8 @@ void EditorMainWindow::refreshActions()
     m_sceneSettingsAction->setChecked(m_sceneSettingsDock->isVisible());
     m_debugAction->setChecked(m_debugDock->isVisible());
     m_statsAction->setChecked(m_statsDock->isVisible());
+    m_tilePaletteAction->setEnabled(m_tilePaletteDock != nullptr);
+    m_tilePaletteAction->setChecked(m_tilePaletteDock != nullptr && m_tilePaletteDock->isVisible());
     m_renderGraphAction->setChecked(m_renderGraphDock->isVisible());
     // The title names the scene's file, with a * while it has unsaved changes.
     const QString name = m_document.scenePath().isEmpty() ? u"Untitled"_s : m_document.scenePath();
@@ -566,6 +595,10 @@ void EditorMainWindow::createMenusAndToolbar()
     m_statsAction->setCheckable(true);
     connect(m_statsAction, &QAction::triggered, this,
             [this](bool shown) { run(u"view.showPanel"_s, {{u"panel"_s, c_statsPanel}, {u"visible"_s, shown}}); });
+    m_tilePaletteAction = new QAction(u"Tile palette"_s, this);
+    m_tilePaletteAction->setCheckable(true);
+    connect(m_tilePaletteAction, &QAction::triggered, this, [this](bool shown)
+            { run(u"view.showPanel"_s, {{u"panel"_s, c_tilePalettePanel}, {u"visible"_s, shown}}); });
     m_renderGraphAction = new QAction(u"Render graph"_s, this);
     m_renderGraphAction->setCheckable(true);
     connect(m_renderGraphAction, &QAction::triggered, this, [this](bool shown)
@@ -721,6 +754,7 @@ void EditorMainWindow::createMenusAndToolbar()
     window->addAction(m_sceneSettingsAction);
     window->addAction(m_debugAction);
     window->addAction(m_statsAction);
+    window->addAction(m_tilePaletteAction);
     window->addAction(m_renderGraphAction);
     QMenu* help = menuBar()->addMenu(u"&Help"_s);
     // The line that connects Claude Code to this editor (its address and token); greyed out without --mcp.
@@ -751,13 +785,13 @@ void EditorMainWindow::createMenusAndToolbar()
 void EditorMainWindow::registerViewCommands()
 {
     QJsonObject panel = propertySchema(u"string"_s, u"Which panel."_s);
-    panel.insert(u"enum",
-                 QJsonArray{c_assetsPanel, c_consolePanel, c_debugPanel, c_gamePanel, c_hierarchyPanel,
-                            c_inspectorPanel, c_renderGraphPanel, c_sceneSettingsPanel, c_settingsPanel, c_statsPanel});
+    panel.insert(u"enum", QJsonArray{c_assetsPanel, c_consolePanel, c_debugPanel, c_gamePanel, c_hierarchyPanel,
+                                     c_inspectorPanel, c_renderGraphPanel, c_sceneSettingsPanel, c_settingsPanel,
+                                     c_statsPanel, c_tilePalettePanel});
     [[maybe_unused]] const Result<void> added = m_commands.add(
         {.name = u"view.showPanel"_s,
          .description = u"Shows or hides a panel: the Assets, console, Debug, game view, Hierarchy, Inspector, Render "
-                        u"graph, Scene settings or Stats dock, or the settings window."_s,
+                        u"graph, Scene settings, Stats or Tile palette dock, or the settings window."_s,
          .parameters = objectSchema({{.name = u"panel"_s, .schema = panel, .required = true},
                                      {.name = u"visible"_s,
                                       .schema = propertySchema(u"boolean"_s, u"Shown or hidden."_s),
@@ -766,6 +800,10 @@ void EditorMainWindow::registerViewCommands()
         {
             const bool visible = parameters.value(u"visible").toBool();
             const QString name = parameters.value(u"panel").toString();
+            if (name == c_tilePalettePanel && m_tilePaletteDock == nullptr)
+            {
+                return fail(ErrorCode::Unsupported, "this editor has no Tile palette");
+            }
             QWidget* widget = name == c_consolePanel         ? static_cast<QWidget*>(m_console)
                               : name == c_gamePanel          ? static_cast<QWidget*>(m_gameDock)
                               : name == c_assetsPanel        ? static_cast<QWidget*>(m_assetsDock)
@@ -775,6 +813,7 @@ void EditorMainWindow::registerViewCommands()
                               : name == c_debugPanel         ? static_cast<QWidget*>(m_debugDock)
                               : name == c_statsPanel         ? static_cast<QWidget*>(m_statsDock)
                               : name == c_renderGraphPanel   ? static_cast<QWidget*>(m_renderGraphDock)
+                              : name == c_tilePalettePanel   ? static_cast<QWidget*>(m_tilePaletteDock)
                                                              : static_cast<QWidget*>(m_settingsDialog);
             if (widget == m_settingsDialog && visible)
             {

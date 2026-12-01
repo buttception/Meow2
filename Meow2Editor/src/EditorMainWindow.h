@@ -47,6 +47,8 @@ class SceneDocument;
 class RenderGraphDock;
 class SettingsDialog;
 class StatsDock;
+class TilePaletteDock;
+class TilePainter;
 class ViewportController;
 class AssetCommands;
 class PlayMode;
@@ -77,6 +79,8 @@ struct EditorMainWindowDeps
     Physics2D::PhysicsLibrary2D* physics2D = nullptr; ///< For Play's 2D bodies; null: they don't move.
     AssetCommands* assets =
         nullptr; ///< Material and texture commands, for the asset windows; null: they never refresh.
+    /// The Tile palette's painter: the Tile palette dock and painting in the editor viewport; null: neither.
+    TilePainter* tilePainter = nullptr;
 };
 
 /// @brief The editor's main window: the editor viewport in the middle, the game viewport and console docks, menus
@@ -169,6 +173,13 @@ public:
     /// @brief The Stats dock.
     /// @return It.
     [[nodiscard]] StatsDock& statsDock();
+
+    /// @brief The Tile palette dock.
+    /// @return It, or null without a painter (EditorMainWindowDeps::tilePainter).
+    [[nodiscard]] TilePaletteDock* tilePaletteDock()
+    {
+        return m_tilePaletteDock;
+    }
 
     /// @brief The Render graph dock (the frame capture).
     /// @return It.
@@ -302,8 +313,10 @@ private:
     QAction* m_assetsAction = nullptr;                ///< Checked while the Assets dock is shown.
     DebugDock* m_debugDock = nullptr;                 ///< Owned by Qt.
     StatsDock* m_statsDock = nullptr;                 ///< Owned by Qt.
+    TilePaletteDock* m_tilePaletteDock = nullptr;     ///< Owned by Qt; null without a painter (deps.tilePainter).
     QAction* m_debugAction = nullptr;                 ///< Checked while the Debug dock is shown.
     QAction* m_statsAction = nullptr;                 ///< Checked while the Stats dock is shown.
+    QAction* m_tilePaletteAction = nullptr;           ///< Checked while the Tile palette dock is shown.
     RenderGraphDock* m_renderGraphDock = nullptr;     ///< Owned by Qt.
     QAction* m_renderGraphAction = nullptr;           ///< Checked while the Render graph dock is shown.
     QMenu* m_recentMenu = nullptr;                    ///< File → Open Recent.

@@ -9,6 +9,7 @@
 #include "Editing/EntityIcons.h"
 #include "Editing/Gizmo.h"
 #include "Editing/SceneEditor.h"
+#include "Editing/TilePainter.h"
 #include "Viewports/CaptureTools.h"
 #include "Viewports/DebugTools.h"
 #include "Viewports/EditorCamera.h"
@@ -47,6 +48,9 @@ struct ViewportControllerDeps
     /// Headless (`--headless`): no native windows, so both viewports draw into offscreen textures of this size in
     /// pixels, always visible (agents see them through `viewport.screenshot`). Unset: the widgets' windows.
     std::optional<std::pair<std::uint32_t, std::uint32_t>> headlessSize = std::nullopt;
+    /// The Tile palette's painter: while it has a tool and a Tilemap, a press on the map paints instead of picking
+    /// (TilePainter::update()), and the map's outline and the hovered cell are drawn. Null: no painting.
+    TilePainter* tilePainter = nullptr;
 };
 
 /// @brief Runs the two viewports: the editor camera from the input, each viewport's size and visibility, the scene's
@@ -171,6 +175,9 @@ private:
     /// @brief The game viewport's width / height, the shape the cameras are seen at (16:9 before it has a size).
     /// @return The aspect ratio.
     [[nodiscard]] float gameAspect() const;
+    /// @brief Painting the selected Tilemap with the Tile palette's tool (TilePainter::update()), from the cursor.
+    /// @return True if it took the mouse (a press on the map, or a stroke), so it isn't a click.
+    bool paint();
     /// @brief Hovering and dragging the gizmo.
     /// @param editorFocused Whether the editor viewport has the keyboard and mouse.
     /// @return True if the gizmo took the mouse this frame (a press on a handle, or a drag), so it isn't a click.

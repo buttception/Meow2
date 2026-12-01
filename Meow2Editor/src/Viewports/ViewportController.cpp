@@ -340,6 +340,22 @@ QJsonObject transformJson(const Math::Transform& transform)
 }
 } // namespace
 
+bool ViewportController::paint()
+{
+    using Input::Key;
+    using Input::MouseButton;
+    const Input::InputSystem& input = m_deps.input;
+    PaintInput paintInput{.pressed = input.wasPressed(MouseButton::Left),
+                          .down = input.isDown(MouseButton::Left),
+                          .ctrl = input.isDown(Key::LeftCtrl) || input.isDown(Key::RightCtrl)};
+    if (const std::optional<GizmoView> view = gizmoView())
+    {
+        const auto [x, y] = cursorPixels();
+        paintInput.ray = Math::rayFromScreen(x, y, view->matrices, view->viewport);
+    }
+    return m_deps.tilePainter->update(paintInput);
+}
+
 bool ViewportController::handleGizmo(bool editorFocused)
 {
     using Input::Key;
@@ -486,7 +502,14 @@ void ViewportController::updateGizmoLines()
                           });
         overlay.lines.insert(overlay.lines.end(), colliders.begin(), colliders.end());
     }
-    if (world)
+    // Painting a Tilemap: its outline and the hovered cell instead of the gizmo (which doesn't take the mouse then).
+    const bool painting = m_deps.tilePainter != nullptr && m_deps.tilePainter->target().has_value();
+    if (painting)
+    {
+        const std::vector<Renderer::DebugLine> paintLines = m_deps.tilePainter->lines();
+        overlay.lines.insert(overlay.lines.end(), paintLines.begin(), paintLines.end());
+    }
+    if (world && !painting)
     {
         GizmoShapes shapes = m_gizmo.shapes(*view, *world, highlight);
         overlay.lines.insert(overlay.lines.end(), shapes.lines.begin(), shapes.lines.end());
@@ -529,8 +552,21 @@ void ViewportController::tick(float deltaSeconds)
     static_cast<void>(viewportWidth);
     m_camera.setViewportHeight(static_cast<float>(viewportHeight));
     m_camera.update(editorFocused ? cameraInputFrom(m_deps.input) : Math::CameraInput{}, deltaSeconds);
-    // The gizmo first: a press on one of its handles is a drag, not a click that picks.
-    if (handleGizmo(editorFocused))
+    // Painting a Tilemap first (a Tile palette tool is on and one is selected): a press on the map paints, and the
+    // gizmo steps aside. A press off the map still selects. Alt is the camera's, as everywhere.
+    TilePainter* const painter = m_deps.tilePainter;
+    const bool painting = painter != nullptr && painter->target().has_value();
+    const bool alt = m_deps.input.isDown(Input::Key::LeftAlt) || m_deps.input.isDown(Input::Key::RightAlt);
+    if (painter != nullptr && !editorFocused)
+    {
+        painter->finishStroke(); // focus went elsewhere mid-stroke: keep what was painted
+    }
+    if (painting && editorFocused && !alt && paint())
+    {
+        m_press.reset();
+    }
+    // The gizmo next: a press on one of its handles is a drag, not a click that picks.
+    else if (!painting && handleGizmo(editorFocused))
     {
         m_press.reset();
     }
