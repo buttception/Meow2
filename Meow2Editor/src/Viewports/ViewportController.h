@@ -69,6 +69,8 @@ struct ViewportControllerDeps
 /// - `viewport.viewFrom {side}`: looks from +x, -x, +y, -y, +z or -z (the view-axis gizmo in the top-right corner);
 /// - `viewport.setGizmo {mode, space, snap}`: the gizmo's mode (`translate`, `rotate`, `scale`), axes (`world`,
 ///   `local`) and snapping (each optional);
+/// - `viewport.set2DView {enabled}`: in a 2D scene, the 2D view (front, orthographic, planar gizmo) or the 3D camera
+///   and full gizmo, to see and change depth; it keeps the framing either way;
 /// - query `viewport.info`: each viewport's size, visibility, whether it drew, the camera mode and the render scale.
 /// - query `viewport.screenshot {viewport, maxSize}`: a PNG of a viewport, deferred (an MCP call waits for it):
 ///   the renderer copies the next frame of it back (EditorRenderer::requestScreenshot()), and the query
@@ -122,6 +124,20 @@ public:
     [[nodiscard]] bool snapping() const
     {
         return m_snap;
+    }
+
+    /// @brief Whether a 2D scene is seen in the 2D view (`viewport.set2DView`); on again for each 2D scene entered.
+    /// @return True for the 2D view (the default), false for the 3D camera.
+    [[nodiscard]] bool view2D() const
+    {
+        return m_view2D;
+    }
+
+    /// @brief Whether the scene was 2D at the last tick (the 2D view toggle applies only then).
+    /// @return True for a 2D scene.
+    [[nodiscard]] bool scene2D() const
+    {
+        return m_scene2D;
     }
 
     /// @brief The game viewport's render scale, from the settings.
@@ -198,6 +214,8 @@ private:
     Gizmo m_gizmo;                             ///< The editor viewport's gizmo.
     bool m_drew = false;                       ///< drewLastFrame().
     bool m_snap = false;                       ///< `viewport.setGizmo {snap}`.
+    bool m_view2D = true;                      ///< `viewport.set2DView`: a 2D scene seen in the 2D view.
+    bool m_scene2D = false;                    ///< The scene was 2D last frame (to notice one being entered).
     GizmoHandle m_hover = GizmoHandle::None;   ///< The handle under the cursor this frame.
     std::optional<Math::Vec3> m_axisHover;     ///< The view-axis gizmo's ball under the cursor.
     EntityId m_dragEntity{};                   ///< What the drag moves.

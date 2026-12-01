@@ -49,7 +49,7 @@ The frame is chosen when drawing, from the app's clock, so the SpriteRenderer is
 
 1. **Gathering** (`gatherSprites()`, each frame): every entity with a `SpriteRenderer`, a `WorldTransform` and a texture becomes one quad, or up to nine when sliced (`buildSpriteQuads()`). A quad is a world-space corner and two edges, its texture coordinates, tint, bindless texture index and sort keys. Textures come through the app's `MaterialLibrary` (`requireTexture()`), so each is cooked and uploaded once with its own import settings, and uploaded again when its file or settings change. `GpuScene::textureHeapIndex()` gives the bindless index on the current device.
 2. **Sorting** (`sortSprites()`, per camera): by sorting layer, then order, then farthest first along the camera's forward direction, then entity. Transparent things must be drawn back to front to blend correctly, and each viewport has its own camera.
-3. **Drawing** (`SpritePass`): the quads go into an upload buffer for this frame slot, which grows to the next power of two and is reused after that. One draw call of six vertices per sprite builds each rectangle in the vertex shader from that buffer. The pixel shader samples each sprite's texture through the bindless heap (`NonUniformResourceIndex`), multiplies by the tint and blends it over the scene.
+3. **Drawing** (`SpritePass`): the quads go into an upload buffer of this frame slot, one per pass added in the frame (so each of the editor's viewports draws with its own camera; `beginFrame()` makes them free again each frame), which grows to the next power of two and is reused after that. One draw call of six vertices per sprite builds each rectangle in the vertex shader from that buffer. The pixel shader samples each sprite's texture through the bindless heap (`NonUniformResourceIndex`), multiplies by the tint and blends it over the scene.
    - **Depth:** tested (`GREATER_EQUAL`, reversed Z) against the scene's depth, but not written, so 3D in front hides a sprite while sprites among themselves are ordered by the sort.
    - **Colour:** sprites are drawn into the HDR scene before the tone map multiplies by the exposure, so the pass divides by it again (`brightness = 1 / exposure`). The tone curve (Khronos PBR Neutral) leaves colours below about 0.76 unchanged, so a sprite shows at its texture's colour.
    - **Samplers:** its own, linear and nearest, clamped at the texture's edges. After a backend switch they're made again on the new device.
@@ -69,7 +69,7 @@ The frame is chosen when drawing, from the app's clock, so the SpriteRenderer is
 - **Tilemaps** are on their own page: [Tilemaps](Tilemaps.md). This pass draws them, one quad per tile.
 - **Atlas bleeding**: a linear-filtered sprite from a mipmapped atlas picks up a little of its neighbours when drawn small (smaller mip levels blend across region edges). Leave a few pixels of padding between regions, or turn mipmaps off for the atlas (the `Animation2D` test scene shows it).
 - **2D scenes** are on their own page: [2D scenes](Scenes2D.md).
-- **Picking sprites** in the editor viewport (clicking one to select it), and their bounds for framing the camera on them (F).
+- **Picking:** clicking a sprite selects it (#260, [Editor → Selecting in the viewport](Editor.md#selecting-in-the-viewport)); its bounds for framing the camera on it (F) and a selection outline around it are still to come.
 
 ## Tests
 

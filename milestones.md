@@ -303,9 +303,10 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - ✅ **PR 1 2D physics** — #252 / PR #253: **Box2D** v3.2 (MIT, submodule, owner-approved 2026-11-29) in a `Physics2D` module (`PhysicsWorld2D`), modular like the 3D one (`MEOW2_PHYSICS2D_BACKEND=Box2D|None`): chain shapes for terrain, one-way platforms, 2D queries and events; scene components, joints and a 2D character come with 2D projects
 - ✅ **PR 2 Sprites** — #254 / PR #255: `SpriteRenderer` (atlas regions, tint, pivot, flips, sorting layer and order, nearest or linear, 9-slice) and `SpriteAnimation` (sprite sheets), drawn by an engine `SpritePass` in the editor and Meow2Renderer after the 3D scene, tested against its depth. Built on the CPU and drawn in one instanced draw from a per-frame buffer rather than through the instance buffer (see techstack §11)
 - ✅ **PR 4 Tilemaps** — #258 / PR #259: a `Tilemap` component (a tileset, tile size and spacing, cells as a list of integers) drawn through the sprite pass; `polygon`, `chain` and `tilemap` Collider2D shapes (tilemap cells traced into outlines); `tilemap.*` commands; int-list and float-list field types
+- ✅ **PR 5 2D view, picking and depth** — #260 / PR #261 (owner request 2026-12-01): the toolbar's 2D button (`viewport.set2DView`) lets the editor camera orbit and fly in a 2D scene, keeping the framing; sprites and tiles picked by clicking; parallax from a perspective camera and Z; each viewport's sprites drawn with its own camera
 - **Painting tiles** in the editor: a tile palette and a paint tool (brush, fill, erase), the next PR
 - ✅ **PR 3 2D scenes** — #256 / PR #257 (owner request 2026-11-29): a scene setting (`Environment.mode`, `background`), File → New 2D scene, the editor's orthographic front view and planar gizmo, the background instead of the sky; `RigidBody2D` and `Collider2D` (box, circle, capsule, one-way, sensor) run by Play on Box2D; test scenes in the local test project
-- Later: 2D joints and a 2D character, an XY grid, picking sprites
+- Later: 2D joints and a 2D character, an XY grid, a selection outline and framing (F) for sprites, parallax helpers
 - Later: **Live2D-style animation**, our own (owner decision 2026-11-29): layered 2D meshes that deform with parameters (breathing, blinking, head turns) and bones, edited in the editor; no Cubism SDK
 - Later: **2D performance** (owner request 2026-11-29), measured first, each where a game needs it:
   - **Culling:** sprites outside the camera skipped before upload, found through a spatial grid in big levels
@@ -416,3 +417,4 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - 2026-11-29 — M9 PR 3: 2D scenes and 2D physics components (#256 / PR #257); Live2D-style animation added to M9 as our own, later (owner decision).
 - 2026-11-29 — Roadmap: 2D performance in M9 (culling, static buffers, GPU animation, atlas packing, overdraw, texture formats, level streaming); virtual texturing in M14, only if a game needs it (owner request).
 - 2026-11-30 — M9 PR 4: tilemaps, polygon and chain colliders (#258 / PR #259); painting tiles is the next PR.
+- 2026-12-01 — M9 PR 5 (owner request): the 2D view toggle, sprite picking and parallax depth (#260 / PR #261), before painting tiles.

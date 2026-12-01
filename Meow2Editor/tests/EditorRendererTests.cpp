@@ -6,12 +6,14 @@
 #include "Viewports/EditorWorld.h"
 
 #include <Meow2/Assets/AssetManager.h>
+#include <Meow2/Assets/Texture/Image.h>
 #include <Meow2/Core/Events/EventBus.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/Graphics/Renderer/Sprites.h>
 #include <Meow2/Math/CameraRig.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
@@ -615,4 +617,78 @@ TEST_F(EditorRendererTest, TakesAScreenshot)
     EXPECT_GT(lit, 0U);
     EXPECT_EQ(different, 0U) << "nothing moved between the frames, so the last frame looks the same";
     EXPECT_FALSE(m_renderer->takeScreenshot()) << "handed out once";
+}
+
+// #260 T3 and T4: sprites are picked in the order they're drawn (the one drawn later is on top), see-through pixels
+// aren't picked, and each viewport draws its sprites with its own camera even when both draw in one frame.
+TEST_F(EditorRendererTest, PicksSpritesAndDrawsThemPerViewport)
+{
+    // A 2 × 1 texture: its left pixel opaque white, its right one see-through.
+    Meow2::Assets::Image image{.width = 2, .height = 1, .pixels = {}};
+    for (const int value : {255, 255, 255, 255, 255, 255, 255, 0})
+    {
+        image.pixels.push_back(static_cast<std::byte>(value));
+    }
+    const Meow2::Result<std::uint32_t> texture = m_renderer->scene().addTexture(image, true, "Sprite test");
+    ASSERT_TRUE(texture) << texture.error().message;
+    runFrame(); // uploads it
+    const std::uint32_t heapIndex = m_renderer->scene().textureHeapIndex(*texture);
+
+    // Far from the default scene's meshes: x 100, y 50, seen from the front by an orthographic camera 4 m high.
+    const entt::entity back = m_world.scene().create("Back");
+    const entt::entity front = m_world.scene().create("Front");
+    const entt::entity glass = m_world.scene().create("Glass");
+    const auto quad = [heapIndex](entt::entity entity, float x, float y, float z, float size, bool opaque,
+                                  std::int32_t order, Math::Color color)
+    {
+        return Meow2::Renderer::SpriteQuad{.origin = {x, y, z},
+                                           .axisX = {size, 0.0F, 0.0F},
+                                           .axisY = {0.0F, size, 0.0F},
+                                           .uv0 = {opaque ? 0.0F : 0.5F, 1.0F},
+                                           .uv1 = {opaque ? 0.5F : 1.0F, 0.0F},
+                                           .color = color,
+                                           .texture = heapIndex,
+                                           .filter = Meow2::Renderer::SpriteFilter::Nearest,
+                                           .order = order,
+                                           .entity = static_cast<std::uint32_t>(entity)};
+    };
+    const std::vector<Meow2::Renderer::SpriteQuad> sprites{
+        quad(back, 99.0F, 49.0F, 1.0F, 2.0F, true, 0, {1.0F, 1.0F, 1.0F, 1.0F}),
+        quad(front, 99.5F, 49.5F, 0.0F, 1.0F, true, 1, {1.0F, 0.0F, 0.0F, 1.0F}),
+        quad(glass, 98.0F, 48.0F, -1.0F, 4.0F, false, 2, {1.0F, 1.0F, 1.0F, 1.0F})};
+    Math::CameraLens lens{};
+    lens.type = Math::ProjectionType::Orthographic;
+    lens.orthographicHeight = 4.0F;
+    lens.nearZ = 0.1F;
+    lens.farZ = 1000.0F;
+    const ViewportCamera camera{.transform = {.position = {100.0F, 50.0F, -10.0F}}, .lens = lens};
+
+    // Both viewports draw this frame, the game one with another camera: the editor's sprites are still its own.
+    m_renderer->setSprites(sprites);
+    runFrame(camera);
+    const std::vector<std::uint8_t> pixels = copyPixels(m_editor);
+    const std::size_t centre = (std::size_t{c_size / 2} * c_size + c_size / 2) * 4;
+    EXPECT_GT(pixels[centre], 150) << "the front sprite's red";
+    EXPECT_LT(pixels[centre + 1], 60);
+
+    m_renderer->requestPick(m_editor, c_size / 2, c_size / 2);
+    std::optional<Meow2::Editor::PickResult> picked;
+    for (int frame = 0; frame < 4 && !picked; ++frame)
+    {
+        m_renderer->setSprites(sprites); // EditorWorld::update() would, each frame
+        runFrame(camera);
+        picked = m_renderer->takePickResult();
+    }
+    ASSERT_TRUE(picked);
+    std::vector<entt::entity> hits;
+    for (const Meow2::Editor::PickHit& hit : picked->hits)
+    {
+        ASSERT_NE(hit.sprite, 0U) << "only sprites out here";
+        if (hit.distance == 0)
+        {
+            hits.push_back(static_cast<entt::entity>(hit.instance));
+        }
+    }
+    EXPECT_EQ(hits, (std::vector<entt::entity>{front, back}))
+        << "the one drawn later first; the see-through one isn't picked although nearest and drawn last";
 }

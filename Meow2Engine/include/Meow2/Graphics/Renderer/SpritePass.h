@@ -15,12 +15,16 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace Meow2::Renderer
 {
-/// @brief Draws sprites in one instanced draw: six vertices per sprite, read from an upload buffer per frame slot
+/// @brief Draws sprites in one instanced draw: six vertices per sprite, read from an upload buffer
 ///        (`shaders/Sprites.hlsl`), each sampling its own texture through the bindless heap.
 ///
+/// - **Frames:** call beginFrame() once a frame, before the first pass. Each addPass() or addPickPass() of a frame
+///   gets a buffer of its own (per frame slot), so several views in one frame (the editor's two viewports) each draw
+///   with their own camera and sprites.
 /// - **Order:** in the order given; sortSprites() puts them back to front by layer, order and distance.
 /// - **Depth:** made with a depth format, it tests against the scene's depth without writing it, so opaque 3D in
 ///   front hides a sprite; made without, sprites draw over everything (a 2D scene has nothing in front).
@@ -46,8 +50,10 @@ public:
     /// @param colorFormat The target's format (the scene's HDR colour).
     /// @param depthFormat The scene's depth format to test against, or Unknown to draw on top.
     /// @param log         Receives a pipeline that couldn't be built.
+    /// @param pickFormat  The format of the target addPickPass() draws into (the editor's pick mask); Unknown (the
+    ///                    default) for no picking.
     SpritePass(RenderDevice& device, PipelineLibrary& pipelines, AssetId shader, Rhi::RhiFormat colorFormat,
-               Rhi::RhiFormat depthFormat, Log::Logger& log);
+               Rhi::RhiFormat depthFormat, Log::Logger& log, Rhi::RhiFormat pickFormat = Rhi::RhiFormat::Unknown);
 
     /// @brief Releases the buffers and samplers.
     ~SpritePass();
@@ -70,22 +76,54 @@ public:
                  Rhi::TextureHandle colorTexture, std::optional<GraphResource> depth = std::nullopt,
                  Rhi::TextureHandle depthTexture = {});
 
+    /// @brief Starts a frame: this frame slot's buffers are free again (beginFrame() of the device waited for its
+    ///        last frame). Call once a frame, before the first addPass() or addPickPass().
+    /// @param frameSlot IRhiDevice::frameSlot().
+    void beginFrame(std::uint32_t frameSlot);
+
+    /// @brief Adds the editor's pick pass for sprites: every pixel of `sprites` near `pickPixel` that isn't
+    ///        see-through (opacity below 0.1) appends a record to the pick buffer, with the sprite's entity and its
+    ///        place in `sprites` + 1 (MEOW2_PICK_* in `shaders/Meow2Shared.hlsli`). No depth test, like the meshes'
+    ///        pick: everything under the cursor is found, and the reader orders it. Does nothing without sprites or
+    ///        when made without a pick format.
+    /// @param graph          The frame's graph.
+    /// @param frameSlot      IRhiDevice::frameSlot().
+    /// @param viewProjection The camera's view-projection matrix.
+    /// @param sprites        The sprites as drawn, in order (the order decides which is on top).
+    /// @param target         The pass's target in the graph (its colour is not kept).
+    /// @param targetTexture  The same texture, of the pick format.
+    /// @param pickBuffer     The pick buffer's writable heap index (IRhiDevice::bindlessStorageIndex()).
+    /// @param pickPixel      The picked pixel, x | y << 16, in the target's pixels.
+    /// @param writes         The pick buffer in the graph, written by the pass.
+    void addPickPass(RenderGraph& graph, std::uint32_t frameSlot, const Math::Mat4& viewProjection,
+                     std::span<const SpriteQuad> sprites, GraphResource target, Rhi::TextureHandle targetTexture,
+                     std::uint32_t pickBuffer, std::uint32_t pickPixel, std::span<const GraphAccess> writes);
+
 private:
     /// @brief Makes the samplers on a device.
     [[nodiscard]] Result<void> makeSamplers(Rhi::IRhiDevice& device);
     /// @brief Destroys the buffers and samplers (a backend switch, or the end).
     void release(Rhi::IRhiDevice& device);
+    /// @brief Writes the header and `sprites` into this call's buffer for the frame slot, grown as needed.
+    /// @param parameters The header's float4 (brightness, pick buffer and pixel as bits).
+    /// @return The buffer's heap index, or nothing when it couldn't be made.
+    [[nodiscard]] std::optional<std::uint32_t> upload(std::uint32_t frameSlot, const Math::Mat4& viewProjection,
+                                                      std::span<const SpriteQuad> sprites,
+                                                      const Math::Vec4& parameters);
 
     RenderDevice& m_device;
     PipelineLibrary& m_pipelines;
     Log::Logger& m_log;
     std::optional<PipelineId> m_pipeline;
-    bool m_depthTested = false;                                          ///< Made with a depth format.
-    bool m_warnedFull = false;                                           ///< c_maxSprites was reported.
-    std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_buffers{}; ///< Per frame slot.
-    std::array<std::uint64_t, Rhi::c_maxFramesInFlight> m_bufferBytes{}; ///< Their sizes.
-    Rhi::SamplerHandle m_linear{};                                       ///< SpriteFilter::Linear, clamped.
-    Rhi::SamplerHandle m_nearest{};                                      ///< SpriteFilter::Nearest, clamped.
+    std::optional<PipelineId> m_pickPipeline; ///< psPick, when made with a pick format.
+    bool m_depthTested = false;               ///< Made with a depth format.
+    bool m_warnedFull = false;                ///< c_maxSprites was reported.
+    /// @brief Per frame slot, one buffer per pass added in a frame (reused frame after frame).
+    std::array<std::vector<Rhi::BufferHandle>, Rhi::c_maxFramesInFlight> m_buffers{};
+    std::array<std::vector<std::uint64_t>, Rhi::c_maxFramesInFlight> m_bufferBytes{}; ///< Their sizes.
+    std::array<std::size_t, Rhi::c_maxFramesInFlight> m_used{}; ///< Buffers used this frame, per slot.
+    Rhi::SamplerHandle m_linear{};                              ///< SpriteFilter::Linear, clamped.
+    Rhi::SamplerHandle m_nearest{};                             ///< SpriteFilter::Nearest, clamped.
     DeviceUser m_deviceUser; ///< Last: stops its callbacks before the members they use go away.
 };
 } // namespace Meow2::Renderer

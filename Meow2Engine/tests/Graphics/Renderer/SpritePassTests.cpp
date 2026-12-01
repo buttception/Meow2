@@ -143,6 +143,7 @@ protected:
         Math::Mat4 identity;
         DirectX::XMStoreFloat4x4(&identity, DirectX::XMMatrixIdentity());
         SpritePass& pass = depthClear ? *m_tested : *m_flat;
+        pass.beginFrame(rhi.frameSlot());
         pass.addPass(graph, rhi.frameSlot(), identity, sprites, brightness, color, colorTexture,
                      depthClear ? std::optional{depth} : std::nullopt, depthTexture);
         graph.compile();

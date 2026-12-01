@@ -350,6 +350,8 @@ void EditorMainWindow::refreshActions()
     m_scaleAction->setChecked(gizmo.mode() == GizmoMode::Scale);
     m_localAction->setChecked(gizmo.space() == GizmoSpace::Local);
     m_snapAction->setChecked(m_viewports->snapping());
+    m_view2DAction->setEnabled(m_viewports->scene2D());
+    m_view2DAction->setChecked(m_viewports->scene2D() && m_viewports->view2D());
     // While the camera flies, W and E move it: the gizmo keys step aside so the viewport gets them.
     const bool flying = m_viewports->camera().flying();
     for (QAction* key : m_gizmoKeys)
@@ -659,6 +661,14 @@ void EditorMainWindow::createMenusAndToolbar()
     m_snapAction->setToolTip(u"Snap to the steps in Settings (or hold Ctrl while dragging)"_s);
     connect(m_snapAction, &QAction::triggered, this,
             [this](bool snap) { run(u"viewport.setGizmo"_s, {{u"snap"_s, snap}}); });
+    // The 2D view (as Unity's 2D button): in a 2D scene, off lets the camera orbit and fly to see depth.
+    m_view2DAction = new QAction(u"2D"_s, this);
+    m_view2DAction->setObjectName(u"View2DAction"_s);
+    m_view2DAction->setCheckable(true);
+    m_view2DAction->setToolTip(u"2D view: the scene from the front, flat. Off, the camera orbits and flies as in 3D, "
+                               u"to see and change how far back things are (2D scenes only)"_s);
+    connect(m_view2DAction, &QAction::triggered, this,
+            [this](bool twoD) { run(u"viewport.set2DView"_s, {{u"enabled"_s, twoD}}); });
 
     QMenu* file = menuBar()->addMenu(u"&File"_s);
     file->addAction(newAction);
@@ -692,6 +702,7 @@ void EditorMainWindow::createMenusAndToolbar()
     view->addAction(m_scaleAction);
     view->addAction(m_localAction);
     view->addAction(m_snapAction);
+    view->addAction(m_view2DAction);
     view->addSeparator();
     // F9 anywhere in the window, as in Meow2Renderer: keeps the next frame (the Render graph dock shows it).
     QAction* captureFrame = addCommandAction(u"Capture frame"_s, u"capture.frame"_s);
@@ -729,6 +740,7 @@ void EditorMainWindow::createMenusAndToolbar()
     toolbar->addAction(m_localAction);
     toolbar->addAction(m_snapAction);
     toolbar->addSeparator();
+    toolbar->addAction(m_view2DAction);
     toolbar->addSeparator();
     toolbar->addAction(m_playAction);
     toolbar->addAction(m_pauseAction);

@@ -180,7 +180,9 @@ void ViewportController::applyPick(const PickResult& result)
     entities.reserve(result.hits.size());
     for (const PickHit& hit : result.hits)
     {
-        entities.push_back(m_deps.world.instanceEntity(hit.instance));
+        // A sprite's hit names its entity (a tile, its Tilemap's); a mesh's, its GPU instance slot.
+        entities.push_back(hit.sprite != 0 ? static_cast<entt::entity>(hit.instance)
+                                           : m_deps.world.instanceEntity(hit.instance));
     }
     const std::vector<EntityId> hits = ClickSelection::resolve(m_deps.world.scene(), entities);
     const std::vector<EntityId> current = m_deps.sceneEditor.selection();
@@ -506,14 +508,21 @@ void ViewportController::tick(float deltaSeconds)
     m_drew = false;
     m_debugTools.addFrame(deltaSeconds); // the Stats dock's frame times
     const bool editorFocused = m_deps.inputSource.activeViewport() == &m_deps.editorViewport;
-    // A 2D scene: the camera looks at the XY plane from the front, and the gizmo moves things in it.
-    const bool twoD = Scene::is2D(m_deps.world.scene());
-    if (twoD && !m_camera.is2D())
+    // A 2D scene: in the 2D view (the default), the camera looks at the XY plane from the front and the gizmo moves
+    // things in it. With the 2D view off (`viewport.set2DView`), it moves as in a 3D scene, to see and change depth.
+    const bool scene2D = Scene::is2D(m_deps.world.scene());
+    const bool entering2D = scene2D && !m_scene2D;
+    m_scene2D = scene2D;
+    if (entering2D)
     {
-        // Entering a 2D scene: framed on what's in it (the origin, 5 m around, in an empty one).
+        // Entering a 2D scene: back in the 2D view, framed on what's in it (the origin, 5 m around, in an empty one).
+        // set2D() first, so the framing is the 2D view's and not converted from the 3D camera's.
+        m_view2D = true;
+        m_camera.set2D(true);
         const Math::Sphere bounds = m_deps.world.bounds();
         m_camera.focus(bounds.center, bounds.radius);
     }
+    const bool twoD = scene2D && m_view2D;
     m_camera.set2D(twoD);
     m_gizmo.setPlanar(twoD);
     const auto [viewportWidth, viewportHeight] = sizeOf(m_deps.editorViewport);
@@ -744,6 +753,28 @@ void ViewportController::registerCommands()
             return CommandOutcome{};
         });
 
+    [[maybe_unused]] const Result<void> set2DView = commands.add(
+        {.name = u"viewport.set2DView"_s,
+         .description = u"In a 2D scene: the 2D view (from the front, orthographic, the gizmo in the plane) or, with "
+                        u"enabled false, the 3D camera (orbit and fly, the full gizmo) to see and change depth. Keeps "
+                        u"what the view shows. Back on in each 2D scene opened; no effect in 3D scenes."_s,
+         .parameters = objectSchema({{.name = u"enabled"_s,
+                                      .schema = propertySchema(u"boolean"_s, u"True for the 2D view."_s),
+                                      .required = true}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            if (m_gizmo.dragged() != GizmoHandle::None)
+            {
+                finishGizmoDrag(); // a drag in progress keeps what it did, as one step
+            }
+            m_view2D = parameters.value(u"enabled").toBool();
+            // At once, not at the next frame, so the camera and gizmo answer viewport.info straight after.
+            const bool twoD = Scene::is2D(m_deps.world.scene()) && m_view2D;
+            m_camera.set2D(twoD);
+            m_gizmo.setPlanar(twoD);
+            return CommandOutcome{};
+        });
+
     [[maybe_unused]] const Result<void> info = commands.add(
         {.name = u"viewport.info"_s,
          .description =
@@ -776,6 +807,7 @@ void ViewportController::registerCommands()
                      QJsonArray{static_cast<double>(camera.position.x), static_cast<double>(camera.position.y),
                                 static_cast<double>(camera.position.z)}},
                     {u"renderScale"_s, renderScalePercent()},
+                    {u"view2D"_s, m_camera.is2D()},
                     {u"gizmo"_s,
                      QJsonObject{{u"mode"_s, QString::fromLatin1(gizmoModeName(m_gizmo.mode()))},
                                  {u"space"_s, m_gizmo.space() == GizmoSpace::Local ? u"local"_s : u"world"_s},

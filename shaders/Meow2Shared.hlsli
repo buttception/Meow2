@@ -80,7 +80,9 @@ struct InstanceData
 #define MEOW2_INSTANCE_SELECTED 8u ///< Selected in the editor: drawn into the selection outline's mask.
 
 /// Picking (psPick): a uint count at offset 0, then up to MEOW2_PICK_CAPACITY records of MEOW2_PICK_RECORD_BYTES
-/// (instance, depth as float bits, squared distance in pixels from the picked pixel, 0) from MEOW2_PICK_HEADER_BYTES.
+/// from MEOW2_PICK_HEADER_BYTES: (id, depth as float bits, squared distance in pixels from the picked pixel, sprite).
+/// sprite is 0 for a mesh (id: a GpuScene instance slot); for a sprite (Sprites.hlsl) it's its draw index + 1 and id
+/// is its entity, since sprites don't write depth and the one drawn later is the one on top.
 #define MEOW2_PICK_CAPACITY 1024u    ///< Most records a pick keeps; fragments past it are dropped.
 #define MEOW2_PICK_HEADER_BYTES 16u  ///< Where the records start: after the count, padded to 16 bytes.
 #define MEOW2_PICK_RECORD_BYTES 16u  ///< One record: four uints.

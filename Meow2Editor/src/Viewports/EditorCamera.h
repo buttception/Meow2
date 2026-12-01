@@ -71,8 +71,11 @@ public:
     [[nodiscard]] Math::CameraLens lens() const;
 
     /// @brief Switches to a 2D scene's view: from the front (looking along +Z), orthographic; drags pan, the wheel
-    ///        zooms, focus() centres. Back in 3D, the orbit or flight is where it was. Cheap to call every frame.
-    /// @param twoD Whether the scene is 2D.
+    ///        zooms, focus() centres. Switching keeps the framing: the 2D view is centred on what the orbit looked
+    ///        at and as high as the perspective view showed there, and back in 3D the orbit looks at the 2D view's
+    ///        centre from the front, from as far as shows the same height. Cheap to call every frame (only a change
+    ///        does anything).
+    /// @param twoD Whether to show the 2D view.
     void set2D(bool twoD);
 
     /// @brief Whether it shows the 2D view (set2D()).

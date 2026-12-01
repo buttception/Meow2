@@ -22,8 +22,18 @@ A project can have 2D scenes next to its 3D ones (M9). A 2D scene lives in the w
   | F | frame the selection or the scene |
 
   The view-axis gizmo is hidden (a 2D view doesn't turn) and so is the ground grid (it lies in XZ). Back in a 3D scene the orbit is where it was.
-- **The gizmo** works in the plane: X and Y arrows and the XY square (move), the Z ring (turn), X, Y and the centre box (scale).
+- **The 2D button** on the toolbar (also in the View menu; `viewport.set2DView` over MCP) turns the 2D view off and on, as Unity's does. Off, the editor camera moves as in a 3D scene: Alt + left drag orbits, the right button flies with WASD, the view-axis gizmo turns it, and the gizmo moves things along Z too. That's how you see how far back each layer is, and change it. Switching keeps what the view shows: the 3D camera starts from the front, as far back as shows the same height, and switching back centres the 2D view on what the 3D camera was looking at. The scene stays 2D, and each 2D scene you open starts in the 2D view.
+- **The gizmo** works in the plane in the 2D view: X and Y arrows and the XY square (move), the Z ring (turn), X, Y and the centre box (scale).
+- **Clicking a sprite selects it**, as with meshes ([Editor → Selecting in the viewport](Editor.md#selecting-in-the-viewport)). See-through pixels (opacity below 0.1) aren't picked, so a click there reaches what's behind. Clicking the same spot again selects the sprite under it. A click on a tile selects its Tilemap.
 - **The game viewport** shows the main camera: orthographic for a new 2D scene. Its `orthographicHeight` is how much of the plane it shows.
+
+## Depth and parallax
+
+Every sprite has a depth: its entity's Z (+Z is farther from the default camera). What's drawn on top is decided by the sorting layer, then the order, then the distance along the camera's view. So Z only decides between sprites with the same layer and order, as in Unity's 2D renderer.
+
+- **With an orthographic camera** (the default), depth changes nothing on screen except that order: a layer 10 m back looks the same size and moves with the camera like one at 0. The camera's own Z only has to keep the scene in front of its near plane.
+- **With a perspective camera** (set the main camera's `projection` to `perspective` in the Inspector), depth gives **parallax** for free. Layers farther back look smaller and move more slowly as the camera moves sideways, as in a side-scroller's distant hills. Put the backgrounds at Z = 10, 20, 40, scale them up to fill the view (a layer at distance d from the camera needs d / d₀ times the size it would have at d₀), and keep the playing field at Z = 0, where physics runs. The `Parallax2D` test scene shows it.
+- **Camera depth:** with a perspective camera, its distance from the plane and its field of view set how much of the plane at Z = 0 it shows: 2 d tan(fov / 2) high at distance d. A camera 10 m back with a 60° field of view shows about 11.5 m.
 - **Rendering:** the background colour is drawn instead of the sky, divided by the exposure so it shows as chosen. 3D meshes in a 2D scene are still drawn (lit by the sun); sprites draw over them in their own order.
 - **Physics:** `RigidBody2D` and `Collider2D` components (below) are built into a Box2D world when Play starts and stepped with the 3D one; Stop puts the scene back. The selection's Collider2D shapes are drawn as green outlines.
 
@@ -65,7 +75,8 @@ The local test project (`F:/Meow2/TestProject`, `Scenes/2D/`) has a scene for ea
 
 - 2D joints and a 2D character controller.
 - A grid in the XY plane for 2D views.
-- Clicking sprites to select them.
+- A selection outline around sprites (the mesh outline's mask doesn't include them yet), and sprite bounds for F.
+- Parallax helpers (a component that scales a background layer to its depth, or scrolls it at a fraction of the camera's speed with an orthographic camera).
 - **Live2D-style animation** (owner decision 2026-11-29: our own, later): a drawing split into layered meshes that deform with parameters (breathing, blinking, head turns), edited in the editor.
 
 ## Tests

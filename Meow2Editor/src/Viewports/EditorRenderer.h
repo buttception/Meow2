@@ -82,10 +82,18 @@ struct ViewportCamera
 /// @brief One surface under the cursor at a pick. Plain data.
 struct PickHit
 {
-    std::uint32_t instance = 0; ///< The GpuScene instance slot.
+    std::uint32_t instance = 0; ///< The GpuScene instance slot; for a sprite, its entity (entt::entity's value).
     float depth = 0.0F;         ///< Its nearest depth at `distance` (reversed Z: larger is nearer).
     std::uint32_t distance = 0; ///< Squared distance in pixels from the picked pixel to its closest one (0: covers it).
+    std::uint32_t sprite = 0;   ///< 0 for a mesh; for a sprite, its place in the draw order + 1 (later is on top).
 };
+
+/// @brief Whether hit `a` comes before `b` at the same distance from the cursor: sprites by draw order (the one drawn
+///        later is on top), meshes by depth (the nearer first), each ties broken by `instance`.
+/// @param a A hit.
+/// @param b Another of the same kind (both meshes or both sprites).
+/// @return True if `a` is picked first.
+[[nodiscard]] bool pickedBefore(const PickHit& a, const PickHit& b);
 
 /// @brief What a pick found. Plain data.
 struct PickResult
