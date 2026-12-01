@@ -88,12 +88,20 @@ struct PickHit
     std::uint32_t sprite = 0;   ///< 0 for a mesh; for a sprite, its place in the draw order + 1 (later is on top).
 };
 
-/// @brief Whether hit `a` comes before `b` at the same distance from the cursor: sprites by draw order (the one drawn
-///        later is on top), meshes by depth (the nearer first), each ties broken by `instance`.
+/// @brief Whether hit `a` comes before `b`: the one closer to the cursor first; at the same distance, sprites by draw
+///        order (the one drawn later is on top), meshes by depth (the nearer first), ties broken by `instance`.
 /// @param a A hit.
 /// @param b Another of the same kind (both meshes or both sprites).
 /// @return True if `a` is picked first.
 [[nodiscard]] bool pickedBefore(const PickHit& a, const PickHit& b);
+
+/// @brief A pick's records (one per pixel near the cursor) as its hits: each mesh instance and each sprite entity
+///        once, at its best record (pickedBefore()); then meshes and sprites, each sorted by pickedBefore(),
+///        interleaved by distance from the cursor and then depth, so a mesh in front of a sprite comes first and
+///        sprites on one plane keep their draw order.
+/// @param records What the pick pass appended, in any order.
+/// @return The hits, the one to select first first.
+[[nodiscard]] std::vector<PickHit> orderPickHits(std::span<const PickHit> records);
 
 /// @brief What a pick found. Plain data.
 struct PickResult

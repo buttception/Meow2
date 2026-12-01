@@ -2,6 +2,7 @@
 /// @brief Tests for ClickSelection: what a click in the editor viewport selects from the surfaces under it.
 
 #include "Editing/ClickSelection.h"
+#include "Viewports/EditorRenderer.h"
 
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Scene/Scene.h>
@@ -69,4 +70,33 @@ TEST(ViewportPickingTest, ClicksSelect)
     // A plain click on nothing clears it.
     selection = clicks.click(selection, {}, 300, 300, false);
     EXPECT_TRUE(selection.empty());
+}
+
+// #260: a pick's records become hits: each mesh and sprite once; what covers the cursor first; then meshes by depth
+// and sprites by draw order, interleaved by depth, so a mesh in front of sprites comes before them and one behind
+// after, while sprites on one plane keep the order they're drawn in.
+TEST(ViewportPickingTest, OrdersMeshesAndSprites)
+{
+    using Meow2::Editor::PickHit;
+    const std::vector<PickHit> records{
+        {.instance = 1, .depth = 0.5F, .distance = 0, .sprite = 0},  // mesh 1, in front of the plane
+        {.instance = 20, .depth = 0.3F, .distance = 0, .sprite = 1}, // sprite entity 20, drawn first
+        {.instance = 21, .depth = 0.3F, .distance = 1, .sprite = 2}, // sprite 21, drawn second: beside the cursor...
+        {.instance = 21, .depth = 0.3F, .distance = 0, .sprite = 3}, // ...and over it (another tile of its map)
+        {.instance = 2, .depth = 0.1F, .distance = 0, .sprite = 0},  // mesh 2, behind the plane
+        {.instance = 22, .depth = 0.9F, .distance = 4, .sprite = 4}, // sprite 22, nearest but only near the cursor
+        {.instance = 1, .depth = 0.4F, .distance = 0, .sprite = 0},  // mesh 1's back face
+    };
+    const std::vector<PickHit> hits = Meow2::Editor::orderPickHits(records);
+    std::vector<std::uint32_t> order;
+    for (const PickHit& hit : hits)
+    {
+        order.push_back(hit.instance);
+    }
+    EXPECT_EQ(order, (std::vector<std::uint32_t>{1, 21, 20, 2, 22}));
+    ASSERT_EQ(hits.size(), 5U);
+    EXPECT_FLOAT_EQ(hits[0].depth, 0.5F) << "a mesh at its nearest";
+    EXPECT_EQ(hits[1].distance, 0U) << "a sprite at its record over the cursor";
+    EXPECT_EQ(hits[1].sprite, 3U);
+    EXPECT_TRUE(Meow2::Editor::orderPickHits({}).empty());
 }

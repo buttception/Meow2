@@ -11,7 +11,6 @@
 #include <cmath>
 #include <cstring>
 #include <format>
-#include <iterator>
 #include <string_view>
 #include <utility>
 
@@ -319,6 +318,10 @@ void EditorRenderer::setOverlay(ViewportId viewport, ViewportOverlay overlay)
 
 bool pickedBefore(const PickHit& a, const PickHit& b)
 {
+    if (a.distance != b.distance)
+    {
+        return a.distance < b.distance; // what covers the cursor's pixel first
+    }
     if (a.sprite != b.sprite)
     {
         return a.sprite > b.sprite; // the one drawn later is on top (meshes all have 0)
@@ -344,16 +347,26 @@ void EditorRenderer::readPick(std::uint32_t slot)
     // cursor and its nearest depth there: what covers the cursor's own pixel beats something nearer that only covers
     // a pixel beside it (the window is there for thin things, not to reorder what's right under the cursor).
     const std::uint32_t count = std::min(word(0), static_cast<std::uint32_t>(MEOW2_PICK_CAPACITY));
-    PickResult result{.viewport = request->viewport, .x = request->x, .y = request->y};
-    std::vector<PickHit> meshes;
-    std::vector<PickHit> sprites;
+    std::vector<PickHit> records;
+    records.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i)
     {
         const std::size_t offset = MEOW2_PICK_HEADER_BYTES + static_cast<std::size_t>(i) * MEOW2_PICK_RECORD_BYTES;
-        const PickHit record{.instance = word(offset),
-                             .depth = std::bit_cast<float>(word(offset + 4)),
-                             .distance = word(offset + 8),
-                             .sprite = word(offset + 12)};
+        records.push_back({.instance = word(offset),
+                           .depth = std::bit_cast<float>(word(offset + 4)),
+                           .distance = word(offset + 8),
+                           .sprite = word(offset + 12)});
+    }
+    m_pickResult =
+        PickResult{.viewport = request->viewport, .x = request->x, .y = request->y, .hits = orderPickHits(records)};
+}
+
+std::vector<PickHit> orderPickHits(std::span<const PickHit> records)
+{
+    std::vector<PickHit> meshes;
+    std::vector<PickHit> sprites;
+    for (const PickHit& record : records)
+    {
         // A sprite's id is its entity, so a tilemap's tiles and a 9-slice's cells are one hit.
         std::vector<PickHit>& hits = record.sprite != 0 ? sprites : meshes;
         const auto found =
@@ -362,22 +375,31 @@ void EditorRenderer::readPick(std::uint32_t slot)
         {
             hits.push_back(record);
         }
-        else if (record.distance < found->distance ||
-                 (record.distance == found->distance && pickedBefore(record, *found)))
+        else if (pickedBefore(record, *found))
         {
             *found = record;
         }
     }
     // Closest to the cursor first, then on top. Meshes and sprites are each sorted by their own rule (meshes by depth,
-    // sprites by draw order: they don't write depth, and those on one plane have the same depth), then merged by
-    // distance and depth, so a mesh in front of a sprite still comes first. Merging two sorted lists keeps each list's
-    // order, which one sort over both couldn't (the two rules don't make one consistent order).
+    // sprites by draw order: they don't write depth, and those on one plane have the same depth), then interleaved by
+    // distance and depth, so a mesh in front of a sprite still comes first. Interleaving two sorted lists keeps each
+    // list's order, which one sort over both couldn't: the two rules don't make one consistent order. (A hand-written
+    // loop, not std::merge: the sprite list isn't sorted by depth, which std::merge would require of both.)
     std::ranges::sort(meshes, pickedBefore);
     std::ranges::sort(sprites, pickedBefore);
-    result.hits.reserve(meshes.size() + sprites.size());
-    std::ranges::merge(meshes, sprites, std::back_inserter(result.hits), [](const PickHit& a, const PickHit& b)
-                       { return a.distance != b.distance ? a.distance < b.distance : a.depth > b.depth; });
-    m_pickResult = std::move(result);
+    std::vector<PickHit> hits;
+    hits.reserve(meshes.size() + sprites.size());
+    std::size_t mesh = 0;
+    std::size_t sprite = 0;
+    while (mesh < meshes.size() || sprite < sprites.size())
+    {
+        const bool takeMesh =
+            sprite == sprites.size() || (mesh < meshes.size() && (meshes[mesh].distance != sprites[sprite].distance
+                                                                      ? meshes[mesh].distance < sprites[sprite].distance
+                                                                      : meshes[mesh].depth >= sprites[sprite].depth));
+        hits.push_back(takeMesh ? meshes[mesh++] : sprites[sprite++]);
+    }
+    return hits;
 }
 
 bool EditorRenderer::ensureMask(Viewport& viewport)
