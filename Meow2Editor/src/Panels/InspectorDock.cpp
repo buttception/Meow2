@@ -15,6 +15,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCompleter>
@@ -157,7 +158,12 @@ void InspectorDock::refresh()
 {
     if (m_scrubbing)
     {
-        return; // a number is being dragged: the editors stay until the release (its commit rebuilds them)
+        if ((QApplication::mouseButtons() & Qt::LeftButton) != 0)
+        {
+            return; // a number is being dragged: the editors stay until the release (its commit rebuilds them)
+        }
+        // The button is up but the drag never ended here (its release went elsewhere): don't stay frozen.
+        m_scrubbing = false;
     }
     const std::vector<EntityId> selection = m_editor.selection();
     const std::optional<EntityId> target = selection.size() == 1 ? std::optional{selection.front()} : std::nullopt;

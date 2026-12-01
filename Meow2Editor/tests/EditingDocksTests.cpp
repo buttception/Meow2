@@ -440,12 +440,22 @@ TEST_F(NumberScrubTest, DragChangesTheValue)
     sendMouse(*edit, QEvent::MouseButtonRelease, 0);
     EXPECT_NEAR(box.value(), -95.96, 1e-9) << "4.04 − 500 × 0.2";
 
+    // Focus going elsewhere mid-drag (Alt+Tab) ends it, keeping the value: its release may never come.
+    sendMouse(*edit, QEvent::MouseButtonPress, 10);
+    sendMouse(*edit, QEvent::MouseMove, 60);
+    ASSERT_TRUE(scrub->dragging());
+    QFocusEvent focusOut{QEvent::FocusOut, Qt::ActiveWindowFocusReason};
+    QCoreApplication::sendEvent(edit, &focusOut);
+    EXPECT_FALSE(scrub->dragging());
+    EXPECT_EQ(commits, 5) << "the drag to the left, then this one";
+    EXPECT_NEAR(box.value(), -94.96, 1e-9);
+
     // A click without moving is a click: no change, nothing committed.
     const int before = commits;
     sendMouse(*edit, QEvent::MouseButtonPress, 40);
     sendMouse(*edit, QEvent::MouseButtonRelease, 40);
     EXPECT_EQ(commits, before);
-    EXPECT_NEAR(box.value(), -95.96, 1e-9);
+    EXPECT_NEAR(box.value(), -94.96, 1e-9);
 }
 
 // #262 T3: dragging the Inspector's position X moves the entity live (the dock isn't rebuilt under the mouse) and

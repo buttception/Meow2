@@ -125,6 +125,17 @@ bool NumberScrub::eventFilter(QObject* watched, QEvent* event)
             finish(true);
             return true;
         }
+        case QEvent::FocusOut:
+        {
+            // Focus went elsewhere mid-drag (another window came up, Alt+Tab): the release may never come here, so the
+            // drag ends now and keeps what it did.
+            if (m_dragging)
+            {
+                m_pressed = false;
+                finish(true);
+            }
+            return false;
+        }
         case QEvent::KeyPress:
         {
             if (m_dragging && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape)
