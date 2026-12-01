@@ -971,12 +971,16 @@ void SceneEditor::registerCommands()
 
     add({.name = u"component.setField"_s,
          .description = u"Sets one field of an entity's component; the value's shape follows the field's type "
-                        u"(component.list): a number, true/false, text, or an array of 3 or 4 numbers."_s,
+                        u"(component.list): a number, true/false, text, or an array of 3 or 4 numbers. preview: "
+                        u"apply without recording an undo step (while dragging a value). from: the value undo goes "
+                        u"back to (where a drag began); by default the one before this call."_s,
          .parameters = objectSchema(
              {idSchema(u"The entity's ID."_s, true),
               componentSchema,
               {.name = u"field"_s, .schema = propertySchema(u"string"_s, u"The field's name."_s), .required = true},
-              {.name = u"value"_s, .schema = propertySchema(QString{}, u"The new value."_s), .required = true}})},
+              {.name = u"value"_s, .schema = propertySchema(QString{}, u"The new value."_s), .required = true},
+              {.name = u"preview"_s, .schema = propertySchema(u"boolean"_s, u"Apply without an undo step."_s)},
+              {.name = u"from"_s, .schema = propertySchema(QString{}, u"What undo restores, shaped as value."_s)}})},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
             Result<entt::entity> entity = entityParameter(parameters, u"id"_s);
@@ -1005,9 +1009,23 @@ void SceneEditor::registerCommands()
                             std::format("{}.{}: {}", component->name, fieldName, value.error().message));
             }
             const Scene::FieldDesc* fieldDesc = &*field;
-            const Scene::FieldValue before = fieldDesc->get(component->get(scene.registry(), *entity), scene);
+            Scene::FieldValue before = fieldDesc->get(component->get(scene.registry(), *entity), scene);
+            if (parameters.contains(u"from"))
+            {
+                Result<Scene::FieldValue> from = fromJson(parameters.value(u"from"), field->type);
+                if (!from)
+                {
+                    return fail(ErrorCode::InvalidArgument,
+                                std::format("{}.{}: from: {}", component->name, fieldName, from.error().message));
+                }
+                before = std::move(*from);
+            }
             const EntityId id = scene.idOf(*entity);
-            const auto setValue = [this, id, component, fieldDesc](const Scene::FieldValue& to) -> Result<void>
+            // `announce`: say the scene changed (the docks rebuild). Not for previews: dragging a value would rebuild
+            // the Inspector under the cursor at every move; the viewports read the scene each frame anyway, and the
+            // final step announces it.
+            const auto setValue = [this, id, component, fieldDesc](const Scene::FieldValue& to,
+                                                                   bool announce) -> Result<void>
             {
                 const entt::entity target = find(id);
                 if (target == entt::null || !component->has(m_deps.world.scene().registry(), target))
@@ -1020,24 +1038,32 @@ void SceneEditor::registerCommands()
                 {
                     m_deps.world.hierarchy().markDirty(target); // the world transform follows at the next update
                 }
-                m_deps.world.markChanged();
+                if (announce)
+                {
+                    m_deps.world.markChanged();
+                }
                 return set;
             };
-            if (Result<void> set = setValue(*value); !set)
+            const bool preview = parameters.value(u"preview").toBool();
+            if (Result<void> set = setValue(*value, !preview); !set)
             {
                 return fail(ErrorCode::InvalidArgument,
                             std::format("{}.{}: {}", component->name, fieldName, set.error().message));
+            }
+            if (preview)
+            {
+                return CommandOutcome{};
             }
             const Scene::FieldValue after = *value;
             return CommandOutcome{
                 .result = {},
                 .undoStep =
                     UndoStep{.label = QString::fromStdString(std::format("Set {}.{}", component->name, fieldName)),
-                             .undo = [setValue, before] { static_cast<void>(setValue(before)); },
+                             .undo = [setValue, before] { static_cast<void>(setValue(before, true)); },
                              .redo =
                                  [setValue, after]
                              {
-                                 static_cast<void>(setValue(after));
+                                 static_cast<void>(setValue(after, true));
                              }}};
         });
 

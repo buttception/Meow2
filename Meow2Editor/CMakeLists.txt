@@ -93,6 +93,8 @@ add_library(Meow2EditorCore STATIC
     src/Panels/InspectorDock.h
     src/Panels/MaterialEditorDock.cpp
     src/Panels/MaterialEditorDock.h
+    src/Panels/NumberScrub.cpp
+    src/Panels/NumberScrub.h
     src/Panels/RenderGraphDock.cpp
     src/Panels/RenderGraphDock.h
     src/Panels/SceneSettingsDock.cpp

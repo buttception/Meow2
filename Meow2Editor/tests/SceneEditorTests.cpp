@@ -405,3 +405,44 @@ TEST_F(SceneEditorTest, TilemapCommands)
     ASSERT_TRUE(m_commands.execute(u"edit.redo"));
     EXPECT_EQ(Meow2::Renderer::tileAt(registry.get<Meow2::Renderer::Tilemap>(entity), 1, 2), 7);
 }
+
+// #262 T2: component.setField previews apply without an undo step or a rebuild of the docks; the final call with
+// `from` is one step whose undo goes back to `from`.
+TEST_F(SceneEditorTest, SetFieldPreviewAndFrom)
+{
+    const QString id = ok(m_commands, u"entity.create", {{u"name"_s, u"Crate"_s}}).value(u"id").toString();
+    const entt::entity crate = entityOf(m_world, id);
+    const auto x = [this, crate]
+    {
+        return m_world.scene().registry().get<Meow2::Scene::LocalTransform>(crate).value.position.x;
+    };
+    const auto set = [this, &id](const QJsonObject& extra)
+    {
+        QJsonObject parameters{{u"id"_s, id}, {u"component"_s, u"LocalTransform"_s}, {u"field"_s, u"position"_s}};
+        for (auto it = extra.begin(); it != extra.end(); ++it)
+        {
+            parameters.insert(it.key(), it.value());
+        }
+        return m_commands.execute(u"component.setField", parameters);
+    };
+    const qsizetype steps = m_history.undoLabels().size();
+    const std::uint64_t revision = m_world.revision();
+    for (const double at : {1.0, 2.0, 3.0})
+    {
+        ASSERT_TRUE(set({{u"value"_s, QJsonArray{at, 0.0, 0.0}}, {u"preview"_s, true}}));
+    }
+    EXPECT_FLOAT_EQ(x(), 3.0F) << "applied";
+    EXPECT_EQ(m_history.undoLabels().size(), steps) << "no undo steps";
+    EXPECT_EQ(m_world.revision(), revision) << "the docks aren't told (no rebuild under a drag)";
+
+    ASSERT_TRUE(set({{u"value"_s, QJsonArray{4.0, 0.0, 0.0}}, {u"from"_s, QJsonArray{0.0, 0.0, 0.0}}}));
+    EXPECT_EQ(m_history.undoLabels().size(), steps + 1);
+    EXPECT_NE(m_world.revision(), revision);
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    EXPECT_FLOAT_EQ(x(), 0.0F) << "to `from`, not to the last preview";
+    ASSERT_TRUE(m_commands.execute(u"edit.redo"));
+    EXPECT_FLOAT_EQ(x(), 4.0F);
+
+    EXPECT_FALSE(set({{u"value"_s, QJsonArray{5.0, 0.0, 0.0}}, {u"from"_s, u"left"_s}})) << "from shaped as the value";
+    EXPECT_FLOAT_EQ(x(), 4.0F) << "nothing changed";
+}

@@ -13,13 +13,16 @@
 #include <Meow2/Math/Types.h>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <QDockWidget>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QSet>
 #include <QString>
 
+class QAbstractSpinBox;
 class QVBoxLayout;
 class QWidget;
 
@@ -82,7 +85,21 @@ private:
     /// @brief Runs a command; a failure is logged.
     bool run(const QString& command, const QJsonObject& parameters);
     /// @brief Runs `component.setField` for the shown entity.
-    void setField(const QString& component, const QString& field, const QJsonValue& value);
+    /// @param component The component's name.
+    /// @param field     The field's name.
+    /// @param value     The new value.
+    /// @param from      What undo restores (a drag's start); undefined for the value before.
+    /// @param preview   Apply without an undo step (during a drag).
+    void setField(const QString& component, const QString& field, const QJsonValue& value,
+                  const QJsonValue& from = QJsonValue{QJsonValue::Undefined}, bool preview = false);
+    /// @brief Lets a number box be dragged to change it (NumberScrub): each move previews `value()`, the release
+    ///        commits it with the value at the press as `from`, so one drag is one undo step.
+    /// @param box   The box.
+    /// @param step  Value per pixel.
+    /// @param value The field's value as the box (or its row) shows it now.
+    /// @param send  Sends a field value: (value, from, preview).
+    void addScrub(QAbstractSpinBox& box, double step, std::function<QJsonValue()> value,
+                  std::function<void(const QJsonValue&, const QJsonValue&, bool)> send);
     /// @brief Makes the editors (the shown entity is set).
     void build();
     /// @brief The editor for one field.
@@ -98,6 +115,7 @@ private:
     std::optional<EntityId> m_shown;                   ///< The entity the editors are for.
     std::uint64_t m_shownRevision = ~std::uint64_t{0}; ///< The world revision they show.
     bool m_built = false;                              ///< build() ran at least once.
+    bool m_scrubbing = false; ///< A number is being dragged: refresh() waits, so the box isn't rebuilt under the mouse.
     /// @brief Euler angles (degrees) the user typed, by "<entity> <component>.<field>", kept while they still give
     ///        the stored rotation.
     std::map<QString, Math::Vec3> m_typedAngles;
