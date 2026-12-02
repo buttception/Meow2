@@ -22,7 +22,7 @@ namespace Meow2::Renderer
 /// @brief Draws sprites in one instanced draw: six vertices per sprite, read from an upload buffer
 ///        (`shaders/Sprites.hlsl`), each sampling its own texture through the bindless heap.
 ///
-/// - **Frames:** call beginFrame() once a frame, before the first pass. Each addPass() or addPickPass() of a frame
+/// - **Frames:** call beginFrame() once a frame, before the first pass. Each addPass(), addPickPass() or addMaskPass()
 ///   gets a buffer of its own (per frame slot), so several views in one frame (the editor's two viewports) each draw
 ///   with their own camera and sprites.
 /// - **Order:** in the order given; sortSprites() puts them back to front by layer, order and distance.
@@ -50,8 +50,8 @@ public:
     /// @param colorFormat The target's format (the scene's HDR colour).
     /// @param depthFormat The scene's depth format to test against, or Unknown to draw on top.
     /// @param log         Receives a pipeline that couldn't be built.
-    /// @param pickFormat  The format of the target addPickPass() draws into (the editor's pick mask); Unknown (the
-    ///                    default) for no picking.
+    /// @param pickFormat  The format of the editor's mask target, which addPickPass() and addMaskPass() draw into;
+    ///                    Unknown (the default) for neither.
     SpritePass(RenderDevice& device, PipelineLibrary& pipelines, AssetId shader, Rhi::RhiFormat colorFormat,
                Rhi::RhiFormat depthFormat, Log::Logger& log, Rhi::RhiFormat pickFormat = Rhi::RhiFormat::Unknown);
 
@@ -99,6 +99,19 @@ public:
                      std::span<const SpriteQuad> sprites, GraphResource target, Rhi::TextureHandle targetTexture,
                      std::uint32_t pickBuffer, std::uint32_t pickPixel, std::span<const GraphAccess> writes);
 
+    /// @brief Adds the editor's selection-mask pass for sprites: writes 1 into the mask wherever one of `sprites` is
+    ///        visible (opacity 0.1 or more), so the selection outline is drawn around their shapes. No depth test,
+    ///        like the meshes' mask: a selected sprite behind something is still outlined. Does nothing without
+    ///        sprites or when made without a pick format.
+    /// @param graph          The frame's graph.
+    /// @param frameSlot      IRhiDevice::frameSlot().
+    /// @param viewProjection The camera's view-projection matrix.
+    /// @param sprites        The selected sprites, in any order.
+    /// @param target         The mask in the graph, already cleared.
+    /// @param targetTexture  The same texture, of the pick format.
+    void addMaskPass(RenderGraph& graph, std::uint32_t frameSlot, const Math::Mat4& viewProjection,
+                     std::span<const SpriteQuad> sprites, GraphResource target, Rhi::TextureHandle targetTexture);
+
 private:
     /// @brief Makes the samplers on a device.
     [[nodiscard]] Result<void> makeSamplers(Rhi::IRhiDevice& device);
@@ -116,6 +129,7 @@ private:
     Log::Logger& m_log;
     std::optional<PipelineId> m_pipeline;
     std::optional<PipelineId> m_pickPipeline; ///< psPick, when made with a pick format.
+    std::optional<PipelineId> m_maskPipeline; ///< psMask, when made with a pick format.
     bool m_depthTested = false;               ///< Made with a depth format.
     bool m_warnedFull = false;                ///< c_maxSprites was reported.
     /// @brief Per frame slot, one buffer per pass added in a frame (reused frame after frame).

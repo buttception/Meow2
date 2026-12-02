@@ -266,6 +266,11 @@ public:
     /// @param sprites The quads.
     void setSprites(std::span<const Renderer::SpriteQuad> sprites);
 
+    /// @brief The selected sprites and Tilemaps (EditorWorld::selectedSprites()): drawn into the outline's mask, so
+    ///        they get the orange edge too, around their visible pixels.
+    /// @param entities Their entities (entt::entity's values); empty for none.
+    void setSelectedSprites(std::span<const std::uint32_t> entities);
+
     /// @brief Which viewport the debug tools (debug views, wireframes, frozen culling, the grid) apply to; the others
     ///        draw as usual. The editor viewport; none until set.
     /// @param viewport The viewport, or nothing for none.
@@ -432,6 +437,7 @@ private:
     std::unique_ptr<Renderer::DepthPositionView> m_positionView; ///< The Position view's pass; made on first use.
     std::unique_ptr<Renderer::SpritePass> m_spritePass;          ///< Draws the sprites; made on first use.
     std::vector<Renderer::SpriteQuad> m_sprites;                 ///< setSprites().
+    std::vector<std::uint32_t> m_selectedSprites;                ///< setSelectedSprites(), sorted.
     std::vector<Renderer::SpriteQuad> m_sortedSprites;           ///< A view's copy, sorted for its camera (reused).
     std::optional<ViewportId> m_debugViewport;                   ///< setDebugViewport().
     bool m_gridOn = false;                                       ///< setGrid().

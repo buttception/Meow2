@@ -19,7 +19,7 @@ VertexOutput vsMain(uint vertexId : SV_VertexID)
     return output;
 }
 
-static const int c_width = 2;                              ///< The outline's width in pixels.
+static const int c_width = 4;                              ///< The outline's width in pixels (owner request: thicker).
 static const float3 c_colour = float3(1.0, 0.42, 0.05);    ///< Orange in linear light; the tone curve keeps it bright.
 
 float4 psMain(VertexOutput input) : SV_Target
@@ -37,6 +37,11 @@ float4 psMain(VertexOutput input) : SV_Target
     {
         for (int x = -c_width; x <= c_width; ++x)
         {
+            // A round footprint, not a square: corners of the outline curve instead of jutting out diagonally.
+            if (x * x + y * y > c_width * c_width)
+            {
+                continue;
+            }
             const int2 near = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
             if (mask.Load(int3(near, 0)) > 0.5)
             {
