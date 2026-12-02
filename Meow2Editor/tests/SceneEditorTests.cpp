@@ -445,6 +445,8 @@ TEST_F(SceneEditorTest, SetFieldPreviewAndFrom)
 
     EXPECT_FALSE(set({{u"value"_s, QJsonArray{5.0, 0.0, 0.0}}, {u"from"_s, u"left"_s}})) << "from shaped as the value";
     EXPECT_FLOAT_EQ(x(), 4.0F) << "nothing changed";
+}
+
 // #263 T2: tilemap.floodFill fills the side-joined region of the clicked cell's tile and nothing else, one undo
 // step, none when it's already that tile; tilemap.setTiles previews take no steps, and the final call with `from`
 // undoes to it.
