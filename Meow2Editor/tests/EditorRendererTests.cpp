@@ -693,7 +693,7 @@ TEST_F(EditorRendererTest, PicksSpritesAndDrawsThemPerViewport)
         << "the one drawn later first; the see-through one isn't picked although nearest and drawn last";
 }
 
-// #266 T1: a selected sprite gets the orange outline around its visible pixels (not its see-through half), an
+// #266 T1: a selected sprite gets the orange outline around its whole quad (its see-through half included), an
 // unselected one none, the game view none; deselected, it goes.
 TEST_F(EditorRendererTest, OutlinesSelectedSprites)
 {
@@ -721,9 +721,9 @@ TEST_F(EditorRendererTest, OutlinesSelectedSprites)
                                            .filter = Meow2::Renderer::SpriteFilter::Nearest,
                                            .entity = entity};
     };
-    // The selected one's left half (x 99..100, pixels 16..32) is drawn, its right half (to pixel 48) see-through;
-    // the other one is at pixels 51..60.
-    const std::vector<Meow2::Renderer::SpriteQuad> sprites{quad(7, 99.0F, 49.0F, 2.0F), quad(8, 101.2F, 49.2F, 1.2F)};
+    // The selected one covers pixels 16..32 across (x 99..100): its left half drawn, its right half (from pixel 24)
+    // see-through. The other one is at pixels 51..60.
+    const std::vector<Meow2::Renderer::SpriteQuad> sprites{quad(7, 99.0F, 49.0F, 1.0F), quad(8, 101.2F, 49.2F, 1.2F)};
     Math::CameraLens lens{};
     lens.type = Math::ProjectionType::Orthographic;
     lens.orthographicHeight = 4.0F;
@@ -742,7 +742,8 @@ TEST_F(EditorRendererTest, OutlinesSelectedSprites)
     const std::vector<std::uint8_t> after = copyPixels(m_editor);
     std::uint32_t changed = 0;
     std::uint32_t orange = 0;
-    std::uint32_t pastTheDrawnHalf = 0;
+    std::uint32_t rightOfTheQuad = 0;
+    std::uint32_t farther = 0;
     for (std::uint32_t y = 0; y < c_size; ++y)
     {
         for (std::uint32_t x = 0; x < c_size; ++x)
@@ -754,12 +755,15 @@ TEST_F(EditorRendererTest, OutlinesSelectedSprites)
             }
             ++changed;
             orange += (after[i] > after[i + 1] && after[i + 1] > after[i + 2]) ? 1U : 0U;
-            pastTheDrawnHalf += x >= 38 ? 1U : 0U; // the drawn half ends at 32; the edge is 4 pixels wide
+            // The quad ends at pixel 32 and the edge is 4 pixels wide; the drawn half ends at 24.
+            rightOfTheQuad += x >= 32 && x < 38 ? 1U : 0U;
+            farther += x >= 38 ? 1U : 0U;
         }
     }
     EXPECT_GT(changed, 8U) << "an edge around the sprite";
     EXPECT_EQ(orange, changed) << "only the outline changed";
-    EXPECT_EQ(pastTheDrawnHalf, 0U) << "around the visible half only, and nothing around the other sprite";
+    EXPECT_GT(rightOfTheQuad, 0U) << "around the whole quad: past its see-through half too";
+    EXPECT_EQ(farther, 0U) << "no further than the quad's edge, and nothing around the other sprite";
     EXPECT_EQ(copyPixels(m_game), gameBefore) << "the game view has no outline";
 
     m_renderer->setSelectedSprites({});

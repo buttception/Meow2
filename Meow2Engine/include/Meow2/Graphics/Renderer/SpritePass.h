@@ -99,9 +99,9 @@ public:
                      std::span<const SpriteQuad> sprites, GraphResource target, Rhi::TextureHandle targetTexture,
                      std::uint32_t pickBuffer, std::uint32_t pickPixel, std::span<const GraphAccess> writes);
 
-    /// @brief Adds the editor's selection-mask pass for sprites: writes 1 into the mask wherever one of `sprites` is
-    ///        visible (opacity 0.1 or more), so the selection outline is drawn around their shapes. No depth test,
-    ///        like the meshes' mask: a selected sprite behind something is still outlined. Does nothing without
+    /// @brief Adds the editor's selection-mask pass for sprites: writes 1 into the mask over each of `sprites`' whole
+    ///        rectangle (see-through parts included), so the selection outline is drawn around their quads. No depth
+    ///        test, like the meshes' mask: a selected sprite behind something is still outlined. Does nothing without
     ///        sprites or when made without a pick format.
     /// @param graph          The frame's graph.
     /// @param frameSlot      IRhiDevice::frameSlot().

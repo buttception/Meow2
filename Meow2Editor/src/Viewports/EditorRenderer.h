@@ -267,7 +267,7 @@ public:
     void setSprites(std::span<const Renderer::SpriteQuad> sprites);
 
     /// @brief The selected sprites and Tilemaps (EditorWorld::selectedSprites()): drawn into the outline's mask, so
-    ///        they get the orange edge too, around their visible pixels.
+    ///        they get the orange edge too, around their quads.
     /// @param entities Their entities (entt::entity's values); empty for none.
     void setSelectedSprites(std::span<const std::uint32_t> entities);
 
