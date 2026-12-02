@@ -8,9 +8,12 @@
 #include <Meow2/Core/Assert.h>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <utility>
+#include <vector>
 
 namespace Meow2::Editor
 {
@@ -101,28 +104,37 @@ TilemapCommands::TilemapCommands(EditorCommandRegistry& commands, EditorWorld& w
         }
         return std::pair{id, map};
     };
-    // Replaces an entity's Tilemap with `after` and returns the undo step that puts `before` back.
+    // Replaces an entity's Tilemap with `after` and returns the undo step that puts `before` back. A preview (a
+    // paint stroke under way) applies it without an undo step and without announcing a change: the docks would
+    // rebuild at every cell, and the viewports draw the map from the scene each frame anyway.
     const auto change = [this](EntityId id, const Renderer::Tilemap& before, const Renderer::Tilemap& after,
-                               const QString& label) -> CommandOutcome
+                               const QString& label, bool preview = false) -> CommandOutcome
     {
-        const auto apply = [this, id](const Renderer::Tilemap& to)
+        const auto apply = [this, id](const Renderer::Tilemap& to, bool announce)
         {
             if (const std::optional<entt::entity> entity = m_world.scene().find(id))
             {
                 if (auto* map = m_world.scene().registry().try_get<Renderer::Tilemap>(*entity))
                 {
                     *map = to;
-                    m_world.markChanged();
+                    if (announce)
+                    {
+                        m_world.markChanged();
+                    }
                 }
             }
         };
-        apply(after);
+        apply(after, !preview);
+        if (preview)
+        {
+            return CommandOutcome{};
+        }
         return CommandOutcome{.undoStep = UndoStep{.label = label,
-                                                   .undo = [apply, before] { apply(before); },
+                                                   .undo = [apply, before] { apply(before, true); },
                                                    .redo =
                                                        [apply, after]
                                                    {
-                                                       apply(after);
+                                                       apply(after, true);
                                                    }}};
     };
 
@@ -130,8 +142,15 @@ TilemapCommands::TilemapCommands(EditorCommandRegistry& commands, EditorWorld& w
                                                       u"rows counted from the top, tile −1 to empty a cell."_s);
     add({.name = u"tilemap.setTiles"_s,
          .description = u"Sets cells of a Tilemap to tiles of its tileset (numbered left to right, top to bottom "
-                        u"from 0; −1 empties a cell). One undo step."_s,
-         .parameters = objectSchema({idProperty, {.name = u"tiles"_s, .schema = tileList, .required = true}})},
+                        u"from 0; −1 empties a cell). One undo step. preview: apply without an undo step (while a "
+                        u"paint stroke goes on). from: the whole tiles list undo goes back to (where the stroke "
+                        u"began), row by row from the top; by default the one before this call."_s,
+         .parameters = objectSchema(
+             {idProperty,
+              {.name = u"tiles"_s, .schema = tileList, .required = true},
+              {.name = u"preview"_s, .schema = propertySchema(u"boolean"_s, u"Apply without an undo step."_s)},
+              {.name = u"from"_s,
+               .schema = propertySchema(u"array"_s, u"The tiles undo restores: whole numbers, −1 empty."_s)}})},
         [mapOf, change](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
             Result<std::pair<EntityId, Renderer::Tilemap*>> found = mapOf(parameters);
@@ -139,9 +158,23 @@ TilemapCommands::TilemapCommands(EditorCommandRegistry& commands, EditorWorld& w
             {
                 return Unexpected<Error>{found.error()};
             }
-            const Renderer::Tilemap before = *found->second;
-            Renderer::Tilemap after = before;
-            after.tiles = fullTiles(before);
+            Renderer::Tilemap before = *found->second;
+            if (parameters.contains(u"from"))
+            {
+                std::vector<std::int32_t> from;
+                for (const QJsonValue& tile : parameters.value(u"from").toArray())
+                {
+                    const double number = tile.toDouble(-2.0);
+                    if (!tile.isDouble() || number < -1.0 || std::floor(number) != number || number > 1 << 24)
+                    {
+                        return fail(ErrorCode::InvalidArgument, "from: whole numbers from −1 up");
+                    }
+                    from.push_back(static_cast<std::int32_t>(number));
+                }
+                before.tiles = std::move(from);
+            }
+            Renderer::Tilemap after = *found->second;
+            after.tiles = fullTiles(after);
             for (const QJsonValue& entry : parameters.value(u"tiles").toArray())
             {
                 const QJsonObject cell = entry.toObject();
@@ -162,7 +195,65 @@ TilemapCommands::TilemapCommands(EditorCommandRegistry& commands, EditorWorld& w
                 after.tiles[static_cast<std::size_t>(r) * static_cast<std::size_t>(before.width) +
                             static_cast<std::size_t>(c)] = std::max(tile.toInt(-1), -1);
             }
-            return change(found->first, before, after, u"Set tiles"_s);
+            return change(found->first, before, after, u"Paint tiles"_s, parameters.value(u"preview").toBool());
+        });
+
+    add({.name = u"tilemap.floodFill"_s,
+         .description = u"Fills the region around a cell: the cell and every cell joined to it by sides (not corners) "
+                        u"that holds the same tile (or is empty, if it is), with one tile (−1 empties them), like a "
+                        u"paint bucket. One undo step; nothing changes when the region already holds that tile."_s,
+         .parameters = objectSchema(
+             {idProperty,
+              {.name = u"column"_s, .schema = integerSchema(u"The cell's column."_s, 0, c_maxSide), .required = true},
+              {.name = u"row"_s, .schema = integerSchema(u"Its row, from the top."_s, 0, c_maxSide), .required = true},
+              {.name = u"tile"_s, .schema = integerSchema(u"The tile, or −1."_s, -1, 1 << 24), .required = true}})},
+        [mapOf, change](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            Result<std::pair<EntityId, Renderer::Tilemap*>> found = mapOf(parameters);
+            if (!found)
+            {
+                return Unexpected<Error>{found.error()};
+            }
+            const Renderer::Tilemap before = *found->second;
+            const int column = parameters.value(u"column").toInt();
+            const int row = parameters.value(u"row").toInt();
+            if (column >= before.width || row >= before.height)
+            {
+                return fail(ErrorCode::InvalidArgument, std::format("cell ({}, {}) is outside the {} × {} map", column,
+                                                                    row, before.width, before.height));
+            }
+            const int tile = std::max(parameters.value(u"tile").toInt(), -1);
+            Renderer::Tilemap after = before;
+            after.tiles = fullTiles(before);
+            const auto width = static_cast<std::size_t>(before.width);
+            const auto at = [width](int c, int r)
+            {
+                return static_cast<std::size_t>(r) * width + static_cast<std::size_t>(c);
+            };
+            const std::int32_t old = after.tiles[at(column, row)];
+            if (old == tile)
+            {
+                return CommandOutcome{}; // already that tile: nothing to record
+            }
+            // A breadth-first walk with an explicit list (no recursion: a big map would overflow the stack).
+            std::vector<std::pair<int, int>> open{{column, row}};
+            after.tiles[at(column, row)] = tile;
+            while (!open.empty())
+            {
+                const auto [c, r] = open.back();
+                open.pop_back();
+                for (const auto& [dc, dr] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}})
+                {
+                    const int nc = c + dc;
+                    const int nr = r + dr;
+                    if (nc >= 0 && nr >= 0 && nc < before.width && nr < before.height && after.tiles[at(nc, nr)] == old)
+                    {
+                        after.tiles[at(nc, nr)] = tile; // marked as it's queued, so no cell is queued twice
+                        open.emplace_back(nc, nr);
+                    }
+                }
+            }
+            return change(found->first, before, after, u"Fill region"_s);
         });
 
     add({.name = u"tilemap.fill"_s,

@@ -24,6 +24,7 @@ meow2_add_test_suite(
         SceneDocumentTests.cpp
         SceneEditorTests.cpp
         SettingsDialogTests.cpp
+        TilePainterTests.cpp
         UndoStackTests.cpp
         ViewportCommandsTests.cpp
         ViewportWidgetTests.cpp

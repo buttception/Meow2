@@ -19,16 +19,19 @@ namespace Meow2::Editor
 /// @return Its grid: width, height, cell size and a flag per cell.
 [[nodiscard]] Physics2D::TileGrid tileGridOf(const Renderer::Tilemap& map);
 
-/// @brief Registers the tilemap commands, for the Inspector, a future paint tool and AI agents (techstack §20):
+/// @brief Registers the tilemap commands, for the paint tools (TilePainter), the Inspector and AI agents
+///        (techstack §20):
 ///
 /// | Command | Parameters | What it does |
 /// |---|---|---|
-/// | `tilemap.setTiles` | `id`, `tiles` ([{column, row, tile}]) | Sets cells; tile −1 empties one |
+/// | `tilemap.setTiles` | `id`, `tiles` ([{column, row, tile}]), `preview`, `from` | Sets cells; tile −1 empties one |
 /// | `tilemap.fill` | `id`, `column`, `row`, `width`, `height`, `tile` | Fills a rectangle of cells |
+/// | `tilemap.floodFill` | `id`, `column`, `row`, `tile` | Fills the side-joined region of a cell's tile |
 /// | `tilemap.resize` | `id`, `width`, `height` | Changes the size, keeping every tile in its cell |
 /// | `tilemap.get` | `id` | The size and the tiles, row by row (a query) |
 ///
-/// Each change is one undo step that puts the whole Tilemap back, so a resize (size and tiles) undoes at once.
+/// Each change is one undo step that puts the whole Tilemap back, so a resize (size and tiles) undoes at once. A paint
+/// stroke previews each cell (`preview`: no step) and then sends them all with `from`, the tiles before it: one step.
 /// Cells outside the map are refused rather than growing it.
 /// @par Thread safety
 /// Not thread-safe; GUI thread only, like the registry.

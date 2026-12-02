@@ -195,8 +195,9 @@ What belongs to the scene rather than to an entity: today the `Environment`, the
 | `component.add` | action | `id`, `component` | Adds a component with defaults (`Parent` goes through `entity.setParent`) |
 | `component.remove` | action | `id`, `component` | Removes it (a transform with a parent or children stays) |
 | `component.setField` | action | `id`, `component`, `field`, `value`, `preview`, `from` | Sets one field: a number, true/false, text, an array of 3 or 4 numbers, or a list of numbers (int-list and float-list fields). `preview` applies it without an undo step and without rebuilding the docks (each move of a drag); `from` is what undo goes back to (where the drag began), as `entity.setTransform` has for the gizmos |
-| `tilemap.setTiles`, `tilemap.fill`, `tilemap.resize` | action | `id` and cells, a rectangle or a size | Change a Tilemap's cells, one undo step each (`TilemapCommands`, [Tilemaps](Tilemaps.md#commands)) |
+| `tilemap.setTiles`, `tilemap.fill`, `tilemap.floodFill`, `tilemap.resize` | action | `id` and cells, a rectangle, a cell or a size | Change a Tilemap's cells, one undo step each; `setTiles` also takes `preview` and `from`, so a paint stroke is one step (`TilemapCommands`, [Tilemaps](Tilemaps.md#commands)) |
 | `tilemap.get` | query | `id` | A Tilemap's size and its tiles, one array per row |
+| `tilePalette.set`, `tilePalette.state` | action (not recorded), query | `tool`, `tile` | The Tile palette's tool and tile, and what it paints and hovers ([Tilemaps → Painting](Tilemaps.md#painting)) |
 | `selection.set` | action, not recorded | `ids` | Selects entities |
 | `selection.get` | query | — | The selected IDs |
 | `scene.hierarchy` | query | — | The entities as a tree of `{id, name, children}` |

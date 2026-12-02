@@ -64,6 +64,8 @@ add_library(Meow2EditorCore STATIC
     src/Editing/SceneEditor.h
     src/Editing/TextureChannels.cpp
     src/Editing/TextureChannels.h
+    src/Editing/TilePainter.cpp
+    src/Editing/TilePainter.h
     src/Editing/TilemapCommands.cpp
     src/Editing/TilemapCommands.h
     src/EditorMainWindow.cpp
@@ -105,6 +107,8 @@ add_library(Meow2EditorCore STATIC
     src/Panels/StatsDock.h
     src/Panels/TextureViewerDock.cpp
     src/Panels/TextureViewerDock.h
+    src/Panels/TilePaletteDock.cpp
+    src/Panels/TilePaletteDock.h
     src/Panels/TreeBranches.h
     src/Panels/WheelGuard.cpp
     src/Panels/WheelGuard.h

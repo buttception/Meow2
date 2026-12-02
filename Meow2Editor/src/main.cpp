@@ -10,6 +10,7 @@
 #include "Editing/PlayMode.h"
 #include "Editing/SceneEditor.h"
 #include "Editing/TilemapCommands.h"
+#include "Editing/TilePainter.h"
 #include "EditorMainWindow.h"
 #include "EditorTheme.h"
 #include "Mcp/EditorArguments.h"
@@ -250,6 +251,8 @@ int main(int argc, char** argv)
     // The edit commands (entity.*, component.*, selection.*) the Hierarchy and Inspector docks run.
     Meow2::Editor::SceneEditor editor{{.commands = commands, .world = world, .components = components, .log = appLog}};
     Meow2::Editor::TilemapCommands tilemaps{commands, world};
+    // The Tile palette (tilePalette.*): painting the selected Tilemap in the editor viewport, through tilemaps.
+    Meow2::Editor::TilePainter tilePainter{commands, editor, world, appLog};
 
     // The material and texture commands (material.*, texture.*, mesh.slots) the asset windows and agents run.
     Meow2::Editor::AssetCommands assetCommands{
@@ -267,7 +270,8 @@ int main(int argc, char** argv)
                                             .headlessSize = headlessSize(*arguments, config, renderer.get()),
                                             .physics = &physics,
                                             .physics2D = &physics2D,
-                                            .assets = &assetCommands}};
+                                            .assets = &assetCommands,
+                                            .tilePainter = &tilePainter}};
     if (!arguments->headless)
     {
         Meow2::Editor::showWithDesc(

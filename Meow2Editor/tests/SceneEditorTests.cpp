@@ -446,3 +446,62 @@ TEST_F(SceneEditorTest, SetFieldPreviewAndFrom)
     EXPECT_FALSE(set({{u"value"_s, QJsonArray{5.0, 0.0, 0.0}}, {u"from"_s, u"left"_s}})) << "from shaped as the value";
     EXPECT_FLOAT_EQ(x(), 4.0F) << "nothing changed";
 }
+
+// #263 T2: tilemap.floodFill fills the side-joined region of the clicked cell's tile and nothing else, one undo
+// step, none when it's already that tile; tilemap.setTiles previews take no steps, and the final call with `from`
+// undoes to it.
+TEST_F(SceneEditorTest, TilemapFloodFillAndStrokes)
+{
+    const QString id = ok(m_commands, u"entity.create", {{u"name"_s, u"Level"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, id}, {u"component"_s, u"Tilemap"_s}});
+    ok(m_commands, u"tilemap.resize", {{u"id"_s, id}, {u"width"_s, 4}, {u"height"_s, 3}});
+    const QJsonArray start{1, 1, 2, -1, 1, 2, 2, -1, 1, 1, 1, -1};
+    ok(m_commands, u"component.setField",
+       {{u"id"_s, id}, {u"component"_s, u"Tilemap"_s}, {u"field"_s, u"tiles"_s}, {u"value"_s, start}});
+    const auto rows = [this, &id]
+    {
+        return ok(m_commands, u"tilemap.get", {{u"id"_s, id}}).value(u"rows").toArray();
+    };
+
+    const qsizetype steps = m_history.undoLabels().size();
+    ok(m_commands, u"tilemap.floodFill", {{u"id"_s, id}, {u"column"_s, 0}, {u"row"_s, 0}, {u"tile"_s, 5}});
+    EXPECT_EQ(rows(), (QJsonArray{QJsonArray{5, 5, 2, -1}, QJsonArray{5, 2, 2, -1}, QJsonArray{5, 5, 5, -1}}))
+        << "the 1s joined by sides; the 2s untouched";
+    EXPECT_EQ(m_history.undoLabels().size(), steps + 1);
+    ok(m_commands, u"tilemap.floodFill", {{u"id"_s, id}, {u"column"_s, 3}, {u"row"_s, 1}, {u"tile"_s, 7}});
+    EXPECT_EQ(rows().at(2).toArray(), (QJsonArray{5, 5, 5, 7})) << "an empty region fills too";
+    ok(m_commands, u"tilemap.floodFill", {{u"id"_s, id}, {u"column"_s, 2}, {u"row"_s, 0}, {u"tile"_s, 2}});
+    EXPECT_EQ(m_history.undoLabels().size(), steps + 2) << "already that tile: no step";
+    EXPECT_FALSE(
+        m_commands.execute(u"tilemap.floodFill", {{u"id"_s, id}, {u"column"_s, 4}, {u"row"_s, 0}, {u"tile"_s, 1}}))
+        << "outside the map";
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    EXPECT_EQ(rows().at(0).toArray(), (QJsonArray{1, 1, 2, -1}));
+
+    // A stroke: previews, then every cell again with `from`.
+    const std::uint64_t revision = m_world.revision();
+    ok(m_commands, u"tilemap.setTiles",
+       {{u"id"_s, id},
+        {u"tiles"_s, QJsonArray{QJsonObject{{u"column"_s, 3}, {u"row"_s, 0}, {u"tile"_s, 9}}}},
+        {u"preview"_s, true}});
+    ok(m_commands, u"tilemap.setTiles",
+       {{u"id"_s, id},
+        {u"tiles"_s, QJsonArray{QJsonObject{{u"column"_s, 3}, {u"row"_s, 1}, {u"tile"_s, 9}}}},
+        {u"preview"_s, true}});
+    EXPECT_EQ(m_history.undoLabels().size(), steps) << "previews take no steps";
+    EXPECT_EQ(m_world.revision(), revision) << "nor tell the docks";
+    EXPECT_EQ(rows().at(1).toArray(), (QJsonArray{1, 2, 2, 9}));
+    ok(m_commands, u"tilemap.setTiles",
+       {{u"id"_s, id},
+        {u"tiles"_s, QJsonArray{QJsonObject{{u"column"_s, 3}, {u"row"_s, 0}, {u"tile"_s, 9}},
+                                QJsonObject{{u"column"_s, 3}, {u"row"_s, 1}, {u"tile"_s, 9}}}},
+        {u"from"_s, start}});
+    EXPECT_EQ(m_history.undoLabels().size(), steps + 1);
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    EXPECT_EQ(rows().at(0).toArray(), (QJsonArray{1, 1, 2, -1})) << "back to `from`, not the last preview";
+    EXPECT_EQ(rows().at(1).toArray(), (QJsonArray{1, 2, 2, -1}));
+    EXPECT_FALSE(m_commands.execute(u"tilemap.setTiles",
+                                    {{u"id"_s, id}, {u"tiles"_s, QJsonArray{}}, {u"from"_s, QJsonArray{0.5}}}))
+        << "from: whole numbers";
+}
