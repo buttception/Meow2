@@ -5,6 +5,7 @@
 
 #include "Panels/FieldWidgets.h"
 #include "Panels/FittingScrollArea.h"
+#include "Panels/NumberScrub.h"
 
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCompleter>
@@ -29,6 +31,7 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -40,6 +43,13 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
+// How much a pixel of dragging a number box changes it (NumberScrub; Shift × 10, Alt × 0.1): a 100-pixel drag moves
+// a position 2 m, turns 50°, changes an int by 10 and a colour channel by 0.5.
+constexpr double c_numberStep = 0.02; ///< Floats and vectors (metres, mostly).
+constexpr double c_angleStep = 0.5;   ///< Rotations, in degrees.
+constexpr double c_intStep = 0.1;     ///< Whole numbers: one every 10 pixels.
+constexpr double c_colorStep = 0.005; ///< Colour channels (0..1, HDR above).
+
 /// @brief Whether two rotations are the same (q and −q are).
 bool sameRotation(const Math::Quat& a, const Math::Quat& b)
 {
@@ -75,19 +85,86 @@ bool InspectorDock::run(const QString& command, const QJsonObject& parameters)
     return ran.has_value();
 }
 
-void InspectorDock::setField(const QString& component, const QString& field, const QJsonValue& value)
+void InspectorDock::setField(const QString& component, const QString& field, const QJsonValue& value,
+                             const QJsonValue& from, bool preview)
 {
     if (m_shown)
     {
-        run(u"component.setField"_s, {{u"id"_s, QString::fromStdString(m_shown->uuid().toString())},
-                                      {u"component"_s, component},
-                                      {u"field"_s, field},
-                                      {u"value"_s, value}});
+        QJsonObject parameters{{u"id"_s, QString::fromStdString(m_shown->uuid().toString())},
+                               {u"component"_s, component},
+                               {u"field"_s, field},
+                               {u"value"_s, value}};
+        if (!from.isUndefined())
+        {
+            parameters.insert(u"from", from);
+        }
+        if (preview)
+        {
+            parameters.insert(u"preview", true);
+        }
+        run(u"component.setField"_s, parameters);
     }
+}
+
+void InspectorDock::addScrub(QAbstractSpinBox& box, double step, std::function<QJsonValue()> value,
+                             std::function<void(const QJsonValue&, const QJsonValue&, bool)> send)
+{
+    QAbstractSpinBox* spin = &box;
+    auto start = std::make_shared<QJsonValue>(); // the field's value when the drag began: what undo restores
+    new NumberScrub(                             // owned by the box (its Qt parent)
+        box, step,
+        {.value =
+             [spin]
+         {
+             const auto* doubles = qobject_cast<const QDoubleSpinBox*>(spin);
+             return doubles != nullptr ? doubles->value()
+                                       : static_cast<double>(qobject_cast<const QSpinBox*>(spin)->value());
+         },
+         .set =
+             [spin](double number)
+         {
+             // Without the box's own signals: the scrub sends the change itself.
+             const QSignalBlocker quiet{spin};
+             if (auto* doubles = qobject_cast<QDoubleSpinBox*>(spin))
+             {
+                 doubles->setValue(number);
+             }
+             else if (auto* ints = qobject_cast<QSpinBox*>(spin))
+             {
+                 ints->setValue(static_cast<int>(number));
+             }
+         },
+         .begin =
+             [this, value, start]
+         {
+             m_scrubbing = true;
+             *start = value();
+         },
+         .preview = [value, send] { send(value(), QJsonValue{QJsonValue::Undefined}, true); },
+         .commit =
+             [this, value, send, start]
+         {
+             m_scrubbing = false;
+             send(value(), *start, false);
+         },
+         .cancel =
+             [this]
+         {
+             m_scrubbing = false;
+         }});
 }
 
 void InspectorDock::refresh()
 {
+    if (m_scrubbing)
+    {
+        if ((QApplication::mouseButtons() & Qt::LeftButton) != 0)
+        {
+            return; // a number is being dragged: the editors stay until the release (its commit rebuilds them)
+        }
+        // The button is up but the drag never ended here (its release went elsewhere): don't stay frozen.
+        m_scrubbing = false;
+    }
     const std::vector<EntityId> selection = m_editor.selection();
     const std::optional<EntityId> target = selection.size() == 1 ? std::optional{selection.front()} : std::nullopt;
     if (m_built && target == m_shown && m_world.revision() == m_shownRevision)
@@ -322,30 +399,48 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
         box->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
         box->setKeyboardTracking(false);
         box->setValue(value.toInt());
+        // What was last sent, shared with the drag: a second editingFinished (Enter, then focus leaving), or one
+        // after a drag, records nothing.
+        auto last = std::make_shared<int>(value.toInt());
         connect(box, &QSpinBox::editingFinished, this,
-                [this, box, component, fieldName, before = value.toInt()]() mutable
+                [this, box, component, fieldName, last]
                 {
-                    if (box->value() != before)
+                    if (box->value() != *last)
                     {
-                        before = box->value(); // a second editingFinished (Enter, then focus leaving) records nothing
+                        *last = box->value();
                         setField(component, fieldName, box->value());
                     }
                 });
+        addScrub(
+            *box, c_intStep, [box] { return QJsonValue{box->value()}; },
+            [this, box, component, fieldName, last](const QJsonValue& now, const QJsonValue& from, bool preview)
+            {
+                *last = preview ? *last : box->value();
+                setField(component, fieldName, now, from, preview);
+            });
         return box;
     }
     if (type == u"float"_s)
     {
         QDoubleSpinBox* box = numberBox(value.toDouble(), parent);
         box->setObjectName(objectName);
+        auto last = std::make_shared<double>(box->value());
         connect(box, &QDoubleSpinBox::editingFinished, this,
-                [this, box, component, fieldName, before = box->value()]() mutable
+                [this, box, component, fieldName, last]
                 {
-                    if (box->value() != before)
+                    if (box->value() != *last)
                     {
-                        before = box->value();
+                        *last = box->value();
                         setField(component, fieldName, box->value());
                     }
                 });
+        addScrub(
+            *box, c_numberStep, [box] { return QJsonValue{box->value()}; },
+            [this, box, component, fieldName, last](const QJsonValue& now, const QJsonValue& from, bool preview)
+            {
+                *last = preview ? *last : box->value();
+                setField(component, fieldName, now, from, preview);
+            });
         return box;
     }
     if (type == u"enum"_s)
@@ -420,18 +515,20 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
         }
         // Shared by every box of the row: what was last sent, so leaving a box without a change records nothing.
         auto last = std::make_shared<std::vector<double>>(shown);
-        const auto commit = [this, boxes, component, fieldName, type, last, hintKey]
+        const auto boxValues = [boxes]
         {
             std::vector<double> now;
             for (const QDoubleSpinBox* box : boxes)
             {
                 now.push_back(box->value());
             }
-            if (now == *last)
-            {
-                return; // focus left without a change: nothing to record
-            }
-            *last = now;
+            return now;
+        };
+        // The field's value from the boxes: the numbers, or for a rotation the quaternion of the angles shown (which
+        // are kept as the angles typed, so they don't jump to an equivalent set).
+        const auto rowValue = [this, boxValues, type, hintKey]() -> QJsonValue
+        {
+            const std::vector<double> now = boxValues();
             if (type == u"quat"_s)
             {
                 const Math::Vec3 degrees{static_cast<float>(now[0]), static_cast<float>(now[1]),
@@ -439,21 +536,37 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                 m_typedAngles[hintKey] = degrees;
                 const Math::Quat rotation = Math::fromEuler(
                     {Math::toRadians(degrees.x), Math::toRadians(degrees.y), Math::toRadians(degrees.z)});
-                setField(component, fieldName,
-                         QJsonArray{static_cast<double>(rotation.x), static_cast<double>(rotation.y),
-                                    static_cast<double>(rotation.z), static_cast<double>(rotation.w)});
-                return;
+                return QJsonArray{static_cast<double>(rotation.x), static_cast<double>(rotation.y),
+                                  static_cast<double>(rotation.z), static_cast<double>(rotation.w)};
             }
             QJsonArray values;
             for (const double number : now)
             {
                 values.append(number);
             }
-            setField(component, fieldName, values);
+            return values;
         };
+        const auto commit = [this, boxValues, rowValue, component, fieldName, last]
+        {
+            const std::vector<double> now = boxValues();
+            if (now == *last)
+            {
+                return; // focus left without a change: nothing to record
+            }
+            *last = now;
+            setField(component, fieldName, rowValue());
+        };
+        const double step = type == u"quat"_s ? c_angleStep : type == u"color"_s ? c_colorStep : c_numberStep;
         for (QDoubleSpinBox* box : boxes)
         {
             connect(box, &QDoubleSpinBox::editingFinished, this, commit);
+            addScrub(*box, step, rowValue,
+                     [this, boxValues, component, fieldName, last](const QJsonValue& now, const QJsonValue& from,
+                                                                   bool preview)
+                     {
+                         *last = preview ? *last : boxValues();
+                         setField(component, fieldName, now, from, preview);
+                     });
         }
         return row;
     }

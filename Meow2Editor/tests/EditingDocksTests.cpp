@@ -6,6 +6,7 @@
 #include "EditorTheme.h"
 #include "Panels/HierarchyDock.h"
 #include "Panels/InspectorDock.h"
+#include "Panels/NumberScrub.h"
 #include "Viewports/ViewportController.h"
 
 #include <Meow2/Graphics/Renderer/SceneModel.h>
@@ -21,8 +22,10 @@
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
@@ -347,4 +350,150 @@ TEST_F(InspectorDockTest, NumberBoxesShowTheirValuesAndFit)
         EXPECT_GE(window.hierarchyDock().minimumWidth(), 180) << "docks have minimum sizes";
     }
     qApp->setStyleSheet({});
+}
+
+namespace
+{
+using NumberScrubTest = Meow2::Tests::EditorTest;
+
+/// @brief Sends a left-button mouse event to a widget at (x, 5).
+void sendMouse(QWidget& widget, QEvent::Type type, int x, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+    const QPointF at{static_cast<double>(x), 5.0};
+    QMouseEvent event{type,
+                      at,
+                      widget.mapToGlobal(at),
+                      Qt::LeftButton,
+                      type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,
+                      modifiers};
+    QCoreApplication::sendEvent(&widget, &event);
+}
+} // namespace
+
+// #262 T1: a press that moves sideways drags the value: start + pixels × step, previewed at each move and committed
+// once; Shift × 10, Alt × 0.1; Escape puts the start back; a click without moving changes nothing.
+TEST_F(NumberScrubTest, DragChangesTheValue)
+{
+    QDoubleSpinBox box;
+    box.setRange(-100.0, 100.0);
+    box.setDecimals(3);
+    box.setValue(1.0);
+    int begins = 0;
+    int previews = 0;
+    int commits = 0;
+    int cancels = 0;
+    auto* scrub = new Meow2::Editor::NumberScrub(box, 0.02,
+                                                 {.value = [&box] { return box.value(); },
+                                                  .set = [&box](double value) { box.setValue(value); },
+                                                  .begin = [&begins] { ++begins; },
+                                                  .preview = [&previews] { ++previews; },
+                                                  .commit = [&commits] { ++commits; },
+                                                  .cancel =
+                                                      [&cancels]
+                                                  {
+                                                      ++cancels;
+                                                  }});
+    auto* edit = box.findChild<QLineEdit*>();
+    ASSERT_NE(edit, nullptr);
+
+    sendMouse(*edit, QEvent::MouseButtonPress, 10);
+    sendMouse(*edit, QEvent::MouseMove, 12);
+    EXPECT_FALSE(scrub->dragging()) << "2 pixels: still a click";
+    EXPECT_EQ(begins, 0);
+    sendMouse(*edit, QEvent::MouseMove, 35);
+    EXPECT_TRUE(scrub->dragging());
+    EXPECT_EQ(begins, 1);
+    EXPECT_NEAR(box.value(), 1.5, 1e-9) << "25 pixels × 0.02";
+    sendMouse(*edit, QEvent::MouseMove, 60);
+    EXPECT_NEAR(box.value(), 2.0, 1e-9);
+    EXPECT_EQ(previews, 2);
+    EXPECT_EQ(commits, 0) << "not before the release";
+    sendMouse(*edit, QEvent::MouseButtonRelease, 60);
+    EXPECT_EQ(commits, 1);
+    EXPECT_FALSE(scrub->dragging());
+
+    // Shift: ten times as fast; Alt: a tenth.
+    sendMouse(*edit, QEvent::MouseButtonPress, 10);
+    sendMouse(*edit, QEvent::MouseMove, 20, Qt::ShiftModifier);
+    sendMouse(*edit, QEvent::MouseButtonRelease, 20);
+    EXPECT_NEAR(box.value(), 4.0, 1e-9) << "10 pixels × 0.2";
+    sendMouse(*edit, QEvent::MouseButtonPress, 10);
+    sendMouse(*edit, QEvent::MouseMove, 30, Qt::AltModifier);
+    sendMouse(*edit, QEvent::MouseButtonRelease, 30);
+    EXPECT_NEAR(box.value(), 4.04, 1e-9) << "20 pixels × 0.002";
+    EXPECT_EQ(commits, 3);
+
+    // Escape cancels: the start back, nothing committed, and the release after it does nothing.
+    sendMouse(*edit, QEvent::MouseButtonPress, 10);
+    sendMouse(*edit, QEvent::MouseMove, 60);
+    EXPECT_NEAR(box.value(), 5.04, 1e-9);
+    QKeyEvent escape{QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier};
+    QCoreApplication::sendEvent(edit, &escape);
+    EXPECT_NEAR(box.value(), 4.04, 1e-9);
+    EXPECT_EQ(cancels, 1);
+    sendMouse(*edit, QEvent::MouseButtonRelease, 60);
+    EXPECT_EQ(commits, 3);
+
+    // To the left, clamped to the box's range.
+    sendMouse(*edit, QEvent::MouseButtonPress, 500);
+    sendMouse(*edit, QEvent::MouseMove, 0, Qt::ShiftModifier);
+    sendMouse(*edit, QEvent::MouseButtonRelease, 0);
+    EXPECT_NEAR(box.value(), -95.96, 1e-9) << "4.04 − 500 × 0.2";
+
+    // Focus going elsewhere mid-drag (Alt+Tab) ends it, keeping the value: its release may never come.
+    sendMouse(*edit, QEvent::MouseButtonPress, 10);
+    sendMouse(*edit, QEvent::MouseMove, 60);
+    ASSERT_TRUE(scrub->dragging());
+    QFocusEvent focusOut{QEvent::FocusOut, Qt::ActiveWindowFocusReason};
+    QCoreApplication::sendEvent(edit, &focusOut);
+    EXPECT_FALSE(scrub->dragging());
+    EXPECT_EQ(commits, 5) << "the drag to the left, then this one";
+    EXPECT_NEAR(box.value(), -94.96, 1e-9);
+
+    // A click without moving is a click: no change, nothing committed.
+    const int before = commits;
+    sendMouse(*edit, QEvent::MouseButtonPress, 40);
+    sendMouse(*edit, QEvent::MouseButtonRelease, 40);
+    EXPECT_EQ(commits, before);
+    EXPECT_NEAR(box.value(), -94.96, 1e-9);
+}
+
+// #262 T3: dragging the Inspector's position X moves the entity live (the dock isn't rebuilt under the mouse) and
+// makes one undo step that goes back to where the drag began.
+TEST_F(InspectorDockTest, InspectorScrubsPosition)
+{
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    const QString id = create(m_commands, u"Crate"_s);
+    ASSERT_TRUE(m_commands.execute(u"selection.set", {{u"ids"_s, QJsonArray{id}}}));
+    window.tick();
+    const entt::entity crate = *m_world.scene().find(Meow2::EntityId{*Meow2::Uuid::parse(id.toStdString())});
+    const auto x = [this, crate]
+    {
+        return m_world.scene().registry().get<Meow2::Scene::LocalTransform>(crate).value.position.x;
+    };
+    const qsizetype steps = m_history.undoLabels().size();
+    auto* box = window.inspectorDock().findChild<QDoubleSpinBox*>(u"LocalTransform.position.0"_s);
+    ASSERT_NE(box, nullptr);
+    auto* edit = box->findChild<QLineEdit*>();
+    ASSERT_NE(edit, nullptr);
+
+    sendMouse(*edit, QEvent::MouseButtonPress, 10);
+    sendMouse(*edit, QEvent::MouseMove, 60);
+    EXPECT_FLOAT_EQ(x(), 1.0F) << "50 pixels × 0.02 m, live";
+    window.tick();
+    EXPECT_EQ(window.inspectorDock().findChild<QDoubleSpinBox*>(u"LocalTransform.position.0"_s), box)
+        << "not rebuilt under the mouse";
+    sendMouse(*edit, QEvent::MouseMove, 110);
+    EXPECT_FLOAT_EQ(x(), 2.0F);
+    EXPECT_EQ(m_history.undoLabels().size(), steps) << "no steps while dragging";
+    sendMouse(*edit, QEvent::MouseButtonRelease, 110);
+    ASSERT_EQ(m_history.undoLabels().size(), steps + 1) << "one step for the drag";
+    EXPECT_EQ(m_history.undoLabels().front(), u"Set LocalTransform.position"_s);
+    emit box->editingFinished(); // focus leaving afterwards records nothing more
+    EXPECT_EQ(m_history.undoLabels().size(), steps + 1);
+
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    EXPECT_FLOAT_EQ(x(), 0.0F) << "back to where the drag began";
+    ASSERT_TRUE(m_commands.execute(u"edit.redo"));
+    EXPECT_FLOAT_EQ(x(), 2.0F);
 }
