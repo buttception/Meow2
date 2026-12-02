@@ -242,7 +242,7 @@ TilemapCommands::TilemapCommands(EditorCommandRegistry& commands, EditorWorld& w
             {
                 const auto [c, r] = open.back();
                 open.pop_back();
-                for (const auto [dc, dr] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}})
+                for (const auto& [dc, dr] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}})
                 {
                     const int nc = c + dc;
                     const int nr = r + dr;
