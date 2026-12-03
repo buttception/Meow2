@@ -692,3 +692,81 @@ TEST_F(EditorRendererTest, PicksSpritesAndDrawsThemPerViewport)
     EXPECT_EQ(hits, (std::vector<entt::entity>{front, back}))
         << "the one drawn later first; the see-through one isn't picked although nearest and drawn last";
 }
+
+// #266 T1: a selected sprite gets the orange outline around its whole quad (its see-through half included), an
+// unselected one none, the game view none; deselected, it goes.
+TEST_F(EditorRendererTest, OutlinesSelectedSprites)
+{
+    // A 2 × 1 texture: its left pixel opaque white, its right one see-through.
+    Meow2::Assets::Image image{.width = 2, .height = 1, .pixels = {}};
+    for (const int value : {255, 255, 255, 255, 255, 255, 255, 0})
+    {
+        image.pixels.push_back(static_cast<std::byte>(value));
+    }
+    const Meow2::Result<std::uint32_t> texture = m_renderer->scene().addTexture(image, true, "Outline test");
+    ASSERT_TRUE(texture) << texture.error().message;
+    runFrame();
+    const std::uint32_t heapIndex = m_renderer->scene().textureHeapIndex(*texture);
+
+    // Seen from the front, 4 m high, centred on (100, 50): 16 pixels a metre, x = 98 at the left edge.
+    const auto quad = [heapIndex](std::uint32_t entity, float x, float y, float size)
+    {
+        return Meow2::Renderer::SpriteQuad{.origin = {x, y, 0.0F},
+                                           .axisX = {size, 0.0F, 0.0F},
+                                           .axisY = {0.0F, size, 0.0F},
+                                           .uv0 = {0.0F, 1.0F},
+                                           .uv1 = {1.0F, 0.0F},
+                                           .color = {0.2F, 0.4F, 1.0F, 1.0F}, // blue, unlike the orange outline
+                                           .texture = heapIndex,
+                                           .filter = Meow2::Renderer::SpriteFilter::Nearest,
+                                           .entity = entity};
+    };
+    // The selected one covers pixels 16..32 across (x 99..100): its left half drawn, its right half (from pixel 24)
+    // see-through. The other one is at pixels 51..60.
+    const std::vector<Meow2::Renderer::SpriteQuad> sprites{quad(7, 99.0F, 49.0F, 1.0F), quad(8, 101.2F, 49.2F, 1.2F)};
+    Math::CameraLens lens{};
+    lens.type = Math::ProjectionType::Orthographic;
+    lens.orthographicHeight = 4.0F;
+    lens.nearZ = 0.1F;
+    lens.farZ = 1000.0F;
+    const ViewportCamera camera{.transform = {.position = {100.0F, 50.0F, -10.0F}}, .lens = lens};
+    m_renderer->setOutline(m_editor, true);
+    m_renderer->setSprites(sprites);
+    runFrame(camera);
+    runFrame(camera);
+    const std::vector<std::uint8_t> before = copyPixels(m_editor);
+    const std::vector<std::uint8_t> gameBefore = copyPixels(m_game);
+
+    m_renderer->setSelectedSprites(std::vector<std::uint32_t>{7});
+    runFrame(camera);
+    const std::vector<std::uint8_t> after = copyPixels(m_editor);
+    std::uint32_t changed = 0;
+    std::uint32_t orange = 0;
+    std::uint32_t rightOfTheQuad = 0;
+    std::uint32_t farther = 0;
+    for (std::uint32_t y = 0; y < c_size; ++y)
+    {
+        for (std::uint32_t x = 0; x < c_size; ++x)
+        {
+            const std::size_t i = (std::size_t{y} * c_size + x) * 4;
+            if (after[i] == before[i] && after[i + 1] == before[i + 1] && after[i + 2] == before[i + 2])
+            {
+                continue;
+            }
+            ++changed;
+            orange += (after[i] > after[i + 1] && after[i + 1] > after[i + 2]) ? 1U : 0U;
+            // The quad ends at pixel 32 and the edge is 4 pixels wide; the drawn half ends at 24.
+            rightOfTheQuad += x >= 32 && x < 38 ? 1U : 0U;
+            farther += x >= 38 ? 1U : 0U;
+        }
+    }
+    EXPECT_GT(changed, 8U) << "an edge around the sprite";
+    EXPECT_EQ(orange, changed) << "only the outline changed";
+    EXPECT_GT(rightOfTheQuad, 0U) << "around the whole quad: past its see-through half too";
+    EXPECT_EQ(farther, 0U) << "no further than the quad's edge, and nothing around the other sprite";
+    EXPECT_EQ(copyPixels(m_game), gameBefore) << "the game view has no outline";
+
+    m_renderer->setSelectedSprites({});
+    runFrame(camera);
+    EXPECT_EQ(copyPixels(m_editor), before) << "deselected: gone";
+}

@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <format>
 #include <string>
+#include <unordered_set>
 
 namespace Meow2::Editor
 {
@@ -120,6 +121,51 @@ Result<void> EditorWorld::buildDefaultScene(Renderer::GpuScene* gpu)
     return {};
 }
 
+bool underSelection(const Scene::Scene& scene, entt::entity entity, std::span<const entt::entity> roots)
+{
+    const auto& registry = scene.registry();
+    for (entt::entity at = entity; at != entt::null && registry.valid(at);)
+    {
+        if (std::ranges::find(roots, at) != roots.end())
+        {
+            return true;
+        }
+        const auto* parent = registry.try_get<Scene::Parent>(at);
+        at = parent != nullptr ? parent->entity : entt::null;
+    }
+    return false;
+}
+
+std::vector<std::uint32_t> selectedSpriteEntities(const Scene::Scene& scene,
+                                                  std::span<const Renderer::SpriteQuad> quads,
+                                                  std::span<const EntityId> selected)
+{
+    std::vector<entt::entity> roots;
+    for (const EntityId id : selected)
+    {
+        if (const std::optional<entt::entity> entity = scene.find(id))
+        {
+            roots.push_back(*entity);
+        }
+    }
+    std::vector<std::uint32_t> found;
+    if (roots.empty())
+    {
+        return found;
+    }
+    // A Tilemap's tiles and a 9-slice's cells share their entity: each entity is asked once (a set, not a list, so
+    // thousands of separate sprites don't make it quadratic).
+    std::unordered_set<std::uint32_t> asked;
+    for (const Renderer::SpriteQuad& quad : quads)
+    {
+        if (asked.insert(quad.entity).second && underSelection(scene, static_cast<entt::entity>(quad.entity), roots))
+        {
+            found.push_back(quad.entity);
+        }
+    }
+    return found;
+}
+
 void EditorWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> selected)
 {
     m_hierarchy->update();
@@ -176,22 +222,16 @@ void EditorWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> sele
     m_anySelected = false;
     if (!roots.empty())
     {
-        const auto& registry = m_scene->registry();
         for (std::size_t i = 0; i < m_instances.size(); ++i)
         {
-            for (entt::entity at = m_instanceEntities[i]; at != entt::null && registry.valid(at);)
+            if (underSelection(*m_scene, m_instanceEntities[i], roots))
             {
-                if (std::ranges::find(roots, at) != roots.end())
-                {
-                    m_instances[i].selected = true;
-                    m_anySelected = true;
-                    break;
-                }
-                const auto* parent = registry.try_get<Scene::Parent>(at);
-                at = parent != nullptr ? parent->entity : entt::null;
+                m_instances[i].selected = true;
+                m_anySelected = true;
             }
         }
     }
+    m_selectedSprites = selectedSpriteEntities(*m_scene, m_sprites, selected); // the same rule
     gpu->setInstances(m_instances); // only what moved (or changed selection) goes to the GPU
 }
 

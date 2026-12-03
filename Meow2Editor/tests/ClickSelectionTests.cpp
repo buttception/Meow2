@@ -3,12 +3,15 @@
 
 #include "Editing/ClickSelection.h"
 #include "Viewports/EditorRenderer.h"
+#include "Viewports/EditorWorld.h"
 
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Scene/Scene.h>
+#include <Meow2/Scene/TransformHierarchy.h>
 
 #include <gtest/gtest.h>
 
+#include <initializer_list>
 #include <memory_resource>
 #include <vector>
 
@@ -99,4 +102,44 @@ TEST(ViewportPickingTest, OrdersMeshesAndSprites)
     EXPECT_EQ(hits[1].distance, 0U) << "a sprite at its record over the cursor";
     EXPECT_EQ(hits[1].sprite, 3U);
     EXPECT_TRUE(Meow2::Editor::orderPickHits({}).empty());
+}
+
+// #266 T2: the sprites outlined are those selected or under a selected entity, each entity once (a Tilemap's tiles
+// all name the map); others, and IDs no longer in the scene, aren't.
+TEST(SelectionOutlineTest, SelectedSpritesFollowTheSelection)
+{
+    Meow2::UuidGenerator ids;
+    Meow2::Scene::Scene scene{ids, *std::pmr::new_delete_resource()};
+    const entt::entity level = scene.create("Level");
+    const entt::entity crate = scene.create("Crate");
+    scene.registry().emplace<Meow2::Scene::Parent>(crate, Meow2::Scene::Parent{.entity = level});
+    const entt::entity hero = scene.create("Hero");
+    const entt::entity map = scene.create("Map");
+    const auto idOf = [&scene](entt::entity entity)
+    {
+        return scene.registry().get<Meow2::Scene::IdComponent>(entity).id;
+    };
+    const auto quad = [](entt::entity entity)
+    {
+        return Meow2::Renderer::SpriteQuad{.entity = static_cast<std::uint32_t>(entity)};
+    };
+    const std::vector<Meow2::Renderer::SpriteQuad> quads{quad(crate), quad(hero), quad(map), quad(map), quad(map)};
+    const auto values = [](std::initializer_list<entt::entity> entities)
+    {
+        std::vector<std::uint32_t> list;
+        for (const entt::entity entity : entities)
+        {
+            list.push_back(static_cast<std::uint32_t>(entity));
+        }
+        return list;
+    };
+    using Meow2::Editor::selectedSpriteEntities;
+    EXPECT_TRUE(selectedSpriteEntities(scene, quads, {}).empty());
+    EXPECT_EQ(selectedSpriteEntities(scene, quads, std::vector{idOf(level)}), values({crate}))
+        << "a child of the selected parent; the parent has no sprite of its own";
+    EXPECT_EQ(selectedSpriteEntities(scene, quads, std::vector{idOf(map)}), values({map})) << "the map once";
+    EXPECT_EQ(selectedSpriteEntities(scene, quads, std::vector{idOf(hero), idOf(map)}), values({hero, map}));
+    const Meow2::EntityId gone = idOf(hero);
+    scene.destroy(hero);
+    EXPECT_TRUE(selectedSpriteEntities(scene, quads, std::vector{gone}).empty()) << "gone from the scene";
 }

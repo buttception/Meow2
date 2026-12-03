@@ -73,6 +73,23 @@ SpritePass::SpritePass(RenderDevice& device, PipelineLibrary& pipelines, AssetId
         {
             MEOW2_LOG_ERROR(log, "Sprite pick pipeline not built: {}", pick.error());
         }
+        // The selection mask: the same, writing 1 where a selected sprite shows (Sprites.hlsl psMask).
+        Result<PipelineId> mask = pipelines.add(GraphicsPipelineRequest{.shader = shader,
+                                                                        .pixelEntry = "psMask",
+                                                                        .colorFormat = pickFormat,
+                                                                        .depthFormat = Rhi::RhiFormat::Unknown,
+                                                                        .depthTest = false,
+                                                                        .depthWrite = false,
+                                                                        .cull = Rhi::CullMode::None,
+                                                                        .name = "Sprites selection mask"});
+        if (mask)
+        {
+            m_maskPipeline = *mask;
+        }
+        else
+        {
+            MEOW2_LOG_ERROR(log, "Sprite selection mask pipeline not built: {}", mask.error());
+        }
     }
     if (device.hasDevice())
     {
@@ -273,6 +290,39 @@ void SpritePass::addPickPass(RenderGraph& graph, std::uint32_t frameSlot, const 
                    {
                        list.beginRendering(Rhi::RenderTargets{.color = targetTexture});
                        list.setPipeline(m_pipelines.get(*m_pickPipeline));
+                       list.setPushConstants(push);
+                       list.draw(vertices);
+                       list.endRendering();
+                   },
+                   .small = true,
+                   .debug = true});
+}
+
+void SpritePass::addMaskPass(RenderGraph& graph, std::uint32_t frameSlot, const Math::Mat4& viewProjection,
+                             std::span<const SpriteQuad> sprites, GraphResource target,
+                             Rhi::TextureHandle targetTexture)
+{
+    if (sprites.empty() || !m_maskPipeline)
+    {
+        return;
+    }
+    sprites = sprites.first(std::min<std::size_t>(sprites.size(), c_maxSprites));
+    const std::optional<std::uint32_t> buffer =
+        upload(frameSlot, viewProjection, sprites, Math::Vec4{1.0F, 0.0F, 0.0F, 0.0F});
+    if (!buffer)
+    {
+        return;
+    }
+    Shader::PushConstants push{};
+    push.userData = *buffer;
+    const auto vertices = static_cast<std::uint32_t>(sprites.size() * 6);
+    graph.addPass({.name = "Sprites selection mask",
+                   .accesses = {{target, Rhi::ResourceState::ColorTarget}},
+                   .record =
+                       [this, push, vertices, targetTexture](Rhi::IRhiCommandList& list)
+                   {
+                       list.beginRendering(Rhi::RenderTargets{.color = targetTexture});
+                       list.setPipeline(m_pipelines.get(*m_maskPipeline));
                        list.setPushConstants(push);
                        list.draw(vertices);
                        list.endRendering();

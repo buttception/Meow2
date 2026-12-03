@@ -11,3 +11,7 @@ stage = "pixel"
 [[entry]]
 name = "psPick"
 stage = "pixel"
+
+[[entry]]
+name = "psMask"
+stage = "pixel"

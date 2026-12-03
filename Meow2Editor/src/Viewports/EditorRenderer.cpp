@@ -277,6 +277,12 @@ void EditorRenderer::setSprites(std::span<const Renderer::SpriteQuad> sprites)
     m_sprites.assign(sprites.begin(), sprites.end());
 }
 
+void EditorRenderer::setSelectedSprites(std::span<const std::uint32_t> entities)
+{
+    m_selectedSprites.assign(entities.begin(), entities.end());
+    std::ranges::sort(m_selectedSprites); // looked up per quad when the mask is drawn
+}
+
 void EditorRenderer::setDebugViewport(std::optional<ViewportId> viewport)
 {
     m_debugViewport = viewport;
@@ -792,7 +798,7 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
                           1.0F / static_cast<float>(viewport.sceneWidth),
                           1.0F / static_cast<float>(viewport.sceneHeight)};
         const bool picking = m_pickRequest && m_pickRequest->viewport == id && !m_pickInFlight[slot];
-        const bool outlining = viewport.outline && m_hasSelection;
+        const bool outlining = viewport.outline && (m_hasSelection || !m_selectedSprites.empty());
         const bool overlays = (picking || outlining) && ensureMask(viewport);
         if (picking && overlays)
         {
@@ -956,6 +962,23 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
                                .debug = true});
                 m_scene->addOverlayPass(graph, "Selection mask", m_maskPipelines, mask, viewport.mask, viewport.depth,
                                         slot, true, viewport.view);
+                // The selected sprites and Tilemaps into the same mask, so one outline goes round both kinds.
+                if (!m_selectedSprites.empty())
+                {
+                    std::vector<Renderer::SpriteQuad> selected;
+                    for (const Renderer::SpriteQuad& quad : m_sprites)
+                    {
+                        if (std::ranges::binary_search(m_selectedSprites, quad.entity))
+                        {
+                            selected.push_back(quad);
+                        }
+                    }
+                    if (!selected.empty())
+                    {
+                        sortSpritesForView(); // makes the pass if no sprite was drawn yet (a debug view)
+                        m_spritePass->addMaskPass(graph, slot, matrices.viewProjection, selected, mask, viewport.mask);
+                    }
+                }
                 Shader::PushConstants push{};
                 push.instance = device.bindlessIndex(viewport.mask);
                 const Rhi::PipelineHandle pipeline = m_pipelines->get(m_outlinePipeline);

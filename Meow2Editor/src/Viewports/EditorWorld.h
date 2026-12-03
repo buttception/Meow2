@@ -57,6 +57,23 @@ struct EditorWorldDeps
     Log::Logger& log;                           ///< Import and scene-file warnings.
 };
 
+/// @brief Whether an entity is one of `roots` or under one (an ancestor through Parent is): the selection outline's
+///        rule, so selecting a model's root or a level's parent outlines all of it.
+/// @param scene  The scene.
+/// @param entity The entity; null or gone is never under anything.
+/// @param roots  The selected entities.
+/// @return True if it or an ancestor is in `roots`.
+[[nodiscard]] bool underSelection(const Scene::Scene& scene, entt::entity entity, std::span<const entt::entity> roots);
+
+/// @brief The entities of the sprites (and Tilemaps) that are selected or under a selected entity (underSelection()).
+/// @param scene    The scene.
+/// @param quads    The gathered sprite quads (each names its entity; a Tilemap's tiles all name the map).
+/// @param selected The selection; IDs not in the scene are ignored.
+/// @return Each such entity once (entt::entity's value), in the order first met.
+[[nodiscard]] std::vector<std::uint32_t> selectedSpriteEntities(const Scene::Scene& scene,
+                                                                std::span<const Renderer::SpriteQuad> quads,
+                                                                std::span<const EntityId> selected);
+
 /// @brief The editor's scene: a `Scene` with its transform hierarchy and the registry's components, and the GPU meshes
 ///        its entities draw.
 ///
@@ -131,6 +148,14 @@ public:
     [[nodiscard]] bool anySelectedInstance() const
     {
         return m_anySelected;
+    }
+
+    /// @brief The entities (entt::entity's values) of the sprites and Tilemaps the last update() found selected, or
+    ///        under a selected entity: what the selection outline goes around.
+    /// @return Each once, in no particular order.
+    [[nodiscard]] const std::vector<std::uint32_t>& selectedSprites() const
+    {
+        return m_selectedSprites;
     }
 
     /// @brief The scene's sprites as of the last update() with a GPU scene, in no particular order: what the
@@ -339,6 +364,7 @@ private:
     std::vector<Renderer::InstanceDesc> m_instances;           ///< Reused each update.
     std::vector<entt::entity> m_instanceEntities;              ///< The entity of each of m_instances (its slot).
     bool m_anySelected = false;                                ///< anySelectedInstance().
+    std::vector<std::uint32_t> m_selectedSprites;              ///< selectedSprites().
     std::vector<Renderer::SpriteQuad> m_sprites;               ///< sprites().
     std::unordered_set<AssetId> m_failedSpriteTextures; ///< Sprite textures that can't be loaded (reported once).
     std::chrono::steady_clock::time_point m_spriteClock = std::chrono::steady_clock::now(); ///< Animations' start.

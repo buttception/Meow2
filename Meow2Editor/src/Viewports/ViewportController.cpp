@@ -597,6 +597,7 @@ void ViewportController::tick(float deltaSeconds)
         }
         renderer->setHasSelection(m_deps.world.anySelectedInstance());
         renderer->setSprites(m_deps.world.sprites());
+        renderer->setSelectedSprites(m_deps.world.selectedSprites()); // outlined like selected meshes
         // A pick from a frame or two ago: the instance slots still name last update's entities, or ones checked gone.
         if (const std::optional<PickResult> picked = renderer->takePickResult())
         {

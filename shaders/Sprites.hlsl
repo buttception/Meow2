@@ -62,6 +62,15 @@ float4 psMain(VertexOutput input) : SV_Target
     return sampleSprite(input);
 }
 
+/// The editor's selection mask (GpuDriven.hlsl's psSelectionMask for sprites): 1 over a selected sprite's whole
+/// rectangle, see-through parts included, so SelectionOutline.hlsl draws the orange edge around the quad (owner
+/// decision: the quad shows the sprite's real extent, its pivot and size, which the drawing alone can hide). Only
+/// selected sprites are drawn with it.
+float4 psMask(VertexOutput input) : SV_Target
+{
+    return float4(1.0, 1.0, 1.0, 1.0);
+}
+
 /// The editor's pick (GpuDriven.hlsl's psPick for sprites): every visible pixel near the picked one appends a record
 /// with the sprite's entity and its draw index + 1 (MEOW2_PICK_* in Meow2Shared.hlsli). Writes no colour that stays.
 float4 psPick(VertexOutput input) : SV_Target
