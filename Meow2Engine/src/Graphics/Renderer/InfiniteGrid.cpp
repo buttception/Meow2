@@ -76,7 +76,8 @@ void InfiniteGrid::release(Rhi::IRhiDevice& device)
     }
 }
 
-GridConstants InfiniteGrid::constantsFor(const Shader::FrameConstants& frame, std::uint32_t width, std::uint32_t height)
+GridConstants InfiniteGrid::constantsFor(const Shader::FrameConstants& frame, std::uint32_t width, std::uint32_t height,
+                                         GridPlane plane, float scale)
 {
     using namespace DirectX;
     GridConstants constants{};
@@ -85,13 +86,15 @@ GridConstants InfiniteGrid::constantsFor(const Shader::FrameConstants& frame, st
     constants.camera = {frame.cameraPosition.x, frame.cameraPosition.y, frame.cameraPosition.z, 1.0F};
     constants.width = width;
     constants.height = height;
+    constants.plane = static_cast<std::uint32_t>(plane);
+    constants.scale = scale;
     return constants;
 }
 
 void InfiniteGrid::addPasses(Renderer::RenderGraph& graph, std::uint32_t frameSlot, const Shader::FrameConstants& frame,
                              Renderer::GraphResource color, Rhi::TextureHandle colorTexture,
                              Renderer::GraphResource depth, Rhi::TextureHandle depthTexture, std::uint32_t width,
-                             std::uint32_t height)
+                             std::uint32_t height, GridPlane plane, float scale)
 {
     if (!ready() || width == 0 || height == 0)
     {
@@ -134,7 +137,7 @@ void InfiniteGrid::addPasses(Renderer::RenderGraph& graph, std::uint32_t frameSl
         }
         buffer = *made;
     }
-    GridConstants constants = constantsFor(frame, width, height);
+    GridConstants constants = constantsFor(frame, width, height, plane, scale);
     constants.depthTexture = device.bindlessIndex(depthTexture);
     constants.gridTexture = device.bindlessStorageIndex(m_layer);
     constants.gridRead = device.bindlessIndex(m_layer);

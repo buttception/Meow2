@@ -544,6 +544,9 @@ void ViewportController::tick(float deltaSeconds)
         m_camera.set2D(true);
         const Math::Sphere bounds = m_deps.world.bounds();
         m_camera.focus(bounds.center, bounds.radius);
+        // And again once this frame's update has gathered the sprites: a scene just opened has its bounds then, so a
+        // 2D scene of sprites (no meshes) is framed on them, not on the last scene's or the default.
+        m_frameAfterUpdate = true;
     }
     const bool twoD = scene2D && m_view2D;
     m_camera.set2D(twoD);
@@ -584,6 +587,11 @@ void ViewportController::tick(float deltaSeconds)
     m_deps.world.reloadChangedModels(renderer != nullptr ? &renderer->scene() : nullptr);
     const std::vector<EntityId> selection = m_deps.sceneEditor.selection();
     m_deps.world.update(renderer != nullptr ? &renderer->scene() : nullptr, selection);
+    if (std::exchange(m_frameAfterUpdate, false) && m_camera.is2D())
+    {
+        const Math::Sphere bounds = m_deps.world.bounds();
+        m_camera.focus(bounds.center, bounds.radius);
+    }
     if (renderer != nullptr)
     {
         if (const std::optional<Scene::Environment> environment = m_deps.world.environment())

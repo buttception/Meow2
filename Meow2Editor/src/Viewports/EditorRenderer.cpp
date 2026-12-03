@@ -882,8 +882,13 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
         std::optional<Renderer::GraphResource> position; // the Position view's texture, shown instead of the scene
         if (debugging)
         {
-            if (m_gridOn && !m_twoD) // the ground grid lies in XZ: edge-on in a 2D view
+            if (m_gridOn)
             {
+                // A 2D scene's grid is the XY plane it plays in (the ground would be edge-on from the front), with
+                // cells following an orthographic view's height, which is what sets how much of it shows.
+                const Renderer::GridPlane plane = m_twoD ? Renderer::GridPlane::Front : Renderer::GridPlane::Ground;
+                const float scale =
+                    camera.lens.type == Math::ProjectionType::Orthographic ? camera.lens.orthographicHeight : 0.0F;
                 if (!m_grid)
                 {
                     m_grid = std::make_unique<Renderer::InfiniteGrid>(*m_device, *m_pipelines,
@@ -891,7 +896,7 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
                                                                       c_sceneFormat, m_deps.log);
                 }
                 m_grid->addPasses(graph, slot, frame, hdr, viewport.color, m_scene->depthResource(viewport.view),
-                                  viewport.depth, viewport.sceneWidth, viewport.sceneHeight);
+                                  viewport.depth, viewport.sceneWidth, viewport.sceneHeight, plane, scale);
             }
             drawSprites();
             m_debug->addOverlays(graph, *m_scene, hdr, viewport.color, viewport.depth, slot, viewport.view);

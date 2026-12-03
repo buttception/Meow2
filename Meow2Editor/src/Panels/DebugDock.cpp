@@ -134,7 +134,8 @@ DebugDock::DebugDock(EditorCommandRegistry& commands, Log::Logger& log, QWidget*
     layout->addWidget(heading(u"GRID"_s, content));
     m_grid = new QCheckBox(u"Ground grid"_s, content);
     m_grid->setObjectName(u"Grid"_s);
-    m_grid->setToolTip(u"An endless grid on the ground (y = 0): the X axis red, the Z axis blue."_s);
+    m_grid->setToolTip(u"An endless grid on the ground (y = 0): the X axis red, the Z axis blue. In a 2D scene, on "
+                       u"the XY plane: the X axis red, the Y axis green."_s);
     connect(m_grid, &QCheckBox::clicked, this, [this](bool on) { run(u"debug.setGrid"_s, {{u"on"_s, on}}); });
     layout->addWidget(m_grid);
 

@@ -143,3 +143,42 @@ TEST(SelectionOutlineTest, SelectedSpritesFollowTheSelection)
     scene.destroy(hero);
     EXPECT_TRUE(selectedSpriteEntities(scene, quads, std::vector{gone}).empty()) << "gone from the scene";
 }
+
+// #268 T1: sprite bounds: every quad's corners, or only those of an entity and what's under it (F frames a parent with
+// its sprite children, a Tilemap with all its tiles); nothing when no quad counts.
+TEST(SpriteBoundsTest, CoverTheQuadsOfAnEntityAndUnderIt)
+{
+    Meow2::UuidGenerator ids;
+    Meow2::Scene::Scene scene{ids, *std::pmr::new_delete_resource()};
+    const entt::entity level = scene.create("Level");
+    const entt::entity crate = scene.create("Crate");
+    scene.registry().emplace<Meow2::Scene::Parent>(crate, Meow2::Scene::Parent{.entity = level});
+    const entt::entity hero = scene.create("Hero");
+    const entt::entity map = scene.create("Map");
+    const entt::entity camera = scene.create("Camera");
+    const auto quad = [](entt::entity entity, float x, float y, float size)
+    {
+        return Meow2::Renderer::SpriteQuad{.origin = {x, y, 0.0F},
+                                           .axisX = {size, 0.0F, 0.0F},
+                                           .axisY = {0.0F, size, 0.0F},
+                                           .entity = static_cast<std::uint32_t>(entity)};
+    };
+    const std::vector<Meow2::Renderer::SpriteQuad> quads{quad(crate, 1.0F, 1.0F, 1.0F), quad(hero, 5.0F, 0.0F, 2.0F),
+                                                         quad(map, -3.0F, -3.0F, 1.0F), quad(map, -1.0F, -3.0F, 1.0F)};
+    const auto expectBox =
+        [](const std::optional<Meow2::Math::MinMax>& box, float x0, float y0, float x1, float y1, const char* what)
+    {
+        ASSERT_TRUE(box) << what;
+        EXPECT_FLOAT_EQ(box->min.x, x0) << what;
+        EXPECT_FLOAT_EQ(box->min.y, y0) << what;
+        EXPECT_FLOAT_EQ(box->max.x, x1) << what;
+        EXPECT_FLOAT_EQ(box->max.y, y1) << what;
+    };
+    using Meow2::Editor::spriteBounds;
+    expectBox(spriteBounds(scene, quads), -3.0F, -3.0F, 7.0F, 2.0F, "every quad");
+    expectBox(spriteBounds(scene, quads, level), 1.0F, 1.0F, 2.0F, 2.0F, "the parent: its child's sprite");
+    expectBox(spriteBounds(scene, quads, map), -3.0F, -3.0F, 0.0F, -2.0F, "the map: all its tiles");
+    expectBox(spriteBounds(scene, quads, hero), 5.0F, 0.0F, 7.0F, 2.0F, "the hero");
+    EXPECT_FALSE(spriteBounds(scene, quads, camera)) << "no sprite there";
+    EXPECT_FALSE(spriteBounds(scene, {})) << "no quads";
+}

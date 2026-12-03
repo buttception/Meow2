@@ -121,6 +121,60 @@ Result<void> EditorWorld::buildDefaultScene(Renderer::GpuScene* gpu)
     return {};
 }
 
+namespace
+{
+/// @brief A sprite quad's four corners in world space.
+std::array<Math::Vec3, 4> quadCorners(const Renderer::SpriteQuad& quad)
+{
+    const Math::Vec3& o = quad.origin;
+    const Math::Vec3& x = quad.axisX;
+    const Math::Vec3& y = quad.axisY;
+    return {Math::Vec3{o.x, o.y, o.z}, Math::Vec3{o.x + x.x, o.y + x.y, o.z + x.z},
+            Math::Vec3{o.x + y.x, o.y + y.y, o.z + y.z}, Math::Vec3{o.x + x.x + y.x, o.y + x.y + y.y, o.z + x.z + y.z}};
+}
+
+/// @brief `box` grown to hold `other`, or `other` when there's no box yet.
+Math::MinMax grow(const std::optional<Math::MinMax>& box, const Math::MinMax& other)
+{
+    if (!box)
+    {
+        return other;
+    }
+    return {.min = {std::min(box->min.x, other.min.x), std::min(box->min.y, other.min.y),
+                    std::min(box->min.z, other.min.z)},
+            .max = {std::max(box->max.x, other.max.x), std::max(box->max.y, other.max.y),
+                    std::max(box->max.z, other.max.z)}};
+}
+
+/// @brief The sphere around a box.
+Math::Sphere sphereAround(const Math::MinMax& box)
+{
+    const Math::Vec3 half{(box.max.x - box.min.x) * 0.5F, (box.max.y - box.min.y) * 0.5F,
+                          (box.max.z - box.min.z) * 0.5F};
+    return Math::Sphere{.center = {box.min.x + half.x, box.min.y + half.y, box.min.z + half.z},
+                        .radius = std::max(std::sqrt(half.x * half.x + half.y * half.y + half.z * half.z), 0.01F)};
+}
+} // namespace
+
+std::optional<Math::MinMax> spriteBounds(const Scene::Scene& scene, std::span<const Renderer::SpriteQuad> quads,
+                                         entt::entity under)
+{
+    const std::array<entt::entity, 1> root{under};
+    std::optional<Math::MinMax> box;
+    for (const Renderer::SpriteQuad& quad : quads)
+    {
+        if (under != entt::null && !underSelection(scene, static_cast<entt::entity>(quad.entity), root))
+        {
+            continue;
+        }
+        for (const Math::Vec3& corner : quadCorners(quad))
+        {
+            box = grow(box, Math::MinMax{.min = corner, .max = corner});
+        }
+    }
+    return box;
+}
+
 bool underSelection(const Scene::Scene& scene, entt::entity entity, std::span<const entt::entity> roots)
 {
     const auto& registry = scene.registry();
@@ -203,12 +257,24 @@ void EditorWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> sele
     };
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_spriteClock).count();
     Renderer::gatherSprites(*m_scene, spriteTexture, seconds, m_sprites);
-    if (const std::optional<Math::Aabb> box = Renderer::gatherInstances(
+    // The scene's bounds: its meshes' box and its sprites' quads (a 2D scene may have no mesh at all).
+    std::optional<Math::MinMax> box;
+    if (const std::optional<Math::Aabb> meshes = Renderer::gatherInstances(
             *m_scene, m_meshes, m_instances, &m_instanceEntities, m_materialLibrary->lookup()))
     {
-        m_bounds = Math::Sphere{.center = box->center,
-                                .radius = std::sqrt(box->extents.x * box->extents.x + box->extents.y * box->extents.y +
-                                                    box->extents.z * box->extents.z)};
+        box = Math::toMinMax(*meshes);
+    }
+    if (const std::optional<Math::MinMax> sprites = spriteBounds(*m_scene, m_sprites))
+    {
+        box = grow(box, *sprites);
+    }
+    if (box)
+    {
+        m_bounds = sphereAround(*box);
+    }
+    else
+    {
+        m_bounds = {.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F}; // nothing drawn: not the last scene's bounds
     }
     // Selecting a model's root outlines all of it: an instance is selected if its entity or an ancestor is.
     std::vector<entt::entity> roots;
@@ -523,7 +589,17 @@ std::optional<Math::Sphere> EditorWorld::boundsOf(entt::entity entity) const
             any = true;
         }
     }
-    if (!any)
+    // The sprites and Tilemaps there too (a Tilemap's tiles all name the map).
+    std::optional<Math::MinMax> box;
+    if (any)
+    {
+        box = Math::MinMax{.min = low, .max = high};
+    }
+    if (const std::optional<Math::MinMax> sprites = spriteBounds(*m_scene, m_sprites, entity))
+    {
+        box = grow(box, *sprites);
+    }
+    if (!box)
     {
         // Nothing drawn (an empty, a camera, no GPU): a metre around where it is.
         const auto* world = registry.try_get<Scene::WorldTransform>(entity);
@@ -533,9 +609,7 @@ std::optional<Math::Sphere> EditorWorld::boundsOf(entt::entity entity) const
         }
         return Math::Sphere{.center = {world->matrix._41, world->matrix._42, world->matrix._43}, .radius = 1.0F};
     }
-    const Math::Vec3 half{(high.x - low.x) * 0.5F, (high.y - low.y) * 0.5F, (high.z - low.z) * 0.5F};
-    return Math::Sphere{.center = {low.x + half.x, low.y + half.y, low.z + half.z},
-                        .radius = std::max(std::sqrt(half.x * half.x + half.y * half.y + half.z * half.z), 0.01F)};
+    return sphereAround(*box);
 }
 
 std::string EditorWorld::meshName(AssetId mesh) const

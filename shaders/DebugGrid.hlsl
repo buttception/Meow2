@@ -1,4 +1,5 @@
-/// Meow2Renderer's infinite grid on the y = 0 plane (never in games), in two steps:
+/// The editor's and Meow2Renderer's infinite grid (never in games), on the ground (y = 0) or, for 2D scenes, the front
+/// plane (z = 0), in two steps:
 /// - csGrid, a compute shader, works out each pixel of a grid layer (straight-alpha RGBA16F): where the pixel's view ray
 ///   meets the plane, whether the scene's depth hides that point, and how much grid line covers the pixel there.
 /// - psComposite blends the layer over the scene's colour (an alpha-blending pipeline), before tone mapping.
@@ -28,8 +29,8 @@ struct GridConstants
     uint width;            ///< The layer's size in pixels.
     uint height;
     uint gridRead;         ///< Heap index of the grid layer, to read (D3D12 keeps read and write slots apart).
-    uint padding0;
-    uint padding1;
+    uint plane;            ///< 0: the ground (y = 0); 1: the front plane (z = 0), for 2D scenes.
+    float scale;           ///< What the cell size follows: an orthographic view's height; 0: the camera's distance.
     uint padding2;
 };
 
@@ -38,7 +39,13 @@ GridConstants loadConstants()
     return loadElement<GridConstants>(g_push.userData, 0);
 }
 
-/// Where a pixel's view ray meets the plane y = 0. Returns false when it doesn't (looking away, or along it).
+/// A world vector in the plane's terms: (u, v) along it and n off it. Ground: (x, z, y); front: (x, y, z).
+float3 inPlane(GridConstants grid, float3 world)
+{
+    return grid.plane == 1u ? world.xyz : world.xzy;
+}
+
+/// Where a pixel's view ray meets the plane. Returns false when it doesn't (looking away, or along it).
 bool planeHit(GridConstants grid, float2 pixel, out float3 hit, out float3 direction)
 {
     const float2 ndc = float2(pixel.x / float(grid.width) * 2.0 - 1.0, 1.0 - pixel.y / float(grid.height) * 2.0);
@@ -47,13 +54,16 @@ bool planeHit(GridConstants grid, float2 pixel, out float3 hit, out float3 direc
     const float4 nearPoint = mul(float4(ndc, 1.0, 1.0), inverse);
     const float4 farPoint = mul(float4(ndc, 0.5, 1.0), inverse);
     direction = normalize(farPoint.xyz / farPoint.w - nearPoint.xyz / nearPoint.w);
-    const float3 origin = grid.camera.xyz;
+    // From the near plane under the pixel, not the camera's position: an orthographic camera's rays are parallel, each
+    // starting under its own pixel (from the camera's position every ray would meet the plane at the same point).
+    const float3 origin = nearPoint.xyz / nearPoint.w;
     hit = float3(0.0, 0.0, 0.0);
-    if (abs(direction.y) < 1e-6)
+    const float across = inPlane(grid, direction).z;
+    if (abs(across) < 1e-6)
     {
         return false;
     }
-    const float distance = -origin.y / direction.y;
+    const float distance = -inPlane(grid, origin).z / across;
     hit = origin + direction * distance;
     return distance > 0.0;
 }
@@ -104,37 +114,39 @@ void csGrid(uint3 id : SV_DispatchThreadID)
     float3 unused;
     const bool right = planeHit(grid, float2(id.xy) + float2(1.5, 0.5), hitRight, unused);
     const bool down = planeHit(grid, float2(id.xy) + float2(0.5, 1.5), hitDown, unused);
-    const float2 dx = right ? abs(hitRight.xz - hit.xz) : float2(1e3, 1e3);
-    const float2 dy = down ? abs(hitDown.xz - hit.xz) : float2(1e3, 1e3);
+    const float2 at = inPlane(grid, hit).xy; // the point in the plane's (u, v)
+    const float2 dx = right ? abs(inPlane(grid, hitRight).xy - at) : float2(1e3, 1e3);
+    const float2 dy = down ? abs(inPlane(grid, hitDown).xy - at) : float2(1e3, 1e3);
     const float2 footprint = max(dx, dy);
 
-    // Cell sizes follow the camera's height, in powers of ten, blending into the next as it rises.
-    const float height = max(abs(grid.camera.y), 1e-4);
+    // Cell sizes follow the camera's distance from the plane (or an orthographic view's height, which is what sets
+    // how much of the plane it shows), in powers of ten, blending into the next as it grows.
+    const float height = max(grid.scale > 0.0 ? grid.scale : abs(inPlane(grid, grid.camera.xyz).z), 1e-4);
     const float level = log10(height);
     const float minorCell = pow(10.0, floor(level) - 1.0);
     const float blend = frac(level);
-    const float minor = gridLines(hit.xz, footprint, minorCell) * (1.0 - blend);
-    const float major = gridLines(hit.xz, footprint, minorCell * 10.0);
+    const float minor = gridLines(at, footprint, minorCell) * (1.0 - blend);
+    const float major = gridLines(at, footprint, minorCell * 10.0);
     float alpha = max(minor * 0.35, major * 0.6);
     float3 colour = float3(0.35, 0.35, 0.35);
 
-    // The axes: X (z = 0) red, Z (x = 0) blue.
-    const float xAxis = 1.0 - saturate(abs(hit.z) / max(footprint.y, 1e-6));
-    const float zAxis = 1.0 - saturate(abs(hit.x) / max(footprint.x, 1e-6));
+    // The axes: X (v = 0) red; the other (u = 0) Z blue on the ground, Y green on the front plane.
+    const float xAxis = 1.0 - saturate(abs(at.y) / max(footprint.y, 1e-6));
+    const float otherAxis = 1.0 - saturate(abs(at.x) / max(footprint.x, 1e-6));
     if (xAxis > 0.0)
     {
         colour = lerp(colour, float3(0.8, 0.12, 0.1), xAxis);
         alpha = max(alpha, xAxis * 0.9);
     }
-    if (zAxis > 0.0)
+    if (otherAxis > 0.0)
     {
-        colour = lerp(colour, float3(0.1, 0.25, 0.9), zAxis);
-        alpha = max(alpha, zAxis * 0.9);
+        colour = lerp(colour, grid.plane == 1u ? float3(0.15, 0.7, 0.2) : float3(0.1, 0.25, 0.9), otherAxis);
+        alpha = max(alpha, otherAxis * 0.9);
     }
 
-    // Fades out with distance (in camera heights) and towards the horizon, where lines would alias.
-    const float distance = length(hit.xz - grid.camera.xz) / height;
-    alpha *= saturate(1.0 - distance / 60.0) * saturate(abs(direction.y) * 10.0);
+    // Fades out with distance (in those heights) and towards the horizon, where lines would alias.
+    const float distance = length(at - inPlane(grid, grid.camera.xyz).xy) / height;
+    alpha *= saturate(1.0 - distance / 60.0) * saturate(abs(inPlane(grid, direction).z) * 10.0);
     layer[id.xy] = float4(colour, alpha);
 }
 

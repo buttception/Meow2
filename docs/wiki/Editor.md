@@ -342,7 +342,7 @@ The Renderer's rendering debug tools, for the **editor viewport only** (the game
 - **View**: a button per debug view, grouped as in Meow2Renderer (Geometry, Surface, Material, Lighting); the chosen one in red, and a line under the buttons on how to read it (overdraw's colours, the cascades'). **Position** has a dashed outline: a debug-only pass makes its texture from depth ([Renderer → Debug views](Renderer.md)).
 - **Wireframe**: off, overlay (edges over the scene), only (edges on black, hidden lines removed).
 - **Culling**: **Freeze** keeps culling with the camera's view of the moment, so you can fly away and see what was culled; **Show frustum** draws that frozen view volume in yellow (200 m long: the far plane is infinite).
-- **Grid**: the endless ground grid (y = 0, X red, Z blue), on until you turn it off.
+- **Grid**: the endless grid on the ground (y = 0, X red, Z blue), or in a 2D scene on the XY plane (X red, Y green), on until you turn it off. Its cells follow the camera's distance from the plane, or an orthographic view's height (`InfiniteGrid`, `GridPlane`; #268). **F** frames a selection's meshes and sprites (`EditorWorld::boundsOf()`, with `spriteBounds()`).
 
 The **Stats** dock (a tab beside the console) shows frame time and FPS with a graph of the last 240 frames (a dashed line at 60 frames a second), the graphics API, GPU and its memory against its budget, validation errors, the scene's counts (entities, instances, meshes, materials, textures, the draw path) and memory per tag, CPU and GPU. It refreshes four times a second while it can be seen.
 

@@ -1,4 +1,4 @@
-# 2D scenes
+  | F | frame the selection (its meshes and sprites, and those under it) or the whole scene |# 2D scenes
 
 A project can have 2D scenes next to its 3D ones (M9). A 2D scene lives in the world's XY plane and is seen from the front: an orthographic camera, a background colour instead of the sky, sprites ([Sprites](Sprites.md)), and 2D physics ([Physics2D](Physics2D.md)) in Play. It's an ordinary `.m2scene` file whose Environment says `mode = "2d"`.
 
@@ -21,7 +21,7 @@ A project can have 2D scenes next to its 3D ones (M9). A 2D scene lives in the w
   | WASD (with the right button held) | pan, a view's height a second (Shift: four) |
   | F | frame the selection or the scene |
 
-  The view-axis gizmo is hidden (a 2D view doesn't turn) and so is the ground grid (it lies in XZ). Back in a 3D scene the orbit is where it was.
+  The view-axis gizmo is hidden (a 2D view doesn't turn). The grid lies in the XY plane in a 2D scene (the X axis red, the Y axis green), in the 2D view and in 3D, with cells in powers of ten that follow the 2D view's zoom (#268). A 2D scene opens framed on its sprites and meshes. Back in a 3D scene the orbit is where it was.
 - **The 2D button** on the toolbar (also in the View menu; `viewport.set2DView` over MCP) turns the 2D view off and on, as Unity's does. Off, the editor camera moves as in a 3D scene: Alt + left drag orbits, the right button flies with WASD, the view-axis gizmo turns it, and the gizmo moves things along Z too. That's how you see how far back each layer is, and change it. Switching keeps what the view shows: the 3D camera starts from the front, as far back as shows the same height, and switching back centres the 2D view on what the 3D camera was looking at. The scene stays 2D, and each 2D scene you open starts in the 2D view.
 - **The gizmo** works in the plane in the 2D view: X and Y arrows and the XY square (move), the Z ring (turn), X, Y and the centre box (scale).
 - **Clicking a sprite selects it**, as with meshes ([Editor → Selecting in the viewport](Editor.md#selecting-in-the-viewport)). See-through pixels (opacity below 0.1) aren't picked, so a click there reaches what's behind. Clicking the same spot again selects the sprite under it. A click on a tile selects its Tilemap. **The selection is outlined in orange**, as in 3D, around the sprite's whole rectangle (its real size and pivot, see-through parts included), around the filled cells of a selected Tilemap, and around the sprites under a selected parent.
@@ -74,8 +74,6 @@ The local test project (`F:/Meow2/TestProject`, `Scenes/2D/`) has a scene for ea
 ## Not yet
 
 - 2D joints and a 2D character controller.
-- A grid in the XY plane for 2D views.
-- Sprite bounds for F (framing the selection).
 - Parallax helpers (a component that scales a background layer to its depth, or scrolls it at a fraction of the camera's speed with an orthographic camera).
 - **Live2D-style animation** (owner decision 2026-11-29: our own, later): a drawing split into layered meshes that deform with parameters (breathing, blinking, head turns), edited in the editor.
 
