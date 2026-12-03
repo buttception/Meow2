@@ -223,6 +223,7 @@ private:
     bool m_snap = false;                       ///< `viewport.setGizmo {snap}`.
     bool m_view2D = true;                      ///< `viewport.set2DView`: a 2D scene seen in the 2D view.
     bool m_scene2D = false;                    ///< The scene was 2D last frame (to notice one being entered).
+    bool m_frameAfterUpdate = false;           ///< A 2D scene was entered: frame it once the world has updated.
     GizmoHandle m_hover = GizmoHandle::None;   ///< The handle under the cursor this frame.
     std::optional<Math::Vec3> m_axisHover;     ///< The view-axis gizmo's ball under the cursor.
     EntityId m_dragEntity{};                   ///< What the drag moves.

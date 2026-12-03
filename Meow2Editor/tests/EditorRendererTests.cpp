@@ -21,6 +21,7 @@
 #include <Meow2/Platform/Window/Window.h>
 #include <Meow2/Scene/Camera.h>
 #include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scene/Environment.h>
 
 #include <gtest/gtest.h>
 
@@ -769,4 +770,50 @@ TEST_F(EditorRendererTest, OutlinesSelectedSprites)
     m_renderer->setSelectedSprites({});
     runFrame(camera);
     EXPECT_EQ(copyPixels(m_editor), before) << "deselected: gone";
+}
+
+// #268 T2: in a 2D scene the grid lies on the XY plane and works from an orthographic front view: lines appear where
+// none did, with the Y axis (x = 0) green down the middle; a 3D scene's ground grid seen edge-on from the same view
+// draws nothing there.
+TEST_F(EditorRendererTest, FrontGridIn2DScenes)
+{
+    // Looking along +Z at (0, 30), 10 m high: the Y axis runs down the middle, the default scene's meshes (around the
+    // origin) are out of view.
+    Math::CameraLens lens{};
+    lens.type = Math::ProjectionType::Orthographic;
+    lens.orthographicHeight = 10.0F;
+    lens.nearZ = 0.1F;
+    lens.farZ = 1000.0F;
+    const ViewportCamera camera{.transform = {.position = {0.0F, 30.0F, -10.0F}}, .lens = lens};
+    m_renderer->setDebugViewport(m_editor);
+    Meow2::Scene::Environment twoD{};
+    twoD.mode = Meow2::Scene::SceneMode::TwoD;
+    m_renderer->setEnvironment(twoD);
+    runFrame(camera);
+    runFrame(camera);
+    const std::vector<std::uint8_t> plain = copyPixels(m_editor);
+
+    m_renderer->setGrid(true);
+    runFrame(camera);
+    const std::vector<std::uint8_t> grid = copyPixels(m_editor);
+    EXPECT_GT(changedPixels(plain, grid), c_size) << "grid lines across the view";
+    std::uint32_t green = 0;
+    for (std::uint32_t y = 0; y < c_size; ++y)
+    {
+        for (const std::uint32_t x : {c_size / 2 - 1, c_size / 2})
+        {
+            const std::size_t i = (std::size_t{y} * c_size + x) * 4;
+            green += (grid[i + 1] > grid[i] && grid[i + 1] > grid[i + 2] && grid[i + 1] != plain[i + 1]) ? 1U : 0U;
+        }
+    }
+    EXPECT_GT(green, c_size / 2) << "the Y axis down the middle, green";
+
+    // A 3D scene: the ground grid (y = 0) is edge-on from the front, and nowhere near y = 30.
+    m_renderer->setEnvironment(Meow2::Scene::Environment{});
+    runFrame(camera);
+    const std::vector<std::uint8_t> ground = copyPixels(m_editor);
+    m_renderer->setGrid(false);
+    runFrame(camera);
+    EXPECT_EQ(changedPixels(copyPixels(m_editor), ground), 0U) << "the ground grid draws nothing in this view";
+    m_renderer->setEnvironment(twoD);
 }

@@ -1,5 +1,6 @@
 /// @file
-/// @brief An infinite grid on the ground plane (y = 0), worked out by a compute shader: a debugging tool of
+/// @brief An infinite grid on the ground (y = 0) or front (z = 0) plane, worked out by a compute shader: a debugging
+/// tool of
 ///        Meow2Renderer and the editor's viewport, never in games.
 
 #pragma once
@@ -16,6 +17,13 @@
 
 namespace Meow2::Renderer
 {
+/// @brief Which plane the grid lies on.
+enum class GridPlane : std::uint32_t
+{
+    Ground = 0, ///< y = 0, the XZ plane: the X axis red, the Z axis blue (3D scenes).
+    Front = 1,  ///< z = 0, the XY plane: the X axis red, the Y axis green (2D scenes).
+};
+
 /// @brief The grid's per-frame constants, as `shaders/DebugGrid.hlsl` reads them. Plain data; 176 bytes.
 struct GridConstants
 {
@@ -27,15 +35,17 @@ struct GridConstants
     std::uint32_t width = 0;            ///< The layer's width in pixels.
     std::uint32_t height = 0;           ///< Its height.
     std::uint32_t gridRead = 0;         ///< Heap index of the grid layer, to read.
-    std::uint32_t padding0 = 0;         ///< Unused.
-    std::uint32_t padding1 = 0;         ///< Unused.
-    std::uint32_t padding2 = 0;         ///< Unused.
+    std::uint32_t plane = 0;            ///< GridPlane: 0 the ground (y = 0), 1 the front (z = 0).
+    /// @brief What the cell size follows, in metres: an orthographic view's height; 0 for the camera's distance
+    ///        from the plane (a perspective view).
+    float scale = 0.0F;
+    std::uint32_t padding2 = 0; ///< Unused.
 };
 static_assert(sizeof(GridConstants) == 176, "shaders/DebugGrid.hlsl reads 176 bytes");
 
-/// @brief Draws an endless grid on the plane y = 0 over the scene, before tone mapping: the X axis red, the Z axis
-/// blue,
-///        cells in powers of ten that follow the camera's height, hidden behind geometry.
+/// @brief Draws an endless grid over the scene, before tone mapping: on the ground (y = 0; the X axis red, the Z axis
+///        blue) or the front plane (z = 0, for 2D scenes; the X axis red, the Y axis green), cells in powers of ten
+///        that follow the camera's distance from the plane (or an orthographic view's height), hidden behind geometry.
 ///
 /// Two passes: "Grid" (compute, `csGrid`) writes a straight-alpha RGBA16F layer the size of the scene, testing each
 /// pixel's ray hit against the scene's depth; "Grid composite" (`psComposite`) blends that layer over the scene's
@@ -79,17 +89,23 @@ public:
     /// @param depthTexture The same texture.
     /// @param width        The targets' width in pixels.
     /// @param height       Their height.
+    /// @param plane        The plane it lies on.
+    /// @param scale        What the cell size follows (GridConstants::scale): an orthographic view's height, or 0.
     void addPasses(Renderer::RenderGraph& graph, std::uint32_t frameSlot, const Shader::FrameConstants& frame,
                    Renderer::GraphResource color, Rhi::TextureHandle colorTexture, Renderer::GraphResource depth,
-                   Rhi::TextureHandle depthTexture, std::uint32_t width, std::uint32_t height);
+                   Rhi::TextureHandle depthTexture, std::uint32_t width, std::uint32_t height,
+                   GridPlane plane = GridPlane::Ground, float scale = 0.0F);
 
     /// @brief The constants for a camera, as addPasses() writes them (heap indices left 0). For tests.
     /// @param frame  The camera.
     /// @param width  The layer's width.
     /// @param height Its height.
+    /// @param plane  The plane.
+    /// @param scale  GridConstants::scale.
     /// @return The constants.
     [[nodiscard]] static GridConstants constantsFor(const Shader::FrameConstants& frame, std::uint32_t width,
-                                                    std::uint32_t height);
+                                                    std::uint32_t height, GridPlane plane = GridPlane::Ground,
+                                                    float scale = 0.0F);
 
 private:
     /// @brief Destroys the layer and the buffers (a backend switch, or the end).

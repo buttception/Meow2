@@ -74,6 +74,15 @@ struct EditorWorldDeps
                                                                 std::span<const Renderer::SpriteQuad> quads,
                                                                 std::span<const EntityId> selected);
 
+/// @brief The box around sprite quads in world space: every quad, or only those of `under` and the entities under it
+///        (a parent with sprite children, a Tilemap's tiles). What F frames and a scene's bounds include.
+/// @param scene The scene (for parents).
+/// @param quads The gathered quads.
+/// @param under The entity whose quads count, with those under it; entt::null for all.
+/// @return The box, or nothing when no quad counts.
+[[nodiscard]] std::optional<Math::MinMax>
+spriteBounds(const Scene::Scene& scene, std::span<const Renderer::SpriteQuad> quads, entt::entity under = entt::null);
+
 /// @brief The editor's scene: a `Scene` with its transform hierarchy and the registry's components, and the GPU meshes
 ///        its entities draw.
 ///

@@ -69,7 +69,7 @@ The frame is chosen when drawing, from the app's clock, so the SpriteRenderer is
 - **Tilemaps** are on their own page: [Tilemaps](Tilemaps.md). This pass draws them, one quad per tile.
 - **Atlas bleeding**: a linear-filtered sprite from a mipmapped atlas picks up a little of its neighbours when drawn small (smaller mip levels blend across region edges). Leave a few pixels of padding between regions, or turn mipmaps off for the atlas (the `Animation2D` test scene shows it).
 - **2D scenes** are on their own page: [2D scenes](Scenes2D.md).
-- **Picking:** clicking a sprite selects it (#260, [Editor → Selecting in the viewport](Editor.md#selecting-in-the-viewport)); the selection is outlined around its whole rectangle (#266). Its bounds for framing the camera on it (F) are still to come.
+- **Picking:** clicking a sprite selects it (#260, [Editor → Selecting in the viewport](Editor.md#selecting-in-the-viewport)); the selection is outlined around its whole rectangle (#266), and F frames it (#268).
 
 ## Tests
 
