@@ -12,11 +12,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <map>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace Meow2::Physics2D
@@ -108,6 +110,40 @@ struct ProxyPoints
     int count = 0;
     float radius = 0.0F;
 };
+
+/// @brief A character: its description, where it is, and what its last move found.
+struct CharacterRecord
+{
+    CharacterDesc desc{};
+    b2Capsule capsule{};         ///< Relative to its feet.
+    b2QueryFilter sweepFilter{}; ///< For b2World_CastMover: solid shapes that block its layer (the upper mask bits).
+    b2QueryFilter shapeFilter{}; ///< For everything else: every shape its layer collides with (callbacks sort them).
+    float minGroundY = 0.0F;     ///< cos(maxSlope): the least a normal's Y may be to stand on.
+    Math::Vec2 position{};       ///< Its feet.
+    Math::Vec2 velocity{};       ///< What the last move achieved.
+    GroundState ground = GroundState::InAir;
+    Math::Vec2 groundVelocity{};
+};
+
+/// @brief The most planes a character gathers in one place; more are rare (a corner of a few shapes).
+constexpr int c_maxMoverPlanes = 16;
+
+/// @brief The collision planes gathered around a character, for b2SolvePlanes, and the shapes they came from.
+struct MoverPlanes
+{
+    std::array<b2CollisionPlane, c_maxMoverPlanes> planes{};
+    std::array<b2ShapeId, c_maxMoverPlanes> shapes{};
+    int count = 0;
+};
+
+/// @brief What's under a character's feet. Plain data.
+struct GroundProbe
+{
+    GroundState state = GroundState::InAir;
+    b2ShapeId shape = b2_nullShapeId; ///< What it stands on (OnGround or OnSteepGround).
+    Math::Vec2 feet{};                ///< Where the feet were probed from.
+    Math::Vec2 rest{};                ///< OnGround: where the feet just touch the ground, straight above or below.
+};
 } // namespace
 
 /// @brief The Box2D world and our records around it.
@@ -128,6 +164,10 @@ struct PhysicsWorld2D::Impl
     std::vector<SensorEvent> sensorEvents;
     std::vector<ContactEvent> pendingContactEnds; ///< Ends from destroyBody(), reported with the next step.
     std::vector<SensorEvent> pendingSensorEnds;
+    std::unordered_set<std::uint64_t> joints;            ///< Our joints, packed; a body's leave with it.
+    b2BodyId worldAnchor{};                              ///< A static body with no shapes: joints' "world" end.
+    std::map<std::uint64_t, CharacterRecord> characters; ///< By CharacterId::value.
+    std::uint64_t nextCharacter = 1;                     ///< Never reused, so an old id stays refused.
 
     Impl(const PhysicsWorldDeps& deps, const PhysicsWorldDesc& worldDesc)
         : jobs(deps.jobs)
@@ -217,6 +257,39 @@ struct PhysicsWorld2D::Impl
         const BodyId body = bodyOf(shape);
         return isSet(body) && body != filter.ignore && (filter.sensors || !b2Shape_IsSensor(shape));
     }
+
+    /// @brief The static body joints to the world hold on to, made the first time one is asked for.
+    b2BodyId anchorBody()
+    {
+        if (!b2Body_IsValid(worldAnchor))
+        {
+            const b2BodyDef def = b2DefaultBodyDef(); // static, at the origin, no shapes: nothing collides with it
+            worldAnchor = b2CreateBody(world, &def);
+        }
+        return worldAnchor;
+    }
+
+    [[nodiscard]] CharacterRecord& character(CharacterId id)
+    {
+        const auto found = characters.find(id.value);
+        MEOW2_ASSERT(found != characters.end(), "the character isn't in this world");
+        return found->second;
+    }
+
+    [[nodiscard]] const CharacterRecord& character(CharacterId id) const
+    {
+        const auto found = characters.find(id.value);
+        MEOW2_ASSERT(found != characters.end(), "the character isn't in this world");
+        return found->second;
+    }
+
+    // The character mover (moveCharacter()), in the order it uses them.
+    void collidePlanes(const CharacterRecord& mover, Math::Vec2 position, MoverPlanes& planes) const;
+    [[nodiscard]] float sweep(const CharacterRecord& mover, Math::Vec2 position, Math::Vec2 delta) const;
+    [[nodiscard]] Math::Vec2 slide(const CharacterRecord& mover, Math::Vec2 position, Math::Vec2 delta,
+                                   MoverPlanes& planes) const;
+    [[nodiscard]] bool walkable(const CharacterRecord& mover, Math::Vec2 feet, b2Vec2 normal) const;
+    [[nodiscard]] GroundProbe probeGround(const CharacterRecord& mover, Math::Vec2 position) const;
 
     void addShapes(const BodyDesc& bodyDesc, BodyRecord& body);
     void collectEvents();
@@ -323,6 +396,14 @@ void PhysicsWorld2D::Impl::addShapes(const BodyDesc& bodyDesc, BodyRecord& body)
     def.material.restitution = bodyDesc.restitution;
     def.density = bodyDesc.density;
     def.filter = filterOf(bodyDesc.layer);
+    // Characters' sweeps (b2World_CastMover) take no callback, so what they see is chosen by bits: the upper 32 bits
+    // of a shape's mask say which layers' characters it blocks (categories use only the lower 32, so bodies never
+    // match on them). Sensors and one-way platforms block none there: the character skips sensors, and handles one-way
+    // platforms itself, since whether one holds depends on the direction.
+    if (!bodyDesc.sensor && !bodyDesc.oneWay)
+    {
+        def.filter.maskBits |= def.filter.maskBits << 32U;
+    }
     def.isSensor = bodyDesc.sensor;
     def.enableSensorEvents = true; // seen by sensors (and, on a sensor, reporting what it sees)
     def.enableContactEvents = !bodyDesc.sensor;
@@ -643,6 +724,13 @@ Result<void> PhysicsWorld2D::destroyBody(BodyId body)
         return fail(ErrorCode::NotFound, "the body isn't in this world");
     }
     m_impl->endTouches(body);
+    // Box2D destroys the body's joints with it: forget them.
+    std::vector<b2JointId> joints(static_cast<std::size_t>(b2Body_GetJointCount(found->second->handle)));
+    b2Body_GetJoints(found->second->handle, joints.data(), static_cast<int>(joints.size()));
+    for (const b2JointId joint : joints)
+    {
+        m_impl->joints.erase(packId(joint));
+    }
     for (const std::uint64_t shape : found->second->shapes)
     {
         m_impl->shapeBodies.erase(shape);
@@ -892,5 +980,518 @@ std::span<const SensorEvent> PhysicsWorld2D::sensorEvents() const
 std::uint64_t PhysicsWorld2D::userData(BodyId body) const
 {
     return m_impl->record(body).userData;
+}
+
+// --- Joints -------------------------------------------------------------------------------------------------------
+
+namespace
+{
+/// @brief The joint a packed JointId names (packId() backwards).
+b2JointId unpackJoint(std::uint64_t value)
+{
+    b2JointId id{};
+    id.index1 = static_cast<std::int32_t>(static_cast<std::uint32_t>(value & 0xFFFFFFFFU));
+    id.generation = static_cast<std::uint16_t>((value >> 32U) & 0xFFFFU);
+    id.world0 = static_cast<std::uint16_t>((value >> 48U) & 0xFFFFU);
+    return id;
+}
+
+/// @brief A joint frame on a body: at a world point, turned to a world rotation, in the body's local space.
+b2Transform frameOn(b2BodyId body, Math::Vec2 point, b2Rot rotation)
+{
+    return b2Transform{.p = b2Body_GetLocalPoint(body, b2ToPos(toB2(point))),
+                       .q = b2InvMulRot(b2Body_GetRotation(body), rotation)};
+}
+} // namespace
+
+Result<JointId> PhysicsWorld2D::createJoint(const JointDesc& desc)
+{
+    if (Result<void> valid = validateJointDesc(desc); !valid)
+    {
+        return Unexpected<Error>{valid.error()};
+    }
+    if (!contains(desc.bodyA) || (isSet(desc.bodyB) && !contains(desc.bodyB)))
+    {
+        return fail(ErrorCode::InvalidArgument, "a joint's body isn't in this world");
+    }
+    const b2BodyId a = m_impl->handle(desc.bodyA);
+    const b2BodyId b = isSet(desc.bodyB) ? m_impl->handle(desc.bodyB) : m_impl->anchorBody();
+    if (b2Body_GetType(a) != b2_dynamicBody && b2Body_GetType(b) != b2_dynamicBody)
+    {
+        return fail(ErrorCode::InvalidArgument, "a joint needs a dynamic body: neither of these is moved by forces");
+    }
+
+    // Both frames start lined up in world space, so a hinge's angle and a slider's position count from 0 here. A
+    // slider moves along its frames' X axis, so theirs is turned onto the axis.
+    b2Rot rotation = b2Rot_identity;
+    if (desc.type == JointType::Slider)
+    {
+        rotation = b2MakeRotFromUnitVector(b2Normalize(toB2(desc.axis)));
+    }
+    // Each type's defaults fill the rest of its base (event thresholds, draw scale). Box2D measures its body B
+    // against its body A, and ours measures body A against body B (or the world), so they go in the other way round:
+    // a slider's position is then how far our A has moved along the axis, a hinge's angle how far it has turned.
+    const auto place = [&](b2JointDef& base)
+    {
+        base.bodyIdA = b;
+        base.bodyIdB = a;
+        base.localFrameA = frameOn(b, desc.type == JointType::Distance ? desc.anchorB : desc.anchor, rotation);
+        base.localFrameB = frameOn(a, desc.anchor, rotation);
+        base.collideConnected = desc.collideConnected;
+    };
+
+    b2JointId joint{};
+    switch (desc.type)
+    {
+        case JointType::Fixed:
+        {
+            b2WeldJointDef def = b2DefaultWeldJointDef();
+            place(def.base); // stiffness 0: rigid
+            joint = b2CreateWeldJoint(m_impl->world, &def);
+            break;
+        }
+        case JointType::Hinge:
+        {
+            b2RevoluteJointDef def = b2DefaultRevoluteJointDef();
+            place(def.base);
+            def.enableLimit = desc.limited;
+            def.lowerAngle = desc.minLimit;
+            def.upperAngle = desc.maxLimit;
+            joint = b2CreateRevoluteJoint(m_impl->world, &def);
+            break;
+        }
+        case JointType::Slider:
+        {
+            b2PrismaticJointDef def = b2DefaultPrismaticJointDef();
+            place(def.base);
+            def.enableLimit = desc.limited;
+            def.lowerTranslation = desc.minLimit;
+            def.upperTranslation = desc.maxLimit;
+            joint = b2CreatePrismaticJoint(m_impl->world, &def);
+            break;
+        }
+        case JointType::Distance:
+        {
+            b2DistanceJointDef def = b2DefaultDistanceJointDef();
+            place(def.base);
+            const b2Vec2 apart = b2Sub(toB2(desc.anchorB), toB2(desc.anchor));
+            def.length = std::clamp(b2Length(apart), desc.minLimit, desc.maxLimit);
+            def.minLength = desc.minLimit;
+            def.maxLength = desc.maxLimit;
+            def.enableLimit = true;
+            // A rod (min = max) is Box2D's rigid distance joint. A range is its spring with no stiffness, which
+            // leaves the distance free between the limits: a rope.
+            def.enableSpring = desc.minLimit < desc.maxLimit;
+            def.hertz = 0.0F;
+            def.dampingRatio = 0.0F;
+            joint = b2CreateDistanceJoint(m_impl->world, &def);
+            break;
+        }
+    }
+    if (!b2Joint_IsValid(joint))
+    {
+        return fail(ErrorCode::OutOfMemory, "Box2D couldn't make the joint");
+    }
+    b2Body_SetAwake(a, true);
+    if (b2Body_GetType(b) == b2_dynamicBody)
+    {
+        b2Body_SetAwake(b, true);
+    }
+    m_impl->joints.insert(packId(joint));
+    return JointId{packId(joint)};
+}
+
+void PhysicsWorld2D::destroyJoint(JointId joint)
+{
+    if (!contains(joint))
+    {
+        return;
+    }
+    m_impl->joints.erase(joint.value);
+    b2DestroyJoint(unpackJoint(joint.value));
+}
+
+bool PhysicsWorld2D::contains(JointId joint) const
+{
+    return joint.value != 0 && m_impl->joints.contains(joint.value) && b2Joint_IsValid(unpackJoint(joint.value));
+}
+
+// --- Characters ---------------------------------------------------------------------------------------------------
+//
+// Box2D's mover functions do the hard part (Erin Catto's "geometric mover", samples/geometric_mover.cpp): gather the
+// planes of what the capsule touches (b2World_CollideMover), find the movement closest to the wanted one that
+// leaves every plane behind (b2SolvePlanes), then sweep the capsule along it so it can't pass through anything thin
+// (b2World_CastMover), a few times over. Around that: ground that's too steep is a wall to walking, steps are
+// climbed by trying the move again from higher up, the feet are kept on the ground going down, one-way platforms
+// hold only from above, and dynamic bodies walked into get a nudge.
+
+namespace
+{
+/// @brief How many collide-solve-sweep rounds a move takes at most (the sample's 5).
+constexpr int c_moverIterations = 5;
+
+/// @brief A move shorter than this ends the rounds early, metres.
+constexpr float c_moverTolerance = 0.01F;
+
+/// @brief How far below its feet a character looks for ground, metres: a little more than the gap Box2D's sweeps
+///        leave (a linear slop), so a character standing still stays on the ground.
+constexpr float c_groundProbe = 0.05F;
+
+/// @brief A normal whose Y is at most this is a wall or a ceiling, not ground, even steep ground.
+constexpr float c_minSteepY = 0.05F;
+
+/// @brief How far inside the edge of a surface the capsule touches at a corner its slope is read, metres.
+constexpr float c_edgeInset = 0.02F;
+
+/// @brief How far above and below that point the ray that reads it reaches, metres.
+constexpr float c_edgeReach = 0.05F;
+
+/// @brief Whether a one-way platform's shape holds something on that side of it.
+/// @param shape  The platform's shape.
+/// @param normal From the platform towards the thing.
+bool oneWayHolds(b2ShapeId shape, b2Vec2 normal)
+{
+    const auto* body = static_cast<const BodyRecord*>(b2Shape_GetUserData(shape));
+    if (body == nullptr || !body->oneWay)
+    {
+        return true;
+    }
+    const b2Vec2 up = b2RotateVector(b2Body_GetRotation(body->handle), toB2(body->oneWayUp));
+    return b2Dot(normal, up) >= c_oneWayMinCos;
+}
+
+/// @brief Whether a shape is a one-way platform's.
+bool isOneWay(b2ShapeId shape)
+{
+    const auto* body = static_cast<const BodyRecord*>(b2Shape_GetUserData(shape));
+    return body != nullptr && body->oneWay;
+}
+} // namespace
+
+void PhysicsWorld2D::Impl::collidePlanes(const CharacterRecord& mover, Math::Vec2 position, MoverPlanes& planes) const
+{
+    planes.count = 0;
+    const auto gather = [](b2ShapeId shape, const b2PlaneResult* result, void* context) -> bool
+    {
+        auto& out = *static_cast<MoverPlanes*>(context);
+        if (b2Shape_IsSensor(shape) || !oneWayHolds(shape, result->plane.normal))
+        {
+            return true; // sensors don't block; a one-way platform only from its up side
+        }
+        if (out.count < c_maxMoverPlanes)
+        {
+            out.planes[out.count] =
+                b2CollisionPlane{.plane = result->plane, .pushLimit = FLT_MAX, .push = 0.0F, .clipVelocity = true};
+            out.shapes[out.count] = shape;
+            ++out.count;
+        }
+        return true;
+    };
+    b2World_CollideMover(world, b2ToPos(toB2(position)), &mover.capsule, mover.shapeFilter, gather, &planes);
+}
+
+float PhysicsWorld2D::Impl::sweep(const CharacterRecord& mover, Math::Vec2 position, Math::Vec2 delta) const
+{
+    const b2Pos origin = b2ToPos(toB2(position));
+    float fraction = b2World_CastMover(world, origin, &mover.capsule, toB2(delta), mover.sweepFilter);
+
+    // One-way platforms aren't in the sweep's filter: they stop the capsule only coming onto their up side. Shapes
+    // it already overlaps are let through, as b2World_CastMover does, so a character halfway up through one carries
+    // on (the planes lift it out once it's mostly above).
+    struct OneWay
+    {
+        float fraction;
+        b2Vec2 delta;
+    };
+    OneWay oneWay{.fraction = fraction, .delta = toB2(delta)};
+    const auto onto = [](b2ShapeId shape, b2Pos /*point*/, b2Vec2 normal, float hitFraction, void* context) -> float
+    {
+        auto& self = *static_cast<OneWay*>(context);
+        if (!isOneWay(shape) || hitFraction <= 0.0F || b2Shape_IsSensor(shape) || !oneWayHolds(shape, normal) ||
+            b2Dot(self.delta, normal) >= 0.0F)
+        {
+            return -1.0F; // not in the way: keep looking
+        }
+        self.fraction = std::min(self.fraction, hitFraction);
+        return hitFraction;
+    };
+    const b2Vec2 centres[2] = {mover.capsule.center1, mover.capsule.center2};
+    const b2ShapeProxy proxy = b2MakeProxy(centres, 2, mover.capsule.radius);
+    b2World_CastShape(world, origin, &proxy, toB2(delta), mover.shapeFilter, onto, &oneWay);
+    return oneWay.fraction;
+}
+
+Math::Vec2 PhysicsWorld2D::Impl::slide(const CharacterRecord& mover, Math::Vec2 position, Math::Vec2 delta,
+                                       MoverPlanes& planes) const
+{
+    const b2Vec2 start = toB2(position);
+    const b2Vec2 target = b2Add(start, toB2(delta));
+    b2Vec2 at = start;
+    for (int round = 0; round < c_moverIterations; ++round)
+    {
+        collidePlanes(mover, fromB2(at), planes);
+        // Ground too steep to stand on is also a wall to walking: a vertical plane beside it stops the capsule from
+        // being pushed up it sideways, while the real plane still lets it slide down.
+        std::array<b2CollisionPlane, 2 * c_maxMoverPlanes> solved{};
+        int count = 0;
+        for (int i = 0; i < planes.count; ++i)
+        {
+            solved[static_cast<std::size_t>(count++)] = planes.planes[static_cast<std::size_t>(i)];
+            const b2Plane plane = planes.planes[static_cast<std::size_t>(i)].plane;
+            if (plane.normal.y > c_minSteepY && !walkable(mover, fromB2(at), plane.normal))
+            {
+                b2CollisionPlane wall = planes.planes[static_cast<std::size_t>(i)];
+                wall.plane.normal = b2Normalize(b2Vec2{plane.normal.x, 0.0F});
+                wall.clipVelocity = false;
+                solved[static_cast<std::size_t>(count++)] = wall;
+            }
+        }
+        const b2PlaneSolverResult result = b2SolvePlanes(b2Sub(target, at), solved.data(), count);
+        const float fraction = sweep(mover, fromB2(at), fromB2(result.delta));
+        const b2Vec2 moved = b2MulSV(fraction, result.delta);
+        at = b2Add(at, moved);
+        if (b2LengthSquared(moved) < c_moverTolerance * c_moverTolerance)
+        {
+            break;
+        }
+    }
+    collidePlanes(mover, fromB2(at), planes); // where it ended, for the caller
+    return fromB2(at);
+}
+
+bool PhysicsWorld2D::Impl::walkable(const CharacterRecord& mover, Math::Vec2 feet, b2Vec2 normal) const
+{
+    if (normal.y >= mover.minGroundY)
+    {
+        return true;
+    }
+    if (normal.y <= c_minSteepY)
+    {
+        return false;
+    }
+    // A round end resting on a corner gets a slanted normal from it whatever the ground beyond is like: the edge of
+    // a step, or of a ledge it stands half off. The corner counts as the ground it's the edge of, when it's no higher
+    // than a step, so the capsule rolls up over low steps and stands on ledges; a ray just inside the edge reads that
+    // ground's own slope. A real slope gives the ray its own steep normal.
+    const float radius = mover.desc.radius;
+    if (radius * (1.0F - normal.y) > mover.desc.stepHeight + c_moverTolerance)
+    {
+        return false;
+    }
+    const float inward = normal.x > 0.0F ? -c_edgeInset : c_edgeInset;
+    const b2Vec2 touch{feet.x - normal.x * radius + inward, feet.y + radius - normal.y * radius + c_edgeReach};
+    struct Closest
+    {
+        float fraction = 2.0F;
+        b2Vec2 normal{};
+    };
+    Closest closest;
+    const auto keep = [](b2ShapeId shape, b2Pos /*point*/, b2Vec2 hitNormal, float fraction, void* context) -> float
+    {
+        auto& self = *static_cast<Closest*>(context);
+        if (b2Shape_IsSensor(shape) || !oneWayHolds(shape, hitNormal))
+        {
+            return -1.0F; // not ground: keep looking
+        }
+        if (fraction < self.fraction)
+        {
+            self = Closest{.fraction = fraction, .normal = hitNormal};
+        }
+        return fraction;
+    };
+    b2World_CastRay(world, b2ToPos(touch), b2Vec2{0.0F, -2.0F * c_edgeReach}, mover.shapeFilter, keep, &closest);
+    return closest.fraction <= 1.0F && closest.normal.y >= mover.minGroundY;
+}
+
+GroundProbe PhysicsWorld2D::Impl::probeGround(const CharacterRecord& mover, Math::Vec2 position) const
+{
+    // The planes the capsule would touch a little lower down: ground it can walk on wins over steep ground, and the
+    // flattest of each kind says what it stands on.
+    const Math::Vec2 lowered{position.x, position.y - c_groundProbe};
+    MoverPlanes planes;
+    collidePlanes(mover, lowered, planes);
+    GroundProbe probe;
+    probe.feet = position;
+    probe.rest = position;
+    float best = c_minSteepY;
+    float lift = -FLT_MAX;
+    for (int i = 0; i < planes.count; ++i)
+    {
+        const b2Plane plane = planes.planes[static_cast<std::size_t>(i)].plane;
+        if (plane.normal.y <= c_minSteepY)
+        {
+            continue;
+        }
+        const GroundState state =
+            walkable(mover, lowered, plane.normal) ? GroundState::OnGround : GroundState::OnSteepGround;
+        if (state == GroundState::OnGround)
+        {
+            // How far up from `lowered` the feet must be to just touch it (the offset is how deep it reaches in).
+            lift = std::max(lift, plane.offset / plane.normal.y);
+        }
+        const bool better = (state == GroundState::OnGround && probe.state != GroundState::OnGround) ||
+                            (state == probe.state && plane.normal.y > best) || probe.state == GroundState::InAir;
+        if (!better)
+        {
+            continue;
+        }
+        best = plane.normal.y;
+        probe.state = state;
+        probe.shape = planes.shapes[static_cast<std::size_t>(i)];
+    }
+    if (probe.state == GroundState::OnGround)
+    {
+        probe.rest = Math::Vec2{position.x, lowered.y + lift};
+    }
+    return probe;
+}
+
+Result<CharacterId> PhysicsWorld2D::createCharacter(const CharacterDesc& desc)
+{
+    if (Result<void> valid = validateCharacterDesc(desc, m_impl->desc.layerCount); !valid)
+    {
+        return Unexpected<Error>{valid.error()};
+    }
+    CharacterRecord record;
+    record.desc = desc;
+    record.capsule = b2Capsule{.center1 = b2Vec2{0.0F, desc.radius},
+                               .center2 = b2Vec2{0.0F, desc.height - desc.radius},
+                               .radius = desc.radius};
+    const std::uint64_t layers = m_impl->filterOf(desc.layer).maskBits;
+    record.sweepFilter = b2QueryFilter{.categoryBits = std::uint64_t{1} << (32U + desc.layer), .maskBits = layers};
+    record.shapeFilter = b2QueryFilter{.categoryBits = std::uint64_t{1} << desc.layer, .maskBits = layers};
+    record.minGroundY = std::cos(desc.maxSlope);
+    record.position = desc.position;
+    const CharacterId id{m_impl->nextCharacter++};
+    m_impl->characters.emplace(id.value, record);
+    return id;
+}
+
+void PhysicsWorld2D::destroyCharacter(CharacterId character)
+{
+    m_impl->characters.erase(character.value);
+}
+
+bool PhysicsWorld2D::contains(CharacterId character) const
+{
+    return m_impl->characters.contains(character.value);
+}
+
+void PhysicsWorld2D::moveCharacter(CharacterId character, Math::Vec2 velocity, float seconds)
+{
+    MEOW2_ASSERT(seconds > 0.0F, "a move must be longer than 0");
+    Impl& impl = *m_impl;
+    CharacterRecord& mover = impl.character(character);
+    const Math::Vec2 start = mover.position;
+    const bool wasOnGround = mover.ground == GroundState::OnGround;
+    const Math::Vec2 delta{velocity.x * seconds, velocity.y * seconds};
+    MoverPlanes planes;
+    Math::Vec2 at = impl.slide(mover, start, delta, planes);
+
+    // A step: walking on the ground got blocked. Try the same walk from up to the step height higher, then down
+    // again; keep it if that lands on ground and gets further.
+    const float stepHeight = mover.desc.stepHeight;
+    if (wasOnGround && stepHeight > 0.0F && std::abs(delta.x) > 1e-4F &&
+        std::abs(at.x - start.x) < std::abs(delta.x) * 0.9F)
+    {
+        const float up = stepHeight * impl.sweep(mover, start, Math::Vec2{0.0F, stepHeight});
+        MoverPlanes stepPlanes;
+        const Math::Vec2 across =
+            impl.slide(mover, Math::Vec2{start.x, start.y + up}, Math::Vec2{delta.x, 0.0F}, stepPlanes);
+        const float drop = up + c_groundProbe;
+        const float down = drop * impl.sweep(mover, across, Math::Vec2{0.0F, -drop});
+        const Math::Vec2 landed{across.x, across.y - down};
+        if (down < drop && impl.probeGround(mover, landed).state == GroundState::OnGround &&
+            std::abs(landed.x - start.x) > std::abs(at.x - start.x) + 1e-3F)
+        {
+            at = landed;
+            impl.collidePlanes(mover, at, planes);
+        }
+    }
+
+    GroundProbe ground = impl.probeGround(mover, at);
+    // Keeping to the ground: walking off the top of a slope or down a step, it follows the ground down (up to the
+    // step height) rather than flying off and landing a moment later.
+    if (wasOnGround && ground.state != GroundState::OnGround && velocity.y <= 0.0F && stepHeight > 0.0F)
+    {
+        const float down = stepHeight * impl.sweep(mover, at, Math::Vec2{0.0F, -stepHeight});
+        const Math::Vec2 lower{at.x, at.y - down};
+        if (const GroundProbe below = impl.probeGround(mover, lower); below.state == GroundState::OnGround)
+        {
+            at = lower;
+            ground = below;
+            impl.collidePlanes(mover, at, planes);
+        }
+    }
+
+    // Nudging dynamic bodies it walked into: an impulse as if its mass bumped them at the speed it was faster than
+    // them by, through their centre (Box2D's mover planes carry no world contact point). A crate it keeps walking
+    // into ends up going its speed, not faster.
+    for (int i = 0; i < planes.count; ++i)
+    {
+        const b2ShapeId shape = planes.shapes[static_cast<std::size_t>(i)];
+        const b2BodyId body = b2Shape_GetBody(shape);
+        const b2Vec2 normal = planes.planes[static_cast<std::size_t>(i)].plane.normal;
+        if (b2Body_GetType(body) != b2_dynamicBody)
+        {
+            continue;
+        }
+        const float into = -b2Dot(b2Sub(toB2(velocity), b2Body_GetLinearVelocity(body)), normal);
+        if (into > 0.0F)
+        {
+            b2Body_ApplyLinearImpulseToCenter(body, b2MulSV(-mover.desc.mass * into, normal), true);
+        }
+    }
+
+    mover.ground = ground.state;
+    mover.groundVelocity = Math::Vec2{};
+    if (ground.state != GroundState::InAir && b2Shape_IsValid(ground.shape))
+    {
+        const b2BodyId body = b2Shape_GetBody(ground.shape);
+        if (b2Body_GetType(body) != b2_staticBody)
+        {
+            mover.groundVelocity = fromB2(b2Body_GetWorldPointVelocity(body, b2ToPos(toB2(ground.feet))));
+        }
+    }
+    // Moving up faster than the ground under it (a jump, or rising up through a one-way platform) leaves the ground,
+    // even with it still in reach of the probe.
+    if (ground.state != GroundState::InAir && velocity.y > mover.groundVelocity.y + c_moverTolerance)
+    {
+        mover.ground = GroundState::InAir;
+        mover.groundVelocity = Math::Vec2{};
+    }
+    // Standing, the feet are put down on the ground: the sweeps stop short of it by a varying gap, and a landing
+    // leaves it hovering by up to the probe distance.
+    if (mover.ground == GroundState::OnGround)
+    {
+        at = ground.rest;
+    }
+    mover.position = at;
+    mover.velocity = Math::Vec2{(at.x - start.x) / seconds, (at.y - start.y) / seconds};
+}
+
+Math::Vec2 PhysicsWorld2D::characterPosition(CharacterId character) const
+{
+    return m_impl->character(character).position;
+}
+
+void PhysicsWorld2D::setCharacterPosition(CharacterId character, Math::Vec2 position)
+{
+    m_impl->character(character).position = position;
+}
+
+Math::Vec2 PhysicsWorld2D::characterVelocity(CharacterId character) const
+{
+    return m_impl->character(character).velocity;
+}
+
+GroundState PhysicsWorld2D::characterGround(CharacterId character) const
+{
+    return m_impl->character(character).ground;
+}
+
+Math::Vec2 PhysicsWorld2D::characterGroundVelocity(CharacterId character) const
+{
+    return m_impl->character(character).groundVelocity;
 }
 } // namespace Meow2::Physics2D

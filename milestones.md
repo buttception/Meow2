@@ -306,7 +306,8 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - ✅ **PR 5 2D view, picking and depth** — #260 / PR #261 (owner request 2026-12-01): the toolbar's 2D button (`viewport.set2DView`) lets the editor camera orbit and fly in a 2D scene, keeping the framing; sprites and tiles picked by clicking; parallax from a perspective camera and Z; each viewport's sprites drawn with its own camera
 - ✅ **PR 6 Painting tiles** — #263 / PR #265: a Tile palette dock (the tileset's tiles, Select/Brush/Fill/Erase), painting in the editor viewport with the hovered cell outlined, one undo step per stroke, Ctrl + click to pick a tile; `tilemap.floodFill`, `tilemap.setTiles` `preview`/`from`, `tilePalette.*`
 - ✅ **PR 3 2D scenes** — #256 / PR #257 (owner request 2026-11-29): a scene setting (`Environment.mode`, `background`), File → New 2D scene, the editor's orthographic front view and planar gizmo, the background instead of the sky; `RigidBody2D` and `Collider2D` (box, circle, capsule, one-way, sensor) run by Play on Box2D; test scenes in the local test project
-- Later: 2D joints and a 2D character, parallax helpers (the selection outline for sprites came with #266 / PR #267; framing sprites with F and the XY grid with #268 / PR #269)
+- ✅ **2D joints and a 2D character** — #270 / PR #271: `Joint2D` (fixed, hinge, slider, distance) and `CharacterController2D` (walks, jumps, steps, slopes, one-way platforms, moving platforms) on Box2D's joints and mover functions, driven by A, D and Space in Play
+- Later: parallax helpers (the selection outline for sprites came with #266 / PR #267; framing sprites with F and the XY grid with #268 / PR #269)
 - Later: **Live2D-style animation**, our own (owner decision 2026-11-29): layered 2D meshes that deform with parameters (breathing, blinking, head turns) and bones, edited in the editor; no Cubism SDK
 - Later: **2D performance** (owner request 2026-11-29), measured first, each where a game needs it:
   - **Culling:** sprites outside the camera skipped before upload, found through a spatial grid in big levels
@@ -421,3 +422,4 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - 2026-12-01 — Owner request: drag number fields in the Inspector to change them (#262 / PR #264), an editor improvement alongside M9.
 - 2026-12-01 — M9 PR 6: painting tiles (#263 / PR #265).
 - 2026-12-03 — Sprite framing (F) and the XY grid in 2D scenes (#268 / PR #269).
+- 2026-12-04 — 2D joints and a 2D character controller (#270 / PR #271).

@@ -26,15 +26,17 @@ namespace Meow2::Editor
 /// @brief What PlayMode works with. Plain data; everything must outlive it.
 struct PlayModeDeps
 {
-    EditorCommandRegistry& commands;     ///< Where `play.*` are registered.
-    UndoStack& history;                  ///< Paused while playing.
-    EditorWorld& world;                  ///< The scene that plays.
-    Jobs::JobSystem& jobs;               ///< Runs the physics step.
-    Physics::PhysicsLibrary* physics;    ///< The physics library; null: Play is refused (no physics in this run).
-    Log::Logger& log;                    ///< Receives what couldn't be simulated.
-    Input::InputSystem* input = nullptr; ///< Drives `playerInput` characters (W, A, S, D, Space); null: nothing does.
+    EditorCommandRegistry& commands;  ///< Where `play.*` are registered.
+    UndoStack& history;               ///< Paused while playing.
+    EditorWorld& world;               ///< The scene that plays.
+    Jobs::JobSystem& jobs;            ///< Runs the physics step.
+    Physics::PhysicsLibrary* physics; ///< The physics library; null: Play is refused (no physics in this run).
+    Log::Logger& log;                 ///< Receives what couldn't be simulated.
+    /// @brief Drives `playerInput` characters (W, A, S, D and Space; in 2D A and D or the arrows, and Space); null:
+    ///        nothing does.
+    Input::InputSystem* input = nullptr;
     Physics2D::PhysicsLibrary2D* physics2D =
-        nullptr; ///< 2D physics (RigidBody2D, Collider2D); null: 2D bodies don't move.
+        nullptr; ///< 2D physics (RigidBody2D, Collider2D, Joint2D, CharacterController2D); null: they don't move.
 };
 
 /// @brief Play and Stop (owner decision 2026-11-27: Stop restores the scene, like Unity and Unreal).

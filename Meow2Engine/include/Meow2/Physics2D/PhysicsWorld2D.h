@@ -50,6 +50,9 @@ struct PhysicsWorldDeps
 ///   is the same on every run. Bodies that fall asleep keep touching. Destroying a body ends its touches at once
 ///   (its End events come with the next step).
 /// - **Queries** (castRay(), castShape(), overlap()) see the bodies as of the last step or change.
+/// - **Joints** (createJoint()) hold bodies together, or a body to the world; they go with either body.
+/// - **Characters** (createCharacter()) are capsules moved by code with moveCharacter(), not bodies: bodies don't
+///   collide with them, queries don't see them, and they don't see sensors.
 /// - **Determinism:** the same bodies, created in the same order, stepped with the same times give the same results,
 ///   whatever the number of threads, on every platform (Box2D is cross-platform deterministic).
 /// @par Thread safety
@@ -233,6 +236,76 @@ public:
     /// @return Its user data.
     /// @pre contains(body) (asserted).
     [[nodiscard]] std::uint64_t userData(BodyId body) const;
+
+    /// @brief Joins two bodies, or a body and the world (JointDesc::bodyB unset). The bodies keep the joint's
+    ///        relation from then on; destroying either body destroys its joints.
+    /// @param desc The joint.
+    /// @return Its id, or ErrorCode::InvalidArgument for a body that doesn't exist, the same body twice, two bodies
+    ///         neither of which is dynamic, a zero slider axis, values that aren't finite or limits out of range.
+    [[nodiscard]] Result<JointId> createJoint(const JointDesc& desc);
+
+    /// @brief Removes a joint; the bodies move freely again.
+    /// @param joint The joint; an id that isn't (or is no longer) a joint is ignored.
+    void destroyJoint(JointId joint);
+
+    /// @brief Whether a joint exists (it's destroyed with either of its bodies).
+    /// @param joint The joint.
+    /// @return True if it does.
+    [[nodiscard]] bool contains(JointId joint) const;
+
+    /// @brief Makes a character controller (CharacterDesc).
+    /// @param desc The character.
+    /// @return Its id, or ErrorCode::InvalidArgument for bad sizes, slope, step, mass or layer.
+    [[nodiscard]] Result<CharacterId> createCharacter(const CharacterDesc& desc);
+
+    /// @brief Removes a character.
+    /// @param character The character; an id that isn't (or is no longer) one is ignored.
+    void destroyCharacter(CharacterId character);
+
+    /// @brief Whether a character exists.
+    /// @param character The character.
+    /// @return True if it does.
+    [[nodiscard]] bool contains(CharacterId character) const;
+
+    /// @brief Moves a character for one step at a velocity, colliding with bodies: it slides along walls, climbs
+    ///        steps up to its step height, keeps to the ground going down slopes and steps, lands on one-way
+    ///        platforms (and passes up through them), and nudges dynamic bodies. Gravity is the caller's: include
+    ///        it in `velocity` (characters aren't simulated). Call it between steps, not during one.
+    /// @param character The character.
+    /// @param velocity  m/s, gravity included.
+    /// @param seconds   The step, > 0.
+    /// @pre The character exists (asserted).
+    void moveCharacter(CharacterId character, Math::Vec2 velocity, float seconds);
+
+    /// @brief Where a character's feet are.
+    /// @param character The character.
+    /// @return Its position.
+    /// @pre The character exists (asserted).
+    [[nodiscard]] Math::Vec2 characterPosition(CharacterId character) const;
+
+    /// @brief Puts a character somewhere at once (a teleport). Its ground state stays until the next move.
+    /// @param character The character.
+    /// @param position  Where its feet go.
+    /// @pre The character exists (asserted).
+    void setCharacterPosition(CharacterId character, Math::Vec2 position);
+
+    /// @brief The velocity a character moved at in its last moveCharacter() (after collisions).
+    /// @param character The character.
+    /// @return m/s.
+    /// @pre The character exists (asserted).
+    [[nodiscard]] Math::Vec2 characterVelocity(CharacterId character) const;
+
+    /// @brief What a character stands on, after its last moveCharacter().
+    /// @param character The character.
+    /// @return Its ground state.
+    /// @pre The character exists (asserted).
+    [[nodiscard]] GroundState characterGround(CharacterId character) const;
+
+    /// @brief The velocity of what a character stands on (a moving platform), for the caller to add when walking.
+    /// @param character The character.
+    /// @return m/s; zero in the air or on something still.
+    /// @pre The character exists (asserted).
+    [[nodiscard]] Math::Vec2 characterGroundVelocity(CharacterId character) const;
 
     /// @brief The backend's state.
     struct Impl;

@@ -515,3 +515,388 @@ TEST(PhysicsMemory2DTest, MemoryTagged)
     }
     EXPECT_EQ(Memory::globalTracker().stats(Memory::MemTag::Physics).currentBytes, before) << "all of it given back";
 }
+
+// T1 (#270): a fixed joint pins a box to the world, and welds a second box to the first, so neither falls.
+TEST_F(PhysicsWorld2DTest, FixedJointHoldsBodiesTogether)
+{
+    const Result<BodyId> a = m_world->createBody({.shape = BoxShape{Vec2{0.5F, 0.5F}}, .position = Vec2{0.0F, 5.0F}});
+    const Result<BodyId> b = m_world->createBody({.shape = BoxShape{Vec2{0.5F, 0.5F}}, .position = Vec2{1.2F, 5.0F}});
+    ASSERT_TRUE(a && b);
+    const Result<JointId> pin =
+        m_world->createJoint({.type = JointType::Fixed, .bodyA = *a, .anchor = Vec2{0.0F, 5.0F}});
+    ASSERT_TRUE(pin) << pin.error().message;
+    const Result<JointId> weld =
+        m_world->createJoint({.type = JointType::Fixed, .bodyA = *a, .bodyB = *b, .anchor = Vec2{0.6F, 5.0F}});
+    ASSERT_TRUE(weld) << weld.error().message;
+    EXPECT_TRUE(m_world->contains(*pin));
+    EXPECT_TRUE(m_world->contains(*weld));
+
+    run(*m_world, 2.0F);
+    EXPECT_NEAR(m_world->position(*a).x, 0.0F, 0.05F);
+    EXPECT_NEAR(m_world->position(*a).y, 5.0F, 0.05F);
+    EXPECT_NEAR(m_world->position(*b).x, 1.2F, 0.1F);
+    EXPECT_NEAR(m_world->position(*b).y, 5.0F, 0.1F) << "held up by the weld, not falling";
+    EXPECT_NEAR(m_world->angle(*b), m_world->angle(*a), 0.02F) << "welded: they turn together";
+}
+
+// T2 (#270): a pendulum on a hinge keeps its distance to the pivot while it swings; with limits it stays inside them.
+TEST_F(PhysicsWorld2DTest, HingeJointSwingsWithinLimits)
+{
+    const Vec2 pivot{0.0F, 5.0F};
+    const Result<BodyId> bob = m_world->createBody({.shape = CircleShape{0.2F}, .position = Vec2{2.0F, 5.0F}});
+    ASSERT_TRUE(bob);
+    ASSERT_TRUE(m_world->createJoint({.type = JointType::Hinge, .bodyA = *bob, .anchor = pivot}));
+    float lowest = 5.0F;
+    for (int i = 0; i < 120; ++i)
+    {
+        m_world->step(c_step);
+        const Vec2 at = m_world->position(*bob);
+        EXPECT_NEAR(std::hypot(at.x - pivot.x, at.y - pivot.y), 2.0F, 0.03F) << "step " << i;
+        lowest = std::min(lowest, at.y);
+    }
+    EXPECT_LT(lowest, 3.2F) << "it swung down under the pivot";
+
+    // Limited to ±30°: a body starting level falls clockwise (negative angles) and stops at -30°.
+    constexpr float c_limit = std::numbers::pi_v<float> / 6.0F;
+    const Result<BodyId> door =
+        m_world->createBody({.shape = BoxShape{Vec2{1.0F, 0.1F}}, .position = Vec2{11.0F, 5.0F}});
+    ASSERT_TRUE(door);
+    ASSERT_TRUE(m_world->createJoint({.type = JointType::Hinge,
+                                      .bodyA = *door,
+                                      .anchor = Vec2{10.0F, 5.0F},
+                                      .limited = true,
+                                      .minLimit = -c_limit,
+                                      .maxLimit = c_limit}));
+    float least = 0.0F;
+    for (int i = 0; i < 120; ++i)
+    {
+        m_world->step(c_step);
+        least = std::min(least, m_world->angle(*door));
+    }
+    EXPECT_GT(least, -c_limit - 0.05F) << "the limit holds";
+    EXPECT_LT(least, -c_limit + 0.05F) << "and it reached it";
+}
+
+// T3 (#270): a slider lets a body move only along its axis, up to its limits.
+TEST_F(PhysicsWorld2DTest, SliderJointMovesAlongItsAxis)
+{
+    const Result<BodyId> car =
+        m_world->createBody({.shape = BoxShape{Vec2{0.5F, 0.25F}}, .position = Vec2{0.0F, 5.0F}});
+    ASSERT_TRUE(car);
+    ASSERT_TRUE(m_world->createJoint({.type = JointType::Slider,
+                                      .bodyA = *car,
+                                      .anchor = Vec2{0.0F, 5.0F},
+                                      .axis = Vec2{2.0F, 0.0F}, // normalised by the joint
+                                      .limited = true,
+                                      .minLimit = -1.0F,
+                                      .maxLimit = 2.0F}));
+    run(*m_world, 0.5F);
+    EXPECT_NEAR(m_world->position(*car).y, 5.0F, 0.01F) << "gravity can't pull it off the axis";
+    m_world->setLinearVelocity(*car, Vec2{5.0F, 3.0F});
+    run(*m_world, 1.0F);
+    EXPECT_NEAR(m_world->position(*car).x, 2.0F, 0.03F) << "stopped at the upper limit";
+    EXPECT_NEAR(m_world->position(*car).y, 5.0F, 0.01F);
+    EXPECT_NEAR(m_world->angle(*car), 0.0F, 0.01F) << "no turning";
+}
+
+// T4 (#270): a rope (0 to 2 m) lets a body fall freely until it's taut, then holds it 2 m from the anchor; a rod keeps
+// its length.
+TEST_F(PhysicsWorld2DTest, DistanceJointKeepsItsRange)
+{
+    const Vec2 hook{0.0F, 6.0F};
+    const Result<BodyId> load = m_world->createBody({.shape = CircleShape{0.2F}, .position = Vec2{0.0F, 5.5F}});
+    ASSERT_TRUE(load);
+    ASSERT_TRUE(m_world->createJoint({.type = JointType::Distance,
+                                      .bodyA = *load,
+                                      .anchor = Vec2{0.0F, 5.5F},
+                                      .anchorB = hook,
+                                      .minLimit = 0.0F,
+                                      .maxLimit = 2.0F}));
+    run(*m_world, 0.1F);
+    EXPECT_NEAR(m_world->linearVelocity(*load).y, -0.981F, 0.05F) << "slack: falling freely";
+    run(*m_world, 3.0F);
+    const Vec2 at = m_world->position(*load);
+    EXPECT_NEAR(std::hypot(at.x - hook.x, at.y - hook.y), 2.0F, 0.03F) << "hanging on the taut rope";
+
+    const Result<BodyId> rodEnd = m_world->createBody({.shape = CircleShape{0.2F}, .position = Vec2{11.0F, 6.0F}});
+    ASSERT_TRUE(rodEnd);
+    ASSERT_TRUE(m_world->createJoint({.type = JointType::Distance,
+                                      .bodyA = *rodEnd,
+                                      .anchor = Vec2{11.0F, 6.0F},
+                                      .anchorB = Vec2{10.0F, 6.0F},
+                                      .minLimit = 1.0F,
+                                      .maxLimit = 1.0F}));
+    for (int i = 0; i < 90; ++i)
+    {
+        m_world->step(c_step);
+        const Vec2 end = m_world->position(*rodEnd);
+        EXPECT_NEAR(std::hypot(end.x - 10.0F, end.y - 6.0F), 1.0F, 0.02F) << "step " << i;
+    }
+}
+
+// T5 (#270): joints refuse bad input, and go with their bodies.
+TEST_F(PhysicsWorld2DTest, JointsRefuseBadInputAndGoWithTheirBodies)
+{
+    const BodyId ground = addGround(*m_world);
+    const Result<BodyId> wall =
+        m_world->createBody({.shape = BoxShape{}, .position = Vec2{5.0F, 1.0F}, .motion = MotionType::Static});
+    const Result<BodyId> box = m_world->createBody({.shape = BoxShape{}, .position = Vec2{0.0F, 3.0F}});
+    const Result<BodyId> gone = m_world->createBody({.shape = BoxShape{}, .position = Vec2{3.0F, 3.0F}});
+    ASSERT_TRUE(wall && box && gone);
+    ASSERT_TRUE(m_world->destroyBody(*gone));
+
+    const auto refused = [this](const JointDesc& desc)
+    {
+        const Result<JointId> joint = m_world->createJoint(desc);
+        return !joint && joint.error().code == ErrorCode::InvalidArgument;
+    };
+    EXPECT_TRUE(refused({.type = JointType::Fixed}));                                  // no body A
+    EXPECT_TRUE(refused({.type = JointType::Fixed, .bodyA = *box, .bodyB = *box}));    // the same body twice
+    EXPECT_TRUE(refused({.type = JointType::Fixed, .bodyA = *gone}));                  // not in the world
+    EXPECT_TRUE(refused({.type = JointType::Fixed, .bodyA = ground, .bodyB = *wall})); // nothing dynamic
+    EXPECT_TRUE(refused({.type = JointType::Fixed, .bodyA = ground}));                 // static to the world
+    EXPECT_TRUE(refused({.type = JointType::Slider, .bodyA = *box, .axis = Vec2{}}));  // no axis
+    EXPECT_TRUE(
+        refused({.type = JointType::Hinge, .bodyA = *box, .limited = true, .minLimit = 0.5F, .maxLimit = 1.0F}));
+    EXPECT_TRUE(
+        refused({.type = JointType::Slider, .bodyA = *box, .limited = true, .minLimit = 1.0F, .maxLimit = 2.0F}));
+    EXPECT_TRUE(refused({.type = JointType::Distance, .bodyA = *box, .minLimit = 0.0F, .maxLimit = 0.0F}));
+    EXPECT_TRUE(refused({.type = JointType::Distance, .bodyA = *box, .minLimit = 2.0F, .maxLimit = 1.0F}));
+    EXPECT_TRUE(refused({.type = JointType::Fixed, .bodyA = *box, .anchor = Vec2{std::nanf(""), 0.0F}}));
+
+    const Result<JointId> joint =
+        m_world->createJoint({.type = JointType::Hinge, .bodyA = *box, .bodyB = *wall, .anchor = Vec2{2.0F, 3.0F}});
+    ASSERT_TRUE(joint) << joint.error().message;
+    EXPECT_FALSE(m_world->contains(JointId{}));
+    ASSERT_TRUE(m_world->destroyBody(*box));
+    EXPECT_FALSE(m_world->contains(*joint)) << "destroyed with its body";
+    m_world->destroyJoint(*joint); // already gone: ignored
+    m_world->destroyJoint(JointId{});
+
+    const Result<BodyId> other = m_world->createBody({.shape = BoxShape{}, .position = Vec2{0.0F, 3.0F}});
+    ASSERT_TRUE(other);
+    const Result<JointId> again = m_world->createJoint({.type = JointType::Fixed, .bodyA = *other});
+    ASSERT_TRUE(again);
+    m_world->destroyJoint(*again);
+    EXPECT_FALSE(m_world->contains(*again));
+    run(*m_world, 0.5F);
+    EXPECT_LT(m_world->position(*other).y, 2.5F) << "free again: it falls";
+}
+
+namespace
+{
+/// @brief Drives a character the way PhysicsScene2D does: a walking speed, gravity added in the air, jumps from the
+///        ground, riding along with what it stands on.
+struct Walker
+{
+    PhysicsWorld2D& world;
+    CharacterId id;
+    float fall = 0.0F;
+
+    void step(float walk, float jump = 0.0F)
+    {
+        world.step(c_step);
+        if (world.characterGround(id) == GroundState::OnGround)
+        {
+            const Vec2 platform = world.characterGroundVelocity(id);
+            walk += platform.x;
+            fall = jump > 0.0F ? jump : platform.y;
+        }
+        else
+        {
+            fall += world.gravity().y * c_step;
+        }
+        world.moveCharacter(id, Vec2{walk, fall}, c_step);
+        if (fall > 0.0F)
+        {
+            fall = std::min(fall, std::max(world.characterVelocity(id).y, 0.0F));
+        }
+    }
+
+    void run(float seconds, float walk)
+    {
+        for (int i = 0; i < static_cast<int>(std::lround(seconds / c_step)); ++i)
+        {
+            step(walk);
+        }
+    }
+
+    [[nodiscard]] Vec2 at() const
+    {
+        return world.characterPosition(id);
+    }
+};
+} // namespace
+
+// T6 (#270): a character falls onto the ground and stands, walks, jumps, stops at a wall, nudges a crate, and rides
+// a moving platform.
+TEST_F(PhysicsWorld2DTest, CharacterFallsStandsWalksAndJumps)
+{
+    addGround(*m_world);
+    ASSERT_TRUE(m_world->createBody(
+        {.shape = BoxShape{Vec2{0.5F, 3.0F}}, .position = Vec2{8.5F, 3.0F}, .motion = MotionType::Static}));
+    const Result<CharacterId> id = m_world->createCharacter({.position = Vec2{0.0F, 2.0F}, .userData = 7});
+    ASSERT_TRUE(id) << id.error().message;
+    EXPECT_TRUE(m_world->contains(*id));
+    Walker walker{*m_world, *id};
+    EXPECT_EQ(m_world->characterGround(*id), GroundState::InAir);
+
+    walker.run(1.5F, 0.0F);
+    EXPECT_EQ(m_world->characterGround(*id), GroundState::OnGround);
+    EXPECT_NEAR(walker.at().y, 0.0F, 0.03F) << "feet on the ground";
+    EXPECT_NEAR(walker.at().x, 0.0F, 1e-3F);
+
+    walker.run(0.5F, 4.0F);
+    EXPECT_NEAR(walker.at().x, 2.0F, 0.1F) << "walked 4 m/s for 0.5 s";
+    EXPECT_NEAR(walker.at().y, 0.0F, 0.03F);
+    EXPECT_NEAR(m_world->characterVelocity(*id).x, 4.0F, 0.1F);
+
+    walker.step(0.0F, 6.0F); // jump
+    walker.run(0.25F, 0.0F);
+    EXPECT_EQ(m_world->characterGround(*id), GroundState::InAir);
+    EXPECT_GT(walker.at().y, 0.8F) << "rising";
+    walker.run(1.5F, 0.0F);
+    EXPECT_EQ(m_world->characterGround(*id), GroundState::OnGround) << "landed again";
+
+    walker.run(3.0F, 4.0F);
+    EXPECT_NEAR(walker.at().x, 8.0F - 0.3F, 0.03F) << "stopped by the wall, its radius away";
+    EXPECT_NEAR(walker.at().y, 0.0F, 0.03F) << "not climbing it";
+    EXPECT_EQ(m_world->characterGround(*id), GroundState::OnGround);
+
+    // A crate: walking into it from the left pushes it right.
+    m_world->setCharacterPosition(*id, Vec2{-5.0F, 0.0F});
+    const Result<BodyId> crate = m_world->createBody({.shape = BoxShape{}, .position = Vec2{-3.0F, 0.5F}});
+    ASSERT_TRUE(crate);
+    walker.run(2.0F, 2.0F);
+    EXPECT_GT(m_world->position(*crate).x, -2.0F) << "nudged along";
+    EXPECT_LT(walker.at().x, m_world->position(*crate).x - 0.5F) << "never inside it";
+
+    // A platform moving right: the character on it reports the platform's velocity.
+    const Result<BodyId> platform = m_world->createBody({.shape = BoxShape{Vec2{2.0F, 0.25F}},
+                                                         .position = Vec2{-20.0F, 3.0F},
+                                                         .motion = MotionType::Kinematic,
+                                                         .linearVelocity = Vec2{1.0F, 0.0F}});
+    ASSERT_TRUE(platform);
+    m_world->setCharacterPosition(*id, Vec2{-20.0F, 3.5F});
+    walker.fall = 0.0F;
+    walker.run(1.0F, 0.0F);
+    EXPECT_EQ(m_world->characterGround(*id), GroundState::OnGround);
+    EXPECT_NEAR(m_world->characterGroundVelocity(*id).x, 1.0F, 0.02F);
+    EXPECT_NEAR(walker.at().x - m_world->position(*platform).x, 0.0F, 0.1F) << "carried along";
+}
+
+// T7 (#270): a character walks up a gentle slope but not a steep one, slides down steep ground, climbs a low step and
+// is stopped by a high one.
+TEST_F(PhysicsWorld2DTest, CharacterStopsAtSteepSlopesAndClimbsSteps)
+{
+    // A 30° ramp up to a plateau 2.31 m high.
+    ASSERT_TRUE(
+        m_world->createBody({.shape = ChainShape{{{-10.0F, 0.0F}, {2.0F, 0.0F}, {6.0F, 2.3094F}, {30.0F, 2.3094F}}},
+                             .motion = MotionType::Static}));
+    const Result<CharacterId> hiker = m_world->createCharacter({.position = Vec2{0.0F, 0.0F}});
+    ASSERT_TRUE(hiker);
+    Walker up{*m_world, *hiker};
+    up.run(3.0F, 4.0F);
+    EXPECT_GT(up.at().x, 8.0F) << "up the ramp and along the top";
+    EXPECT_NEAR(up.at().y, 2.3094F, 0.05F);
+    EXPECT_EQ(m_world->characterGround(*hiker), GroundState::OnGround);
+    up.run(4.0F, -4.0F);
+    EXPECT_LT(up.at().x, 1.0F) << "back down";
+    EXPECT_NEAR(up.at().y, 0.0F, 0.05F) << "keeping to the ground on the way down";
+
+    // A 60° slope is a wall to walking, and steep ground to stand on: it slides off it.
+    const Result<BodyId> cliff =
+        m_world->createBody({.shape = ChainShape{{{30.0F, 0.0F}, {42.0F, 0.0F}, {44.0F, 3.4641F}, {60.0F, 3.4641F}}},
+                             .motion = MotionType::Static});
+    ASSERT_TRUE(cliff);
+    const Result<CharacterId> climber = m_world->createCharacter({.position = Vec2{40.0F, 0.0F}});
+    ASSERT_TRUE(climber);
+    Walker steep{*m_world, *climber};
+    steep.run(3.0F, 4.0F);
+    EXPECT_LT(steep.at().x, 42.5F) << "can't walk up 60°";
+    EXPECT_LT(steep.at().y, 0.5F);
+    m_world->setCharacterPosition(*climber, Vec2{43.0F, 2.5F});
+    steep.fall = 0.0F;
+    bool sawSteep = false;
+    for (int i = 0; i < 120; ++i)
+    {
+        steep.step(0.0F);
+        sawSteep = sawSteep || m_world->characterGround(*climber) == GroundState::OnSteepGround;
+    }
+    EXPECT_TRUE(sawSteep);
+    EXPECT_LT(steep.at().x, 42.5F) << "slid down";
+    EXPECT_NEAR(steep.at().y, 0.0F, 0.05F);
+
+    // Steps: 0.2 m (below the 0.25 m step height), then 0.5 m more.
+    ASSERT_TRUE(m_world->createBody(
+        {.shape = BoxShape{Vec2{1.5F, 0.1F}}, .position = Vec2{-5.5F, 0.1F}, .motion = MotionType::Static}));
+    ASSERT_TRUE(m_world->createBody(
+        {.shape = BoxShape{Vec2{1.0F, 0.35F}}, .position = Vec2{-3.0F, 0.35F}, .motion = MotionType::Static}));
+    const Result<CharacterId> stepper = m_world->createCharacter({.position = Vec2{-9.0F, 0.0F}});
+    ASSERT_TRUE(stepper);
+    Walker steps{*m_world, *stepper};
+    steps.run(3.0F, 3.0F);
+    EXPECT_NEAR(steps.at().y, 0.2F, 0.03F) << "up the low step";
+    EXPECT_NEAR(steps.at().x, -4.0F - 0.3F, 0.05F) << "stopped by the high one";
+}
+
+// T8 (#270): a character jumps up through a one-way platform and lands on it, and walks through sensors.
+TEST_F(PhysicsWorld2DTest, CharacterLandsOnOneWayPlatforms)
+{
+    addGround(*m_world);
+    ASSERT_TRUE(m_world->createBody({.shape = BoxShape{Vec2{2.0F, 0.1F}},
+                                     .position = Vec2{0.0F, 2.0F},
+                                     .motion = MotionType::Static,
+                                     .oneWay = true}));
+    ASSERT_TRUE(m_world->createBody({.shape = BoxShape{Vec2{1.0F, 2.0F}},
+                                     .position = Vec2{6.0F, 1.0F},
+                                     .motion = MotionType::Static,
+                                     .sensor = true}));
+    const Result<CharacterId> id = m_world->createCharacter({.position = Vec2{0.0F, 0.0F}});
+    ASSERT_TRUE(id);
+    Walker walker{*m_world, *id};
+    walker.run(0.2F, 0.0F);
+    ASSERT_EQ(m_world->characterGround(*id), GroundState::OnGround);
+    walker.step(0.0F, 8.0F); // up through the platform: 3.3 m high
+    float highest = 0.0F;
+    for (int i = 0; i < 150; ++i)
+    {
+        walker.step(0.0F);
+        highest = std::max(highest, walker.at().y);
+    }
+    EXPECT_GT(highest, 2.5F) << "passed up through it";
+    EXPECT_EQ(m_world->characterGround(*id), GroundState::OnGround);
+    EXPECT_NEAR(walker.at().y, 2.1F, 0.03F) << "landed on its top";
+
+    // Off the platform's end, down to the ground, then on through the sensor.
+    walker.run(3.0F, 4.0F);
+    EXPECT_GT(walker.at().x, 8.0F) << "through the sensor";
+    EXPECT_NEAR(walker.at().y, 0.0F, 0.03F);
+}
+
+// T9 (#270): characters refuse bad input; unknown ids are ignored.
+TEST_F(PhysicsWorld2DTest, CharacterRefusesBadInput)
+{
+    const auto refused = [this](const CharacterDesc& desc)
+    {
+        const Result<CharacterId> character = m_world->createCharacter(desc);
+        return !character && character.error().code == ErrorCode::InvalidArgument;
+    };
+    EXPECT_TRUE(refused({.radius = 0.01F}));
+    EXPECT_TRUE(refused({.height = 0.5F, .radius = 0.3F}));
+    EXPECT_TRUE(refused({.maxSlope = 2.0F}));
+    EXPECT_TRUE(refused({.stepHeight = -0.1F}));
+    EXPECT_TRUE(refused({.mass = 0.0F}));
+    EXPECT_TRUE(refused({.position = Vec2{std::nanf(""), 0.0F}}));
+    EXPECT_TRUE(refused({.layer = 3})); // the world has 1 layer
+
+    const Result<CharacterId> id = m_world->createCharacter({});
+    ASSERT_TRUE(id);
+    m_world->destroyCharacter(*id);
+    EXPECT_FALSE(m_world->contains(*id));
+    m_world->destroyCharacter(*id); // ignored
+    m_world->destroyCharacter(CharacterId{});
+    const Result<CharacterId> next = m_world->createCharacter({});
+    ASSERT_TRUE(next);
+    EXPECT_NE(next->value, id->value) << "ids aren't reused";
+}

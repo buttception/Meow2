@@ -37,6 +37,24 @@ namespace Meow2::Physics2D
 /// @return Nothing, or ErrorCode::InvalidArgument naming the problem.
 [[nodiscard]] Result<void> validateBodyDesc(const BodyDesc& desc, std::uint32_t layerCount);
 
+/// @brief Checks a joint description: body A set and different from body B, finite anchors and axis, a slider's
+///        axis not zero, finite limits in range (a hinge's in radians, min −π..0 and max 0..π; a slider's min ≤ 0 ≤
+///        max; a distance's 0 ≤ min ≤ max with max above 0). Whether the bodies exist is the world's to check.
+/// @param desc The joint.
+/// @return Nothing, or ErrorCode::InvalidArgument naming the problem.
+[[nodiscard]] Result<void> validateJointDesc(const JointDesc& desc);
+
+/// @brief The smallest radius a character may have: Box2D's mover needs more than twice its linear slop.
+inline constexpr float c_minCharacterRadius = 0.02F;
+
+/// @brief Checks a character description: a radius of at least c_minCharacterRadius and a height above twice it, a
+///        slope of 0 to π/2, a step height of at least 0, a mass above 0, a finite position and a layer below the
+///        world's count.
+/// @param desc       The character.
+/// @param layerCount The world's PhysicsWorldDesc::layerCount.
+/// @return Nothing, or ErrorCode::InvalidArgument naming the problem.
+[[nodiscard]] Result<void> validateCharacterDesc(const CharacterDesc& desc, std::uint32_t layerCount);
+
 /// @brief Whether two layers collide under a world's masks (both directions must allow it).
 /// @param desc The world's description.
 /// @param a    One layer.

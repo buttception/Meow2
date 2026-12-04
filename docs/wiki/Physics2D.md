@@ -67,6 +67,38 @@ Exactly as in 3D ([Physics → Collision layers](Physics.md#collision-layers), [
 
 Box2D is cross-platform deterministic: the same bodies, created in the same order and stepped with the same times, give bit-identical results whatever the number of threads, and on Windows and Linux alike (`Physics2D.PhysicsWorld2DTest.Determinism` compares 4 threads with 1). That's why angles go through Box2D's own sine, cosine and atan2: an angle reads back within about 0.001 rad of what was set, but the same on every machine, which replays and lockstep multiplayer need.
 
+
+### Joints
+
+`createJoint(JointDesc)` holds body A to body B, or to the world when B is unset; `destroyJoint` and `contains` as for bodies, and destroying a body destroys its joints. At least one of the two must be dynamic. Anchors and the axis are in world space as the bodies stand when the joint is made; from then on they move with the bodies.
+
+| `JointType` | Holds | Limits |
+|---|---|---|
+| `Fixed` | the two together, as they are | — |
+| `Hinge` | them at `anchor`, free to turn | `minLimit` ≤ 0 ≤ `maxLimit`, radians, how far A turns from where it was |
+| `Slider` | A moving only along `axis` through `anchor`, not turning | `minLimit` ≤ 0 ≤ `maxLimit`, metres, how far A moves along the axis |
+| `Distance` | `anchor` on A and `anchorB` on B (or in the world) between `minLimit` and `maxLimit` apart | equal: a rod; a range: a rope, free in between |
+
+Bad joints (no body, two bodies that aren't dynamic, a hinge limit outside ±π, a slider whose limits don't include 0, a distance whose maximum isn't above 0) are refused with `InvalidArgument`, like bodies.
+
+### Characters
+
+`createCharacter(CharacterDesc)` makes a walking character: an upright capsule (`height`, `radius`) whose `position` is its feet, moved by code rather than by the simulation, for platformer heroes and enemies.
+
+```cpp
+const CharacterId hero = *world->createCharacter({.position = {0.0F, 1.0F}, .maxSlope = 0.87F, .stepHeight = 0.25F});
+// Each fixed step, after world->step(): the caller decides the velocity, gravity included (fall is kept between steps).
+if (world->characterGround(hero) == GroundState::OnGround) { fall = jump ? 7.0F : 0.0F; }
+else { fall += world->gravity().y * dt; }
+world->moveCharacter(hero, {walk + world->characterGroundVelocity(hero).x, fall}, dt);
+const Meow2::Math::Vec2 feet = world->characterPosition(hero);
+```
+
+- **`moveCharacter(id, velocity, seconds)`** moves it as far as it can go: it slides along walls and floors, climbs steps up to `stepHeight`, walks up ground up to `maxSlope` (radians from level) and not steeper, keeps its feet on the ground going down slopes and steps, lands on one-way platforms from above and passes up through them, and walks through sensors.
+- **`characterGround`** says what it stands on: `OnGround`, `OnSteepGround` (it slides off) or `InAir`. Moving up faster than the ground (a jump) counts as `InAir`. **`characterGroundVelocity`** is how fast that ground moves at its feet, so it can ride a moving platform; `characterVelocity` is how fast it really moved.
+- It isn't a body: bodies don't push it, and queries don't see it. It nudges dynamic bodies it walks into, as if it weighed `mass`.
+- `setCharacterPosition` teleports it. A radius under 2 cm, a height not above twice the radius, a slope outside 0 to π/2, a negative step or a mass not above 0 is refused.
+
 ## How it works
 
 - **The interface** is one concrete class with a private `Impl` (pimpl), defined by the compiled backend: `src/Physics2D/Box2D/` or `src/Physics2D/None/`. No virtual calls, no Box2D header in a public engine header (techstack.md §3).
@@ -78,6 +110,13 @@ Box2D is cross-platform deterministic: the same bodies, created in the same orde
 - **Chains** go to Box2D with their points reversed (Box2D's are solid on the right), and with ghost points straight on from each end of an open chain.
 - **Masses**: a chosen `mass` keeps the shapes' distribution and scales the rotational inertia with it.
 - **Building Box2D**: a C17 library, built from its sources without its CMake project (install rules, samples and a Tracy it would fetch), outside our warnings, as `meow2_box2d`. Its SIMD follows `MEOW2_SIMD`; its 8-wide contact solver needs `/arch:AVX2` on MSVC and is chosen at runtime only on a CPU with AVX2. Asserts in Debug and RelWithDebInfo.
+- **Joints** are Box2D's weld, revolute, prismatic and distance joints. Both frames start lined up in world space (a slider's turned onto its axis), so a hinge's angle and a slider's position start at 0. Box2D measures its body B against its body A and ours measures A against B, so they go in the other way round. The world is a static body made on first use. A distance range is Box2D's spring with no stiffness plus its limits.
+- **Characters** use Box2D's mover functions, as Erin Catto's geometric mover sample does: collect the planes of what the capsule touches (`b2World_CollideMover`), find the move nearest the wanted one that leaves them all (`b2SolvePlanes`), sweep the capsule along it (`b2World_CastMover`), five times over. Around that:
+  - **Steep ground** gets an extra vertical plane, so walking can't climb it while sliding down it still works.
+  - **Corners**: a round end resting on a corner gets a slanted normal whatever is beyond it. A corner no higher than a step counts as the ground it's the edge of, read by a short ray just inside it, so the capsule rolls over low steps and stands on ledges. Higher steps are climbed by trying the move again from `stepHeight` up and keeping it if it lands on ground and gets further.
+  - **The ground** is found by the same plane collection a little below the feet. Standing, the feet are put down exactly on it, since sweeps stop short by a varying gap. Walking off a slope or a step, it follows the ground down by up to `stepHeight`.
+  - **What the sweep ignores**: shapes carry the mask of their layer twice, the second copy in the upper 32 bits, and only shapes that block characters (not sensors, not one-way platforms) get it. The sweep uses a category in the upper bits. One-way platforms are swept separately and stop the capsule only coming down onto their up side.
+  - **Nudges** are impulses through the other body's centre, by the speed the character was faster than it, so a crate pushed along ends up at the character's speed.
 
 ## Why it's done this way
 
@@ -87,6 +126,9 @@ Box2D is cross-platform deterministic: the same bodies, created in the same orde
 - **The same rules as 3D**: one Begin and End per pair, sorted events, refused input instead of asserts, a `None` backend, contract tests. Code that handles 3D events reads 2D ones the same way.
 - **Chains solid on the left**: level designers draw ground left to right; Box2D's own convention (solid on the right, counter-clockwise loops) would make that ground solid only from below.
 - **Alternatives considered**: Box3D or Jolt locked to a plane (3D cost, no 2D tools), Chipmunk2D (single-threaded and much less actively maintained), our own (years of work for a solved problem).
+- **A kinematic character, not a body** (as in 3D): a rigid body bounces, slides on slopes, is shoved by everything and has to be fought with forces, while a platformer wants exact, predictable moves. The caller owns gravity and jumps, as with Jolt's `CharacterVirtual`, so a game can give its hero any jump curve.
+- **Box2D's mover functions** rather than our own sweeps: they handle many touching shapes at once and chain shapes' seams. Box2D's sample keeps the capsule floating on a "pogo" spring; we keep it standing on the ground and climb steps explicitly instead, so its feet are where the entity's origin is and the 3D and 2D characters behave alike.
+- **Joints in world space at creation**, as in 3D: placing a hinge where it should be in the level is easier than working out each body's local frame.
 
 ## Tests
 
@@ -104,6 +146,15 @@ The contract (`Meow2Engine/tests/Physics2D/PhysicsWorld2DTests.cpp`); every back
 | `Physics2D.PhysicsWorld2DTest.MotionControl` | A kinematic body reaches its target and pushes a box; a chosen mass whatever the size; forces last one step; torque spins counter-clockwise; fixed rotation; teleports, velocities and gravity. |
 | `Physics2D.PhysicsWorld2DTest.Determinism` | 200 bodies stepped for 3 s: bit-identical twice on 4 threads, and the same on 1 thread. |
 | `Physics2D.PhysicsWorld2DTest.BadInput` | Bad shapes, densities, positions and one-way directions refused, with nothing half-made left; bad world descriptions; destroyed and made-up ids; a full world. |
+| `Physics2D.PhysicsWorld2DTest.FixedJointHoldsBodiesTogether` | Two boxes welded together fall as one, keeping their gap and turning together. |
+| `Physics2D.PhysicsWorld2DTest.HingeJointSwingsWithinLimits` | A plank hinged to the world swings down, a limited one stops at its limit. |
+| `Physics2D.PhysicsWorld2DTest.SliderJointMovesAlongItsAxis` | A body on a slider stays on its axis under gravity, doesn't turn, and stops at its upper limit. |
+| `Physics2D.PhysicsWorld2DTest.DistanceJointKeepsItsRange` | A load on a rope falls freely until it's taut; a rod keeps its length. |
+| `Physics2D.PhysicsWorld2DTest.JointsRefuseBadInputAndGoWithTheirBodies` | Bad joints refused; destroying a body destroys its joints; a destroyed joint frees its body. |
+| `Physics2D.PhysicsWorld2DTest.CharacterFallsStandsWalksAndJumps` | A character falls and stands, walks, jumps and lands, stops at a wall, nudges a crate and rides a moving platform. |
+| `Physics2D.PhysicsWorld2DTest.CharacterStopsAtSteepSlopesAndClimbsSteps` | Up a 30° ramp and back down keeping to the ground; stopped by 60° and sliding off it; up a 0.2 m step, stopped by a 0.5 m one. |
+| `Physics2D.PhysicsWorld2DTest.CharacterLandsOnOneWayPlatforms` | Up through a one-way platform and onto its top, off its end, and on through a sensor. |
+| `Physics2D.PhysicsWorld2DTest.CharacterRefusesBadInput` | Bad character descriptions refused; unknown ids ignored. |
 | `Physics2D.PhysicsMemory2DTest.MemoryTagged` | Box2D's memory is counted under `MemTag::Physics` and all of it given back. |
 
 Run them with `ctest --preset windows-msvc-debug -R "^Physics2D\."`.

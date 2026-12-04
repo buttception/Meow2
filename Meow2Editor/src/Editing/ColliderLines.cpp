@@ -366,6 +366,89 @@ std::vector<Renderer::DebugLine> colliderLines(const Scene::Scene& scene, std::s
             }
         }
     }
+
+    // 2D characters: their capsule in the XY plane, feet on the entity's origin, upright.
+    for (const auto [entity, controller] : registry.view<Physics2D::CharacterController2D>().each())
+    {
+        const auto* world = registry.try_get<Scene::WorldTransform>(entity);
+        if (world == nullptr || !isSelected(entity))
+        {
+            continue;
+        }
+        const float x = world->matrix._41;
+        const float y = world->matrix._42;
+        const float z = world->matrix._43;
+        const float r = controller.radius;
+        const float top = std::max(controller.height - r, r);
+        constexpr int c_half = 16;
+        constexpr float c_pi = std::numbers::pi_v<float>;
+        std::vector<Math::Vec3> loop;
+        for (int i = 0; i <= c_half; ++i) // the top cap, right to left
+        {
+            const float angle = c_pi * static_cast<float>(i) / c_half;
+            loop.push_back({x + r * std::cos(angle), y + top + r * std::sin(angle), z});
+        }
+        for (int i = 0; i <= c_half; ++i) // the bottom cap, left to right
+        {
+            const float angle = c_pi + c_pi * static_cast<float>(i) / c_half;
+            loop.push_back({x + r * std::cos(angle), y + r + r * std::sin(angle), z});
+        }
+        for (std::size_t i = 0; i < loop.size(); ++i)
+        {
+            lines.push_back({.from = loop[i], .to = loop[(i + 1) % loop.size()], .color = c_colliderColor});
+        }
+    }
+
+    // 2D joints: a cross at the anchor in the XY plane, the slider's axis, and a line to the connected entity (or the
+    // distance joint's other anchor).
+    for (const auto [entity, joint] : registry.view<Physics2D::Joint2D>().each())
+    {
+        const auto* world = registry.try_get<Scene::WorldTransform>(entity);
+        if (world == nullptr || !isSelected(entity))
+        {
+            continue;
+        }
+        const auto at = [](const Scene::WorldTransform& transform, float px, float py)
+        {
+            Math::Vec3 out;
+            DirectX::XMStoreFloat3(&out, DirectX::XMVector3TransformCoord(DirectX::XMVectorSet(px, py, 0.0F, 1.0F),
+                                                                          DirectX::XMLoadFloat4x4(&transform.matrix)));
+            return out;
+        };
+        const Math::Vec3 anchor = at(*world, joint.anchorX, joint.anchorY);
+        constexpr float c_cross = 0.15F;
+        const auto line = [&lines](const Math::Vec3& from, const Math::Vec3& to)
+        {
+            lines.push_back({.from = from, .to = to, .color = c_jointColor});
+        };
+        line({anchor.x - c_cross, anchor.y, anchor.z}, {anchor.x + c_cross, anchor.y, anchor.z});
+        line({anchor.x, anchor.y - c_cross, anchor.z}, {anchor.x, anchor.y + c_cross, anchor.z});
+        if (joint.type == Physics2D::JointType::Slider)
+        {
+            const float angle = joint.axisAngle * std::numbers::pi_v<float> / 180.0F;
+            const Math::Vec3 tip = at(*world, joint.anchorX + std::cos(angle), joint.anchorY + std::sin(angle));
+            Math::Vec3 axis{tip.x - anchor.x, tip.y - anchor.y, tip.z - anchor.z};
+            const float length = std::sqrt(axis.x * axis.x + axis.y * axis.y + axis.z * axis.z);
+            if (length > 1e-6F)
+            {
+                const float half = 0.5F / length;
+                line({anchor.x - axis.x * half, anchor.y - axis.y * half, anchor.z - axis.z * half},
+                     {anchor.x + axis.x * half, anchor.y + axis.y * half, anchor.z + axis.z * half});
+            }
+        }
+        const Scene::WorldTransform* other = joint.connected != entt::null && registry.valid(joint.connected)
+                                                 ? registry.try_get<Scene::WorldTransform>(joint.connected)
+                                                 : nullptr;
+        if (joint.type == Physics2D::JointType::Distance)
+        {
+            line(anchor, other != nullptr ? at(*other, joint.connectedAnchorX, joint.connectedAnchorY)
+                                          : Math::Vec3{joint.connectedAnchorX, joint.connectedAnchorY, anchor.z});
+        }
+        else if (other != nullptr)
+        {
+            line(anchor, {other->matrix._41, other->matrix._42, other->matrix._43});
+        }
+    }
     return lines;
 }
 } // namespace Meow2::Editor
