@@ -272,9 +272,9 @@ void EditorRenderer::setHasSelection(bool any)
     m_hasSelection = any;
 }
 
-void EditorRenderer::setSprites(std::span<const Renderer::SpriteQuad> sprites)
+void EditorRenderer::setSprites(const Renderer::SpriteList& sprites)
 {
-    m_sprites.assign(sprites.begin(), sprites.end());
+    m_sprites = sprites; // the tilemaps are shared, only the separate sprites are copied
 }
 
 void EditorRenderer::setSelectedSprites(std::span<const std::uint32_t> entities)
@@ -844,8 +844,11 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
             m_scene->addPasses(graph, slot, nullptr, viewport.color, viewport.depth, clear, viewport.view);
         // The sprites: after the ground grid (they don't write depth, so a grid drawn after them would show through),
         // before the debug overlays.
-        // The sprites back to front for this camera (m_sortedSprites), and the pass made on first use: the same order
-        // for drawing and for picking, so the pick knows which sprite is on top.
+        // The sprites this camera sees, back to front (m_sortedSprites), and the pass made on first use: the same
+        // order for drawing and for picking, so the pick knows which sprite is on top. Culled with the meshes' frustum
+        // (frozen with it in the debug tools) before sorting, so a big level costs what's on screen, not all of it;
+        // done once per view however many passes use it.
+        bool spritesSorted = false;
         const auto sortSpritesForView = [&]
         {
             if (!m_spritePass)
@@ -855,16 +858,22 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
                     Rhi::RhiFormat::D32Float, m_deps.log, c_maskFormat);
                 m_spritePass->beginFrame(slot);
             }
+            if (spritesSorted)
+            {
+                return;
+            }
+            spritesSorted = true;
             Math::Vec3 forward;
             DirectX::XMStoreFloat3(&forward,
                                    DirectX::XMVector3Rotate(DirectX::XMVectorSet(0.0F, 0.0F, 1.0F, 0.0F),
                                                             DirectX::XMLoadFloat4(&camera.transform.rotation)));
-            m_sortedSprites = m_sprites;
+            Renderer::cullSprites(m_sprites, frustum, m_sortedSprites);
             Renderer::sortSprites(m_sortedSprites, camera.transform.position, forward);
         };
+        const bool anySprites = Renderer::spriteQuadCount(m_sprites) > 0;
         const auto drawSprites = [&]
         {
-            if (m_sprites.empty())
+            if (!anySprites)
             {
                 return;
             }
@@ -934,7 +943,7 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
                 m_scene->addOverlayPass(graph, "Pick", m_pickPipelines, mask, viewport.mask, viewport.depth, slot, true,
                                         viewport.view, writes);
                 // The sprites into the same records, in the order they're drawn (Sprites.hlsl psPick).
-                if (!m_sprites.empty())
+                if (anySprites)
                 {
                     sortSpritesForView();
                     m_spritePass->addPickPass(graph, slot, matrices.viewProjection, m_sortedSprites, mask,
@@ -968,10 +977,12 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
                 m_scene->addOverlayPass(graph, "Selection mask", m_maskPipelines, mask, viewport.mask, viewport.depth,
                                         slot, true, viewport.view);
                 // The selected sprites and Tilemaps into the same mask, so one outline goes round both kinds.
-                if (!m_selectedSprites.empty())
+                if (!m_selectedSprites.empty() && anySprites)
                 {
+                    // From the quads this camera sees: a selected tile off screen has nothing to outline.
+                    sortSpritesForView(); // makes the pass if no sprite was drawn yet (a debug view)
                     std::vector<Renderer::SpriteQuad> selected;
-                    for (const Renderer::SpriteQuad& quad : m_sprites)
+                    for (const Renderer::SpriteQuad& quad : m_sortedSprites)
                     {
                         if (std::ranges::binary_search(m_selectedSprites, quad.entity))
                         {
@@ -980,7 +991,6 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
                     }
                     if (!selected.empty())
                     {
-                        sortSpritesForView(); // makes the pass if no sprite was drawn yet (a debug view)
                         m_spritePass->addMaskPass(graph, slot, matrices.viewProjection, selected, mask, viewport.mask);
                     }
                 }

@@ -1004,13 +1004,14 @@ int main(int argc, char** argv)
                     grid->addPasses(graph, device.frameSlot(), frame, hdr, sceneColor, view->gpu().depthResource(),
                                     depthTexture, swapchain->width(), swapchain->height());
                 }
-                // A scene file's sprites, after the grid (they don't write depth), back to front for this camera, over
-                // the scene's depth; divided by the
-                // exposure the tone map multiplies by, so they keep their texture's colour.
+                // A scene file's sprites, after the grid (they don't write depth): those the camera (or the frozen
+                // culling frustum) sees, back to front, over the scene's depth; divided by the exposure the tone map
+                // multiplies by, so they keep their texture's colour.
                 if (spritePass)
                 {
                     spritePass->beginFrame(device.frameSlot());
-                    std::vector<Meow2::Renderer::SpriteQuad> sprites = view->gatherSprites(clock.totalSeconds());
+                    std::vector<Meow2::Renderer::SpriteQuad> sprites =
+                        view->gatherSprites(clock.totalSeconds(), frustum);
                     if (!sprites.empty())
                     {
                         Meow2::Renderer::sortSprites(sprites, camera.position,

@@ -83,6 +83,24 @@ struct EditorWorldDeps
 [[nodiscard]] std::optional<Math::MinMax>
 spriteBounds(const Scene::Scene& scene, std::span<const Renderer::SpriteQuad> quads, entt::entity under = entt::null);
 
+/// @brief selectedSpriteEntities() for a gathered list: its sprites' quads, and each tilemap once by its entity
+///        (not tile by tile).
+/// @param scene    The scene.
+/// @param sprites  The gathered sprites and tilemaps.
+/// @param selected The selection.
+/// @return Each such entity once, sprites first.
+[[nodiscard]] std::vector<std::uint32_t> selectedSpriteEntities(const Scene::Scene& scene,
+                                                                const Renderer::SpriteList& sprites,
+                                                                std::span<const EntityId> selected);
+
+/// @brief spriteBounds() for a gathered list: its sprites' quads, and each tilemap's box (not tile by tile).
+/// @param scene   The scene.
+/// @param sprites The gathered sprites and tilemaps.
+/// @param under   The entity whose sprites count, with those under it; entt::null for all.
+/// @return The box, or nothing when nothing counts.
+[[nodiscard]] std::optional<Math::MinMax> spriteBounds(const Scene::Scene& scene, const Renderer::SpriteList& sprites,
+                                                       entt::entity under = entt::null);
+
 /// @brief The editor's scene: a `Scene` with its transform hierarchy and the registry's components, and the GPU meshes
 ///        its entities draw.
 ///
@@ -167,11 +185,12 @@ public:
         return m_selectedSprites;
     }
 
-    /// @brief The scene's sprites as of the last update() with a GPU scene, in no particular order: what the
-    ///        viewports draw (each sorts them for its camera). Animations play on the editor's clock, in and out of
-    ///        Play.
-    /// @return The quads.
-    [[nodiscard]] const std::vector<Renderer::SpriteQuad>& sprites() const
+    /// @brief The scene's sprites and tilemaps as of the last update() with a GPU scene, in no particular order: what
+    /// the
+    ///        viewports draw (each culls and sorts them for its camera). Animations play on the editor's clock, in and
+    ///        out of Play.
+    /// @return The sprites.
+    [[nodiscard]] const Renderer::SpriteList& sprites() const
     {
         return m_sprites;
     }
@@ -374,7 +393,8 @@ private:
     std::vector<entt::entity> m_instanceEntities;              ///< The entity of each of m_instances (its slot).
     bool m_anySelected = false;                                ///< anySelectedInstance().
     std::vector<std::uint32_t> m_selectedSprites;              ///< selectedSprites().
-    std::vector<Renderer::SpriteQuad> m_sprites;               ///< sprites().
+    Renderer::SpriteList m_sprites;                            ///< sprites().
+    Renderer::SpriteGatherer m_spriteGatherer;                 ///< Fills m_sprites, tilemaps built only when changed.
     std::unordered_set<AssetId> m_failedSpriteTextures; ///< Sprite textures that can't be loaded (reported once).
     std::chrono::steady_clock::time_point m_spriteClock = std::chrono::steady_clock::now(); ///< Animations' start.
     Math::Sphere m_bounds{.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};

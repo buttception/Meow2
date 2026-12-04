@@ -64,7 +64,7 @@ The collider's `offsetX` and `offsetY` and the entity's scale apply as for any o
 
 ## How it works
 
-- **Drawing:** `gatherSprites()` also walks every entity with a `Tilemap`. `buildTilemapQuads()` makes one `SpriteQuad` per non-empty cell, with that tile's texture coordinates, so tiles sort, blend and depth-test exactly like sprites and go out in the same instanced draw.
+- **Drawing:** the sprite gatherer also walks every entity with a `Tilemap`. `buildTilemapQuads()` makes one `SpriteQuad` per non-empty cell, with that tile's texture coordinates, so tiles sort, blend and depth-test exactly like sprites and go out in the same instanced draw. They're built in chunks of 32 × 32 cells and kept until the map, its transform or its texture changes, and each camera skips the chunks it can't see, so a big level costs what's on screen ([Sprites → Cost](Sprites.md#cost)).
 - **Collision:** the engine's `PhysicsScene2D` doesn't know about the renderer's `Tilemap`. The app passes a `tilesOf` callback in `PhysicsScene2DDeps` that turns an entity's map into a `TileGrid` (which cells are solid); the editor's is `tileGridOf()`. Height fields get their heights the same way in 3D.
 - **Outlines:** each solid cell contributes the edges it shares with an empty cell (or the map's border), directed so solid is on their left, the side a chain treats as solid. The edges are then followed corner to corner into loops; where two loops meet at a corner, the sharpest right turn is taken, so the loops stay apart.
 - **The `tiles` field** is an `IntList` (`std::vector<std::int32_t>`), one of the two list field types added with tilemaps (the other, `FloatList`, holds a polygon's or chain's points). Scene files write long lists of whole numbers as integers, 32 to a line ([Scene files](SceneFiles.md#components-describe-their-fields-once)).
@@ -73,7 +73,7 @@ The collider's `offsetX` and `offsetY` and the entity's scale apply as for any o
 ## Why it's done this way
 
 - **One component for the whole map**, not an entity per tile. A level has thousands of tiles; entities would cost a transform, an ID and a line in the scene file each. Unity and Godot do the same.
-- **Through the sprite pass.** Tiles are sprites in a grid: the same texture coordinates, sorting, blending and tint. A separate pass would duplicate all of it. A tilemap's quads could later live in a persistent buffer, uploaded once ("static and dynamic sprites" in the M9 performance list).
+- **Through the sprite pass.** Tiles are sprites in a grid: the same texture coordinates, sorting, blending and tint. A separate pass would duplicate all of it. Its quads are built once and culled by chunk (#272); a persistent GPU buffer wasn't needed after that.
 - **Outlines, not a box per cell.** Boxes side by side catch moving bodies on their inner corners (the "ghost collision" problem). Chains along the outline have no inner corners and use far fewer shapes. Box2D's chain shapes are made for this.
 - **The tile data in the scene file**, not a separate asset: one file per scene stays true, and the integer list is wrapped at a fixed count, so changing one cell changes one line and git merges edits to different parts of the map. Large maps may move to their own file later.
 - **A callback for the grid** keeps the physics module free of renderer types, so the engine can still be built without either.

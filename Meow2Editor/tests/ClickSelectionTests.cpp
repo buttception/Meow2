@@ -12,7 +12,9 @@
 #include <gtest/gtest.h>
 
 #include <initializer_list>
+#include <memory>
 #include <memory_resource>
+#include <span>
 #include <vector>
 
 namespace
@@ -141,6 +143,16 @@ TEST(SelectionOutlineTest, SelectedSpritesFollowTheSelection)
     EXPECT_EQ(selectedSpriteEntities(scene, quads, std::vector{idOf(hero), idOf(map)}), values({hero, map}));
     const Meow2::EntityId gone = idOf(hero);
     scene.destroy(hero);
+    // The same from a gathered list: the map is one tilemap, asked once by its entity.
+    Meow2::Renderer::SpriteList list{.sprites = {quad(crate)}, .tilemaps = {}};
+    auto tiles = std::make_shared<Meow2::Renderer::SpriteTilemap>();
+    tiles->entity = static_cast<std::uint32_t>(map);
+    tiles->quadCount = 3;
+    list.tilemaps.push_back(tiles);
+    EXPECT_TRUE(selectedSpriteEntities(scene, list, {}).empty());
+    EXPECT_EQ(selectedSpriteEntities(scene, list, std::vector{idOf(map)}), values({map})) << "list: the map";
+    EXPECT_EQ(selectedSpriteEntities(scene, list, std::vector{idOf(level), idOf(map)}), values({crate, map}))
+        << "list: sprites first, then maps";
     EXPECT_TRUE(selectedSpriteEntities(scene, quads, std::vector{gone}).empty()) << "gone from the scene";
 }
 
@@ -180,5 +192,18 @@ TEST(SpriteBoundsTest, CoverTheQuadsOfAnEntityAndUnderIt)
     expectBox(spriteBounds(scene, quads, map), -3.0F, -3.0F, 0.0F, -2.0F, "the map: all its tiles");
     expectBox(spriteBounds(scene, quads, hero), 5.0F, 0.0F, 7.0F, 2.0F, "the hero");
     EXPECT_FALSE(spriteBounds(scene, quads, camera)) << "no sprite there";
-    EXPECT_FALSE(spriteBounds(scene, {})) << "no quads";
+    EXPECT_FALSE(spriteBounds(scene, std::span<const Meow2::Renderer::SpriteQuad>{})) << "no quads";
+
+    // The same from a gathered list, where the map is one tilemap with its box rather than tiles.
+    Meow2::Renderer::SpriteList list{.sprites = {quads[0], quads[1]}, .tilemaps = {}};
+    auto tiles = std::make_shared<Meow2::Renderer::SpriteTilemap>();
+    tiles->entity = static_cast<std::uint32_t>(map);
+    tiles->bounds = {.min = {-3.0F, -3.0F, 0.0F}, .max = {0.0F, -2.0F, 0.0F}};
+    tiles->quadCount = 2;
+    list.tilemaps.push_back(tiles);
+    expectBox(spriteBounds(scene, list), -3.0F, -3.0F, 7.0F, 2.0F, "list: everything");
+    expectBox(spriteBounds(scene, list, map), -3.0F, -3.0F, 0.0F, -2.0F, "list: the map's box");
+    expectBox(spriteBounds(scene, list, level), 1.0F, 1.0F, 2.0F, 2.0F, "list: the parent");
+    EXPECT_FALSE(spriteBounds(scene, list, camera)) << "list: no sprite there";
+    EXPECT_FALSE(spriteBounds(scene, Meow2::Renderer::SpriteList{})) << "list: empty";
 }

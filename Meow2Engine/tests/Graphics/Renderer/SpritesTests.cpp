@@ -16,9 +16,11 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <memory>
 #include <memory_resource>
 #include <numbers>
 #include <optional>
+#include <tuple>
 #include <vector>
 
 namespace
@@ -397,4 +399,190 @@ TEST(Sprites, TilemapRoundTrip)
     EXPECT_EQ(loaded.tiles, map.tiles);
     EXPECT_EQ(loaded.width, 40);
     EXPECT_EQ(loaded.tileset, map.tileset);
+}
+
+namespace
+{
+/// @brief The frustum of a camera at z = −10 looking along +Z with an orthographic view of x in [left, right] and y in
+///        [bottom, top].
+Math::Frustum orthographicFrustum(float left, float right, float bottom, float top)
+{
+    using namespace DirectX;
+    return Math::frustumFromMatrix(
+        XMMatrixMultiply(XMMatrixTranslation(0.0F, 0.0F, 10.0F),
+                         XMMatrixOrthographicOffCenterLH(left, right, bottom, top, 0.1F, 100.0F)));
+}
+
+/// @brief A quad of `size` × `size` at (x, y) in the XY plane.
+SpriteQuad squareAt(float x, float y, float size, std::uint32_t entity)
+{
+    return SpriteQuad{
+        .origin = {x, y, 0.0F}, .axisX = {size, 0.0F, 0.0F}, .axisY = {0.0F, size, 0.0F}, .entity = entity};
+}
+
+/// @brief Quads' corners as sortable tuples, to compare two lists whatever their order.
+std::vector<std::tuple<float, float, float, std::uint32_t>> cornersOf(const std::vector<SpriteQuad>& quads)
+{
+    std::vector<std::tuple<float, float, float, std::uint32_t>> corners;
+    for (const SpriteQuad& quad : quads)
+    {
+        corners.emplace_back(quad.origin.x, quad.origin.y, quad.uv0.x, quad.entity);
+    }
+    std::ranges::sort(corners);
+    return corners;
+}
+
+} // namespace
+
+// #272 T1: a quad's box holds its four corners, also turned; culling keeps quads inside or partly inside the frustum,
+//          in their order, and drops those completely outside.
+TEST(Sprites, QuadBoundsAndCulling)
+{
+    const SpriteQuad turned{.origin = {1.0F, 1.0F, 0.0F}, .axisX = {1.0F, 1.0F, 0.0F}, .axisY = {-1.0F, 1.0F, 2.0F}};
+    const Math::MinMax box = spriteQuadBounds(turned);
+    expectVec3(box.min, 0.0F, 1.0F, 0.0F, "min");
+    expectVec3(box.max, 2.0F, 3.0F, 2.0F, "max");
+
+    const Math::Frustum frustum = orthographicFrustum(-5.0F, 5.0F, -3.0F, 3.0F);
+    const std::vector<SpriteQuad> quads{squareAt(0.0F, 0.0F, 1.0F, 1),   // inside
+                                        squareAt(4.5F, 0.0F, 1.0F, 2),   // across the right edge
+                                        squareAt(6.0F, 0.0F, 1.0F, 3),   // right of it
+                                        squareAt(0.0F, -4.5F, 1.0F, 4),  // below
+                                        squareAt(-5.5F, 2.5F, 1.0F, 5)}; // across the top-left corner
+    std::vector<SpriteQuad> visible{squareAt(9.0F, 9.0F, 1.0F, 9)};      // appended to, not cleared
+    cullSprites(quads, frustum, visible);
+    std::vector<std::uint32_t> entities;
+    for (const SpriteQuad& quad : visible)
+    {
+        entities.push_back(quad.entity);
+    }
+    EXPECT_EQ(entities, (std::vector<std::uint32_t>{9, 1, 2, 5}));
+}
+
+// #272 T2: a tilemap is gathered in chunks of 32 × 32 cells (empty chunks left out) holding exactly the quads
+//          buildTilemapQuads() makes; culling the list per camera gives the same quads as culling every quad, and
+//          skips chunks out of view.
+TEST(Sprites, TilemapsInChunks)
+{
+    UuidGenerator ids;
+    Scene::Scene scene{ids, *std::pmr::new_delete_resource()};
+    const AssetId sheet = ids.next<IdKind::Asset>();
+    // 70 × 40 cells: chunks 3 across and 2 down, but the bottom-right one (columns 64..69, rows 32..39) is left empty.
+    Tilemap map{.tileset = sheet, .width = 70, .height = 40, .tiles = {}};
+    for (int row = 0; row < 40; ++row)
+    {
+        for (int column = 0; column < 70; ++column)
+        {
+            map.tiles.push_back(row >= 32 && column >= 64 ? -1 : (row + column) % 8);
+        }
+    }
+    const entt::entity entity = scene.create();
+    scene.registry().emplace<Scene::WorldTransform>(entity, Scene::WorldTransform{identity()});
+    scene.registry().emplace<Tilemap>(entity, map);
+    const entt::entity hero = scene.create();
+    scene.registry().emplace<Scene::WorldTransform>(hero, Scene::WorldTransform{identity()});
+    scene.registry().emplace<SpriteRenderer>(hero, SpriteRenderer{.texture = sheet});
+    const SpriteTextureLookup lookup = [](AssetId) -> std::optional<SpriteTexture>
+    {
+        return c_texture;
+    };
+
+    SpriteGatherer gatherer;
+    SpriteList list;
+    gatherer.gather(scene, lookup, 0.0, list);
+    ASSERT_EQ(list.sprites.size(), 1U);
+    ASSERT_EQ(list.tilemaps.size(), 1U);
+    const SpriteTilemap& tiles = *list.tilemaps[0];
+    EXPECT_EQ(tiles.entity, static_cast<std::uint32_t>(entity));
+    EXPECT_EQ(tiles.chunks.size(), 5U) << "six chunks, one empty";
+    std::vector<SpriteQuad> expected;
+    buildTilemapQuads(map, c_texture, identity(), static_cast<std::uint32_t>(entity), expected);
+    EXPECT_EQ(tiles.quadCount, expected.size());
+    EXPECT_EQ(spriteQuadCount(list), expected.size() + 1);
+    // The map's top-left corner is at the origin, rows going down: x 0..70, y −40..0.
+    expectVec3(tiles.bounds.min, 0.0F, -40.0F, 0.0F, "map min");
+    expectVec3(tiles.bounds.max, 70.0F, 0.0F, 0.0F, "map max");
+    for (const SpriteChunk& chunk : tiles.chunks)
+    {
+        EXPECT_LE(chunk.quads.size(), 32U * 32U);
+        EXPECT_FALSE(chunk.quads.empty());
+    }
+
+    std::vector<SpriteQuad> all;
+    flattenSprites(list, all);
+    std::vector<SpriteQuad> everything;
+    gatherSprites(scene, lookup, 0.0, everything);
+    EXPECT_EQ(cornersOf(all), cornersOf(everything)) << "the same quads as gathering them all";
+
+    // A view of x 10..20, y −50..−35 (partly below the map): two chunks touched, one of them partly.
+    const Math::Frustum frustum = orthographicFrustum(10.0F, 20.0F, -50.0F, -35.0F);
+    std::vector<SpriteQuad> culled;
+    cullSprites(list, frustum, culled);
+    std::vector<SpriteQuad> reference;
+    cullSprites(all, frustum, reference);
+    EXPECT_EQ(cornersOf(culled), cornersOf(reference));
+    EXPECT_LT(culled.size(), all.size() / 10) << "most of the map is out of view";
+    EXPECT_FALSE(culled.empty());
+
+    std::vector<SpriteQuad> none{squareAt(0.0F, 0.0F, 1.0F, 1)};
+    cullSprites(list, orthographicFrustum(200.0F, 210.0F, 0.0F, 10.0F), none);
+    EXPECT_TRUE(none.empty()) << "cleared first; nothing there";
+}
+
+// #272 T3: a tilemap is built once and reused while nothing about it changes; a changed cell, a move, another texture
+//          or a removed map builds it again, and a map without its texture or transform is left out.
+TEST(Sprites, TilemapsBuiltOnlyWhenChanged)
+{
+    UuidGenerator ids;
+    Scene::Scene scene{ids, *std::pmr::new_delete_resource()};
+    const AssetId sheet = ids.next<IdKind::Asset>();
+    const entt::entity entity = scene.create();
+    scene.registry().emplace<Scene::WorldTransform>(entity, Scene::WorldTransform{identity()});
+    scene.registry().emplace<Tilemap>(entity, Tilemap{.tileset = sheet, .width = 3, .height = 1, .tiles = {0, 1, 2}});
+    SpriteTexture texture = c_texture;
+    bool found = true;
+    const SpriteTextureLookup lookup = [&](AssetId) -> std::optional<SpriteTexture>
+    {
+        return found ? std::optional{texture} : std::nullopt;
+    };
+
+    SpriteGatherer gatherer;
+    SpriteList list;
+    gatherer.gather(scene, lookup, 0.0, list);
+    ASSERT_EQ(list.tilemaps.size(), 1U);
+    const std::shared_ptr<const SpriteTilemap> first = list.tilemaps[0];
+    gatherer.gather(scene, lookup, 1.0, list);
+    EXPECT_EQ(gatherer.tilemapBuilds(), 1U);
+    ASSERT_EQ(list.tilemaps.size(), 1U);
+    EXPECT_EQ(list.tilemaps[0], first) << "the same build, shared";
+
+    scene.registry().get<Tilemap>(entity).tiles[1] = -1;
+    gatherer.gather(scene, lookup, 2.0, list);
+    EXPECT_EQ(gatherer.tilemapBuilds(), 2U) << "a cell changed";
+    EXPECT_EQ(list.tilemaps[0]->quadCount, 2U);
+    EXPECT_EQ(first->quadCount, 3U) << "the old build isn't changed (a renderer may still hold it)";
+
+    scene.registry().get<Scene::WorldTransform>(entity).matrix._41 = 4.0F;
+    gatherer.gather(scene, lookup, 3.0, list);
+    EXPECT_EQ(gatherer.tilemapBuilds(), 3U) << "moved";
+    EXPECT_FLOAT_EQ(list.tilemaps[0]->bounds.min.x, 4.0F);
+
+    texture.heapIndex = 12; // a backend switch or a reloaded texture
+    gatherer.gather(scene, lookup, 4.0, list);
+    EXPECT_EQ(gatherer.tilemapBuilds(), 4U) << "another texture";
+    EXPECT_EQ(list.tilemaps[0]->chunks[0].quads[0].texture, 12U);
+
+    found = false;
+    gatherer.gather(scene, lookup, 5.0, list);
+    EXPECT_TRUE(list.tilemaps.empty()) << "no texture: not drawn";
+    found = true;
+    gatherer.gather(scene, lookup, 6.0, list);
+    EXPECT_EQ(gatherer.tilemapBuilds(), 5U) << "dropped while it couldn't be drawn, so built again";
+
+    scene.registry().get<Tilemap>(entity).tiles = {-1, -1, -1};
+    gatherer.gather(scene, lookup, 7.0, list);
+    EXPECT_TRUE(list.tilemaps.empty()) << "an empty map isn't listed";
+    scene.destroy(entity);
+    gatherer.gather(scene, lookup, 8.0, list);
+    EXPECT_TRUE(list.tilemaps.empty());
 }

@@ -220,6 +220,48 @@ std::vector<std::uint32_t> selectedSpriteEntities(const Scene::Scene& scene,
     return found;
 }
 
+std::vector<std::uint32_t> selectedSpriteEntities(const Scene::Scene& scene, const Renderer::SpriteList& sprites,
+                                                  std::span<const EntityId> selected)
+{
+    std::vector<std::uint32_t> found = selectedSpriteEntities(scene, sprites.sprites, selected);
+    if (sprites.tilemaps.empty() || selected.empty())
+    {
+        return found;
+    }
+    // A map once, by its entity: walking its tiles would cost a big level every frame.
+    std::vector<entt::entity> roots;
+    for (const EntityId id : selected)
+    {
+        if (const std::optional<entt::entity> entity = scene.find(id))
+        {
+            roots.push_back(*entity);
+        }
+    }
+    for (const std::shared_ptr<const Renderer::SpriteTilemap>& map : sprites.tilemaps)
+    {
+        if (underSelection(scene, static_cast<entt::entity>(map->entity), roots))
+        {
+            found.push_back(map->entity);
+        }
+    }
+    return found;
+}
+
+std::optional<Math::MinMax> spriteBounds(const Scene::Scene& scene, const Renderer::SpriteList& sprites,
+                                         entt::entity under)
+{
+    std::optional<Math::MinMax> box = spriteBounds(scene, sprites.sprites, under);
+    const std::array<entt::entity, 1> root{under};
+    for (const std::shared_ptr<const Renderer::SpriteTilemap>& map : sprites.tilemaps)
+    {
+        if (under == entt::null || underSelection(scene, static_cast<entt::entity>(map->entity), root))
+        {
+            box = grow(box, map->bounds); // gathered maps always have tiles, so their box is real
+        }
+    }
+    return box;
+}
+
 void EditorWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> selected)
 {
     m_hierarchy->update();
@@ -256,7 +298,7 @@ void EditorWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> sele
         return Renderer::SpriteTexture{.heapIndex = gpu->textureHeapIndex(*index), .width = size[0], .height = size[1]};
     };
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_spriteClock).count();
-    Renderer::gatherSprites(*m_scene, spriteTexture, seconds, m_sprites);
+    m_spriteGatherer.gather(*m_scene, spriteTexture, seconds, m_sprites);
     // The scene's bounds: its meshes' box and its sprites' quads (a 2D scene may have no mesh at all).
     std::optional<Math::MinMax> box;
     if (const std::optional<Math::Aabb> meshes = Renderer::gatherInstances(

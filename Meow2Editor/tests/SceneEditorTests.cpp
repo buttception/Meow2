@@ -221,7 +221,7 @@ TEST_F(SceneEditorTest, SpriteComponentsThroughCommands)
 
     // Without a GPU scene nothing is gathered; the world keeps no sprites.
     m_world.update(nullptr);
-    EXPECT_TRUE(m_world.sprites().empty());
+    EXPECT_EQ(Meow2::Renderer::spriteQuadCount(m_world.sprites()), 0U);
 }
 
 TEST_F(SceneEditorTest, QueriesDescribeTheScene)
