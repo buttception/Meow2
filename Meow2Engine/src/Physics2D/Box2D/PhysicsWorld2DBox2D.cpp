@@ -1180,9 +1180,9 @@ void PhysicsWorld2D::Impl::collidePlanes(const CharacterRecord& mover, Math::Vec
         }
         if (out.count < c_maxMoverPlanes)
         {
-            out.planes[out.count] =
+            out.planes[static_cast<std::size_t>(out.count)] =
                 b2CollisionPlane{.plane = result->plane, .pushLimit = FLT_MAX, .push = 0.0F, .clipVelocity = true};
-            out.shapes[out.count] = shape;
+            out.shapes[static_cast<std::size_t>(out.count)] = shape;
             ++out.count;
         }
         return true;
