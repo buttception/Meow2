@@ -146,8 +146,8 @@ The contract (`Meow2Engine/tests/Physics2D/PhysicsWorld2DTests.cpp`); every back
 | `Physics2D.PhysicsWorld2DTest.MotionControl` | A kinematic body reaches its target and pushes a box; a chosen mass whatever the size; forces last one step; torque spins counter-clockwise; fixed rotation; teleports, velocities and gravity. |
 | `Physics2D.PhysicsWorld2DTest.Determinism` | 200 bodies stepped for 3 s: bit-identical twice on 4 threads, and the same on 1 thread. |
 | `Physics2D.PhysicsWorld2DTest.BadInput` | Bad shapes, densities, positions and one-way directions refused, with nothing half-made left; bad world descriptions; destroyed and made-up ids; a full world. |
-| `Physics2D.PhysicsWorld2DTest.FixedJointHoldsBodiesTogether` | Two boxes welded together fall as one, keeping their gap and turning together. |
-| `Physics2D.PhysicsWorld2DTest.HingeJointSwingsWithinLimits` | A plank hinged to the world swings down, a limited one stops at its limit. |
+| `Physics2D.PhysicsWorld2DTest.FixedJointHoldsBodiesTogether` | A box fixed to the world and a second welded to it: neither falls. |
+| `Physics2D.PhysicsWorld2DTest.HingeJointSwingsWithinLimits` | A pendulum keeps its distance to the pivot as it swings; a limited door stops at its limit. |
 | `Physics2D.PhysicsWorld2DTest.SliderJointMovesAlongItsAxis` | A body on a slider stays on its axis under gravity, doesn't turn, and stops at its upper limit. |
 | `Physics2D.PhysicsWorld2DTest.DistanceJointKeepsItsRange` | A load on a rope falls freely until it's taut; a rod keeps its length. |
 | `Physics2D.PhysicsWorld2DTest.JointsRefuseBadInputAndGoWithTheirBodies` | Bad joints refused; destroying a body destroys its joints; a destroyed joint frees its body. |
