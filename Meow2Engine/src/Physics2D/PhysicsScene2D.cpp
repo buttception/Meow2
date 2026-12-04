@@ -11,6 +11,7 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <numbers>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -70,6 +71,28 @@ void registerPhysics2DComponents(Scene::ComponentRegistry& registry)
                                        }
                                    }});
     registry.add(std::move(collider));
+    using J = Joint2D;
+    registry.add(component<J>("Joint2D", 1,
+                              {field<J>("type", [](J& c) -> auto& { return c.type; }),
+                               field<J>("connected", [](J& c) -> auto& { return c.connected; }),
+                               field<J>("anchorX", [](J& c) -> auto& { return c.anchorX; }),
+                               field<J>("anchorY", [](J& c) -> auto& { return c.anchorY; }),
+                               field<J>("axisAngle", [](J& c) -> auto& { return c.axisAngle; }),
+                               field<J>("limited", [](J& c) -> auto& { return c.limited; }),
+                               field<J>("minLimit", [](J& c) -> auto& { return c.minLimit; }),
+                               field<J>("maxLimit", [](J& c) -> auto& { return c.maxLimit; }),
+                               field<J>("connectedAnchorX", [](J& c) -> auto& { return c.connectedAnchorX; }),
+                               field<J>("connectedAnchorY", [](J& c) -> auto& { return c.connectedAnchorY; }),
+                               field<J>("collideConnected", [](J& c) -> auto& { return c.collideConnected; })}));
+    using K = CharacterController2D;
+    registry.add(component<K>("CharacterController2D", 1,
+                              {field<K>("height", [](K& c) -> auto& { return c.height; }),
+                               field<K>("radius", [](K& c) -> auto& { return c.radius; }),
+                               field<K>("maxSlope", [](K& c) -> auto& { return c.maxSlope; }),
+                               field<K>("stepHeight", [](K& c) -> auto& { return c.stepHeight; }),
+                               field<K>("moveSpeed", [](K& c) -> auto& { return c.moveSpeed; }),
+                               field<K>("jumpSpeed", [](K& c) -> auto& { return c.jumpSpeed; }),
+                               field<K>("playerInput", [](K& c) -> auto& { return c.playerInput; })}));
 }
 
 namespace
@@ -324,6 +347,16 @@ PhysicsScene2D::~PhysicsScene2D()
 
 void PhysicsScene2D::clear()
 {
+    for (const Character& character : m_characters)
+    {
+        m_deps.world.destroyCharacter(character.id);
+    }
+    m_characters.clear();
+    for (const JointId joint : m_joints)
+    {
+        m_deps.world.destroyJoint(joint); // before the bodies; ignored if one already went
+    }
+    m_joints.clear();
     for (const Body& body : m_bodies)
     {
         static_cast<void>(m_deps.world.destroyBody(body.id));
@@ -534,6 +567,8 @@ std::vector<std::string> PhysicsScene2D::build()
         desc.continuous = rigidBody.continuous;
         addBody(entity, std::move(desc));
     }
+    buildJoints(warnings); // after the bodies they hold
+    buildCharacters(warnings);
     for (const std::string& warning : warnings)
     {
         MEOW2_LOG_WARN(m_deps.log, "Physics 2D: {}", warning);
@@ -559,6 +594,8 @@ void PhysicsScene2D::step(float seconds)
         }
     }
     m_deps.world.step(seconds);
+    // Characters after the world: they stand on platforms where those are now.
+    stepCharacters(seconds);
     for (const Body& body : m_bodies)
     {
         if (body.motion != MotionType::Dynamic || !registry.valid(body.entity) || !m_deps.world.isAwake(body.id))
@@ -608,5 +645,203 @@ std::optional<BodyId> PhysicsScene2D::bodyOf(entt::entity entity) const
 {
     const auto found = std::ranges::find(m_bodies, entity, &Body::entity);
     return found != m_bodies.end() ? std::optional<BodyId>{found->id} : std::nullopt;
+}
+
+namespace
+{
+/// @brief A point in an entity's local plane (scaled, turned and moved with it) in world space.
+Math::Vec2 worldPoint(const Pose& pose, float x, float y)
+{
+    const Math::Vec2 turned = rotate(Math::Vec2{x * pose.scale.x, y * pose.scale.y}, pose.angle);
+    return Math::Vec2{pose.position.x + turned.x, pose.position.y + turned.y};
+}
+} // namespace
+
+void PhysicsScene2D::buildJoints(std::vector<std::string>& warnings)
+{
+    const Scene::Scene& scene = m_deps.scene;
+    const auto& registry = scene.registry();
+    const auto nameOf = [&scene](entt::entity entity)
+    {
+        const auto* name = scene.registry().try_get<Scene::NameComponent>(entity);
+        return name != nullptr && !name->name.empty() ? name->name : std::string{"an entity"};
+    };
+    // The body that moves an entity: its own, or its RigidBody2D owner's (a child Collider2D is part of that body).
+    const auto bodyFor = [this, &scene](entt::entity entity) -> std::optional<BodyId>
+    {
+        if (const std::optional<BodyId> own = bodyOf(entity))
+        {
+            return own;
+        }
+        const std::optional<entt::entity> owner = bodyOwner(scene, entity);
+        return owner ? bodyOf(*owner) : std::nullopt;
+    };
+    // In EntityId order, like the bodies, so every run makes the same joints in the same order.
+    std::vector<std::pair<Uuid, entt::entity>> sorted;
+    for (const entt::entity entity : registry.view<Joint2D>())
+    {
+        sorted.emplace_back(scene.idOf(entity).uuid(), entity);
+    }
+    std::ranges::sort(sorted, [](const auto& a, const auto& b) { return a.first < b.first; });
+    constexpr float c_degrees = std::numbers::pi_v<float> / 180.0F;
+    for (const auto& [id, entity] : sorted)
+    {
+        const Joint2D& joint = registry.get<Joint2D>(entity);
+        const std::optional<BodyId> bodyA = bodyFor(entity);
+        if (!bodyA)
+        {
+            warnings.push_back(std::format(
+                "{}: its Joint2D needs a body on it (a RigidBody2D, or a Collider2D); skipped", nameOf(entity)));
+            continue;
+        }
+        std::optional<BodyId> bodyB;
+        if (joint.connected != entt::null)
+        {
+            bodyB = registry.valid(joint.connected) ? bodyFor(joint.connected) : std::nullopt;
+            if (!bodyB)
+            {
+                warnings.push_back(
+                    std::format("{}: its Joint2D's connected entity has no 2D body; skipped", nameOf(entity)));
+                continue;
+            }
+        }
+        const std::optional<Pose> pose = poseOf(scene, entity);
+        if (!pose)
+        {
+            continue;
+        }
+        JointDesc desc{.type = joint.type,
+                       .bodyA = *bodyA,
+                       .bodyB = bodyB.value_or(BodyId{}),
+                       .anchor = worldPoint(*pose, joint.anchorX, joint.anchorY),
+                       .limited = joint.limited,
+                       .minLimit = joint.minLimit,
+                       .maxLimit = joint.maxLimit,
+                       .collideConnected = joint.collideConnected};
+        // The slider's axis turns with the entity (and flips with a mirrored one, as its local X does).
+        const float axisAngle = joint.axisAngle * c_degrees;
+        const Math::Vec2 axis = rotate(
+            Math::Vec2{std::cos(axisAngle) * (pose->scale.x < 0.0F ? -1.0F : 1.0F), std::sin(axisAngle)}, pose->angle);
+        desc.axis = axis;
+        if (joint.type == JointType::Hinge)
+        {
+            desc.minLimit *= c_degrees; // degrees in the component
+            desc.maxLimit *= c_degrees;
+        }
+        if (joint.type == JointType::Distance)
+        {
+            const std::optional<Pose> other =
+                joint.connected != entt::null ? poseOf(scene, joint.connected) : std::nullopt;
+            desc.anchorB = other ? worldPoint(*other, joint.connectedAnchorX, joint.connectedAnchorY)
+                                 : Math::Vec2{joint.connectedAnchorX, joint.connectedAnchorY}; // the world's
+            if (joint.maxLimit <= 0.0F)
+            {
+                // No range given: a rod as long as the anchors are apart now.
+                const float x = desc.anchorB.x - desc.anchor.x;
+                const float y = desc.anchorB.y - desc.anchor.y;
+                desc.minLimit = desc.maxLimit = std::sqrt(x * x + y * y);
+            }
+        }
+        Result<JointId> made = m_deps.world.createJoint(desc);
+        if (!made)
+        {
+            warnings.push_back(std::format("{}: no joint: {}", nameOf(entity), made.error().message));
+            continue;
+        }
+        m_joints.push_back(*made);
+    }
+}
+
+void PhysicsScene2D::buildCharacters(std::vector<std::string>& warnings)
+{
+    const Scene::Scene& scene = m_deps.scene;
+    const auto& registry = scene.registry();
+    std::vector<std::pair<Uuid, entt::entity>> sorted;
+    for (const entt::entity entity : registry.view<CharacterController2D>())
+    {
+        sorted.emplace_back(scene.idOf(entity).uuid(), entity);
+    }
+    std::ranges::sort(sorted, [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [id, entity] : sorted)
+    {
+        const CharacterController2D& controller = registry.get<CharacterController2D>(entity);
+        const std::optional<Pose> pose = poseOf(scene, entity);
+        if (!pose)
+        {
+            continue;
+        }
+        Result<CharacterId> made = m_deps.world.createCharacter(
+            CharacterDesc{.height = controller.height,
+                          .radius = controller.radius,
+                          .position = pose->position,
+                          .maxSlope = controller.maxSlope * std::numbers::pi_v<float> / 180.0F,
+                          .stepHeight = controller.stepHeight,
+                          .userData = static_cast<std::uint64_t>(entt::to_integral(entity))});
+        if (!made)
+        {
+            const auto* name = registry.try_get<Scene::NameComponent>(entity);
+            warnings.push_back(std::format(
+                "{}: no character: {}", name != nullptr && !name->name.empty() ? name->name : std::string{"an entity"},
+                made.error().message));
+            continue;
+        }
+        m_characters.push_back(Character{.entity = entity, .id = *made});
+    }
+}
+
+void PhysicsScene2D::stepCharacters(float seconds)
+{
+    auto& registry = m_deps.scene.registry();
+    const float gravity = m_deps.world.gravity().y;
+    for (Character& character : m_characters)
+    {
+        if (!registry.valid(character.entity) || !registry.all_of<CharacterController2D>(character.entity))
+        {
+            continue;
+        }
+        const CharacterController2D& controller = registry.get<CharacterController2D>(character.entity);
+        const GroundState ground = m_deps.world.characterGround(character.id);
+        float walk = controller.moveSpeed * std::clamp(character.move, -1.0F, 1.0F);
+        // Falling and jumping: gravity is ours to add (characters aren't simulated). On the ground it stops falling
+        // and rides along with what it stands on (a lift carries it up too).
+        if (ground == GroundState::OnGround)
+        {
+            const Math::Vec2 platform = m_deps.world.characterGroundVelocity(character.id);
+            walk += platform.x;
+            character.fallSpeed = character.jump ? controller.jumpSpeed + std::max(platform.y, 0.0F) : platform.y;
+        }
+        else
+        {
+            character.fallSpeed += gravity * seconds;
+        }
+        character.jump = false;
+        m_deps.world.moveCharacter(character.id, Math::Vec2{walk, character.fallSpeed}, seconds);
+        // A ceiling stops a jump: it doesn't keep rising into it.
+        if (character.fallSpeed > 0.0F)
+        {
+            character.fallSpeed =
+                std::min(character.fallSpeed, std::max(m_deps.world.characterVelocity(character.id).y, 0.0F));
+        }
+        const std::optional<Pose> pose = poseOf(m_deps.scene, character.entity);
+        writeBack(character.entity, m_deps.world.characterPosition(character.id), pose ? pose->angle : 0.0F);
+    }
+}
+
+std::optional<CharacterId> PhysicsScene2D::characterOf(entt::entity entity) const
+{
+    const auto found = std::ranges::find(m_characters, entity, &Character::entity);
+    return found != m_characters.end() ? std::optional<CharacterId>{found->id} : std::nullopt;
+}
+
+void PhysicsScene2D::setCharacterInput(entt::entity entity, float move, bool jump)
+{
+    for (Character& character : m_characters)
+    {
+        if (character.entity == entity)
+        {
+            character.move = move;
+            character.jump = character.jump || jump; // a press waits for the next step
+        }
+    }
 }
 } // namespace Meow2::Physics2D

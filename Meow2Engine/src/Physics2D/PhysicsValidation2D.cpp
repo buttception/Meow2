@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <format>
+#include <numbers>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -260,6 +261,81 @@ Result<void> validateBodyDesc(const BodyDesc& desc, std::uint32_t layerCount)
         (!finite(desc.oneWayUp) || desc.oneWayUp.x * desc.oneWayUp.x + desc.oneWayUp.y * desc.oneWayUp.y < 1e-6F))
     {
         return invalid("a one-way platform needs a direction (oneWayUp) that isn't zero");
+    }
+    return {};
+}
+
+Result<void> validateJointDesc(const JointDesc& desc)
+{
+    if (!isSet(desc.bodyA))
+    {
+        return invalid("a joint needs body A");
+    }
+    if (desc.bodyA == desc.bodyB)
+    {
+        return invalid("a joint needs two different bodies (bodyB unset: the world)");
+    }
+    if (!finite(desc.anchor) || !finite(desc.anchorB) || !finite(desc.axis))
+    {
+        return invalid("a joint's anchors and axis must be finite");
+    }
+    if (desc.type == JointType::Slider && desc.axis.x * desc.axis.x + desc.axis.y * desc.axis.y < 1e-8F)
+    {
+        return invalid("a slider joint needs an axis");
+    }
+    if (!std::isfinite(desc.minLimit) || !std::isfinite(desc.maxLimit))
+    {
+        return invalid("a joint's limits must be finite");
+    }
+    constexpr float c_pi = std::numbers::pi_v<float>;
+    switch (desc.type)
+    {
+        case JointType::Hinge:
+            if (desc.limited &&
+                !(desc.minLimit >= -c_pi && desc.minLimit <= 0.0F && desc.maxLimit >= 0.0F && desc.maxLimit <= c_pi))
+            {
+                return invalid("a hinge's limits are radians: min from -pi to 0, max from 0 to pi");
+            }
+            break;
+        case JointType::Slider:
+            if (desc.limited && !(desc.minLimit <= 0.0F && desc.maxLimit >= 0.0F))
+            {
+                return invalid("a slider's limits are metres: min at most 0, max at least 0");
+            }
+            break;
+        case JointType::Distance:
+            if (!(desc.minLimit >= 0.0F && desc.maxLimit >= desc.minLimit && desc.maxLimit > 0.0F))
+            {
+                return invalid("a distance joint needs 0 <= min <= max, max above 0");
+            }
+            break;
+        case JointType::Fixed:
+            break;
+    }
+    return {};
+}
+
+Result<void> validateCharacterDesc(const CharacterDesc& desc, std::uint32_t layerCount)
+{
+    if (!(desc.radius >= c_minCharacterRadius) || !positive(desc.height) || desc.height <= 2.0F * desc.radius)
+    {
+        return invalid("a character needs a radius of at least 0.02 m and a height above twice it");
+    }
+    if (!(desc.maxSlope >= 0.0F && desc.maxSlope <= std::numbers::pi_v<float> * 0.5F))
+    {
+        return invalid("a character's max slope is radians from 0 to pi/2");
+    }
+    if (!(desc.stepHeight >= 0.0F) || !std::isfinite(desc.stepHeight) || !positive(desc.mass))
+    {
+        return invalid("a character's step height must be at least 0 and its mass above 0");
+    }
+    if (!finite(desc.position))
+    {
+        return invalid("a character's position must be finite");
+    }
+    if (desc.layer >= layerCount)
+    {
+        return invalid(std::format("layer {} is outside the world's {} layers", desc.layer, layerCount));
     }
     return {};
 }

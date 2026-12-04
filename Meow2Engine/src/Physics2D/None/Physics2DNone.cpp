@@ -203,4 +203,70 @@ std::uint64_t PhysicsWorld2D::userData(BodyId /*body*/) const
     unreachable();
     return 0;
 }
+
+Result<JointId> PhysicsWorld2D::createJoint(const JointDesc& /*desc*/)
+{
+    unreachable();
+    return fail(ErrorCode::Unsupported);
+}
+
+void PhysicsWorld2D::destroyJoint(JointId /*joint*/)
+{
+    // nothing to destroy: ignored, like an unknown id
+}
+
+bool PhysicsWorld2D::contains(JointId /*joint*/) const
+{
+    return false;
+}
+
+Result<CharacterId> PhysicsWorld2D::createCharacter(const CharacterDesc& /*desc*/)
+{
+    unreachable();
+    return fail(ErrorCode::Unsupported);
+}
+
+void PhysicsWorld2D::destroyCharacter(CharacterId /*character*/)
+{
+    // nothing to destroy: ignored, like an unknown id
+}
+
+bool PhysicsWorld2D::contains(CharacterId /*character*/) const
+{
+    return false;
+}
+
+void PhysicsWorld2D::moveCharacter(CharacterId /*character*/, Math::Vec2 /*velocity*/, float /*seconds*/)
+{
+    unreachable();
+}
+
+Math::Vec2 PhysicsWorld2D::characterPosition(CharacterId /*character*/) const
+{
+    unreachable();
+    return {};
+}
+
+void PhysicsWorld2D::setCharacterPosition(CharacterId /*character*/, Math::Vec2 /*position*/)
+{
+    unreachable();
+}
+
+Math::Vec2 PhysicsWorld2D::characterVelocity(CharacterId /*character*/) const
+{
+    unreachable();
+    return {};
+}
+
+GroundState PhysicsWorld2D::characterGround(CharacterId /*character*/) const
+{
+    unreachable();
+    return GroundState::InAir;
+}
+
+Math::Vec2 PhysicsWorld2D::characterGroundVelocity(CharacterId /*character*/) const
+{
+    unreachable();
+    return {};
+}
 } // namespace Meow2::Physics2D

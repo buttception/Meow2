@@ -234,4 +234,73 @@ struct SensorEvent
     BodyId sensor{};                   ///< The sensor.
     BodyId other{};                    ///< The body.
 };
+
+/// @brief Names a joint of one PhysicsWorld2D (PhysicsWorld2D::createJoint()). Opaque, like BodyId. Plain data.
+struct JointId
+{
+    std::uint64_t value = 0; ///< 0: no joint.
+
+    /// @brief Ids are equal when they name the same joint.
+    friend bool operator==(const JointId&, const JointId&) = default;
+};
+
+/// @brief How a joint holds two bodies together (the 3D joints, in the plane).
+enum class JointType : std::uint8_t
+{
+    Fixed,    ///< Welded: no movement between them at all.
+    Hinge,    ///< Turns about the anchor (a door seen from the side, a wheel, a pendulum); limits in radians.
+    Slider,   ///< Moves along one axis, no turning (a lift, a piston); limits in metres.
+    Distance, ///< Keeps two points within a range of distances (a rope when slack, a rod when min = max).
+};
+
+/// @brief Everything needed to create a joint between two bodies, or a body and the world. Plain data.
+///
+/// Anchors and the axis are in world space as the bodies stand when it's made; from then on they move with the
+/// bodies. A hinge's angle and a slider's position count from where the bodies are then (0 there).
+struct JointDesc
+{
+    JointType type = JointType::Fixed; ///< How it holds them.
+    BodyId bodyA{};                    ///< One body; must be set.
+    BodyId bodyB{};                    ///< The other; unset: the world (a fixed point in the plane).
+    Math::Vec2 anchor{};               ///< Where it holds (Distance: the point on body A).
+    Math::Vec2 anchorB{};              ///< Distance only: the point on body B (or in the world).
+    Math::Vec2 axis{1.0F, 0.0F};       ///< Slider: the direction it moves along; normalised by the joint.
+    bool limited = false;              ///< Hinge and Slider: whether `minLimit`/`maxLimit` apply.
+    float minLimit = 0.0F;             ///< Hinge: radians, −π..0; Slider: metres, ≤ 0; Distance: metres, ≥ 0.
+    float maxLimit = 0.0F;             ///< Hinge: radians, 0..π; Slider: metres, ≥ 0; Distance: metres, ≥ minLimit.
+    bool collideConnected = false;     ///< Whether the two bodies still collide with each other.
+};
+
+/// @brief Names a character of one PhysicsWorld2D (PhysicsWorld2D::createCharacter()). Plain data.
+struct CharacterId
+{
+    std::uint64_t value = 0; ///< 0: no character.
+
+    /// @brief Ids are equal when they name the same character.
+    friend bool operator==(const CharacterId&, const CharacterId&) = default;
+};
+
+/// @brief A 2D character controller: an upright capsule moved by code, not by the simulation, that stands on
+///        bodies, slides along walls, climbs steps, stops at slopes too steep to stand on and lands on one-way
+///        platforms. It isn't a body: bodies don't collide with it, but it nudges dynamic ones it walks into. Plain
+///        data.
+struct CharacterDesc
+{
+    float height = 1.8F;        ///< Overall height including the round ends, metres; > 2 × radius.
+    float radius = 0.3F;        ///< Metres; ≥ 0.02.
+    Math::Vec2 position{};      ///< Where its feet are (the bottom of the capsule).
+    float maxSlope = 0.87F;     ///< The steepest ground it stands on, radians (0.87: 50°), 0..π/2.
+    float stepHeight = 0.25F;   ///< The highest step it walks up, and how far down it keeps to the ground, metres; ≥ 0.
+    float mass = 1.0F;          ///< kg: how hard it nudges dynamic bodies it walks into; > 0.
+    CollisionLayer layer = 0;   ///< Its collision layer; below PhysicsWorldDesc::layerCount.
+    std::uint64_t userData = 0; ///< Anything the caller wants back (an entity).
+};
+
+/// @brief Where a character stands.
+enum class GroundState : std::uint8_t
+{
+    OnGround,      ///< On ground it can stand on.
+    OnSteepGround, ///< Touching ground too steep to stand on: it slides down.
+    InAir,         ///< Not touching anything below it.
+};
 } // namespace Meow2::Physics2D

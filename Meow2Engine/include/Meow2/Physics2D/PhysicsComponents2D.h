@@ -1,7 +1,8 @@
 #pragma once
 
 /// @file
-/// @brief The 2D physics components: RigidBody2D and Collider2D, turned into PhysicsWorld2D bodies by PhysicsScene2D.
+/// @brief The 2D physics components: RigidBody2D, Collider2D, Joint2D and CharacterController2D, turned into
+///        PhysicsWorld2D bodies, joints and characters by PhysicsScene2D.
 
 #include <Meow2/Physics2D/PhysicsTypes2D.h>
 #include <Meow2/Scene/ComponentRegistry.h>
@@ -60,7 +61,44 @@ struct Collider2D
     bool loop = false;                            ///< Chain: joins the last point back to the first.
 };
 
-/// @brief Registers RigidBody2D and Collider2D for scene files, the Inspector and MCP.
+/// @brief Holds its entity's 2D body to another entity's body, or to the world (Physics2D::JointType). A component:
+///        plain data.
+///
+/// The anchors and axis are in the entity's local plane (scaled by its world scale), so the joint moves with the
+/// entity in the editor; at Play they're turned into world space once.
+struct Joint2D
+{
+    JointType type = JointType::Fixed;   ///< How it holds.
+    entt::entity connected = entt::null; ///< The other entity (its RigidBody2D or static Collider2D); none: the world.
+    float anchorX = 0.0F;                ///< Where it holds, across the entity, local units.
+    float anchorY = 0.0F;                ///< Where it holds, up the entity.
+    float axisAngle = 0.0F;              ///< Slider: the direction it moves along, degrees from the entity's +X.
+    bool limited = false;                ///< Hinge and slider: whether the limits apply.
+    float minLimit = 0.0F;               ///< Hinge: degrees, −180..0; slider and distance: metres.
+    float maxLimit = 0.0F;               ///< Hinge: degrees, 0..180; slider and distance: metres. Distance with a
+                                         ///< max of 0: a rod as long as the anchors are apart at Play.
+    float connectedAnchorX = 0.0F;       ///< Distance: the point on the other entity, its local units (or world X).
+    float connectedAnchorY = 0.0F;       ///< Distance: the point on the other entity, its local units (or world Y).
+    bool collideConnected = false;       ///< Whether the two bodies still collide with each other.
+};
+
+/// @brief Makes its entity a 2D walking character (Physics2D::CharacterDesc): an upright capsule with its feet at
+///        the entity's origin, in the XY plane. A component: plain data.
+///
+/// With `playerInput`, the editor's Play walks it with A and D (or the arrow keys) and jumps with Space, until
+/// scripts (M10) drive characters. The capsule is its own: it needs no RigidBody2D or Collider2D.
+struct CharacterController2D
+{
+    float height = 1.8F;      ///< Overall height, metres.
+    float radius = 0.3F;      ///< Metres.
+    float maxSlope = 50.0F;   ///< The steepest ground it stands on, degrees.
+    float stepHeight = 0.25F; ///< The highest step it walks up, metres.
+    float moveSpeed = 5.0F;   ///< Walking speed, m/s.
+    float jumpSpeed = 7.0F;   ///< Upward speed of a jump, m/s (7 with Earth's gravity: about 2.5 m high).
+    bool playerInput = false; ///< Driven by the keyboard in Play.
+};
+
+/// @brief Registers RigidBody2D, Collider2D, Joint2D and CharacterController2D for scene files, the Inspector and MCP.
 /// @param registry Where.
 void registerPhysics2DComponents(Scene::ComponentRegistry& registry);
 } // namespace Meow2::Physics2D
@@ -81,5 +119,13 @@ struct EnumNames<Physics2D::ColliderShape2D>
 {
     /// @brief By value.
     static constexpr std::array<std::string_view, 6> c_names{"box", "circle", "capsule", "polygon", "chain", "tilemap"};
+};
+
+/// @brief Physics2D::JointType's names in files and the Inspector.
+template <>
+struct EnumNames<Physics2D::JointType>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 4> c_names{"fixed", "hinge", "slider", "distance"};
 };
 } // namespace Meow2::Scene

@@ -48,8 +48,8 @@ struct PhysicsScene2DDeps
     TilesOfEntity tilesOf{};               ///< `tilemap` Colliders' grids; unset: they're skipped.
 };
 
-/// @brief Turns a scene's RigidBody2D and Collider2D components into PhysicsWorld2D bodies, and keeps the two in step
-///        each fixed step: the 2D twin of Physics::PhysicsScene, with the same rules.
+/// @brief Turns a scene's 2D physics components into PhysicsWorld2D bodies, joints and characters, and keeps the two
+///        in step each fixed step: the 2D twin of Physics::PhysicsScene, with the same rules.
 ///
 /// - **The plane:** an entity's position is its world X and Y, its angle its turn about Z (from its world matrix: the
 ///   direction its X axis points). Its Z is kept as it is (the drawing order of sprites is their own, but a Z still
@@ -62,11 +62,18 @@ struct PhysicsScene2DDeps
 /// - **Steps** (step()): kinematic bodies are moved to where their entities now are, the world steps, and awake
 ///   dynamic bodies write their position and angle back to their entities' LocalTransform (made local to the parent;
 ///   the scale and Z kept, the rotation a turn about Z).
+/// - **Joints** (Joint2D) are made after the bodies, in EntityId order: between the body that moves the entity (its
+///   own, or its RigidBody2D owner's) and the connected entity's, or the world. Anchors and the axis are turned into
+///   world space once, at build.
+/// - **Characters** (CharacterController2D) stand with their feet on their entity's origin. Each step, after the
+///   world's, they walk at their move speed times setCharacterInput()'s, fall with the world's gravity (stopping on
+///   the ground, riding along with what they stand on), jump at their jump speed, and write their feet's position
+///   back (the angle kept).
 /// - It builds once: the editor builds on Play and throws everything away on Stop.
 /// @par Thread safety
 /// Not thread-safe: the thread that owns the scene (the main thread, in fixedUpdate).
 /// @par Lifetime
-/// Everything in PhysicsScene2DDeps must outlive it; destroying it destroys its bodies.
+/// Everything in PhysicsScene2DDeps must outlive it; destroying it destroys its bodies, joints and characters.
 class PhysicsScene2D
 {
 public:
@@ -80,8 +87,8 @@ public:
     PhysicsScene2D(const PhysicsScene2D&) = delete;            ///< Not copyable: owns bodies.
     PhysicsScene2D& operator=(const PhysicsScene2D&) = delete; ///< Not copyable.
 
-    /// @brief Creates a body for every RigidBody2D, and for every Collider2D not under one (destroying any made
-    ///        before).
+    /// @brief Creates a body for every RigidBody2D and every Collider2D not under one, then a joint for every Joint2D
+    ///        and a character for every CharacterController2D (destroying any made before).
     /// @return What was skipped and why, one line each; empty when everything was built.
     std::vector<std::string> build();
 
@@ -101,6 +108,32 @@ public:
         return m_bodies.size();
     }
 
+    /// @brief How many joints it made (one per Joint2D that could be built).
+    /// @return The count.
+    [[nodiscard]] std::size_t jointCount() const
+    {
+        return m_joints.size();
+    }
+
+    /// @brief How many characters it made (one per CharacterController2D).
+    /// @return The count.
+    [[nodiscard]] std::size_t characterCount() const
+    {
+        return m_characters.size();
+    }
+
+    /// @brief The character an entity's CharacterController2D made.
+    /// @param entity The entity.
+    /// @return Its character, or nothing.
+    [[nodiscard]] std::optional<CharacterId> characterOf(entt::entity entity) const;
+
+    /// @brief What a character should do in the next steps: walk at its move speed times `move`, and jump once
+    ///        when it next stands on the ground.
+    /// @param entity The CharacterController2D's entity; others are ignored.
+    /// @param move   −1 (left) to 1 (right); larger values count as ±1.
+    /// @param jump   Whether to jump (a press waits for the next step; it's used up then, grounded or not).
+    void setCharacterInput(entt::entity entity, float move, bool jump);
+
 private:
     /// @brief One body and the entity it moves. Plain data.
     struct Body
@@ -110,13 +143,31 @@ private:
         MotionType motion = MotionType::Static;
     };
 
-    /// @brief Destroys every body.
+    /// @brief One character and the entity it moves. Plain data.
+    struct Character
+    {
+        entt::entity entity = entt::null; ///< The CharacterController2D's entity.
+        CharacterId id{};                 ///< In the world.
+        float move = 0.0F;                ///< setCharacterInput()'s walk, −1..1.
+        bool jump = false;                ///< A jump asked for and not yet made.
+        float fallSpeed = 0.0F;           ///< Its vertical speed (gravity is ours to add), m/s, up positive.
+    };
+
+    /// @brief Destroys every character, joint and body.
     void clear();
+    /// @brief Builds the Joint2D components (after the bodies), adding what couldn't be built to `warnings`.
+    void buildJoints(std::vector<std::string>& warnings);
+    /// @brief Builds the CharacterController2D components, adding what couldn't be built to `warnings`.
+    void buildCharacters(std::vector<std::string>& warnings);
+    /// @brief Moves the characters for one step.
+    void stepCharacters(float seconds);
 
     /// @brief Writes a body's pose back to its entity's LocalTransform.
     void writeBack(entt::entity entity, Math::Vec2 position, float angle);
 
     PhysicsScene2DDeps m_deps;
     std::vector<Body> m_bodies;
+    std::vector<JointId> m_joints;       ///< Made by build().
+    std::vector<Character> m_characters; ///< Made by build().
 };
 } // namespace Meow2::Physics2D

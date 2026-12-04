@@ -231,6 +231,19 @@ void PlayMode::feedPlayerInput()
             m_physicsScene->setCharacterInput(entity, move, jump);
         }
     }
+    // 2D characters walk along X: A or Left, D or Right.
+    if (m_physicsScene2D)
+    {
+        const float walk = (input.isDown(Key::D) || input.isDown(Key::Right) ? 1.0F : 0.0F) -
+                           (input.isDown(Key::A) || input.isDown(Key::Left) ? 1.0F : 0.0F);
+        for (const auto [entity, controller] : scene.registry().view<Physics2D::CharacterController2D>().each())
+        {
+            if (controller.playerInput)
+            {
+                m_physicsScene2D->setCharacterInput(entity, walk, jump);
+            }
+        }
+    }
 }
 
 void PlayMode::registerCommands()

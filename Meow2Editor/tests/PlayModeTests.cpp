@@ -503,3 +503,95 @@ TEST_F(PlayModeTest, TwoDSceneAndPhysics)
         << "Stop puts it back";
     EXPECT_TRUE(Meow2::Scene::is2D(m_world.scene())) << "and the scene is still 2D";
 }
+
+// #270 T13: in Play, holding D walks a playerInput CharacterController2D right and Space makes it jump; a selected one
+// shows its capsule in the plane.
+TEST_F(PlayModeTest, KeysDriveA2DCharacter)
+{
+    using Meow2::Input::Key;
+    using Meow2::Input::KeyInput;
+    ok(m_commands, u"scene.new", {{u"discard"_s, true}, {u"mode"_s, u"2d"_s}});
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Physics2D::PhysicsLibrary2D physics2D{m_log};
+    Meow2::Editor::PlayMode play{{.commands = m_commands,
+                                  .history = m_history,
+                                  .world = m_world,
+                                  .jobs = m_jobs,
+                                  .physics = &physics,
+                                  .log = m_log,
+                                  .input = &m_input,
+                                  .physics2D = &physics2D}};
+    const QString ground = ok(m_commands, u"entity.create", {{u"name"_s, u"Ground"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, ground}, {u"component"_s, u"Collider2D"_s}});
+    setField(m_commands, ground, u"Collider2D"_s, u"width"_s, 40.0);
+    setField(m_commands, ground, u"LocalTransform"_s, u"position"_s, QJsonArray{0.0, -0.5, 0.0});
+    const QString hero = ok(m_commands, u"entity.create", {{u"name"_s, u"Hero"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, hero}, {u"component"_s, u"CharacterController2D"_s}});
+    setField(m_commands, hero, u"CharacterController2D"_s, u"playerInput"_s, true);
+    setField(m_commands, hero, u"CharacterController2D"_s, u"moveSpeed"_s, 4.0);
+    setField(m_commands, hero, u"LocalTransform"_s, u"position"_s, QJsonArray{-5.0, 0.0, 0.0});
+    m_world.update(nullptr);
+
+    const std::vector<entt::entity> selected{entityOf(m_world, hero)};
+    const auto meshOf = [](entt::entity) -> std::optional<Meow2::AssetId>
+    {
+        return std::nullopt;
+    };
+    const std::vector<Meow2::Renderer::DebugLine> capsule =
+        Meow2::Editor::colliderLines(m_world.scene(), selected, m_world.collisionMeshes(), meshOf);
+    ASSERT_FALSE(capsule.empty());
+    float highest = -1e9F;
+    for (const Meow2::Renderer::DebugLine& line : capsule)
+    {
+        highest = std::max({highest, line.from.y, line.to.y});
+        EXPECT_NEAR(line.from.z, 0.0F, 1e-4F) << "in the plane";
+    }
+    EXPECT_NEAR(highest, 1.8F, 1e-3F) << "its height, standing on its origin";
+
+    const Meow2::Result<QJsonValue> started = m_commands.execute(u"play.start");
+    if (!started && started.error().code == Meow2::ErrorCode::Unsupported)
+    {
+        GTEST_SKIP() << "built without physics";
+    }
+    ASSERT_TRUE(started) << started.error().message;
+    if (!Meow2::Physics2D::physicsAvailable())
+    {
+        GTEST_SKIP() << "built without 2D physics";
+    }
+    EXPECT_TRUE(started->toObject().value(u"warnings").toArray().isEmpty());
+    const entt::entity entity = entityOf(m_world, hero);
+    const auto at = [this, entity]
+    {
+        return m_world.scene().registry().get<Meow2::Scene::LocalTransform>(entity).value.position;
+    };
+    const auto steps = [&play](int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            play.fixedUpdate(1.0F / 60.0F);
+        }
+    };
+    steps(10);
+    EXPECT_NEAR(at().y, 0.0F, 0.02F) << "standing";
+
+    m_input.submit(KeyInput{.key = Key::D, .down = true});
+    m_input.beginFrame();
+    steps(30); // half a second at 4 m/s
+    m_input.submit(KeyInput{.key = Key::D, .down = false});
+    m_input.beginFrame();
+    steps(5);
+    EXPECT_NEAR(at().x, -5.0F + 2.0F, 0.15F) << "D walks right";
+    EXPECT_NEAR(at().y, 0.0F, 0.02F);
+
+    m_input.submit(KeyInput{.key = Key::Space, .down = true});
+    m_input.beginFrame();
+    steps(1);
+    m_input.submit(KeyInput{.key = Key::Space, .down = false});
+    m_input.beginFrame();
+    steps(15);
+    EXPECT_GT(at().y, 0.5F) << "jumped";
+    steps(90);
+    EXPECT_NEAR(at().y, 0.0F, 0.02F) << "landed";
+    ok(m_commands, u"play.stop");
+    EXPECT_FLOAT_EQ(at().x, -5.0F) << "Stop puts it back";
+}

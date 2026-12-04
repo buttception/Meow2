@@ -244,6 +244,154 @@ TEST_F(PhysicsScene2DTest, ComponentsRoundTrip)
     EXPECT_TRUE(collider.oneWay);
 }
 
+// #270 T10: Joint2D components become joints: a lamp hangs from a static beam on a rod, a sign swings from the world
+//           on a hinge; a joint on an entity without a body, or connected to one without a body, warns and is skipped.
+TEST_F(PhysicsScene2DTest, BuildsJointsFromComponents)
+{
+    const entt::entity beam = make("Beam", at(0.0F, 6.0F));
+    m_scene.registry().emplace<Collider2D>(beam, Collider2D{.width = 4.0F, .height = 0.2F});
+    const entt::entity lamp = make("Lamp", at(0.0F, 4.0F));
+    m_scene.registry().emplace<RigidBody2D>(lamp);
+    m_scene.registry().emplace<Collider2D>(lamp, Collider2D{.shape = ColliderShape2D::Circle, .radius = 0.2F});
+    // A rod from the lamp's centre to the beam's centre, 2 m (no max given: as long as they're apart at Play).
+    m_scene.registry().emplace<Joint2D>(lamp, Joint2D{.type = JointType::Distance, .connected = beam});
+
+    const entt::entity sign = make("Sign", at(5.0F, 4.0F));
+    m_scene.registry().emplace<RigidBody2D>(sign);
+    m_scene.registry().emplace<Collider2D>(sign, Collider2D{.width = 1.0F, .height = 0.5F});
+    // Hinged to the world at its top-left corner, local (-0.5, 0.25), within ±30°.
+    m_scene.registry().emplace<Joint2D>(sign, Joint2D{.type = JointType::Hinge,
+                                                      .anchorX = -0.5F,
+                                                      .anchorY = 0.25F,
+                                                      .limited = true,
+                                                      .minLimit = -30.0F,
+                                                      .maxLimit = 30.0F});
+
+    const entt::entity loose = make("Loose", at(-5.0F, 4.0F));
+    m_scene.registry().emplace<Joint2D>(loose);
+    const entt::entity empty = make("Empty", at(-8.0F, 4.0F));
+    const entt::entity tied = make("Tied", at(-8.0F, 3.0F));
+    m_scene.registry().emplace<RigidBody2D>(tied);
+    m_scene.registry().emplace<Collider2D>(tied);
+    m_scene.registry().emplace<Joint2D>(tied, Joint2D{.connected = empty});
+
+    const std::vector<std::string> warnings = m_physics->build();
+    ASSERT_EQ(warnings.size(), 2U);
+    EXPECT_TRUE(std::ranges::any_of(warnings, [](const std::string& w) { return w.starts_with("Loose:"); }));
+    EXPECT_TRUE(std::ranges::any_of(warnings, [](const std::string& w) { return w.starts_with("Tied:"); }));
+    EXPECT_EQ(m_physics->jointCount(), 2U);
+
+    m_world->setLinearVelocity(*m_physics->bodyOf(lamp), Math::Vec2{3.0F, 0.0F});
+    run(2.0F);
+    const Vec3 lampAt = worldPosition(lamp);
+    EXPECT_NEAR(std::hypot(lampAt.x, lampAt.y - 6.0F), 2.0F, 0.02F) << "swinging on its 2 m rod";
+    EXPECT_GT(std::abs(lampAt.x), 0.05F) << "it was pushed: it swings";
+
+    const Math::Mat4& m = m_scene.registry().get<Scene::WorldTransform>(sign).matrix;
+    const float angle = std::atan2(m._12, m._11);
+    EXPECT_NEAR(angle, -30.0F * std::numbers::pi_v<float> / 180.0F, 0.05F) << "hanging at its limit";
+    const Vec3 signAt = worldPosition(sign);
+    const float hingeX = signAt.x + (-0.5F * m._11) + (0.25F * m._21);
+    const float hingeY = signAt.y + (-0.5F * m._12) + (0.25F * m._22);
+    EXPECT_NEAR(hingeX, 4.5F, 0.02F) << "its corner stays on the hinge";
+    EXPECT_NEAR(hingeY, 4.25F, 0.02F);
+    EXPECT_LT(worldPosition(tied).y, -5.0F) << "its joint skipped: it fell freely";
+}
+
+// #270 T11: a CharacterController2D falls onto a static Collider2D, walks with setCharacterInput, jumps, and its
+//           entity follows its feet.
+TEST_F(PhysicsScene2DTest, CharacterControllerWalksAndJumps)
+{
+    addGround();
+    const entt::entity hero = make("Hero", at(0.0F, 2.0F, 1.5F));
+    m_scene.registry().emplace<CharacterController2D>(hero, CharacterController2D{.moveSpeed = 4.0F});
+    const entt::entity other = make("Other", at(5.0F, 0.0F));
+    ASSERT_TRUE(m_physics->build().empty());
+    EXPECT_EQ(m_physics->characterCount(), 1U);
+    ASSERT_TRUE(m_physics->characterOf(hero));
+    EXPECT_FALSE(m_physics->characterOf(other));
+
+    run(1.5F);
+    EXPECT_NEAR(worldPosition(hero).y, 0.0F, 0.02F) << "standing: its feet, the entity's origin, on the ground";
+    EXPECT_EQ(m_world->characterGround(*m_physics->characterOf(hero)), GroundState::OnGround);
+    EXPECT_FLOAT_EQ(worldPosition(hero).z, 1.5F) << "its Z kept";
+
+    m_physics->setCharacterInput(hero, 1.0F, false);
+    run(0.5F);
+    EXPECT_NEAR(worldPosition(hero).x, 2.0F, 0.1F) << "walked at its move speed";
+    m_physics->setCharacterInput(hero, 0.0F, true);
+    float highest = 0.0F;
+    for (int i = 0; i < 60; ++i)
+    {
+        m_physics->step(c_step);
+        highest = std::max(highest, worldPosition(hero).y);
+    }
+    // 7 m/s with Earth's gravity: 2.5 m.
+    EXPECT_NEAR(highest, 2.5F, 0.15F) << "jumped once";
+    run(1.0F);
+    EXPECT_NEAR(worldPosition(hero).y, 0.0F, 0.02F) << "and landed";
+    m_physics->setCharacterInput(other, 1.0F, true); // not a character: ignored
+}
+
+// #270 T12: Joint2D and CharacterController2D round-trip through a scene file, the connected entity by its id.
+TEST_F(PhysicsScene2DTest, JointAndCharacterComponentsRoundTrip)
+{
+    const entt::entity anchor = make("Anchor");
+    const entt::entity swing = make("Swing");
+    m_scene.registry().emplace<Joint2D>(swing, Joint2D{.type = JointType::Slider,
+                                                       .connected = anchor,
+                                                       .anchorX = 0.5F,
+                                                       .anchorY = -0.25F,
+                                                       .axisAngle = 90.0F,
+                                                       .limited = true,
+                                                       .minLimit = -1.0F,
+                                                       .maxLimit = 2.0F,
+                                                       .connectedAnchorX = 3.0F,
+                                                       .connectedAnchorY = 4.0F,
+                                                       .collideConnected = true});
+    m_scene.registry().emplace<CharacterController2D>(swing, CharacterController2D{.height = 1.2F,
+                                                                                   .radius = 0.25F,
+                                                                                   .maxSlope = 40.0F,
+                                                                                   .stepHeight = 0.1F,
+                                                                                   .moveSpeed = 6.0F,
+                                                                                   .jumpSpeed = 9.0F,
+                                                                                   .playerInput = true});
+    const Result<std::string> text = Assets::writeScene(m_scene, m_components);
+    ASSERT_TRUE(text) << text.error().message;
+    EXPECT_NE(text->find("[entity.Joint2D]"), std::string::npos) << *text;
+    EXPECT_NE(text->find("\"slider\""), std::string::npos) << *text;
+
+    Scene::Scene copy{m_ids, *std::pmr::new_delete_resource(), m_jobs.threadCount()};
+    Scene::TransformHierarchy copyTransforms{copy, m_jobs};
+    m_components.registerAll(copy);
+    const Result<Assets::SceneReadReport> read = Assets::readScene(*text, copy, copyTransforms, m_components);
+    ASSERT_TRUE(read) << read.error().message;
+    const std::optional<entt::entity> found = copy.find(m_scene.idOf(swing));
+    const std::optional<entt::entity> foundAnchor = copy.find(m_scene.idOf(anchor));
+    ASSERT_TRUE(found);
+    ASSERT_TRUE(foundAnchor);
+    const Joint2D& joint = copy.registry().get<Joint2D>(*found);
+    EXPECT_EQ(joint.type, JointType::Slider);
+    EXPECT_EQ(joint.connected, *foundAnchor) << "the connected entity found again by its id";
+    EXPECT_FLOAT_EQ(joint.anchorX, 0.5F);
+    EXPECT_FLOAT_EQ(joint.anchorY, -0.25F);
+    EXPECT_FLOAT_EQ(joint.axisAngle, 90.0F);
+    EXPECT_TRUE(joint.limited);
+    EXPECT_FLOAT_EQ(joint.minLimit, -1.0F);
+    EXPECT_FLOAT_EQ(joint.maxLimit, 2.0F);
+    EXPECT_FLOAT_EQ(joint.connectedAnchorX, 3.0F);
+    EXPECT_FLOAT_EQ(joint.connectedAnchorY, 4.0F);
+    EXPECT_TRUE(joint.collideConnected);
+    const CharacterController2D& controller = copy.registry().get<CharacterController2D>(*found);
+    EXPECT_FLOAT_EQ(controller.height, 1.2F);
+    EXPECT_FLOAT_EQ(controller.radius, 0.25F);
+    EXPECT_FLOAT_EQ(controller.maxSlope, 40.0F);
+    EXPECT_FLOAT_EQ(controller.stepHeight, 0.1F);
+    EXPECT_FLOAT_EQ(controller.moveSpeed, 6.0F);
+    EXPECT_FLOAT_EQ(controller.jumpSpeed, 9.0F);
+    EXPECT_TRUE(controller.playerInput);
+}
+
 namespace
 {
 /// @brief A grid from rows of text: '#' solid, anything else empty.
