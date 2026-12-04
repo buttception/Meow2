@@ -138,10 +138,12 @@ public:
         return *m_gpu;
     }
 
-    /// @brief The scene's sprites (SpriteRenderer), their textures loaded into the GPU scene the first time.
+    /// @brief The scene's sprites and tilemaps a camera sees, their textures loaded into the GPU scene the first time;
+    ///        tilemaps are built again only when they change, and culled by chunk.
     /// @param seconds The time sprite animations have played.
-    /// @return The quads, unsorted.
-    [[nodiscard]] std::vector<Renderer::SpriteQuad> gatherSprites(double seconds);
+    /// @param frustum The camera's frustum.
+    /// @return The visible quads, unsorted.
+    [[nodiscard]] std::vector<Renderer::SpriteQuad> gatherSprites(double seconds, const Math::Frustum& frustum);
 
     /// @brief What the scene is called: the model's file name, or "Cube grid".
     /// @return The name.
@@ -239,6 +241,8 @@ private:
     std::unique_ptr<Renderer::GpuScene> m_gpu;
     std::unique_ptr<Renderer::MaterialLibrary> m_materials; ///< Material overrides in m_gpu; made on first use.
     std::unordered_set<AssetId> m_failedSpriteTextures;     ///< Reported once each.
+    Renderer::SpriteGatherer m_spriteGatherer;              ///< Builds tilemaps only when they change.
+    Renderer::SpriteList m_sprites;                         ///< The last gather, reused.
     Math::Vec3 m_center{0.0F, 0.0F, 0.0F};
     float m_radius = 1.0F;
     double m_importMilliseconds = 0.0;

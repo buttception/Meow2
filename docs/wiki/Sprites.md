@@ -47,18 +47,40 @@ The frame is chosen when drawing, from the app's clock, so the SpriteRenderer is
 
 ## How it works
 
-1. **Gathering** (`gatherSprites()`, each frame): every entity with a `SpriteRenderer`, a `WorldTransform` and a texture becomes one quad, or up to nine when sliced (`buildSpriteQuads()`). A quad is a world-space corner and two edges, its texture coordinates, tint, bindless texture index and sort keys. Textures come through the app's `MaterialLibrary` (`requireTexture()`), so each is cooked and uploaded once with its own import settings, and uploaded again when its file or settings change. `GpuScene::textureHeapIndex()` gives the bindless index on the current device.
-2. **Sorting** (`sortSprites()`, per camera): by sorting layer, then order, then farthest first along the camera's forward direction, then entity. Transparent things must be drawn back to front to blend correctly, and each viewport has its own camera.
-3. **Drawing** (`SpritePass`): the quads go into an upload buffer of this frame slot, one per pass added in the frame (so each of the editor's viewports draws with its own camera; `beginFrame()` makes them free again each frame), which grows to the next power of two and is reused after that. One draw call of six vertices per sprite builds each rectangle in the vertex shader from that buffer. The pixel shader samples each sprite's texture through the bindless heap (`NonUniformResourceIndex`), multiplies by the tint and blends it over the scene.
+1. **Gathering** (`SpriteGatherer::gather()`, each frame, into a `SpriteList`):
+   - **Sprites:** every entity with a `SpriteRenderer`, a `WorldTransform` and a texture becomes one quad, or up to nine when sliced (`buildSpriteQuads()`). A quad is a world-space corner and two edges, its texture coordinates, tint, bindless texture index and sort keys. They're built again every frame: they move and animate, and building one is cheap.
+   - **Tilemaps** are built in chunks of 32 × 32 cells (`SpriteChunk`, each with its box) and kept. The gatherer remembers what each map was built from (the component, its world matrix and its tileset's GPU texture) and builds it again only when one of them changes: a painted cell, a move, a reloaded texture or a backend switch. Otherwise the list shares the last build (`std::shared_ptr<const SpriteTilemap>`), so copying the list to the renderer copies no tiles. A changed map is a new object, never changed in place, so a renderer still holding the old one is safe.
+   - **Textures** come through the app's `MaterialLibrary` (`requireTexture()`), so each is cooked and uploaded once with its own import settings, and uploaded again when its file or settings change. `GpuScene::textureHeapIndex()` gives the bindless index on the current device.
+   - `gatherSprites()` is the simple form: every quad of a scene in one list, built every time (tests, and anything that needs them all).
+2. **Culling** (`cullSprites()`, per camera): only what the camera's frustum holds goes on. A tilemap chunk completely outside is skipped as a whole, one completely inside is taken whole, and one across an edge is tested tile by tile; separate sprites are tested one by one. The editor culls with the same frustum as the meshes, so the debug tools' frozen culling freezes sprites too.
+3. **Sorting** (`sortSprites()`, per camera, after culling): by sorting layer, then order, then farthest first along the camera's forward direction, then entity. Transparent things must be drawn back to front to blend correctly, and each viewport has its own camera.
+4. **Drawing** (`SpritePass`): the quads go into an upload buffer of this frame slot, one per pass added in the frame (so each of the editor's viewports draws with its own camera; `beginFrame()` makes them free again each frame), which grows to the next power of two and is reused after that. One draw call of six vertices per sprite builds each rectangle in the vertex shader from that buffer. The pixel shader samples each sprite's texture through the bindless heap (`NonUniformResourceIndex`), multiplies by the tint and blends it over the scene.
    - **Depth:** tested (`GREATER_EQUAL`, reversed Z) against the scene's depth, but not written, so 3D in front hides a sprite while sprites among themselves are ordered by the sort.
    - **Colour:** sprites are drawn into the HDR scene before the tone map multiplies by the exposure, so the pass divides by it again (`brightness = 1 / exposure`). The tone curve (Khronos PBR Neutral) leaves colours below about 0.76 unchanged, so a sprite shows at its texture's colour.
    - **Samplers:** its own, linear and nearest, clamped at the texture's edges. After a backend switch they're made again on the new device.
-4. **In the apps**: the editor's `EditorWorld::update()` gathers, and `EditorRenderer` draws them in each viewport after the scene. In the editor viewport they're drawn after the ground grid, so the grid doesn't show through them. Meow2Renderer draws a scene file's sprites the same way (`SceneView::gatherSprites()`).
+5. **In the apps**: the editor's `EditorWorld::update()` gathers, and `EditorRenderer` culls, sorts and draws them in each viewport after the scene, once per viewport for drawing, picking and the selection outline together. In the editor viewport they're drawn after the ground grid, so the grid doesn't show through them. The scene's bounds and F framing take a tilemap's box and the selection takes its entity, never walking its tiles. Meow2Renderer draws a scene file's sprites the same way (`SceneView::gatherSprites()` gathers and culls).
+
+### Cost
+
+Measured on a level of 87 000 tiles (a 1024 × 128 tilemap) and 20 000 separate sprites, 10 % of them animated, in RelWithDebInfo on the owner's PC, seen through a 32 × 18 unit window (554 quads on screen):
+
+| Each frame, each view | Before #272 | After |
+|---|---|---|
+| Gathering | 1.6 ms (every quad built) | 0.7 ms (the sprites; the map reused) |
+| Culling | — | 0.34 ms |
+| Sorting | 5.7 ms (107 000 quads) | 0.013 ms (554) |
+| Upload | 8.6 MB | 44 KB |
+
+So the cost follows what's on screen plus the number of separate sprites, not the size of the level.
 
 ## Why it's done this way
 
 - **Quads built on the CPU, drawn in one call.** A 2D game has thousands of sprites that change often (animation, movement). Building 80 bytes per sprite on the CPU and drawing them all in one call is simple and fast: 100 000 sprites are 8 MB of upload a frame, far below what a GPU takes. It handles 9-slice and atlases with the same data.
-- **Not through the GPU scene's instance buffer**, as the M9 plan first said. That buffer is built for meshes with stable slots, culling, shadows and meshlets; sprites have none of these and change differently (an animation frame is a UV change, not a transform). Putting them through it would make every sprite a mesh instance and tie their order to the mesh passes. A persistent sprite buffer that uploads only what changed can come later if profiling asks for it.
+- **Not through the GPU scene's instance buffer**, as the M9 plan first said. That buffer is built for meshes with stable slots, culling, shadows and meshlets; sprites have none of these and change differently (an animation frame is a UV change, not a transform). Putting them through it would make every sprite a mesh instance and tie their order to the mesh passes.
+- **Culling on the CPU, before sorting.** Sorting is what grew with a level: every quad, every view, every frame. Culling first makes it, and the upload, as big as the screen. Testing a quad's box against six planes is far cheaper than sorting it, and on the CPU the sorted list stays the one list drawing and picking share.
+- **Chunks of 32 × 32 for tilemaps.** One test skips up to 1024 tiles; smaller chunks mean more boxes to test, bigger ones more tiles tested one by one along the screen's edges. Chunks are found as tiles come rather than from a grid of the map's size, so a mistyped size of a million columns costs nothing.
+- **Built again on change, checked by comparing.** The gatherer compares the map with the copy it built from (a memory comparison of the cells, microseconds even for 100 000 cells) instead of relying on every editor command, script or physics system to report changes. Nothing can forget to say a map changed.
+- **No persistent GPU buffers, animation on the GPU or spatial grid** (yet), although the M9 plan listed them. Measured after culling, the upload is tens of kilobytes and the separate sprites' gathering and culling under a millisecond for 20 000 sprites, so each would add complexity (draw order across several buffers, animation state in shaders, a grid kept up to date as sprites move) for little. They stay on the list for a game that needs them.
 - **Sorted, not depth-written.** Alpha-blended sprites have soft and see-through edges; with depth writes, a sprite drawn first would cut holes in sprites behind it. Sorting back to front by layer, order and distance is what Unity, Godot and every 2D engine do; the scene's depth still hides sprites behind 3D objects.
 - **The frame chosen at draw time.** Writing the animation frame into the component each frame would mark the scene changed, add an undo step per frame, and save the frame into files.
 - **Textures through the material library**, so a texture used by a material and a sprite is uploaded once, and import settings and hot reload work the same for both.
@@ -80,6 +102,11 @@ The frame is chosen when drawing, from the app's clock, so the SpriteRenderer is
 | `Renderer.Sprites.NineSlice` | Nine cells with the corners at their size and the middle stretched; dropped rows; borders shrunk to fit. |
 | `Renderer.Sprites.GatheredFromAScene` | Only sprites with a texture the lookup finds and a world transform; the animation's frame from the clock. |
 | `Renderer.Sprites.SortOrder` | Layer, then order, then back to front, then entity. |
+| `Renderer.Sprites.QuadBoundsAndCulling` | A turned quad's box holds its corners; quads inside or across a frustum's edges are kept in order, those outside dropped. |
+| `Renderer.Sprites.TilemapsInChunks` | A 70 × 40 map in five chunks (an empty one left out) holding exactly its quads; culling the list gives the same quads as culling each one, and skips most of the map. |
+| `Renderer.Sprites.TilemapsBuiltOnlyWhenChanged` | A map is shared, not built again, while nothing changes; a cell, a move or another texture builds it again; maps without a texture, empty or removed are left out. |
+| `Editor.SpriteBoundsTest.CoverTheQuadsOfAnEntityAndUnderIt` | Also from a `SpriteList`, a map counted by its box. |
+| `Editor.SelectionOutlineTest.SelectedSpritesFollowTheSelection` | Also from a `SpriteList`, a map selected once by its entity. |
 | `Renderer.Sprites.ComponentsRoundTrip` | Both components through a scene file, enums by name. |
 | `RhiGpu.SpritePassTest.SamplesItsTexture` (and `RhiGpuD3D12`) | Nearest sampling shows texels sharply, linear blends them, edges clamp; tint and brightness. |
 | `RhiGpu.SpritePassTest.BlendsInOrder` (and `RhiGpuD3D12`) | Sprites blend over what's there by opacity, in the order given. |

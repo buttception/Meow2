@@ -1,6 +1,7 @@
 /// @file
 /// @brief Sprites (Sprites.h): regions and animation frames, quads (simple and 9-sliced), gathering and sorting.
 
+#include <Meow2/Core/Profiling/Profile.h>
 #include <Meow2/Graphics/Renderer/Sprites.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numeric>
 #include <tuple>
 
@@ -205,8 +207,13 @@ std::int32_t tileAt(const Tilemap& map, std::int32_t column, std::int32_t row)
     return index < map.tiles.size() ? map.tiles[index] : -1;
 }
 
-void buildTilemapQuads(const Tilemap& map, const SpriteTexture& texture, const Math::Mat4& world, std::uint32_t entity,
-                       std::vector<SpriteQuad>& out)
+namespace
+{
+/// @brief Calls `add(column, row, quad)` for each non-empty cell of a tilemap whose tile is in the tileset, row by
+///        row from the top (buildTilemapQuads() and SpriteGatherer's chunks).
+template <typename Add>
+void forEachTile(const Tilemap& map, const SpriteTexture& texture, const Math::Mat4& world, std::uint32_t entity,
+                 Add&& add)
 {
     if (map.tileWidth <= 0 || map.tileHeight <= 0 || map.spacing < 0 || !(map.cellSize > 0.0F) || texture.width == 0 ||
         texture.height == 0)
@@ -265,8 +272,16 @@ void buildTilemapQuads(const Tilemap& map, const SpriteTexture& texture, const M
                       XMVector3TransformCoord(XMVectorSet(static_cast<float>(column) * cell,
                                                           -static_cast<float>(row + 1) * cell, 0.0F, 1.0F),
                                               matrix));
-        out.push_back(quad);
+        add(column, row, quad);
     }
+}
+} // namespace
+
+void buildTilemapQuads(const Tilemap& map, const SpriteTexture& texture, const Math::Mat4& world, std::uint32_t entity,
+                       std::vector<SpriteQuad>& out)
+{
+    forEachTile(map, texture, world, entity,
+                [&out](std::int32_t, std::int32_t, const SpriteQuad& quad) { out.push_back(quad); });
 }
 
 void gatherSprites(Scene::Scene& scene, const SpriteTextureLookup& textures, double seconds,
@@ -313,6 +328,7 @@ void gatherSprites(Scene::Scene& scene, const SpriteTextureLookup& textures, dou
 
 void sortSprites(std::vector<SpriteQuad>& quads, const Math::Vec3& cameraPosition, const Math::Vec3& cameraForward)
 {
+    MEOW2_PROFILE_ZONE();
     struct Key
     {
         std::int32_t layer;
@@ -349,6 +365,220 @@ void sortSprites(std::vector<SpriteQuad>& quads, const Math::Vec3& cameraPositio
         sorted.push_back(quads[key.index]);
     }
     quads = std::move(sorted);
+}
+
+Math::MinMax spriteQuadBounds(const SpriteQuad& quad)
+{
+    using namespace DirectX;
+    const XMVECTOR origin = XMLoadFloat3(&quad.origin);
+    const XMVECTOR axisX = XMLoadFloat3(&quad.axisX);
+    const XMVECTOR axisY = XMLoadFloat3(&quad.axisY);
+    const XMVECTOR corner1 = XMVectorAdd(origin, axisX);
+    const XMVECTOR corner2 = XMVectorAdd(origin, axisY);
+    const XMVECTOR corner3 = XMVectorAdd(corner1, axisY);
+    Math::MinMax box;
+    XMStoreFloat3(&box.min, XMVectorMin(XMVectorMin(origin, corner1), XMVectorMin(corner2, corner3)));
+    XMStoreFloat3(&box.max, XMVectorMax(XMVectorMax(origin, corner1), XMVectorMax(corner2, corner3)));
+    return box;
+}
+
+void cullSprites(std::span<const SpriteQuad> quads, const Math::Frustum& frustum, std::vector<SpriteQuad>& out)
+{
+    for (const SpriteQuad& quad : quads)
+    {
+        const Math::MinMax box = spriteQuadBounds(quad);
+        if (Math::test(frustum, Math::aabbFromMinMax(box.min, box.max)) != Math::Containment::Outside)
+        {
+            out.push_back(quad);
+        }
+    }
+}
+
+std::size_t spriteQuadCount(const SpriteList& list)
+{
+    std::size_t count = list.sprites.size();
+    for (const std::shared_ptr<const SpriteTilemap>& map : list.tilemaps)
+    {
+        count += map->quadCount;
+    }
+    return count;
+}
+
+void cullSprites(const SpriteList& list, const Math::Frustum& frustum, std::vector<SpriteQuad>& out)
+{
+    MEOW2_PROFILE_ZONE();
+    out.clear();
+    cullSprites(list.sprites, frustum, out);
+    for (const std::shared_ptr<const SpriteTilemap>& map : list.tilemaps)
+    {
+        for (const SpriteChunk& chunk : map->chunks)
+        {
+            switch (Math::test(frustum, chunk.bounds))
+            {
+                case Math::Containment::Outside:
+                    break;
+                case Math::Containment::Inside:
+                    out.insert(out.end(), chunk.quads.begin(), chunk.quads.end());
+                    break;
+                case Math::Containment::Intersects:
+                    cullSprites(chunk.quads, frustum, out);
+                    break;
+            }
+        }
+    }
+}
+
+void flattenSprites(const SpriteList& list, std::vector<SpriteQuad>& out)
+{
+    out.clear();
+    out.reserve(spriteQuadCount(list));
+    out.insert(out.end(), list.sprites.begin(), list.sprites.end());
+    for (const std::shared_ptr<const SpriteTilemap>& map : list.tilemaps)
+    {
+        for (const SpriteChunk& chunk : map->chunks)
+        {
+            out.insert(out.end(), chunk.quads.begin(), chunk.quads.end());
+        }
+    }
+}
+
+namespace
+{
+/// @brief Whether two tilemaps draw the same quads (every field, the cells included).
+bool sameTilemap(const Tilemap& a, const Tilemap& b)
+{
+    return a.tileset == b.tileset && a.tileWidth == b.tileWidth && a.tileHeight == b.tileHeight &&
+           a.spacing == b.spacing && a.width == b.width && a.height == b.height && a.cellSize == b.cellSize &&
+           a.color.r == b.color.r && a.color.g == b.color.g && a.color.b == b.color.b && a.color.a == b.color.a &&
+           a.sortingLayer == b.sortingLayer && a.order == b.order && a.filter == b.filter && a.tiles == b.tiles;
+}
+
+/// @brief Whether two matrices are the same, bit for bit (a moved map is built again; no tolerance needed).
+bool sameMatrix(const Math::Mat4& a, const Math::Mat4& b)
+{
+    return std::memcmp(&a, &b, sizeof(Math::Mat4)) == 0;
+}
+
+/// @brief A tilemap's quads in chunks of SpriteGatherer::c_chunkCells × c_chunkCells cells.
+std::shared_ptr<const SpriteTilemap> buildTilemapChunks(const Tilemap& map, const SpriteTexture& texture,
+                                                        const Math::Mat4& world, std::uint32_t entity)
+{
+    auto built = std::make_shared<SpriteTilemap>();
+    built->entity = entity;
+    // Chunks found by key as tiles come, not a grid of width × height: like the cells, a huge size from a typo must
+    // not cost anything for chunks that hold no tile.
+    std::unordered_map<std::uint64_t, std::size_t> chunkOf;
+    forEachTile(map, texture, world, entity,
+                [&](std::int32_t column, std::int32_t row, const SpriteQuad& quad)
+                {
+                    const auto key = (static_cast<std::uint64_t>(row / SpriteGatherer::c_chunkCells) << 32U) |
+                                     static_cast<std::uint32_t>(column / SpriteGatherer::c_chunkCells);
+                    const auto [at, added] = chunkOf.try_emplace(key, built->chunks.size());
+                    if (added)
+                    {
+                        built->chunks.emplace_back();
+                    }
+                    built->chunks[at->second].quads.push_back(quad);
+                });
+    std::optional<Math::MinMax> all;
+    for (SpriteChunk& chunk : built->chunks)
+    {
+        Math::MinMax box = spriteQuadBounds(chunk.quads.front());
+        for (const SpriteQuad& quad : chunk.quads)
+        {
+            const Math::MinMax next = spriteQuadBounds(quad);
+            box.min = {std::min(box.min.x, next.min.x), std::min(box.min.y, next.min.y),
+                       std::min(box.min.z, next.min.z)};
+            box.max = {std::max(box.max.x, next.max.x), std::max(box.max.y, next.max.y),
+                       std::max(box.max.z, next.max.z)};
+        }
+        chunk.bounds = Math::aabbFromMinMax(box.min, box.max);
+        built->quadCount += chunk.quads.size();
+        if (all)
+        {
+            all->min = {std::min(all->min.x, box.min.x), std::min(all->min.y, box.min.y),
+                        std::min(all->min.z, box.min.z)};
+            all->max = {std::max(all->max.x, box.max.x), std::max(all->max.y, box.max.y),
+                        std::max(all->max.z, box.max.z)};
+        }
+        else
+        {
+            all = box;
+        }
+    }
+    if (all)
+    {
+        built->bounds = *all;
+    }
+    return built;
+}
+} // namespace
+
+void SpriteGatherer::gather(Scene::Scene& scene, const SpriteTextureLookup& textures, double seconds, SpriteList& out)
+{
+    MEOW2_PROFILE_ZONE();
+    out.sprites.clear();
+    out.tilemaps.clear();
+    Scene::Scene::Registry& registry = scene.registry();
+    if (!registry.storage<SpriteRenderer>().empty())
+    {
+        // One storage walked, the rest looked up, as gatherSprites().
+        for (const auto [entity, sprite] : registry.view<SpriteRenderer>().each())
+        {
+            const auto* world = registry.try_get<Scene::WorldTransform>(entity);
+            if (world == nullptr || !sprite.texture.isValid())
+            {
+                continue;
+            }
+            if (const std::optional<SpriteTexture> texture = textures(sprite.texture))
+            {
+                buildSpriteQuads(sprite, registry.try_get<SpriteAnimation>(entity), *texture, world->matrix, seconds,
+                                 static_cast<std::uint32_t>(entity), out.sprites);
+            }
+        }
+    }
+    for (auto& entry : m_tilemaps)
+    {
+        entry.second.seen = false;
+    }
+    if (!registry.storage<Tilemap>().empty())
+    {
+        for (const auto [entity, map] : registry.view<Tilemap>().each())
+        {
+            const auto* world = registry.try_get<Scene::WorldTransform>(entity);
+            if (world == nullptr || !map.tileset.isValid())
+            {
+                continue;
+            }
+            const std::optional<SpriteTexture> texture = textures(map.tileset);
+            if (!texture)
+            {
+                continue;
+            }
+            const auto number = static_cast<std::uint32_t>(entity);
+            Cached& cached = m_tilemaps[number];
+            const bool same = cached.built != nullptr && sameMatrix(cached.world, world->matrix) &&
+                              cached.texture.heapIndex == texture->heapIndex &&
+                              cached.texture.width == texture->width && cached.texture.height == texture->height &&
+                              sameTilemap(cached.map, map);
+            if (!same)
+            {
+                cached.map = map;
+                cached.world = world->matrix;
+                cached.texture = *texture;
+                cached.built = buildTilemapChunks(map, *texture, world->matrix, number);
+                ++m_tilemapBuilds;
+            }
+            cached.seen = true;
+            if (cached.built->quadCount > 0)
+            {
+                out.tilemaps.push_back(cached.built);
+            }
+        }
+    }
+    // Maps destroyed, without a texture or a transform this frame: their builds go (a map that comes back is built
+    // again).
+    std::erase_if(m_tilemaps, [](const auto& entry) { return !entry.second.seen; });
 }
 
 void registerSpriteComponents(Scene::ComponentRegistry& registry)

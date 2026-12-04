@@ -5,6 +5,8 @@
 ///        (SpritePass draws them).
 
 #include <Meow2/Core/Id/Uuid.h>
+#include <Meow2/Math/Batch.h>
+#include <Meow2/Math/Bounds.h>
 #include <Meow2/Math/Color.h>
 #include <Meow2/Math/Types.h>
 #include <Meow2/Scene/ComponentRegistry.h>
@@ -13,8 +15,11 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace Meow2::Renderer
@@ -187,6 +192,106 @@ void gatherSprites(Scene::Scene& scene, const SpriteTextureLookup& textures, dou
 /// @param cameraPosition The camera's position.
 /// @param cameraForward  The direction it looks; the distance is measured along it, as depth is.
 void sortSprites(std::vector<SpriteQuad>& quads, const Math::Vec3& cameraPosition, const Math::Vec3& cameraForward);
+
+/// @brief The box around a quad's four corners.
+/// @param quad The quad.
+/// @return Its smallest and largest corner.
+[[nodiscard]] Math::MinMax spriteQuadBounds(const SpriteQuad& quad);
+
+/// @brief The quads a camera can see: those whose box isn't completely outside its frustum, appended in the order
+///        given.
+/// @param quads    The quads.
+/// @param frustum  The camera's frustum (Math::frustumFromMatrix() of its view-projection).
+/// @param[out] out The visible quads are added here.
+void cullSprites(std::span<const SpriteQuad> quads, const Math::Frustum& frustum, std::vector<SpriteQuad>& out);
+
+/// @brief A square block of a tilemap's cells (SpriteGatherer::c_chunkCells across), culled as one. Plain data.
+struct SpriteChunk
+{
+    Math::Aabb bounds{};           ///< The box around its quads.
+    std::vector<SpriteQuad> quads; ///< Its tiles, never empty.
+};
+
+/// @brief A tilemap's quads, split into chunks so a camera skips the ones it can't see. Plain data.
+struct SpriteTilemap
+{
+    std::uint32_t entity = 0;        ///< The map's entity (SpriteQuad::entity).
+    Math::MinMax bounds{};           ///< The box around all its quads (meaningful when it has chunks).
+    std::vector<SpriteChunk> chunks; ///< Its non-empty chunks.
+    std::size_t quadCount = 0;       ///< Tiles over all chunks.
+};
+
+/// @brief What a scene draws as sprites, ready for any camera: its separate sprites as quads, its tilemaps in chunks.
+///        Plain data, cheap to copy: tilemaps are shared, not copied (a changed one is built as a new object, never
+///        changed in place).
+struct SpriteList
+{
+    std::vector<SpriteQuad> sprites;                            ///< SpriteRenderers' quads (one, or up to nine each).
+    std::vector<std::shared_ptr<const SpriteTilemap>> tilemaps; ///< Tilemaps, in the scene's order.
+};
+
+/// @brief How many quads a list draws when everything is in view.
+/// @param list The list.
+/// @return Its sprites' quads plus every tile.
+[[nodiscard]] std::size_t spriteQuadCount(const SpriteList& list);
+
+/// @brief The quads of a list a camera can see: separate sprites as cullSprites(), tilemaps chunk by chunk (a chunk
+///        completely inside is taken whole, one partly inside tile by tile). Sprites first, then tilemaps; sort the
+///        result with sortSprites().
+/// @param list     The list.
+/// @param frustum  The camera's frustum.
+/// @param[out] out Cleared, then filled.
+void cullSprites(const SpriteList& list, const Math::Frustum& frustum, std::vector<SpriteQuad>& out);
+
+/// @brief Every quad of a list, as if all were in view (sprites, then each tilemap's tiles).
+/// @param list     The list.
+/// @param[out] out Cleared, then filled.
+void flattenSprites(const SpriteList& list, std::vector<SpriteQuad>& out);
+
+/// @brief Gathers a scene's sprites into a SpriteList each frame, building a tilemap's quads again only when it
+///        changed.
+///
+/// Separate sprites are built every frame (they move and animate, and building one is cheap). A tilemap is built again
+/// only when its component, its world matrix or its tileset's GPU texture (after a reload or a backend switch) differs
+/// from the last frame; otherwise the last build is reused. The check compares the cells, a memory comparison of the
+/// tile list, far cheaper than building its quads.
+/// @par Thread safety
+/// Not thread-safe; use on the main thread, where the scene changes.
+class SpriteGatherer
+{
+public:
+    /// @brief Cells across (and down) one chunk: 32 × 32, up to 1024 tiles culled together.
+    static constexpr std::int32_t c_chunkCells = 32;
+
+    /// @brief Fills `out` with a scene's sprites and tilemaps, for entities with a WorldTransform and a texture the
+    ///        lookup finds (as gatherSprites()).
+    /// @param scene    The scene.
+    /// @param textures Finds the textures.
+    /// @param seconds  The time animations have played.
+    /// @param[out] out Replaced.
+    void gather(Scene::Scene& scene, const SpriteTextureLookup& textures, double seconds, SpriteList& out);
+
+    /// @brief How many times a tilemap has been built (first seen or changed), for tests and stats.
+    /// @return The count since construction.
+    [[nodiscard]] std::uint64_t tilemapBuilds() const
+    {
+        return m_tilemapBuilds;
+    }
+
+private:
+    /// @brief A tilemap as last built: what it was built from, and the result.
+    struct Cached
+    {
+        Tilemap map;                                ///< The component as it was.
+        Math::Mat4 world{};                         ///< Its world matrix.
+        SpriteTexture texture{};                    ///< Its tileset's GPU texture.
+        std::shared_ptr<const SpriteTilemap> built; ///< Its quads.
+        bool seen = false;                          ///< Found in this frame's gather (the others are dropped).
+    };
+
+    std::unordered_map<std::uint32_t, Cached> m_tilemaps; ///< By entity.
+    std::uint64_t m_tilemapBuilds = 0;                    ///< tilemapBuilds().
+};
 
 /// @brief Registers `SpriteRenderer`, `SpriteAnimation` and `Tilemap` for scene files and the Inspector (called by
 ///        registerRenderComponents()).

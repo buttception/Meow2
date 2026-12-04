@@ -665,7 +665,7 @@ TEST_F(EditorRendererTest, PicksSpritesAndDrawsThemPerViewport)
     const ViewportCamera camera{.transform = {.position = {100.0F, 50.0F, -10.0F}}, .lens = lens};
 
     // Both viewports draw this frame, the game one with another camera: the editor's sprites are still its own.
-    m_renderer->setSprites(sprites);
+    m_renderer->setSprites(Meow2::Renderer::SpriteList{.sprites = sprites, .tilemaps = {}});
     runFrame(camera);
     const std::vector<std::uint8_t> pixels = copyPixels(m_editor);
     const std::size_t centre = (std::size_t{c_size / 2} * c_size + c_size / 2) * 4;
@@ -676,7 +676,8 @@ TEST_F(EditorRendererTest, PicksSpritesAndDrawsThemPerViewport)
     std::optional<Meow2::Editor::PickResult> picked;
     for (int frame = 0; frame < 4 && !picked; ++frame)
     {
-        m_renderer->setSprites(sprites); // EditorWorld::update() would, each frame
+        m_renderer->setSprites(
+            Meow2::Renderer::SpriteList{.sprites = sprites, .tilemaps = {}}); // EditorWorld::update() would, each frame
         runFrame(camera);
         picked = m_renderer->takePickResult();
     }
@@ -732,7 +733,7 @@ TEST_F(EditorRendererTest, OutlinesSelectedSprites)
     lens.farZ = 1000.0F;
     const ViewportCamera camera{.transform = {.position = {100.0F, 50.0F, -10.0F}}, .lens = lens};
     m_renderer->setOutline(m_editor, true);
-    m_renderer->setSprites(sprites);
+    m_renderer->setSprites(Meow2::Renderer::SpriteList{.sprites = sprites, .tilemaps = {}});
     runFrame(camera);
     runFrame(camera);
     const std::vector<std::uint8_t> before = copyPixels(m_editor);

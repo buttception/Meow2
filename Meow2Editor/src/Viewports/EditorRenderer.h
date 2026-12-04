@@ -261,10 +261,11 @@ public:
     /// @param any True if some InstanceDesc has `selected`.
     void setHasSelection(bool any);
 
-    /// @brief The sprites to draw (EditorWorld::sprites()), copied; each viewport sorts them for its own camera and
+    /// @brief The sprites to draw (EditorWorld::sprites()), copied; each viewport culls and sorts them for its own
+    /// camera and
     ///        draws them after the scene, tested against its depth.
-    /// @param sprites The quads.
-    void setSprites(std::span<const Renderer::SpriteQuad> sprites);
+    /// @param sprites The sprites and tilemaps.
+    void setSprites(const Renderer::SpriteList& sprites);
 
     /// @brief The selected sprites and Tilemaps (EditorWorld::selectedSprites()): drawn into the outline's mask, so
     ///        they get the orange edge too, around their quads.
@@ -436,9 +437,9 @@ private:
     std::unique_ptr<Renderer::InfiniteGrid> m_grid;              ///< The ground grid; made on first use.
     std::unique_ptr<Renderer::DepthPositionView> m_positionView; ///< The Position view's pass; made on first use.
     std::unique_ptr<Renderer::SpritePass> m_spritePass;          ///< Draws the sprites; made on first use.
-    std::vector<Renderer::SpriteQuad> m_sprites;                 ///< setSprites().
+    Renderer::SpriteList m_sprites;                              ///< setSprites().
     std::vector<std::uint32_t> m_selectedSprites;                ///< setSelectedSprites(), sorted.
-    std::vector<Renderer::SpriteQuad> m_sortedSprites;           ///< A view's copy, sorted for its camera (reused).
+    std::vector<Renderer::SpriteQuad> m_sortedSprites;           ///< What a view sees, sorted for its camera (reused).
     std::optional<ViewportId> m_debugViewport;                   ///< setDebugViewport().
     bool m_gridOn = false;                                       ///< setGrid().
     std::unique_ptr<Renderer::FrameCapture> m_capture;           ///< The frame capture (F9).

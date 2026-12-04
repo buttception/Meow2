@@ -307,11 +307,12 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - ✅ **PR 6 Painting tiles** — #263 / PR #265: a Tile palette dock (the tileset's tiles, Select/Brush/Fill/Erase), painting in the editor viewport with the hovered cell outlined, one undo step per stroke, Ctrl + click to pick a tile; `tilemap.floodFill`, `tilemap.setTiles` `preview`/`from`, `tilePalette.*`
 - ✅ **PR 3 2D scenes** — #256 / PR #257 (owner request 2026-11-29): a scene setting (`Environment.mode`, `background`), File → New 2D scene, the editor's orthographic front view and planar gizmo, the background instead of the sky; `RigidBody2D` and `Collider2D` (box, circle, capsule, one-way, sensor) run by Play on Box2D; test scenes in the local test project
 - ✅ **2D joints and a 2D character** — #270 / PR #271: `Joint2D` (fixed, hinge, slider, distance) and `CharacterController2D` (walks, jumps, steps, slopes, one-way platforms, moving platforms) on Box2D's joints and mover functions, driven by A, D and Space in Play
+- ✅ **2D performance: culling and tilemap chunks** — #272 / PR #273: measured on 87 000 tiles and 20 000 sprites (sorting and uploading every quad, every view, every frame was the cost); each camera now culls before sorting, and tilemaps are built in 32 × 32 chunks only when they change. Sorting and upload follow what's on screen ([Sprites → Cost](docs/wiki/Sprites.md#cost))
 - Later: parallax helpers (the selection outline for sprites came with #266 / PR #267; framing sprites with F and the XY grid with #268 / PR #269)
 - Later: **Live2D-style animation**, our own (owner decision 2026-11-29): layered 2D meshes that deform with parameters (breathing, blinking, head turns) and bones, edited in the editor; no Cubism SDK
-- Later: **2D performance** (owner request 2026-11-29), measured first, each where a game needs it:
-  - **Culling:** sprites outside the camera skipped before upload, found through a spatial grid in big levels
-  - **Static and dynamic sprites:** scenery and tilemap chunks in persistent GPU buffers uploaded once, only what moved uploaded each frame (today every sprite is uploaded every frame)
+- Later: **more 2D performance** (owner request 2026-11-29), measured first, each where a game needs it (after #273 none was needed for the measured level):
+  - **A spatial grid** for separate sprites, if tens of thousands of them make culling one by one show up
+  - **Static and dynamic sprites:** scenery and tilemap chunks in persistent GPU buffers uploaded once, only what moved uploaded each frame (after culling, the upload is what's on screen)
   - **Animation on the GPU:** the sprite sheet's frame picked from time in the shader, so animated sprites need no upload
   - **Atlases:** an atlas packer at import (sprites packed into one texture with padding between them, so mipmaps don't bleed), and trimmed transparent margins
   - **Overdraw:** tight meshes around a sprite's opaque pixels instead of rectangles, and opaque sprites drawn front to back with depth so hidden pixels are skipped
@@ -423,3 +424,4 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - 2026-12-01 — M9 PR 6: painting tiles (#263 / PR #265).
 - 2026-12-03 — Sprite framing (F) and the XY grid in 2D scenes (#268 / PR #269).
 - 2026-12-04 — 2D joints and a 2D character controller (#270 / PR #271).
+- 2026-12-04 — 2D performance, measured first: per-camera sprite culling and tilemaps in chunks built only on change (#272 / PR #273); the rest of the list stays for later.
