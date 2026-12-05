@@ -162,7 +162,8 @@ std::optional<Math::Aabb> SceneView::gather(std::vector<Renderer::InstanceDesc>&
     return Renderer::gatherInstances(*m_world, m_meshes, out, nullptr, m_materials->lookup());
 }
 
-std::vector<Renderer::SpriteQuad> SceneView::gatherSprites(double seconds, const Math::Frustum& frustum)
+std::vector<Renderer::SpriteQuad> SceneView::gatherSprites(double seconds, const Math::Frustum& frustum,
+                                                           const Math::Vec3& camera)
 {
     std::vector<Renderer::SpriteQuad> sprites;
     if (m_materials == nullptr)
@@ -188,7 +189,7 @@ std::vector<Renderer::SpriteQuad> SceneView::gatherSprites(double seconds, const
             .heapIndex = m_gpu->textureHeapIndex(*index), .width = size[0], .height = size[1]};
     };
     m_spriteGatherer.gather(*m_world, lookup, seconds, m_sprites);
-    Renderer::cullSprites(m_sprites, frustum, sprites);
+    Renderer::cullSprites(m_sprites, frustum, sprites, camera);
     return sprites;
 }
 

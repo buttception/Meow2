@@ -296,7 +296,7 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 
 **Released as `v0.9.0`** once PR #249 is merged and tagged (with the owner's go-ahead). Not in M8: double precision (with the terrain/streaming work), joint motors and breakable joints, Box3D.
 
-## M9 — 2D 🟨
+## M9 — 2D ✅
 **Goal:** 2D games: a 2D scene project in the editor, with 2D physics and sprites, on the same engine (owner decision 2026-11-26).
 **Depends on:** M7, M8
 
@@ -308,8 +308,7 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - ✅ **PR 3 2D scenes** — #256 / PR #257 (owner request 2026-11-29): a scene setting (`Environment.mode`, `background`), File → New 2D scene, the editor's orthographic front view and planar gizmo, the background instead of the sky; `RigidBody2D` and `Collider2D` (box, circle, capsule, one-way, sensor) run by Play on Box2D; test scenes in the local test project
 - ✅ **2D joints and a 2D character** — #270 / PR #271: `Joint2D` (fixed, hinge, slider, distance) and `CharacterController2D` (walks, jumps, steps, slopes, one-way platforms, moving platforms) on Box2D's joints and mover functions, driven by A, D and Space in Play
 - ✅ **2D performance: culling and tilemap chunks** — #272 / PR #273: measured on 87 000 tiles and 20 000 sprites (sorting and uploading every quad, every view, every frame was the cost); each camera now culls before sorting, and tilemaps are built in 32 × 32 chunks only when they change. Sorting and upload follow what's on screen ([Sprites → Cost](docs/wiki/Sprites.md#cost))
-- Later: parallax helpers (the selection outline for sprites came with #266 / PR #267; framing sprites with F and the XY grid with #268 / PR #269)
-- Later: **Live2D-style animation**, our own (owner decision 2026-11-29): layered 2D meshes that deform with parameters (breathing, blinking, head turns) and bones, edited in the editor; no Cubism SDK
+- ✅ **Parallax layers and close** — #274 / PR #275: a `Parallax2D` component moves its entity's sprites and tilemaps, and those under it, at its own speed as the camera moves, and can repeat them endlessly; applied by the game viewport and Meow2Renderer, not the editor viewport. Closing PR bumps the version to **0.10.0**. (The selection outline for sprites came with #266 / PR #267; framing sprites with F and the XY grid with #268 / PR #269.)
 - Later: **more 2D performance** (owner request 2026-11-29), measured first, each where a game needs it (after #273 none was needed for the measured level):
   - **A spatial grid** for separate sprites, if tens of thousands of them make culling one by one show up
   - **Static and dynamic sprites:** scenery and tilemap chunks in persistent GPU buffers uploaded once, only what moved uploaded each frame (after culling, the upload is what's on screen)
@@ -318,6 +317,8 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
   - **Overdraw:** tight meshes around a sprite's opaque pixels instead of rectangles, and opaque sprites drawn front to back with depth so hidden pixels are skipped
   - **Smaller textures:** compressed formats for painted art, smaller formats and palettes for pixel art
   - **Level streaming:** large levels in chunks (tiles, sprites, colliders) loaded and dropped around the camera; this comes before virtual texturing (M14)
+
+**Released as `v0.10.0`** once PR #275 is merged and tagged (with the owner's go-ahead). Not in M9: Live2D-style animation (moved to M14, owner decision 2026-12-05) and the 2D performance items above, which wait until a game needs them.
 
 ## M10 — Scripting ⬜
 **Goal:** gameplay code outside the engine: scripts that drive entities and physics, edited and reloaded from the editor (owner request 2026-11-09).
@@ -360,6 +361,7 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - **More shadows** (cascaded sun shadows with a static cache are in M6, #203): shadow casters through the meshlet path, hardware comparison samplers, point and spot light shadows (with lights in the editor), virtual shadow maps if needed
 - **Inferred mobility**: static or movable from the components (rigid bodies, animation, scripts that write transforms, a movable parent), a runtime demotion when a "static" object moves anyway (logged in Debug), an optional override; used by every cache (shadows, ray-tracing BVH, baked data)
 - Animation: skinning, morph targets, an animation system (Renderer's M6 player only poses nodes)
+- **Live2D-style 2D animation**, our own (owner decisions 2026-11-29 and 2026-12-05, moved here from M9): layered 2D meshes that deform with parameters (breathing, blinking, head turns) and bones, edited in the editor; no Cubism SDK
 - Compression: Draco and meshopt meshes, Basis Universal textures
 - `KHR_materials_*` extensions (clearcoat, transmission, sheen, …)
 - **Automatic exposure** (eye adaptation; owner request 2026-11-26): the exposure follows the scene's brightness over time, from a luminance histogram, with the scene's exposure as a compensation
@@ -425,3 +427,4 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - 2026-12-03 — Sprite framing (F) and the XY grid in 2D scenes (#268 / PR #269).
 - 2026-12-04 — 2D joints and a 2D character controller (#270 / PR #271).
 - 2026-12-04 — 2D performance, measured first: per-camera sprite culling and tilemaps in chunks built only on change (#272 / PR #273); the rest of the list stays for later.
+- 2026-12-05 — M9 done (0.10.0): parallax layers (#274 / PR #275); Live2D-style animation moved to M14 (owner decision).

@@ -15,6 +15,7 @@
 #include <DirectXMath.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <memory_resource>
@@ -585,4 +586,194 @@ TEST(Sprites, TilemapsBuiltOnlyWhenChanged)
     scene.destroy(entity);
     gatherer.gather(scene, lookup, 8.0, list);
     EXPECT_TRUE(list.tilemaps.empty());
+}
+
+// #274 T1: a parallax layer moves by (camera − its camera) × (1 − factor) on each axis: 0 follows the camera, 1 stays
+//          with the world, between them slower, above 1 the other way; Z never moves.
+TEST(Sprites, ParallaxOffset)
+{
+    const Math::Vec3 camera{12.0F, -4.0F, -10.0F};
+    expectVec3(parallaxOffset(Parallax2D{.factorX = 0.0F, .factorY = 0.0F}, camera), 12.0F, -4.0F, 0.0F, "sky");
+    expectVec3(parallaxOffset(Parallax2D{.factorX = 1.0F, .factorY = 1.0F}, camera), 0.0F, 0.0F, 0.0F, "world");
+    expectVec3(parallaxOffset(Parallax2D{.factorX = 0.5F, .factorY = 0.25F}, camera), 6.0F, -3.0F, 0.0F, "hills");
+    expectVec3(parallaxOffset(Parallax2D{.factorX = 2.0F, .factorY = 1.0F}, camera), -12.0F, 0.0F, 0.0F, "foreground");
+    expectVec3(parallaxOffset(Parallax2D{.factorX = 0.0F, .factorY = 0.0F, .cameraX = 12.0F, .cameraY = -4.0F}, camera),
+               0.0F, 0.0F, 0.0F, "at the camera it was laid out for");
+}
+
+// #274 T2: sprites and tilemaps under a Parallax2D (on themselves or any parent) are gathered into that entity's
+//          layer, the nearest one winning, and not into the plain lists; the layer's box holds them all.
+TEST(Sprites, ParallaxLayersFromAncestors)
+{
+    UuidGenerator ids;
+    Scene::Scene scene{ids, *std::pmr::new_delete_resource()};
+    auto& registry = scene.registry();
+    const AssetId sheet = ids.next<IdKind::Asset>();
+    const SpriteTextureLookup lookup = [](AssetId) -> std::optional<SpriteTexture>
+    {
+        return c_texture;
+    };
+    const auto placed = [&](float x, entt::entity parent)
+    {
+        const entt::entity entity = scene.create();
+        Math::Mat4 world = identity();
+        world._41 = x;
+        registry.emplace<Scene::WorldTransform>(entity, Scene::WorldTransform{world});
+        if (parent != entt::null)
+        {
+            registry.emplace<Scene::Parent>(entity, Scene::Parent{parent});
+        }
+        return entity;
+    };
+    const entt::entity far = scene.create();
+    registry.emplace<Parallax2D>(far, Parallax2D{.factorX = 0.25F});
+    const entt::entity hill = placed(0.0F, far);
+    registry.emplace<SpriteRenderer>(hill, SpriteRenderer{.texture = sheet});
+    const entt::entity ground = placed(10.0F, hill); // a grandchild: still the far layer
+    registry.emplace<Tilemap>(ground, Tilemap{.tileset = sheet, .width = 2, .height = 1, .tiles = {0, 1}});
+    const entt::entity near = placed(0.0F, far); // its own Parallax2D is nearer than the parent's
+    registry.emplace<Parallax2D>(near, Parallax2D{.factorX = 2.0F});
+    registry.emplace<SpriteRenderer>(near, SpriteRenderer{.texture = sheet});
+    const entt::entity plain = placed(-5.0F, entt::null);
+    registry.emplace<SpriteRenderer>(plain, SpriteRenderer{.texture = sheet});
+    const entt::entity empty = scene.create(); // a layer with nothing to draw isn't listed
+    registry.emplace<Parallax2D>(empty);
+
+    SpriteGatherer gatherer;
+    SpriteList list;
+    gatherer.gather(scene, lookup, 0.0, list);
+    ASSERT_EQ(list.sprites.size(), 1U);
+    EXPECT_EQ(list.sprites[0].entity, static_cast<std::uint32_t>(plain));
+    EXPECT_TRUE(list.tilemaps.empty());
+    ASSERT_EQ(list.layers.size(), 2U);
+    const auto layerOf = [&](entt::entity entity) -> const SpriteLayer*
+    {
+        for (const SpriteLayer& layer : list.layers)
+        {
+            if (layer.entity == static_cast<std::uint32_t>(entity))
+            {
+                return &layer;
+            }
+        }
+        return nullptr;
+    };
+    const SpriteLayer* farLayer = layerOf(far);
+    ASSERT_NE(farLayer, nullptr);
+    EXPECT_FLOAT_EQ(farLayer->parallax.factorX, 0.25F);
+    ASSERT_EQ(farLayer->sprites.size(), 1U);
+    EXPECT_EQ(farLayer->sprites[0].entity, static_cast<std::uint32_t>(hill));
+    ASSERT_EQ(farLayer->tilemaps.size(), 1U);
+    EXPECT_EQ(farLayer->tilemaps[0]->entity, static_cast<std::uint32_t>(ground));
+    // The 2.56-unit sprite centred on 0 and the two-cell map from x = 10.
+    EXPECT_NEAR(farLayer->bounds.min.x, -1.28F, 1e-5F);
+    EXPECT_NEAR(farLayer->bounds.max.x, 12.0F, 1e-5F);
+    const SpriteLayer* nearLayer = layerOf(near);
+    ASSERT_NE(nearLayer, nullptr);
+    EXPECT_FLOAT_EQ(nearLayer->parallax.factorX, 2.0F);
+    EXPECT_EQ(nearLayer->sprites.size(), 1U);
+    EXPECT_EQ(spriteQuadCount(list), 5U);
+    std::vector<SpriteQuad> all;
+    flattenSprites(list, all);
+    EXPECT_EQ(all.size(), 5U);
+}
+
+namespace
+{
+/// @brief A list with one layer holding one unit square at the origin.
+SpriteList oneLayer(const Parallax2D& parallax)
+{
+    SpriteList list;
+    SpriteLayer layer{.entity = 3, .parallax = parallax, .sprites = {squareAt(0.0F, 0.0F, 1.0F, 4)}};
+    layer.bounds = spriteQuadBounds(layer.sprites[0]);
+    list.layers.push_back(std::move(layer));
+    return list;
+}
+} // namespace
+
+// #274 T3: a layer is culled where the camera will draw it: one that follows the camera (factor 0) stays in view
+//          however far the camera goes, moved with it; without a camera (the editor's view) it's where it was placed.
+TEST(Sprites, ParallaxCulledAtOffset)
+{
+    const SpriteList sky = oneLayer(Parallax2D{.factorX = 0.0F, .factorY = 0.0F});
+    const Math::Frustum away = orthographicFrustum(15.0F, 25.0F, 7.0F, 13.0F);
+    const Math::Vec3 camera{20.0F, 10.0F, -10.0F};
+    std::vector<SpriteQuad> visible;
+    cullSprites(sky, away, visible, camera);
+    ASSERT_EQ(visible.size(), 1U);
+    expectVec3(visible[0].origin, 20.0F, 10.0F, 0.0F, "moved with the camera");
+    expectVec3(visible[0].axisX, 1.0F, 0.0F, 0.0F, "same size");
+    cullSprites(sky, away, visible);
+    EXPECT_TRUE(visible.empty()) << "without a camera it's at the origin, out of this view";
+    cullSprites(sky, orthographicFrustum(-5.0F, 5.0F, -3.0F, 3.0F), visible);
+    ASSERT_EQ(visible.size(), 1U);
+    expectVec3(visible[0].origin, 0.0F, 0.0F, 0.0F, "as placed");
+
+    const SpriteList world = oneLayer(Parallax2D{.factorX = 1.0F, .factorY = 1.0F});
+    cullSprites(world, away, visible, camera);
+    EXPECT_TRUE(visible.empty()) << "factor 1 stays with the world, out of view";
+    const SpriteList half = oneLayer(Parallax2D{.factorX = 0.5F, .factorY = 0.5F, .cameraX = -20.0F});
+    cullSprites(half, orthographicFrustum(15.0F, 25.0F, 2.0F, 8.0F), visible, camera);
+    ASSERT_EQ(visible.size(), 1U);
+    expectVec3(visible[0].origin, 20.0F, 5.0F, 0.0F, "half of (40, 10)");
+}
+
+// #274 T4: a repeating layer is drawn again every repeatWidth (and repeatHeight) units, as many copies as the view
+//          needs wherever the camera is, and no copy outside it.
+TEST(Sprites, ParallaxRepeatCoversView)
+{
+    const SpriteList strip = oneLayer(Parallax2D{.factorX = 1.0F, .factorY = 1.0F, .repeatWidth = 2.0F});
+    std::vector<SpriteQuad> visible;
+    cullSprites(strip, orthographicFrustum(995.5F, 1004.5F, -3.0F, 3.0F), visible, Math::Vec3{1000.0F, 0.0F, -10.0F});
+    std::vector<float> xs;
+    for (const SpriteQuad& quad : visible)
+    {
+        xs.push_back(quad.origin.x);
+        EXPECT_FLOAT_EQ(quad.origin.y, 0.0F) << "repeated across only";
+    }
+    std::ranges::sort(xs);
+    EXPECT_EQ(xs, (std::vector<float>{996.0F, 998.0F, 1000.0F, 1002.0F, 1004.0F}));
+
+    const SpriteList tiles =
+        oneLayer(Parallax2D{.factorX = 1.0F, .factorY = 1.0F, .repeatWidth = 2.0F, .repeatHeight = 3.0F});
+    cullSprites(tiles, orthographicFrustum(-5.5F, 5.5F, -3.5F, 3.5F), visible, Math::Vec3{0.0F, 0.0F, -10.0F});
+    EXPECT_EQ(visible.size(), 18U) << "x copies -6 to 4 (six), y copies -3 to 3 (three)";
+}
+
+// #274 T5: Parallax2D is saved in scene files and read back unchanged.
+TEST(Sprites, ParallaxComponentRoundTrip)
+{
+    Log::LogSystem logSystem{{.appName = "Test", .directory = {}, .console = false}};
+    Log::Logger log = logSystem.createLogger("Engine");
+    Jobs::JobSystem jobs{{.threadCount = 1}, log};
+    UuidGenerator ids;
+    Scene::ComponentRegistry components;
+    Scene::registerSceneComponents(components);
+    registerRenderComponents(components);
+    Scene::Scene scene{ids, *std::pmr::new_delete_resource()};
+    components.registerAll(scene);
+    const entt::entity entity = scene.create();
+    scene.registry().emplace<Parallax2D>(entity, Parallax2D{.factorX = 0.2F,
+                                                            .factorY = 1.5F,
+                                                            .cameraX = 3.0F,
+                                                            .cameraY = -2.0F,
+                                                            .repeatWidth = 40.0F,
+                                                            .repeatHeight = 0.0F});
+    const Result<std::string> text = Assets::writeScene(scene, components);
+    ASSERT_TRUE(text) << text.error().message;
+    EXPECT_NE(text->find("[entity.Parallax2D]"), std::string::npos) << *text;
+
+    Scene::Scene copy{ids, *std::pmr::new_delete_resource()};
+    Scene::TransformHierarchy transforms{copy, jobs};
+    components.registerAll(copy);
+    const Result<Assets::SceneReadReport> read = Assets::readScene(*text, copy, transforms, components);
+    ASSERT_TRUE(read) << read.error().message;
+    const std::optional<entt::entity> found = copy.find(scene.idOf(entity));
+    ASSERT_TRUE(found);
+    const Parallax2D& parallax = copy.registry().get<Parallax2D>(*found);
+    EXPECT_FLOAT_EQ(parallax.factorX, 0.2F);
+    EXPECT_FLOAT_EQ(parallax.factorY, 1.5F);
+    EXPECT_FLOAT_EQ(parallax.cameraX, 3.0F);
+    EXPECT_FLOAT_EQ(parallax.cameraY, -2.0F);
+    EXPECT_FLOAT_EQ(parallax.repeatWidth, 40.0F);
+    EXPECT_FLOAT_EQ(parallax.repeatHeight, 0.0F);
 }

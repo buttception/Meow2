@@ -83,8 +83,8 @@ struct EditorWorldDeps
 [[nodiscard]] std::optional<Math::MinMax>
 spriteBounds(const Scene::Scene& scene, std::span<const Renderer::SpriteQuad> quads, entt::entity under = entt::null);
 
-/// @brief selectedSpriteEntities() for a gathered list: its sprites' quads, and each tilemap once by its entity
-///        (not tile by tile).
+/// @brief selectedSpriteEntities() for a gathered list (its parallax layers included): its sprites' quads, and each
+///        tilemap once by its entity (not tile by tile).
 /// @param scene    The scene.
 /// @param sprites  The gathered sprites and tilemaps.
 /// @param selected The selection.
@@ -93,7 +93,8 @@ spriteBounds(const Scene::Scene& scene, std::span<const Renderer::SpriteQuad> qu
                                                                 const Renderer::SpriteList& sprites,
                                                                 std::span<const EntityId> selected);
 
-/// @brief spriteBounds() for a gathered list: its sprites' quads, and each tilemap's box (not tile by tile).
+/// @brief spriteBounds() for a gathered list: its sprites' quads, and each tilemap's box (not tile by tile); parallax
+///        layers where they were placed.
 /// @param scene   The scene.
 /// @param sprites The gathered sprites and tilemaps.
 /// @param under   The entity whose sprites count, with those under it; entt::null for all.

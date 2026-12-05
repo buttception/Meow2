@@ -394,22 +394,20 @@ void cullSprites(std::span<const SpriteQuad> quads, const Math::Frustum& frustum
     }
 }
 
-std::size_t spriteQuadCount(const SpriteList& list)
+Math::Vec3 parallaxOffset(const Parallax2D& parallax, const Math::Vec3& camera)
 {
-    std::size_t count = list.sprites.size();
-    for (const std::shared_ptr<const SpriteTilemap>& map : list.tilemaps)
-    {
-        count += map->quadCount;
-    }
-    return count;
+    return {(camera.x - parallax.cameraX) * (1.0F - parallax.factorX),
+            (camera.y - parallax.cameraY) * (1.0F - parallax.factorY), 0.0F};
 }
 
-void cullSprites(const SpriteList& list, const Math::Frustum& frustum, std::vector<SpriteQuad>& out)
+namespace
 {
-    MEOW2_PROFILE_ZONE();
-    out.clear();
-    cullSprites(list.sprites, frustum, out);
-    for (const std::shared_ptr<const SpriteTilemap>& map : list.tilemaps)
+/// @brief The quads of separate sprites and tilemaps in a frustum, appended: tilemaps chunk by chunk.
+void cullGroup(std::span<const SpriteQuad> sprites, std::span<const std::shared_ptr<const SpriteTilemap>> tilemaps,
+               const Math::Frustum& frustum, std::vector<SpriteQuad>& out)
+{
+    cullSprites(sprites, frustum, out);
+    for (const std::shared_ptr<const SpriteTilemap>& map : tilemaps)
     {
         for (const SpriteChunk& chunk : map->chunks)
         {
@@ -428,17 +426,131 @@ void cullSprites(const SpriteList& list, const Math::Frustum& frustum, std::vect
     }
 }
 
-void flattenSprites(const SpriteList& list, std::vector<SpriteQuad>& out)
+/// @brief A frustum that tests boxes as if they were moved by `shift`: a point p moved by s is inside a plane
+///        (n, d) when n · (p + s) + d ≥ 0, i.e. when p is inside (n, d + n · s). So a layer's quads are culled where
+///        they will be drawn without moving any of them first.
+Math::Frustum shiftedFrustum(const Math::Frustum& frustum, const Math::Vec3& shift)
 {
-    out.clear();
-    out.reserve(spriteQuadCount(list));
-    out.insert(out.end(), list.sprites.begin(), list.sprites.end());
-    for (const std::shared_ptr<const SpriteTilemap>& map : list.tilemaps)
+    Math::Frustum moved = frustum;
+    for (Math::Vec4& plane : moved.planes)
+    {
+        plane.w += plane.x * shift.x + plane.y * shift.y + plane.z * shift.z;
+    }
+    return moved;
+}
+
+/// @brief Culls one layer: once where it was placed without a camera, otherwise moved by its parallax and repeated
+///        where the camera can see a copy.
+void cullLayer(const SpriteLayer& layer, const Math::Frustum& frustum, const std::optional<Math::Vec3>& camera,
+               std::vector<SpriteQuad>& out)
+{
+    if (!camera)
+    {
+        cullGroup(layer.sprites, layer.tilemaps, frustum, out);
+        return;
+    }
+    const Parallax2D& parallax = layer.parallax;
+    const Math::Vec3 base = parallaxOffset(parallax, *camera);
+    const bool acrossRepeats = parallax.repeatWidth > 0.0F && std::isfinite(parallax.repeatWidth);
+    const bool upRepeats = parallax.repeatHeight > 0.0F && std::isfinite(parallax.repeatHeight);
+    // Copies are tried around the one nearest the camera, up to a fixed number each way: a wide perspective view
+    // of a narrow strip could otherwise ask for thousands. Each try is one box test.
+    const std::int32_t reach = acrossRepeats && upRepeats ? 32 : 64;
+    const float centerX = (layer.bounds.min.x + layer.bounds.max.x) * 0.5F + base.x;
+    const float centerY = (layer.bounds.min.y + layer.bounds.max.y) * 0.5F + base.y;
+    const auto nearest = [](float from, float step)
+    {
+        const float steps = std::round(from / step);
+        // Clamped so a camera far out (or a tiny repeat) can't overflow the copy counter.
+        return static_cast<std::int32_t>(std::clamp(steps, -1.0e6F, 1.0e6F));
+    };
+    const std::int32_t firstX = acrossRepeats ? nearest(camera->x - centerX, parallax.repeatWidth) - reach : 0;
+    const std::int32_t lastX = acrossRepeats ? firstX + 2 * reach : 0;
+    const std::int32_t firstY = upRepeats ? nearest(camera->y - centerY, parallax.repeatHeight) - reach : 0;
+    const std::int32_t lastY = upRepeats ? firstY + 2 * reach : 0;
+    for (std::int32_t y = firstY; y <= lastY; ++y)
+    {
+        for (std::int32_t x = firstX; x <= lastX; ++x)
+        {
+            const Math::Vec3 shift{base.x + static_cast<float>(x) * parallax.repeatWidth,
+                                   base.y + static_cast<float>(y) * parallax.repeatHeight, 0.0F};
+            const Math::Vec3 low{layer.bounds.min.x + shift.x, layer.bounds.min.y + shift.y, layer.bounds.min.z};
+            const Math::Vec3 high{layer.bounds.max.x + shift.x, layer.bounds.max.y + shift.y, layer.bounds.max.z};
+            if (Math::test(frustum, Math::aabbFromMinMax(low, high)) == Math::Containment::Outside)
+            {
+                continue;
+            }
+            const std::size_t first = out.size();
+            cullGroup(layer.sprites, layer.tilemaps, shiftedFrustum(frustum, shift), out);
+            for (std::size_t i = first; i < out.size(); ++i)
+            {
+                out[i].origin.x += shift.x;
+                out[i].origin.y += shift.y;
+            }
+        }
+    }
+}
+
+/// @brief Adds a group's quads to `out`, as placed.
+void flattenGroup(std::span<const SpriteQuad> sprites, std::span<const std::shared_ptr<const SpriteTilemap>> tilemaps,
+                  std::vector<SpriteQuad>& out)
+{
+    out.insert(out.end(), sprites.begin(), sprites.end());
+    for (const std::shared_ptr<const SpriteTilemap>& map : tilemaps)
     {
         for (const SpriteChunk& chunk : map->chunks)
         {
             out.insert(out.end(), chunk.quads.begin(), chunk.quads.end());
         }
+    }
+}
+
+/// @brief A box grown to hold another.
+Math::MinMax grown(const Math::MinMax& box, const Math::MinMax& other)
+{
+    return {{std::min(box.min.x, other.min.x), std::min(box.min.y, other.min.y), std::min(box.min.z, other.min.z)},
+            {std::max(box.max.x, other.max.x), std::max(box.max.y, other.max.y), std::max(box.max.z, other.max.z)}};
+}
+} // namespace
+
+std::size_t spriteQuadCount(const SpriteList& list)
+{
+    std::size_t count = list.sprites.size();
+    for (const std::shared_ptr<const SpriteTilemap>& map : list.tilemaps)
+    {
+        count += map->quadCount;
+    }
+    for (const SpriteLayer& layer : list.layers)
+    {
+        count += layer.sprites.size();
+        for (const std::shared_ptr<const SpriteTilemap>& map : layer.tilemaps)
+        {
+            count += map->quadCount;
+        }
+    }
+    return count;
+}
+
+void cullSprites(const SpriteList& list, const Math::Frustum& frustum, std::vector<SpriteQuad>& out,
+                 const std::optional<Math::Vec3>& camera)
+{
+    MEOW2_PROFILE_ZONE();
+    out.clear();
+    cullGroup(list.sprites, list.tilemaps, frustum, out);
+    for (const SpriteLayer& layer : list.layers)
+    {
+        cullLayer(layer, frustum, camera, out);
+    }
+}
+
+void flattenSprites(const SpriteList& list, std::vector<SpriteQuad>& out)
+{
+    out.clear();
+    out.reserve(spriteQuadCount(list));
+    flattenGroup(list.sprites, list.tilemaps, out);
+    for (const SpriteLayer& layer : list.layers)
+    {
+        flattenGroup(layer.sprites, layer.tilemaps, out);
     }
 }
 
@@ -519,7 +631,35 @@ void SpriteGatherer::gather(Scene::Scene& scene, const SpriteTextureLookup& text
     MEOW2_PROFILE_ZONE();
     out.sprites.clear();
     out.tilemaps.clear();
+    out.layers.clear();
     Scene::Scene::Registry& registry = scene.registry();
+    // Parallax layers: what sits under the nearest Parallax2D goes into that layer. No layer in the scene (the usual
+    // case) costs one check; otherwise each sprite walks up its parents once.
+    const bool anyLayers = !registry.storage<Parallax2D>().empty();
+    std::unordered_map<std::uint32_t, std::size_t> layerIndex;
+    const auto layerOf = [&](entt::entity entity) -> SpriteLayer*
+    {
+        if (!anyLayers)
+        {
+            return nullptr;
+        }
+        for (entt::entity at = entity; at != entt::null && registry.valid(at);)
+        {
+            if (const auto* parallax = registry.try_get<Parallax2D>(at))
+            {
+                const auto number = static_cast<std::uint32_t>(at);
+                const auto [found, added] = layerIndex.try_emplace(number, out.layers.size());
+                if (added)
+                {
+                    out.layers.push_back(SpriteLayer{.entity = number, .parallax = *parallax});
+                }
+                return &out.layers[found->second];
+            }
+            const auto* parent = registry.try_get<Scene::Parent>(at);
+            at = parent != nullptr ? parent->entity : entt::null;
+        }
+        return nullptr;
+    };
     if (!registry.storage<SpriteRenderer>().empty())
     {
         // One storage walked, the rest looked up, as gatherSprites().
@@ -532,8 +672,9 @@ void SpriteGatherer::gather(Scene::Scene& scene, const SpriteTextureLookup& text
             }
             if (const std::optional<SpriteTexture> texture = textures(sprite.texture))
             {
+                SpriteLayer* layer = layerOf(entity);
                 buildSpriteQuads(sprite, registry.try_get<SpriteAnimation>(entity), *texture, world->matrix, seconds,
-                                 static_cast<std::uint32_t>(entity), out.sprites);
+                                 static_cast<std::uint32_t>(entity), layer != nullptr ? layer->sprites : out.sprites);
             }
         }
     }
@@ -572,13 +713,30 @@ void SpriteGatherer::gather(Scene::Scene& scene, const SpriteTextureLookup& text
             cached.seen = true;
             if (cached.built->quadCount > 0)
             {
-                out.tilemaps.push_back(cached.built);
+                SpriteLayer* layer = layerOf(entity);
+                (layer != nullptr ? layer->tilemaps : out.tilemaps).push_back(cached.built);
             }
         }
     }
     // Maps destroyed, without a texture or a transform this frame: their builds go (a map that comes back is built
     // again).
     std::erase_if(m_tilemaps, [](const auto& entry) { return !entry.second.seen; });
+    // A layer whose sprites drew nothing (an empty region) goes; the others get the box the cameras test copies with.
+    std::erase_if(out.layers, [](const SpriteLayer& layer) { return layer.sprites.empty() && layer.tilemaps.empty(); });
+    for (SpriteLayer& layer : out.layers)
+    {
+        std::optional<Math::MinMax> box;
+        for (const SpriteQuad& quad : layer.sprites)
+        {
+            const Math::MinMax next = spriteQuadBounds(quad);
+            box = box ? grown(*box, next) : next;
+        }
+        for (const std::shared_ptr<const SpriteTilemap>& map : layer.tilemaps)
+        {
+            box = box ? grown(*box, map->bounds) : map->bounds;
+        }
+        layer.bounds = *box;
+    }
 }
 
 void registerSpriteComponents(Scene::ComponentRegistry& registry)
@@ -631,5 +789,13 @@ void registerSpriteComponents(Scene::ComponentRegistry& registry)
                                field<T>("order", [](T& c) -> auto& { return c.order; }),
                                field<T>("filter", [](T& c) -> auto& { return c.filter; }),
                                field<T>("tiles", [](T& c) -> auto& { return c.tiles; })}));
+    using P = Parallax2D;
+    registry.add(component<P>("Parallax2D", 1,
+                              {field<P>("factorX", [](P& c) -> auto& { return c.factorX; }),
+                               field<P>("factorY", [](P& c) -> auto& { return c.factorY; }),
+                               field<P>("cameraX", [](P& c) -> auto& { return c.cameraX; }),
+                               field<P>("cameraY", [](P& c) -> auto& { return c.cameraY; }),
+                               field<P>("repeatWidth", [](P& c) -> auto& { return c.repeatWidth; }),
+                               field<P>("repeatHeight", [](P& c) -> auto& { return c.repeatHeight; })}));
 }
 } // namespace Meow2::Renderer

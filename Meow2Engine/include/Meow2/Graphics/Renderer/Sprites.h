@@ -110,6 +110,34 @@ struct Tilemap
     SpriteFilter filter = SpriteFilter::Nearest; ///< Pixel art by default.
 };
 
+/// @brief Makes an entity's sprites and tilemaps, and those of everything under it, move at their own speed as the
+///        camera moves: far backgrounds slower than the world, foregrounds faster. A component: plain data.
+///
+/// - **Offset:** a layer is drawn moved by `(camera − (cameraX, cameraY)) × (1 − factor)` on each axis, so at the
+///   camera position it was laid out for it is exactly where it was placed. Factor 1 moves with the world (no
+///   parallax), 0 stays with the camera (a sky), between them slower than the world (far hills), above 1 faster (a
+///   foreground). Only X and Y move; depth and sorting stay as they are.
+/// - **Repeat:** a `repeatWidth` (or `repeatHeight`) above 0 draws the layer again every that many world units
+///   across (or up), as many times as the camera needs: endless clouds or hills from one strip.
+/// - **Where:** the cameras of games apply it (the editor's game viewport, Meow2Renderer); the editor's own view shows
+///   layers where they were placed, so they can be edited. It's only drawing: colliders don't move.
+/// - The nearest Parallax2D above a sprite wins; layers don't stack.
+struct Parallax2D
+{
+    float factorX = 0.5F;      ///< How much it moves with the world across: 0 with the camera, 1 with the world.
+    float factorY = 0.5F;      ///< The same up and down.
+    float cameraX = 0.0F;      ///< The camera's X where the layer is drawn as placed, world units.
+    float cameraY = 0.0F;      ///< The camera's Y where the layer is drawn as placed, world units.
+    float repeatWidth = 0.0F;  ///< Draws it again every this many world units across; 0: once.
+    float repeatHeight = 0.0F; ///< Draws it again every this many world units up; 0: once.
+};
+
+/// @brief How far a parallax layer is drawn from where it was placed, for a camera.
+/// @param parallax The layer's settings.
+/// @param camera   The camera's position.
+/// @return The offset in X and Y (Z is 0).
+[[nodiscard]] Math::Vec3 parallaxOffset(const Parallax2D& parallax, const Math::Vec3& camera);
+
 /// @brief The tile at a cell of a tilemap.
 /// @param map    The map.
 /// @param column 0 to width − 1.
@@ -224,26 +252,48 @@ struct SpriteTilemap
 /// @brief What a scene draws as sprites, ready for any camera: its separate sprites as quads, its tilemaps in chunks.
 ///        Plain data, cheap to copy: tilemaps are shared, not copied (a changed one is built as a new object, never
 ///        changed in place).
+/// @brief The sprites and tilemaps under one Parallax2D, placed as authored; moved per camera when culled. Plain
+///        data.
+struct SpriteLayer
+{
+    std::uint32_t entity = 0;                                   ///< The entity with the Parallax2D.
+    Parallax2D parallax{};                                      ///< Its settings.
+    std::vector<SpriteQuad> sprites;                            ///< Its separate sprites' quads.
+    std::vector<std::shared_ptr<const SpriteTilemap>> tilemaps; ///< Its tilemaps.
+    Math::MinMax bounds{}; ///< The box around everything in it, as placed (layers are never empty).
+};
+
+/// @brief What a scene draws as sprites, ready for any camera: its separate sprites as quads, its tilemaps in chunks,
+///        and what sits under a Parallax2D in layers. Plain data, cheap to copy: tilemaps are shared, not copied (a
+///        changed one is built as a new object, never changed in place).
 struct SpriteList
 {
     std::vector<SpriteQuad> sprites;                            ///< SpriteRenderers' quads (one, or up to nine each).
     std::vector<std::shared_ptr<const SpriteTilemap>> tilemaps; ///< Tilemaps, in the scene's order.
+    std::vector<SpriteLayer> layers; ///< Parallax layers, in the scene's order; what's in them isn't in the above.
 };
 
-/// @brief How many quads a list draws when everything is in view.
+/// @brief How many quads a list draws when everything is in view (a layer's repeats not counted).
 /// @param list The list.
-/// @return Its sprites' quads plus every tile.
+/// @return Its sprites' quads plus every tile, layers included.
 [[nodiscard]] std::size_t spriteQuadCount(const SpriteList& list);
 
 /// @brief The quads of a list a camera can see: separate sprites as cullSprites(), tilemaps chunk by chunk (a chunk
-///        completely inside is taken whole, one partly inside tile by tile). Sprites first, then tilemaps; sort the
-///        result with sortSprites().
+///        completely inside is taken whole, one partly inside tile by tile), then the layers. Sort the result with
+///        sortSprites().
+///
+/// With a camera position, each layer is moved by parallaxOffset() and repeated as its Parallax2D says (the copies
+/// the frustum can see, up to 64 each way along one axis, or 32 when it repeats both ways); without one, layers are
+/// drawn once, where they were placed (an editor's view).
 /// @param list     The list.
 /// @param frustum  The camera's frustum.
 /// @param[out] out Cleared, then filled.
-void cullSprites(const SpriteList& list, const Math::Frustum& frustum, std::vector<SpriteQuad>& out);
+/// @param camera   The camera's position, for parallax; empty to draw layers as placed.
+void cullSprites(const SpriteList& list, const Math::Frustum& frustum, std::vector<SpriteQuad>& out,
+                 const std::optional<Math::Vec3>& camera = std::nullopt);
 
-/// @brief Every quad of a list, as if all were in view (sprites, then each tilemap's tiles).
+/// @brief Every quad of a list, as if all were in view and layers where they were placed (sprites, then each
+///        tilemap's tiles, then the layers').
 /// @param list     The list.
 /// @param[out] out Cleared, then filled.
 void flattenSprites(const SpriteList& list, std::vector<SpriteQuad>& out);
@@ -293,7 +343,8 @@ private:
     std::uint64_t m_tilemapBuilds = 0;                    ///< tilemapBuilds().
 };
 
-/// @brief Registers `SpriteRenderer`, `SpriteAnimation` and `Tilemap` for scene files and the Inspector (called by
+/// @brief Registers `SpriteRenderer`, `SpriteAnimation`, `Tilemap` and `Parallax2D` for scene files and the Inspector
+/// (called by
 ///        registerRenderComponents()).
 /// @param registry Where.
 void registerSpriteComponents(Scene::ComponentRegistry& registry);

@@ -123,6 +123,11 @@ void ViewportController::addViewports()
         m_deps.renderer->setOutline(*m_editorViewport, true); // the game view shows the game, without editor marks
         m_deps.renderer->setDebugViewport(*m_editorViewport); // and the debug tools are for the editor view only
     }
+    if (m_gameViewport)
+    {
+        // The game view moves parallax layers with its camera; the editor view keeps them where they were placed.
+        m_deps.renderer->setParallax(*m_gameViewport, true);
+    }
 }
 
 void ViewportController::handleClicks()
