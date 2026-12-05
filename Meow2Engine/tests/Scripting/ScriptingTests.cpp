@@ -250,7 +250,7 @@ return Counter
     scene->update(0.02F);
     EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(a).name, "start,fixed,fixed,update,fixed,update#3");
     EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(b).name, "start,fixed,fixed,update,fixed,update#3");
-    EXPECT_NEAR(scene->seconds(), 3.0 * c_step, 1e-9);
+    EXPECT_NEAR(scene->seconds(), 3.0 * static_cast<double>(c_step), 1e-9);
     scene->shutdown();
     EXPECT_EQ(scene->instanceCount(), 0U);
     EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();

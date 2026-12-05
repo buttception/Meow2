@@ -343,6 +343,12 @@ if(MEOW2_SCRIPTING_LUA)
         src/Scripting/Lua/LuaRuntime.cpp
         src/Scripting/Lua/LuaRuntime.h)
     target_link_libraries(Meow2Engine PRIVATE meow2_lua)
+    if(MSVC)
+        # sol2 instantiates its type checks with handlers that never return, so their "return false" is unreachable
+        # (C4702). In Release (/GL) that warning is raised at link-time code generation, where a #pragma around the
+        # include no longer applies, so it is turned off for the one file that includes sol2.
+        set_source_files_properties(src/Scripting/Lua/LuaRuntime.cpp PROPERTIES COMPILE_OPTIONS "/wd4702")
+    endif()
 endif()
 target_compile_definitions(Meow2Engine PRIVATE MEOW2_SCRIPTING_LUA=$<BOOL:${MEOW2_SCRIPTING_LUA}>)
 
