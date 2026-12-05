@@ -267,6 +267,11 @@ void EditorRenderer::setOutline(ViewportId viewport, bool outline)
     m_viewports.at(viewport).outline = outline;
 }
 
+void EditorRenderer::setParallax(ViewportId viewport, bool parallax)
+{
+    m_viewports.at(viewport).parallax = parallax;
+}
+
 void EditorRenderer::setHasSelection(bool any)
 {
     m_hasSelection = any;
@@ -867,7 +872,8 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
             DirectX::XMStoreFloat3(&forward,
                                    DirectX::XMVector3Rotate(DirectX::XMVectorSet(0.0F, 0.0F, 1.0F, 0.0F),
                                                             DirectX::XMLoadFloat4(&camera.transform.rotation)));
-            Renderer::cullSprites(m_sprites, frustum, m_sortedSprites);
+            Renderer::cullSprites(m_sprites, frustum, m_sortedSprites,
+                                  viewport.parallax ? std::optional{camera.transform.position} : std::nullopt);
             Renderer::sortSprites(m_sortedSprites, camera.transform.position, forward);
         };
         const bool anySprites = Renderer::spriteQuadCount(m_sprites) > 0;

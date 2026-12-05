@@ -8,7 +8,12 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-05
+
+M9, 2D: sprites, tilemaps you paint, 2D scenes and 2D physics on Box2D with joints and a platformer character, all in the editor.
+
 ### Added
+- Parallax layers for 2D games: give an entity a `Parallax2D` and its sprites and tilemaps, with everything under it, move at their own speed as the camera moves: a factor of 0 stays with the camera (a sky), between 0 and 1 drifts slower than the world (far hills), above 1 rushes past (a foreground). A repeat width or height draws the layer again and again, so one strip of clouds or hills never runs out. The game viewport and Meow2Renderer apply it; the editor viewport shows layers where you placed them, so you can edit them, and `cameraX`/`cameraY` say where the camera is when they line up as placed. It's in scene files, the Inspector and MCP (#275).
 - 2D joints and a 2D character: `Joint2D` holds a 2D body to another or to the world (fixed, hinge with angle limits, slider along an axis with limits, distance as a rod or a rope), and `CharacterController2D` makes an entity a platformer character that walks, jumps, climbs low steps, stops at slopes too steep to walk, slides off them, rides moving platforms, lands on one-way platforms and pushes crates. In the editor's Play, A and D (or the arrows) walk a `playerInput` character and Space jumps; a selected one shows its capsule, and a selected joint its anchor, axis and what it's tied to. For code, `PhysicsWorld2D` gains `createJoint` and `createCharacter`/`moveCharacter` (#271).
 - 2D scenes: F frames the selected sprite or tilemap (and what's under it), and a 2D scene opens framed on its sprites. The grid now shows in 2D scenes too, on the XY plane they play in, with the X axis red and the Y axis green, in the 2D view and in 3D; its cells follow the zoom (#269).
 - Selected sprites and tilemaps get the same orange outline as selected 3D objects in the editor viewport, around each sprite's whole rectangle (and a tilemap's filled cells), so you can see what you picked in a 2D scene and how big it really is. Selecting a parent outlines the sprites under it, as it does for models. The outline is also twice as thick (4 pixels) and rounded at the corners, for meshes too (#267).

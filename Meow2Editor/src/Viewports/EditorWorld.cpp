@@ -224,7 +224,12 @@ std::vector<std::uint32_t> selectedSpriteEntities(const Scene::Scene& scene, con
                                                   std::span<const EntityId> selected)
 {
     std::vector<std::uint32_t> found = selectedSpriteEntities(scene, sprites.sprites, selected);
-    if (sprites.tilemaps.empty() || selected.empty())
+    for (const Renderer::SpriteLayer& layer : sprites.layers)
+    {
+        const std::vector<std::uint32_t> inLayer = selectedSpriteEntities(scene, layer.sprites, selected);
+        found.insert(found.end(), inLayer.begin(), inLayer.end());
+    }
+    if (selected.empty())
     {
         return found;
     }
@@ -237,12 +242,20 @@ std::vector<std::uint32_t> selectedSpriteEntities(const Scene::Scene& scene, con
             roots.push_back(*entity);
         }
     }
-    for (const std::shared_ptr<const Renderer::SpriteTilemap>& map : sprites.tilemaps)
+    const auto addMaps = [&](std::span<const std::shared_ptr<const Renderer::SpriteTilemap>> maps)
     {
-        if (underSelection(scene, static_cast<entt::entity>(map->entity), roots))
+        for (const std::shared_ptr<const Renderer::SpriteTilemap>& map : maps)
         {
-            found.push_back(map->entity);
+            if (underSelection(scene, static_cast<entt::entity>(map->entity), roots))
+            {
+                found.push_back(map->entity);
+            }
         }
+    };
+    addMaps(sprites.tilemaps);
+    for (const Renderer::SpriteLayer& layer : sprites.layers)
+    {
+        addMaps(layer.tilemaps);
     }
     return found;
 }
@@ -250,14 +263,27 @@ std::vector<std::uint32_t> selectedSpriteEntities(const Scene::Scene& scene, con
 std::optional<Math::MinMax> spriteBounds(const Scene::Scene& scene, const Renderer::SpriteList& sprites,
                                          entt::entity under)
 {
+    // Layers count where they were placed: what the editor view shows and frames.
     std::optional<Math::MinMax> box = spriteBounds(scene, sprites.sprites, under);
     const std::array<entt::entity, 1> root{under};
-    for (const std::shared_ptr<const Renderer::SpriteTilemap>& map : sprites.tilemaps)
+    const auto addMaps = [&](std::span<const std::shared_ptr<const Renderer::SpriteTilemap>> maps)
     {
-        if (under == entt::null || underSelection(scene, static_cast<entt::entity>(map->entity), root))
+        for (const std::shared_ptr<const Renderer::SpriteTilemap>& map : maps)
         {
-            box = grow(box, map->bounds); // gathered maps always have tiles, so their box is real
+            if (under == entt::null || underSelection(scene, static_cast<entt::entity>(map->entity), root))
+            {
+                box = grow(box, map->bounds); // gathered maps always have tiles, so their box is real
+            }
         }
+    };
+    addMaps(sprites.tilemaps);
+    for (const Renderer::SpriteLayer& layer : sprites.layers)
+    {
+        if (const std::optional<Math::MinMax> inLayer = spriteBounds(scene, layer.sprites, under))
+        {
+            box = grow(box, *inLayer);
+        }
+        addMaps(layer.tilemaps);
     }
     return box;
 }

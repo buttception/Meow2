@@ -139,11 +139,14 @@ public:
     }
 
     /// @brief The scene's sprites and tilemaps a camera sees, their textures loaded into the GPU scene the first time;
-    ///        tilemaps are built again only when they change, and culled by chunk.
+    ///        tilemaps are built again only when they change, and culled by chunk; parallax layers moved for the
+    ///        camera.
     /// @param seconds The time sprite animations have played.
     /// @param frustum The camera's frustum.
+    /// @param camera  The camera's position (parallax layers move with it).
     /// @return The visible quads, unsorted.
-    [[nodiscard]] std::vector<Renderer::SpriteQuad> gatherSprites(double seconds, const Math::Frustum& frustum);
+    [[nodiscard]] std::vector<Renderer::SpriteQuad> gatherSprites(double seconds, const Math::Frustum& frustum,
+                                                                  const Math::Vec3& camera);
 
     /// @brief What the scene is called: the model's file name, or "Cube grid".
     /// @return The name.

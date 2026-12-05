@@ -251,6 +251,12 @@ public:
     /// @param outline  Whether to draw it; with nothing selected the passes are skipped anyway.
     void setOutline(ViewportId viewport, bool outline);
 
+    /// @brief Moves parallax layers (Parallax2D) for a viewport's camera: on in the game viewport, off in the editor's,
+    ///        which shows layers where they were placed so they can be edited.
+    /// @param viewport The viewport.
+    /// @param parallax Whether to apply it.
+    void setParallax(ViewportId viewport, bool parallax);
+
     /// @brief Shapes to draw over a viewport's scene each frame until changed (the gizmos), on top of everything,
     ///        before the tone map. Their colours are divided by the exposure, so they keep their brightness.
     /// @param viewport The viewport.
@@ -364,6 +370,7 @@ private:
         std::uint32_t sceneWidth = 0;                 ///< The scene textures' size.
         std::uint32_t sceneHeight = 0;
         bool outline = false;                                         ///< setOutline().
+        bool parallax = false;                                        ///< setParallax().
         Rhi::TextureHandle mask;                                      ///< Selection mask (and pick target), scene size.
         Rhi::ResourceState maskState = Rhi::ResourceState::Undefined; ///< The mask's state after the last frame.
         std::uint32_t maskWidth = 0;                                  ///< The mask's size.

@@ -1011,7 +1011,7 @@ int main(int argc, char** argv)
                 {
                     spritePass->beginFrame(device.frameSlot());
                     std::vector<Meow2::Renderer::SpriteQuad> sprites =
-                        view->gatherSprites(clock.totalSeconds(), frustum);
+                        view->gatherSprites(clock.totalSeconds(), frustum, camera.position);
                     if (!sprites.empty())
                     {
                         Meow2::Renderer::sortSprites(sprites, camera.position,
