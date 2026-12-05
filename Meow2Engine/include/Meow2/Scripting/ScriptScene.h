@@ -1,0 +1,142 @@
+#pragma once
+
+/// @file
+/// @brief ScriptScene: runs the scripts of a scene's Script components while the game plays.
+
+#include <Meow2/Core/Id/Uuid.h>
+#include <Meow2/Core/Log/Logger.h>
+#include <Meow2/Core/Result.h>
+#include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scene/Scene.h>
+#include <Meow2/Scene/TransformHierarchy.h>
+#include <Meow2/Scripting/ScriptComponents.h>
+
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Meow2::Input
+{
+class InputSystem;
+} // namespace Meow2::Input
+
+namespace Meow2::Scripting
+{
+/// @brief The languages scripts can be written in, picked by a script file's extension.
+enum class ScriptLanguage : std::uint8_t
+{
+    Lua, ///< `.lua`: Lua 5.4 (MEOW2_SCRIPTING_LUA).
+};
+
+/// @brief The language of a script file, by its extension (any case).
+/// @param path The file's path.
+/// @return Its language, or nothing for an extension no language has.
+[[nodiscard]] std::optional<ScriptLanguage> scriptLanguageOf(std::string_view path);
+
+/// @brief Whether this build runs a language (its CMake option was on).
+/// @param language The language.
+/// @return True when scripts in it run.
+[[nodiscard]] bool scriptLanguageAvailable(ScriptLanguage language);
+
+/// @brief A script's source: its path (for messages: errors say `path:line`) and its text. Plain data.
+struct ScriptSource
+{
+    std::string path; ///< Virtual path, e.g. "project/Assets/Scripts/Spin.lua".
+    std::string text; ///< The file's contents (UTF-8).
+};
+
+/// @brief Reads a script asset's source; the app says how (the editor through its AssetManager).
+using SourceOfScript = std::function<Result<ScriptSource>(AssetId script)>;
+
+/// @brief What a ScriptScene works on. Plain data (references); everything must outlive it.
+struct ScriptSceneDeps
+{
+    Scene::Scene& scene;                        ///< The entities, with their Script components.
+    Scene::TransformHierarchy& transforms;      ///< Told about transforms scripts change.
+    const Scene::ComponentRegistry& components; ///< What scripts can get, set, add and remove by name.
+    Log::Logger& log;                           ///< Receives script errors and `log.*`.
+    SourceOfScript sourceOf;                    ///< Reads scripts.
+    const Input::InputSystem* input = nullptr;  ///< What `input.*` reads; null: nothing is ever down.
+};
+
+/// @brief Runs a scene's scripts: one instance of each script per entity whose Script lists it.
+///
+/// - **Languages** are picked per script by its file's extension (scriptLanguageOf()); every language this build has
+///   runs side by side. A script in a language the build doesn't have is reported and skipped.
+/// - **build()** reads every script once, makes the instances in EntityId order (then list order), and calls their
+///   `onStart`. Then each fixed step calls `onFixedUpdate(dt)` and each frame `onUpdate(dt)`, in the same order;
+///   shutdown() (and the destructor) calls `onDestroy`. A function a script doesn't have is skipped.
+/// - **Errors** are logged with the script's path and line. A script that doesn't load makes no instances; an
+///   instance whose function raises an error stops (no more calls), and the others go on.
+/// - **Hot reload:** reloadChanged() reads every script again and runs the changed ones again: their instances keep
+///   their state and use the new functions; stopped ones start again, and ones that couldn't be made before are made
+///   (and get `onStart`).
+/// - **Entities** destroyed while playing lose their instances (after `onDestroy`). Script components added while
+///   playing don't make instances.
+/// - The API scripts call is scriptApi(), the same in every language.
+/// @par Thread safety
+/// Not thread-safe: the scene's owner thread (the main thread).
+class ScriptScene
+{
+public:
+    /// @brief A scene without instances yet.
+    /// @param deps What it works on.
+    explicit ScriptScene(ScriptSceneDeps deps);
+
+    /// @brief Calls `onDestroy` of the running instances (shutdown()).
+    ~ScriptScene();
+
+    ScriptScene(const ScriptScene&) = delete;            ///< Not copyable: owns language runtimes.
+    ScriptScene& operator=(const ScriptScene&) = delete; ///< Not copyable.
+
+    /// @brief Loads the scripts, makes the instances and calls their `onStart` (after shutting down any made before).
+    /// @return What went wrong, one line each (also logged): scripts that couldn't be read or loaded, unknown
+    ///         languages, errors in `onStart`; empty when everything runs.
+    std::vector<std::string> build();
+
+    /// @brief One fixed step: `onFixedUpdate(seconds)` of every running instance.
+    /// @param seconds The step, > 0.
+    void fixedUpdate(float seconds);
+
+    /// @brief One frame: `onUpdate(seconds)` of every running instance.
+    /// @param seconds The frame's time.
+    void update(float seconds);
+
+    /// @brief Reads every script again and reloads the ones whose text changed (see the class description).
+    /// @return What went wrong, one line each (also logged); empty when every changed script loaded.
+    std::vector<std::string> reloadChanged();
+
+    /// @brief Calls `onDestroy` of every running instance and drops them all.
+    void shutdown();
+
+    /// @brief How many instances there are (running or stopped).
+    /// @return The count.
+    [[nodiscard]] std::size_t instanceCount() const;
+
+    /// @brief How many instances stopped after an error.
+    /// @return The count.
+    [[nodiscard]] std::size_t stoppedCount() const;
+
+    /// @brief How many different scripts were read.
+    /// @return The count.
+    [[nodiscard]] std::size_t scriptCount() const;
+
+    /// @brief Seconds played: the sum of fixedUpdate()'s steps since build().
+    /// @return The seconds.
+    [[nodiscard]] double seconds() const;
+
+    /// @brief The latest errors since build() (the last 100), oldest first: what couldn't be read or loaded and what
+    ///        scripts raised, each with its script's path and line, as logged. For agents (`play.state`) and tests.
+    /// @return The errors; valid until the next call that changes them.
+    [[nodiscard]] std::span<const std::string> errors() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
+};
+} // namespace Meow2::Scripting

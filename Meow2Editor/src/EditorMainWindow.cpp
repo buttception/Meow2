@@ -36,6 +36,7 @@
 #include <QByteArray>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -48,6 +49,7 @@
 #include <QPixmap>
 #include <QPolygonF>
 #include <QToolBar>
+#include <QUrl>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -944,6 +946,11 @@ void EditorMainWindow::activateAsset(const QString& nativePath)
     {
         tryRun(u"asset.importModel"_s, {{u"path"_s, path}});
     }
+    else if (path.endsWith(u".lua"_s, Qt::CaseInsensitive))
+    {
+        // Scripts are edited in the user's own text editor; Play reloads them when they're saved.
+        QDesktopServices::openUrl(QUrl::fromLocalFile(nativePath));
+    }
     else
     {
         tryRun(u"asset.open"_s, {{u"path"_s, path}}); // textures and materials: their editor window
@@ -1017,12 +1024,11 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
     {
         folder = u"Assets"_s;
     }
-    const auto freeName = [&](const QString& stem)
+    const auto freeName = [&](const QString& stem, const QString& extension = u".m2material"_s)
     {
         for (int n = 1;; ++n)
         {
-            const QString candidate =
-                folder + u'/' + stem + (n == 1 ? QString{} : QString::number(n)) + u".m2material"_s;
+            const QString candidate = folder + u'/' + stem + (n == 1 ? QString{} : QString::number(n)) + extension;
             if (!QFileInfo::exists(
                     QString::fromStdWString((m_document.projectFolder() / candidate.toStdWString()).wstring())))
             {
@@ -1032,6 +1038,7 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
     };
     QMenu menu(this);
     QAction* createMaterial = menu.addAction(u"Create material"_s);
+    QAction* createScript = menu.addAction(u"Create script"_s);
     QAction* createInstance = nullptr;
     if (path.endsWith(u".m2material"_s, Qt::CaseInsensitive))
     {
@@ -1050,6 +1057,17 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
     if (chosen == open)
     {
         activateAsset(nativePath);
+        return;
+    }
+    if (chosen == createScript)
+    {
+        const QString script = freeName(u"NewScript"_s, u".lua"_s);
+        if (const Result<QJsonValue> made = m_commands.execute(u"script.create", {{u"path"_s, script}}); !made)
+        {
+            MEOW2_LOG_WARN(m_log, "Create script: {}", made.error());
+            return;
+        }
+        activateAsset(QString::fromStdWString((m_document.projectFolder() / script.toStdWString()).wstring()));
         return;
     }
     if (chosen != createMaterial && chosen != createInstance)

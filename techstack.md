@@ -80,6 +80,7 @@ Engine code is grouped by **subsystem**, then **module**, then (in `src/` only) 
 | `Assets` | files directly in `Assets/` (asset core), `Shader`, `Texture`, `Material`, `Gltf` | — |
 | `Physics` | files directly in `Physics/` | one per library (`Box3D`, `Jolt`, `PhysX`; §14) |
 | `Physics2D` | files directly in `Physics2D/` | one per library (`Box2D`; §14) |
+| `Scripting` | files directly in `Scripting/` (the Script component, `ScriptScene`, the API) | one per language (`Lua`; `DotNet` planned) |
 | `Audio` | files directly in `Audio/` (planned, M11) | one per library |
 | `GameUi` | files directly in `GameUi/` | — |
 | `Packaging` | files directly in `Packaging/` | — |
@@ -112,6 +113,7 @@ Examples:
 | `MEOW2_GPU_TESTS` | OFF | Tests needing a GPU (labels `gpu`, `visual`) |
 | `MEOW2_PHYSICS_BACKEND` | `Jolt` | The physics library (§14): `Jolt`, or `None` to build the engine without physics (`PhysicsWorld::create()` then fails with `Unsupported`) |
 | `MEOW2_PHYSICS2D_BACKEND` | `Box2D` | The 2D physics library (§14): `Box2D`, or `None` to build the engine without 2D physics (`PhysicsWorld2D::create()` then fails with `Unsupported`); independent of the 3D one |
+| `MEOW2_SCRIPTING_LUA` | ON | Lua scripts (§3, M10); off, `.lua` scripts are reported and skipped. The editor builds every language; a game picks the ones it uses |
 | `MEOW2_SIMD` | `AVX2` | x64 instruction set for the whole build: `AVX2` (+ FMA3, F16C) or `SSE4.2`; every app checks the CPU at startup (§10) |
 | `MEOW2_SHADER_TOOLS` | ON | Downloads the pinned DXC (`MEOW2_DXC_DIR` uses an unpacked release instead); off, shaders can't be compiled, only loaded |
 | `MEOW2_MSVC_MP` | OFF | MSVC `/MP` for Visual Studio solutions (owner request 2026-11-14); no effect with Ninja, which compiles files in parallel itself |
@@ -153,6 +155,7 @@ ctest --preset windows-msvc-debug -L unit
 | Assets | `AssetManager`, `importGltf`, `decodeImage` | asset core and shader assets (M4, §13a); glTF **2.0** importer, `.gltf` and `.glb`, through **cgltf**; PNG/JPEG through **stb_image**; textures cooked to BC7/BC5 `.m2texture` through **DirectXTex** | §13, §13a |
 | Physics | `PhysicsLibrary`, `PhysicsWorld` (bodies, shapes, layers, queries, contact and sensor events) | **Jolt** (M8); Box3D possible later | selected at build time, or `None` (§14); 2D through Box2D in its own module (M9) |
 | Physics2D | `PhysicsLibrary2D`, `PhysicsWorld2D` (bodies, shapes incl. chains, layers, one-way platforms, queries, contact and sensor events) | **Box2D** v3.2 (M9) | selected at build time, or `None` (§14) |
+| Scripting | `Script` component, `ScriptScene`, `scriptApi()` (one API description every language binds) | **Lua 5.4** through **sol2** (M10); **.NET** planned | languages chosen at build time (`MEOW2_SCRIPTING_<LANG>`), several side by side, picked per script by file extension (owner decision 2026-12-05); sandboxed, `MemTag::Scripting` |
 | GameUI | `UiContext`, widgets | in-house, drawn via Renderer | Used by `Meow2Player` |
 | Packaging | `GamePackager` | in-house | Editor export |
 | Audio | `AudioSystem`, `AudioSource`, `AudioListener` | **⚠ OPEN** (M11): miniaudio considered | selected at build time; mixing off the main thread, `MemTag::Audio` |
@@ -192,6 +195,8 @@ Upgrading one is its own `chore/` PR. **Adding any submodule requires owner perm
 | DirectXTex may2026 | BC7 and BC5 texture compression for the texture cooker | MIT | submodule (owner-approved 2026-11-08); built from its sources as its own library (`meow2_directxtex`) outside the engine's warnings, without its CMake project (which adds install rules); on Linux it uses DirectX-Headers' WSL stubs and our `sal.h` shim; UBSan is off for it (its BC7 encoder has a misaligned read and a negative shift, harmless on x64/arm64; ASan still on). Only included by `src/Assets/Texture/DirectXTex/`, because its header pulls in the D3D11 and Windows headers on Windows |
 | meshoptimizer v1.3 | mesh optimisation at import (vertex cache, overdraw, vertex fetch) and meshlets | MIT | submodule (owner-approved 2026-11-09); built from its sources as its own library (`meow2_meshoptimizer`) outside the engine's warnings, without its CMake project (install rules and options of its own); its memory through `operator new`, counted under the tag of a `MemTagScope` (`MemTag::Renderer`). Only included by `src/Graphics/Renderer/MeshProcessing.cpp` |
 | cpp-httplib v0.66.0 | the editor's MCP server: HTTP on 127.0.0.1 (§20) | MIT | submodule (owner-approved 2026-11-14); one header, its own INTERFACE target (`httplib::httplib`, with threads and `ws2_32` on Windows), no TLS or compression. Only included by `Meow2Editor/src/Mcp/McpHttpServer.cpp` and the editor's tests. Chosen over Qt's `QHttpServer`, which is GPL or commercial |
+| Lua v5.4.9 | the first scripting language (M10) | MIT | submodule (owner-approved 2026-12-05); built from its sources as its own library (`meow2_lua`) outside the engine's warnings, **compiled as C++**, so a Lua error is a C++ exception that unwinds destructors instead of a `longjmp`; its state allocates under `MemTag::Scripting`. Only included under `src/Scripting/Lua/` |
+| sol2 v3.5.0 | C++ binding for Lua: tables and functions held safely | MIT | submodule (owner-approved 2026-12-05); header-only, on `meow2_lua`'s include path, `SOL_USING_CXX_LUA` and all safety checks on. Only included under `src/Scripting/Lua/` |
 | GoogleTest v1.17.0 | unit tests (gmock off) | BSD-3 | submodule |
 | tl::expected v1.3.1 | `Result<T>` until C++23 `std::expected` (only the `std::expected`-compatible API is used) | CC0 | submodule; header-only, own INTERFACE target (its CMakeLists pulls in CTest/Catch2). **Public-header exception:** included by `Meow2/Core/Result.h` |
 | EnTT v3.16.0 | ECS for `Scene` (§25) | MIT | submodule; header-only, own INTERFACE target (`EnTT::EnTT`, linked PUBLIC). **Public-header exception:** `Meow2/Scene/Scene.h` exposes the registry and views. The registry allocates through `Memory::ResourceAllocator` (EnTT doesn't build with `std::pmr::polymorphic_allocator`) |
@@ -795,3 +800,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-12-04 — §14: 2D joints and a 2D character controller on Box2D's mover functions (#270).
 - 2026-12-04 — §11: sprites culled per camera before sorting, tilemaps built in chunks only on change; persistent sprite buffers not needed after measuring (#272).
 - 2026-12-05 — §11: parallax layers (`Parallax2D`) moved per camera in the sprite culling step, drawn as placed in the editor's view; M9 done (0.10.0).
+- 2026-12-05 — §2/§3/§4: a `Scripting` subsystem (M10, owner decisions): Lua v5.4.9 (compiled as C++) and sol2 v3.5.0 added (owner-approved), `MEOW2_SCRIPTING_LUA`; languages chosen at build time and picked per script by extension, .NET planned behind the same API; `MemTag::Scripting`.

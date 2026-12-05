@@ -16,6 +16,7 @@
 #include <Meow2/Physics2D/PhysicsScene2D.h>
 #include <Meow2/Physics2D/PhysicsWorld2D.h>
 #include <Meow2/Platform/Input/InputSystem.h>
+#include <Meow2/Scripting/ScriptScene.h>
 
 #include <memory>
 #include <string>
@@ -47,6 +48,10 @@ struct PlayModeDeps
 /// - **While playing:** the undo history is paused (nothing recorded, nothing undone: whatever happens is thrown
 ///   away), and the scene file commands are off (EditorWorld::playing()). Selecting, moving the camera, inspecting and
 ///   even editing still work; edits are dropped at Stop like everything else.
+/// - **Scripts** (Script components, M10): made when Play starts (after the physics bodies), each `onStart` called;
+///   then `onFixedUpdate` before each physics step and `onUpdate` every frame (update()); a changed script file is
+///   reloaded while playing, keeping its instances' state; `onDestroy` at Stop. Their errors are logged with file and
+///   line and listed by `play.state`.
 /// - **Pause** (`play.pause`, `play.resume`, Ctrl+Shift+P): the physics stops stepping and the scene stays as it is,
 ///   still playing, so it can be looked at and inspected; Stop still restores it.
 /// - **Stop** (`play.stop`): the physics goes, and the scene is read back from the snapshot, with the same entity IDs,
@@ -105,6 +110,11 @@ public:
     /// @param seconds The step (the game loop's fixed step).
     void fixedUpdate(float seconds);
 
+    /// @brief One frame while playing and not paused (nothing otherwise): the scripts' `onUpdate`, and every half
+    ///        second a check for changed script files, which are reloaded.
+    /// @param seconds The frame's time (the game loop's clamped delta).
+    void update(float seconds);
+
 private:
     /// @brief Registers `play.start`, `play.stop`, `play.pause`, `play.resume` and `play.state`.
     void registerCommands();
@@ -117,8 +127,10 @@ private:
     std::unique_ptr<Physics::PhysicsScene> m_physicsScene;       ///< While playing; goes before the world.
     std::unique_ptr<Physics2D::PhysicsWorld2D> m_physicsWorld2D; ///< While playing, with 2D physics.
     std::unique_ptr<Physics2D::PhysicsScene2D> m_physicsScene2D; ///< While playing; goes before its world.
+    std::unique_ptr<Scripting::ScriptScene> m_scripts;           ///< While playing; goes before the physics.
     std::vector<std::string> m_warnings;                         ///< From the last build.
     double m_seconds = 0.0;                                      ///< Played so far.
-    bool m_paused = false; ///< Paused while playing; cleared by start() and stop().
+    double m_sinceReload = 0.0; ///< Seconds since the scripts were last checked for changes.
+    bool m_paused = false;      ///< Paused while playing; cleared by start() and stop().
 };
 } // namespace Meow2::Editor

@@ -8,6 +8,9 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+- Scripts in Lua: give an entity a `Script` component, list `.lua` scripts in it, and the editor's Play runs them: `onStart` once, `onFixedUpdate` every fixed step before the physics, `onUpdate` every frame, and `onDestroy` at Stop. Each entity gets its own instance (`self`, with `self.entity`), and scripts find, create, move, re-parent and destroy entities, read and write any component's fields by name, read keys and the mouse, and log. Save a script while playing and it reloads within half a second, keeping each instance's state. Errors name the file and line, stop only the instance that raised them, and are listed by `play.state` for agents. Right-click in the Assets dock → Create script (or `script.create`) writes a template, and double-click opens it in your text editor. Scripts can't reach files or the OS (#277).
+
 ## [0.10.0] — 2026-12-05
 
 M9, 2D: sprites, tilemaps you paint, 2D scenes and 2D physics on Box2D with joints and a platformer character, all in the editor.

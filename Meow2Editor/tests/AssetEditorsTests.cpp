@@ -8,14 +8,19 @@
 #include "Panels/MaterialEditorDock.h"
 #include "Panels/TextureViewerDock.h"
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
 #include <QToolButton>
+#include <string>
 
 namespace
 {
@@ -70,6 +75,7 @@ using TextureViewer = AssetEditorTest;
 using MaterialEditor = AssetEditorTest;
 using AssetsDockMaterials = AssetEditorTest;
 using MaterialOverrides = AssetEditorTest;
+using AssetCommands = AssetEditorTest;
 } // namespace
 
 // T8: the viewer shows the texture's size, format and mips; channels change the picture; a settings change is saved
@@ -352,4 +358,24 @@ TEST_F(MaterialOverrides, MaterialOverrideCommand)
         }
     }
     EXPECT_TRUE(listed);
+}
+
+// #276 T14: script.create writes a Lua template with every lifecycle function and a .meta (an asset ID), refuses an
+//           existing file or another extension, and the Assets dock lists scripts.
+TEST_F(AssetCommands, CreatesScript)
+{
+    const QJsonObject made = ok(u"script.create", {{u"path"_s, u"Assets/Scripts/Player.lua"_s}});
+    EXPECT_FALSE(made.value(u"id").toString().isEmpty());
+    const std::filesystem::path file = m_project / "Assets" / "Scripts" / "Player.lua";
+    ASSERT_TRUE(std::filesystem::exists(file));
+    EXPECT_TRUE(std::filesystem::exists(m_project / "Assets" / "Scripts" / "Player.lua.meta")) << "it has an ID";
+    std::ifstream in(file, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    for (const char* function : {"onStart", "onFixedUpdate", "onUpdate", "onDestroy", "return Script"})
+    {
+        EXPECT_NE(text.find(function), std::string::npos) << function;
+    }
+    EXPECT_FALSE(m_commands.execute(u"script.create", {{u"path"_s, u"Assets/Scripts/Player.lua"_s}})) << "exists";
+    EXPECT_FALSE(m_commands.execute(u"script.create", {{u"path"_s, u"Assets/Scripts/Player.txt"_s}})) << "not a .lua";
+    EXPECT_EQ(Meow2::Editor::assetIconName(QFileInfo(QString::fromStdWString(file.wstring()))), u"Script"_s);
 }
