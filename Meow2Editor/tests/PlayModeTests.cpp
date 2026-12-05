@@ -1,6 +1,7 @@
 /// @file
 /// @brief Tests for PlayMode (play.start / play.stop) and the collider outlines (offscreen, no GPU).
 
+#include "Editing/AssetCommands.h"
 #include "Editing/ColliderLines.h"
 #include "Editing/PlayMode.h"
 #include "EditorTestRig.h"
@@ -10,13 +11,16 @@
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics2D/PhysicsLibrary2D.h>
 #include <Meow2/Scene/Camera.h>
+#include <Meow2/Scripting/ScriptScene.h>
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QToolBar>
+#include <string_view>
 
 namespace
 {
@@ -594,4 +598,99 @@ TEST_F(PlayModeTest, KeysDriveA2DCharacter)
     EXPECT_NEAR(at().y, 0.0F, 0.02F) << "landed";
     ok(m_commands, u"play.stop");
     EXPECT_FLOAT_EQ(at().x, -5.0F) << "Stop puts it back";
+}
+
+// #276 T13: Play runs an entity's Lua script (onStart, then onFixedUpdate before the physics and onUpdate every
+//           frame), reloads it when the file changes, keeping its state, lists its errors in play.state, and Stop
+//           puts the scene back.
+TEST_F(PlayModeTest, RunsScripts)
+{
+    if (!Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::Lua))
+    {
+        GTEST_SKIP() << "built without Lua (MEOW2_SCRIPTING_LUA)";
+    }
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Editor::PlayMode play{{.commands = m_commands,
+                                  .history = m_history,
+                                  .world = m_world,
+                                  .jobs = m_jobs,
+                                  .physics = &physics,
+                                  .log = m_log,
+                                  .input = &m_input,
+                                  .physics2D = nullptr}};
+    Meow2::Editor::AssetCommands assets{{.commands = m_commands,
+                                         .document = *m_document,
+                                         .assets = m_assets,
+                                         .world = m_world,
+                                         .jobs = m_jobs,
+                                         .log = m_log}};
+    std::filesystem::create_directories(m_project / "Assets");
+    const QString script =
+        ok(m_commands, u"script.create", {{u"path"_s, u"Assets/Mover.lua"_s}}).value(u"id").toString();
+    ASSERT_FALSE(script.isEmpty());
+    const auto writeScript = [this](std::string_view text)
+    {
+        std::ofstream file(m_project / "Assets" / "Mover.lua", std::ios::binary | std::ios::trunc);
+        file << text;
+    };
+    writeScript(R"(
+local Mover = {}
+function Mover:onStart() self.steps = 0 end
+function Mover:onFixedUpdate(dt) self.steps = self.steps + 1 end
+function Mover:onUpdate(dt) self.entity:setPosition(self.steps, 0, 0) end
+return Mover
+)");
+    const QString mover = ok(m_commands, u"entity.create", {{u"name"_s, u"Mover"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, mover}, {u"component"_s, u"Script"_s}});
+    setField(m_commands, mover, u"Script"_s, u"scripts"_s, QJsonArray{script});
+
+    const Meow2::Result<QJsonValue> started = m_commands.execute(u"play.start");
+    if (!started && started.error().code == Meow2::ErrorCode::Unsupported)
+    {
+        GTEST_SKIP() << "built without physics (MEOW2_PHYSICS_BACKEND=None)";
+    }
+    ASSERT_TRUE(started) << started.error().message;
+    EXPECT_TRUE(started->toObject().value(u"warnings").toArray().isEmpty())
+        << QJsonDocument(started->toObject()).toJson().toStdString();
+    const entt::entity entity = entityOf(m_world, mover);
+    const auto x = [&]
+    {
+        return m_world.scene().registry().get<Meow2::Scene::LocalTransform>(entity).value.position.x;
+    };
+    for (int i = 0; i < 3; ++i)
+    {
+        play.fixedUpdate(1.0F / 60.0F);
+    }
+    play.update(1.0F / 60.0F);
+    EXPECT_FLOAT_EQ(x(), 3.0F);
+    QJsonObject state = ok(m_commands, u"play.state");
+    EXPECT_EQ(state.value(u"scripts").toInt(), 1);
+    EXPECT_EQ(state.value(u"scriptsStopped").toInt(), 0);
+
+    // Saved while playing: the next check (twice a second) reloads it, and the instance keeps its steps.
+    writeScript(R"(
+local Mover = {}
+function Mover:onFixedUpdate(dt) self.steps = self.steps + 10 end
+function Mover:onUpdate(dt)
+    self.entity:setPosition(self.steps, 0, 0)
+    if self.steps > 20 then error("too far") end
+end
+return Mover
+)");
+    play.update(0.6F);
+    play.fixedUpdate(1.0F / 60.0F);
+    play.update(1.0F / 60.0F);
+    EXPECT_FLOAT_EQ(x(), 13.0F) << "3 steps kept, then one of the new version's";
+    play.fixedUpdate(1.0F / 60.0F);
+    play.update(1.0F / 60.0F);
+    state = ok(m_commands, u"play.state");
+    EXPECT_EQ(state.value(u"scriptsStopped").toInt(), 1);
+    const QJsonArray errors = state.value(u"scriptErrors").toArray();
+    ASSERT_EQ(errors.size(), 1);
+    EXPECT_TRUE(errors[0].toString().contains(u"Assets/Mover.lua:6:"_s)) << errors[0].toString().toStdString();
+
+    ok(m_commands, u"play.stop");
+    EXPECT_FLOAT_EQ(
+        m_world.scene().registry().get<Meow2::Scene::LocalTransform>(entityOf(m_world, mover)).value.position.x, 0.0F)
+        << "Stop puts the scene back";
 }

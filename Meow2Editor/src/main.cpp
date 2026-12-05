@@ -48,6 +48,7 @@
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Platform/Window/WindowConfig.h>
+#include <Meow2/Scripting/ScriptComponents.h>
 
 #include <algorithm>
 #include <array>
@@ -207,12 +208,14 @@ int main(int argc, char** argv)
         MEOW2_LOG_WARN(appLog, "No cooked shaders: {}", cooked.error());
     }
     Meow2::Assets::AssetManager assets{files, ids, engineLog};
-    // What scene files save and load in the editor: the engine's, the renderer's and the physics components.
+    // What scene files save and load in the editor: the engine's, the renderer's, the physics and the script
+    // components.
     Meow2::Scene::ComponentRegistry components;
     Meow2::Scene::registerSceneComponents(components);
     Meow2::Renderer::registerRenderComponents(components);
     Meow2::Physics::registerPhysicsComponents(components);
     Meow2::Physics2D::registerPhysics2DComponents(components);
+    Meow2::Scripting::registerScriptComponents(components);
     // The physics library's process-wide state (techstack.md §14), for Play; it outlives the window, whose Play uses
     // it.
     Meow2::Physics::PhysicsLibrary physics{engineLog};
@@ -336,10 +339,11 @@ int main(int argc, char** argv)
                                {.fixedUpdate = [&window](double seconds)
                                 { window.playMode().fixedUpdate(static_cast<float>(seconds)); }, // Play's physics
                                 .update =
-                                    [](double)
+                                    [&window](double seconds)
                                 {
-                                    MEOW2_PROFILE_MEMORY(Meow2::Memory::globalTracker());
-                                }}}; // memory plots in Tracy
+                                    window.playMode().update(static_cast<float>(seconds)); // Play's scripts
+                                    MEOW2_PROFILE_MEMORY(Meow2::Memory::globalTracker());  // memory plots in Tracy
+                                }}};
     // Frame pacing. Qt's default (coarse) timers run on the Windows timer tick of ~15.6 ms, so a 16 ms timer fired
     // every 15 or 31 ms: uneven frames, at most 60 a second whatever the display. Now a frame that drew a viewport is
     // followed at once (interval 0: as soon as Qt's queued events are handled), and drawing waits for the display's

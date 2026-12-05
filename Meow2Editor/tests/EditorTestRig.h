@@ -30,6 +30,7 @@
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scripting/ScriptComponents.h>
 
 #include <gtest/gtest.h>
 
@@ -105,7 +106,7 @@ protected:
     UuidGenerator m_ids;
     FileSystem::FileSystem m_files{m_log};
     Assets::AssetManager m_assets{m_files, m_ids, m_log};
-    /// @brief The engine's and the renderer's components, as the editor registers them.
+    /// @brief The engine's, the renderer's, the physics and the script components, as the editor registers them.
     Scene::ComponentRegistry m_components = []
     {
         Scene::ComponentRegistry registry;
@@ -113,6 +114,7 @@ protected:
         Renderer::registerRenderComponents(registry);
         Physics::registerPhysicsComponents(registry);
         Physics2D::registerPhysics2DComponents(registry);
+        Scripting::registerScriptComponents(registry);
         return registry;
     }();
     /// @brief Without a GPU: entities and cameras only.
