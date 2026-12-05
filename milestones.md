@@ -326,7 +326,7 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 
 Owner decisions 2026-12-05: **Lua and .NET**, both built into the editor and picked per script by its file extension (as Godot does), one picked at build time for exported games; one shared `Scripting` module (the Script component, the lifecycle, one API description every language binds) with shared contract tests; Lua first. Lua 5.4 and sol2 approved as submodules; the .NET SDK needs approval when its PR starts.
 
-- ✅ **PR 1 Scripting core and Lua** — #276 / PR #PR: the `Script` component, `ScriptScene` (lifecycle, errors with file and line, hot reload keeping state), the language-neutral API (`entity`, `scene`, `input`, `time`, `log`), Lua 5.4 through sol2 in a sandbox under `MemTag::Scripting`; the editor's Play runs scripts, `script.create`, scripts in the Assets dock
+- ✅ **PR 1 Scripting core and Lua** — #276 / PR #277: the `Script` component, `ScriptScene` (lifecycle, errors with file and line, hot reload keeping state), the language-neutral API (`entity`, `scene`, `input`, `time`, `log`), Lua 5.4 through sol2 in a sandbox under `MemTag::Scripting`; the editor's Play runs scripts, `script.create`, scripts in the Assets dock
 - **PR 2 Physics, events and properties:** forces, queries and contact events from scripts, script properties in the Inspector (values the instance starts with), `require` between scripts
 - **PR 3 .NET and close:** C# scripts on .NET (hosted through `hostfxr`, needs the SDK approved) behind the same API and contract tests, picked by `.cs`; closing PR bumps the version to **0.11.0**
 
@@ -429,4 +429,4 @@ Owner decisions 2026-12-05: **Lua and .NET**, both built into the editor and pic
 - 2026-12-04 — 2D joints and a 2D character controller (#270 / PR #271).
 - 2026-12-04 — 2D performance, measured first: per-camera sprite culling and tilemaps in chunks built only on change (#272 / PR #273); the rest of the list stays for later.
 - 2026-12-05 — M9 done (0.10.0): parallax layers (#274 / PR #275); Live2D-style animation moved to M14 (owner decision).
-- 2026-12-05 — M10 planned (owner decisions): Lua and .NET side by side, picked per script by extension, one shared API; PR 1 Scripting core and Lua (#276).
+- 2026-12-05 — M10 planned (owner decisions): Lua and .NET side by side, picked per script by extension, one shared API; PR 1 Scripting core and Lua (#276 / PR #277).
