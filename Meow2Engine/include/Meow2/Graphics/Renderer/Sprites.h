@@ -256,10 +256,10 @@ struct SpriteTilemap
 ///        data.
 struct SpriteLayer
 {
-    std::uint32_t entity = 0;                                   ///< The entity with the Parallax2D.
-    Parallax2D parallax{};                                      ///< Its settings.
-    std::vector<SpriteQuad> sprites;                            ///< Its separate sprites' quads.
-    std::vector<std::shared_ptr<const SpriteTilemap>> tilemaps; ///< Its tilemaps.
+    std::uint32_t entity = 0;                                     ///< The entity with the Parallax2D.
+    Parallax2D parallax{};                                        ///< Its settings.
+    std::vector<SpriteQuad> sprites{};                            ///< Its separate sprites' quads.
+    std::vector<std::shared_ptr<const SpriteTilemap>> tilemaps{}; ///< Its tilemaps.
     Math::MinMax bounds{}; ///< The box around everything in it, as placed (layers are never empty).
 };
 
@@ -270,7 +270,7 @@ struct SpriteList
 {
     std::vector<SpriteQuad> sprites;                            ///< SpriteRenderers' quads (one, or up to nine each).
     std::vector<std::shared_ptr<const SpriteTilemap>> tilemaps; ///< Tilemaps, in the scene's order.
-    std::vector<SpriteLayer> layers; ///< Parallax layers, in the scene's order; what's in them isn't in the above.
+    std::vector<SpriteLayer> layers{}; ///< Parallax layers, in the scene's order; what's in them isn't in the above.
 };
 
 /// @brief How many quads a list draws when everything is in view (a layer's repeats not counted).

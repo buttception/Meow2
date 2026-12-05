@@ -683,7 +683,10 @@ namespace
 SpriteList oneLayer(const Parallax2D& parallax)
 {
     SpriteList list;
-    SpriteLayer layer{.entity = 3, .parallax = parallax, .sprites = {squareAt(0.0F, 0.0F, 1.0F, 4)}};
+    SpriteLayer layer;
+    layer.entity = 3;
+    layer.parallax = parallax;
+    layer.sprites = {squareAt(0.0F, 0.0F, 1.0F, 4)};
     layer.bounds = spriteQuadBounds(layer.sprites[0]);
     list.layers.push_back(std::move(layer));
     return list;

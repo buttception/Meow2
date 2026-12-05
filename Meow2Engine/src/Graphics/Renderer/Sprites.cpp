@@ -651,7 +651,9 @@ void SpriteGatherer::gather(Scene::Scene& scene, const SpriteTextureLookup& text
                 const auto [found, added] = layerIndex.try_emplace(number, out.layers.size());
                 if (added)
                 {
-                    out.layers.push_back(SpriteLayer{.entity = number, .parallax = *parallax});
+                    SpriteLayer& layer = out.layers.emplace_back();
+                    layer.entity = number;
+                    layer.parallax = *parallax;
                 }
                 return &out.layers[found->second];
             }
