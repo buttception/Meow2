@@ -6,11 +6,15 @@
 #include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Core/Result.h>
 #include <Meow2/Scripting/ScriptApi.h>
+#include <Meow2/Scripting/ScriptScene.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string_view>
+#include <vector>
 
 namespace Meow2::Scripting
 {
@@ -25,6 +29,9 @@ namespace Meow2::Scripting
 ///   Lua values and ScriptValue; vectors and colours are lists (`{1, 2, 3}`; `{x = 1, y = 2, z = 3}` is read too).
 /// - **Sandbox:** only the base, string, table, math, utf8 and coroutine libraries, without `dofile`, `loadfile` and
 ///   `load`: scripts reach files, the OS and other code only through the API. `print` writes to the log.
+/// - **require(path)** runs another file (read through ReadScriptFile) once per state and returns what it returned;
+///   the path is relative to the requiring file's folder (`util`, `../shared/math.lua`; `.lua` is added when it has
+///   no extension) and stays inside its mount. A file requiring itself through others is an error.
 /// - **Errors** carry the script's path and line (chunks are named after their path).
 /// - **Memory:** every allocation of the state is counted under MemTag::Scripting.
 /// @par Thread safety
@@ -33,8 +40,9 @@ class LuaRuntime
 {
 public:
     /// @brief An empty state with the API bound.
-    /// @param context What API calls work on; ScriptScene updates it before each call. Must outlive the runtime.
-    explicit LuaRuntime(ApiContext& context);
+    /// @param context  What API calls work on; ScriptScene updates it before each call. Must outlive the runtime.
+    /// @param readFile Reads what scripts `require`; unset: require fails.
+    LuaRuntime(ApiContext& context, ReadScriptFile readFile);
 
     /// @brief Closes the state: every instance and module goes.
     ~LuaRuntime();
@@ -63,6 +71,39 @@ public:
     /// @param phase    Which function.
     /// @return Nothing, or the error it raised (with path and line).
     Result<void> call(std::uint32_t instance, ScriptPhase phase);
+
+    /// @brief Calls a function of an instance by name with arguments (`self` first); nothing when it has none.
+    /// @param instance  The instance.
+    /// @param function  The function's name (e.g. `onCollisionEnter`).
+    /// @param arguments What it gets after `self`.
+    /// @return Nothing, or the error it raised (with path and line).
+    Result<void> call(std::uint32_t instance, std::string_view function, std::span<const ScriptValue> arguments);
+
+    /// @brief A value of a loaded script's module (its default for instances), read without metamethods.
+    /// @param script The script.
+    /// @param name   The value's name.
+    /// @return The value when it's a flag, number, text or list; nothing otherwise (or for an unknown script).
+    [[nodiscard]] std::optional<ScriptValue> moduleValue(AssetId script, std::string_view name) const;
+
+    /// @brief Sets a value of an instance's own table (`self.name = value`), over its module's default.
+    /// @param instance The instance; unknown ones are ignored.
+    /// @param name     The name.
+    /// @param value    The value.
+    void setField(std::uint32_t instance, std::string_view name, const ScriptValue& value);
+
+    /// @brief Reads every file `require`d so far again; when one changed (or appeared or went), forgets them all, so
+    ///        scripts loaded again require them afresh.
+    /// @return True when one changed: the caller then loads every script again.
+    bool dropChangedRequires();
+
+    /// @brief A script's properties (describeScript()): runs it in a fresh state without the API, its top level
+    ///        stopped after too many instructions.
+    /// @param path     Its path, for messages and require.
+    /// @param text     Its source.
+    /// @param readFile Reads what it requires.
+    /// @return The properties sorted by name, or why it doesn't load.
+    [[nodiscard]] static Result<std::vector<ScriptProperty>> describe(std::string_view path, std::string_view text,
+                                                                      const ReadScriptFile& readFile);
 
     /// @brief Drops an instance.
     /// @param instance The instance; unknown ones are ignored.

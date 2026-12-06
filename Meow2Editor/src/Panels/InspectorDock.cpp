@@ -10,11 +10,14 @@
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
+#include <Meow2/Scripting/ScriptComponents.h>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
+#include <optional>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -35,6 +38,7 @@
 #include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <set>
 #include <vector>
 
 namespace Meow2::Editor
@@ -709,6 +713,16 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
         }
         return list;
     }
+    if (type == u"stringList"_s)
+    {
+        if (component == u"Script"_s && fieldName == u"properties"_s)
+        {
+            return scriptProperties(value.toArray(), objectName, parent);
+        }
+        auto* label = new QLabel(u"%1 entries"_s.arg(value.toArray().size()), parent);
+        label->setObjectName(objectName);
+        return label;
+    }
     if (type == u"intList"_s || type == u"floatList"_s)
     {
         // A short list (a polygon's points) is a line of numbers separated by spaces or commas. A long one (a tilemap's
@@ -765,5 +779,175 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                 }
             });
     return edit;
+}
+
+QWidget* InspectorDock::scriptProperties(const QJsonArray& entries, const QString& objectName, QWidget* parent)
+{
+    auto* box = new QWidget(parent);
+    box->setObjectName(objectName);
+    auto* rows = new QFormLayout(box);
+    rows->setContentsMargins(0, 0, 0, 0);
+    const auto nameOf = [](const QString& entry) -> std::optional<QString>
+    {
+        const qsizetype equals = entry.indexOf(u'=');
+        return equals > 0 ? std::optional<QString>{entry.left(equals).trimmed()} : std::nullopt;
+    };
+    std::map<QString, QString> overrides;
+    for (const QJsonValue& entry : entries)
+    {
+        const QString text = entry.toString();
+        if (const std::optional<QString> name = nameOf(text))
+        {
+            overrides[*name] = text.mid(text.indexOf(u'=') + 1);
+        }
+    }
+    // Writes one property's override (nothing: back to the default), keeping the other entries and their order.
+    const auto write = [this, entries, nameOf](const QString& name, const std::optional<QString>& value)
+    {
+        QJsonArray next;
+        bool placed = false;
+        for (const QJsonValue& entry : entries)
+        {
+            if (nameOf(entry.toString()) == name)
+            {
+                if (value && !placed)
+                {
+                    next.append(name + u'=' + *value);
+                    placed = true;
+                }
+                continue;
+            }
+            next.append(entry);
+        }
+        if (value && !placed)
+        {
+            next.append(name + u'=' + *value);
+        }
+        setField(u"Script"_s, u"properties"_s, next);
+    };
+    const auto resetButton = [this, &objectName, write](QWidget* row, const QString& name, const QString& tip)
+    {
+        auto* reset = new QToolButton(row);
+        reset->setObjectName(objectName + u'.' + name + u".Reset"_s);
+        reset->setText(u"↺"_s);
+        reset->setAutoRaise(true);
+        reset->setProperty("slim", true);
+        reset->setToolTip(tip);
+        connect(reset, &QToolButton::clicked, this, [write, name] { write(name, std::nullopt); });
+        return reset;
+    };
+
+    std::vector<AssetId> scripts;
+    if (m_shown)
+    {
+        if (const std::optional<entt::entity> entity = m_world.scene().find(*m_shown))
+        {
+            if (const auto* script = m_world.scene().registry().try_get<Scripting::Script>(*entity))
+            {
+                scripts = script->scripts;
+            }
+        }
+    }
+    std::set<QString> known;
+    bool allDescribed = true; // orphans are only listed when every script said what it has
+    for (const AssetId id : scripts)
+    {
+        if (!id.isValid())
+        {
+            continue;
+        }
+        const Result<QJsonValue> described =
+            m_commands.execute(u"script.describe", {{u"script"_s, QString::fromStdString(id.uuid().toString())}});
+        const QJsonObject info = described ? described->toObject() : QJsonObject{};
+        const QString error =
+            described ? info.value(u"error").toString() : QString::fromStdString(described.error().message);
+        auto* title = new QLabel(described ? info.value(u"path").toString().section(u'/', -1) : u"(a script)"_s, box);
+        title->setStyleSheet(u"color: #9A9AA2;"_s);
+        rows->addRow(title);
+        if (!error.isEmpty())
+        {
+            allDescribed = false;
+            auto* label = new QLabel(error, box);
+            label->setWordWrap(true);
+            label->setStyleSheet(u"color: #E05050;"_s);
+            rows->addRow(label);
+            continue;
+        }
+        const QJsonArray properties = info.value(u"properties").toArray();
+        if (properties.isEmpty())
+        {
+            rows->addRow(new QLabel(u"No properties"_s, box));
+        }
+        for (const QJsonValue& value : properties)
+        {
+            const QJsonObject property = value.toObject();
+            const QString name = property.value(u"name").toString();
+            known.insert(name);
+            const QString fallback = property.value(u"default").toString();
+            const auto found = overrides.find(name);
+            const bool overridden = found != overrides.end();
+            const QString shown = overridden ? found->second : fallback;
+            auto* row = new QWidget(box);
+            auto* layout = new QHBoxLayout(row);
+            layout->setContentsMargins(0, 0, 0, 0);
+            layout->setSpacing(2);
+            QWidget* editor = nullptr;
+            if (property.value(u"kind").toString() == u"bool"_s)
+            {
+                auto* check = new QCheckBox(row);
+                check->setChecked(shown.trimmed() == u"true"_s);
+                connect(check, &QCheckBox::toggled, this,
+                        [write, name](bool on) { write(name, on ? u"true"_s : u"false"_s); });
+                editor = check;
+            }
+            else
+            {
+                // Text for every other kind: numbers, texts and lists read the same way the scene file holds them.
+                auto* edit = new QLineEdit(shown, row);
+                edit->setPlaceholderText(fallback);
+                connect(edit, &QLineEdit::editingFinished, this,
+                        [write, edit, name, before = shown]() mutable
+                        {
+                            if (edit->text() != before)
+                            {
+                                before = edit->text();
+                                write(name, edit->text());
+                            }
+                        });
+                editor = edit;
+            }
+            editor->setObjectName(objectName + u'.' + name);
+            editor->setToolTip(u"%1, default %2"_s.arg(property.value(u"kind").toString(), fallback));
+            layout->addWidget(editor, 1);
+            auto* label = new QLabel(name, box);
+            if (overridden)
+            {
+                label->setStyleSheet(u"font-weight: 600;"_s); // set on this entity, as a prefab override would be
+                layout->addWidget(resetButton(row, name, u"Back to the script's default (%1)"_s.arg(fallback)));
+            }
+            rows->addRow(label, row);
+        }
+    }
+    // Overrides no listed script has (a renamed property): shown, so they can be removed.
+    for (const auto& [name, text] : overrides)
+    {
+        if (!allDescribed || known.contains(name))
+        {
+            continue;
+        }
+        auto* row = new QWidget(box);
+        auto* layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* label = new QLabel(u"%1 (no script has it)"_s.arg(text), row);
+        label->setStyleSheet(u"color: #9A9AA2;"_s);
+        layout->addWidget(label, 1);
+        layout->addWidget(resetButton(row, name, u"Remove"_s));
+        rows->addRow(name, row);
+    }
+    if (rows->rowCount() == 0)
+    {
+        rows->addRow(new QLabel(u"No scripts"_s, box));
+    }
+    return box;
 }
 } // namespace Meow2::Editor

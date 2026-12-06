@@ -105,6 +105,12 @@ private:
     /// @brief The editor for one field.
     [[nodiscard]] QWidget* fieldEditor(const QString& component, const QJsonObject& field, const QJsonValue& value,
                                        QWidget* parent);
+    /// @brief The Script component's `properties`: each listed script's properties (script.describe) with their
+    ///        defaults; an edited one becomes a `name=value` entry (shown bold, with a reset button).
+    /// @param entries    The field's entries now.
+    /// @param objectName The editor's object name (tests find its rows by `objectName.<property>`).
+    /// @param parent     Owns the editor.
+    [[nodiscard]] QWidget* scriptProperties(const QJsonArray& entries, const QString& objectName, QWidget* parent);
 
     EditorCommandRegistry& m_commands;
     const SceneEditor& m_editor;

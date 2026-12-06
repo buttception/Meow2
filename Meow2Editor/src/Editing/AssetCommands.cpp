@@ -15,6 +15,7 @@
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scripting/ScriptComponents.h>
+#include <Meow2/Scripting/ScriptScene.h>
 
 #include <algorithm>
 #include <format>
@@ -397,6 +398,52 @@ void AssetCommands::registerCommands()
             ++m_revision;
             MEOW2_LOG_INFO(m_deps.log, "Created {}", *source);
             return CommandOutcome{.result = QJsonObject{{u"id"_s, idText(*id)}, {u"path"_s, path}}};
+        });
+
+    add({.name = u"script.describe"_s,
+         .description = u"A script's properties: the flags, numbers, texts and lists of numbers its table holds (names "
+                        u"starting with _ are private), with their kinds and defaults as text. An entity's Script "
+                        u"component overrides them with \"name=value\" entries in its properties list (component.set "
+                        u"Script properties). When the script doesn't load, `error` says why (with file and line)."_s,
+         .kind = CommandKind::Query,
+         .parameters =
+             objectSchema({{.name = u"script"_s, .schema = assetParameter(u"The script."_s), .required = true}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            Result<AssetId> id = assetOf(parameters.value(u"script").toString(), {Scripting::c_luaExtension.data()});
+            if (!id)
+            {
+                return Unexpected<Error>{id.error()};
+            }
+            const std::optional<Assets::AssetRecord> record = m_deps.assets.find(*id);
+            Result<std::string> text = record ? m_deps.assets.files().readText(record->sourcePath)
+                                              : Result<std::string>{fail(ErrorCode::NotFound, "no such script")};
+            if (!text)
+            {
+                return Unexpected<Error>{text.error()};
+            }
+            Result<std::vector<Scripting::ScriptProperty>> properties = Scripting::describeScript(
+                {.path = record->sourcePath, .text = std::move(*text)},
+                // A required path never leaves the requiring file's mount (the project's).
+                [this](std::string_view path) -> Result<std::string> { return m_deps.assets.files().readText(path); });
+            QJsonArray list;
+            if (properties)
+            {
+                for (const Scripting::ScriptProperty& property : *properties)
+                {
+                    const Scripting::ValueKind kind = Scripting::kindOf(property.value);
+                    list.append(QJsonObject{
+                        {u"name"_s, QString::fromStdString(property.name)},
+                        {u"kind"_s, QString::fromUtf8(Scripting::valueKindName(kind))},
+                        {u"default"_s, QString::fromStdString(Scripting::formatPropertyValue(property.value))}});
+                }
+            }
+            QJsonObject result{{u"id"_s, idText(*id)}, {u"path"_s, projectPathOf(*id)}, {u"properties"_s, list}};
+            if (!properties)
+            {
+                result.insert(u"error", QString::fromStdString(properties.error().message));
+            }
+            return CommandOutcome{.result = result};
         });
 
     add({.name = u"material.get"_s,

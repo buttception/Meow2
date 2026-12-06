@@ -1,12 +1,17 @@
 /// @file
 /// @brief The script API's table and functions (ScriptApi.h).
 
+#include <Meow2/Physics/PhysicsScene.h>
+#include <Meow2/Physics/PhysicsWorld.h>
+#include <Meow2/Physics2D/PhysicsScene2D.h>
+#include <Meow2/Physics2D/PhysicsWorld2D.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 #include <Meow2/Scripting/ScriptApi.h>
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <optional>
@@ -165,15 +170,6 @@ Result<const InputName*> inputNamed(std::string_view name)
     return fail(ErrorCode::InvalidArgument, std::format("there's no key or mouse button '{}'", name));
 }
 
-/// @brief The kind of a value, for error messages.
-ValueKind kindOf(const ScriptValue& value)
-{
-    constexpr std::array<ValueKind, std::variant_size_v<ScriptValue>> c_kinds{
-        ValueKind::Nil,    ValueKind::Bool,    ValueKind::Int,     ValueKind::Number,
-        ValueKind::String, ValueKind::Numbers, ValueKind::Strings, ValueKind::Entity};
-    return c_kinds[value.index()];
-}
-
 /// @brief A value as a parameter of a kind wants it, converting whole numbers and empty lists; nothing if it can't.
 std::optional<ScriptValue> asKind(const ScriptValue& value, ValueKind kind)
 {
@@ -211,10 +207,18 @@ std::optional<ScriptValue> asKind(const ScriptValue& value, ValueKind kind)
                 return std::vector<std::string>{};
             }
             break;
+        case ValueKind::Entities:
+            // An empty table is an empty list of entities too.
+            if (const auto* numbers = std::get_if<std::vector<double>>(&value); numbers != nullptr && numbers->empty())
+            {
+                return std::vector<ScriptEntity>{};
+            }
+            break;
         case ValueKind::Nil:
         case ValueKind::Bool:
         case ValueKind::String:
         case ValueKind::Entity:
+        case ValueKind::Record:
             break;
     }
     if (kindOf(value) == kind)
@@ -444,9 +448,10 @@ Result<ScriptValue> entitySet(ApiContext& context, Arguments arguments)
         value = std::string{}; // no entity
     }
     else if (const auto* numbers = std::get_if<std::vector<double>>(&given);
-             numbers != nullptr && numbers->empty() && (*field)->type == Scene::FieldType::AssetList)
+             numbers != nullptr && numbers->empty() &&
+             ((*field)->type == Scene::FieldType::AssetList || (*field)->type == Scene::FieldType::StringList))
     {
-        value = std::vector<std::string>{}; // an empty table: no assets
+        value = std::vector<std::string>{}; // an empty table: no assets or texts
     }
     else
     {
@@ -454,9 +459,10 @@ Result<ScriptValue> entitySet(ApiContext& context, Arguments arguments)
             [](const auto& held) -> Scene::FieldValue
             {
                 using T = std::decay_t<decltype(held)>;
-                if constexpr (std::is_same_v<T, std::monostate> || std::is_same_v<T, ScriptEntity>)
+                if constexpr (std::is_same_v<T, std::monostate> || std::is_same_v<T, ScriptEntity> ||
+                              std::is_same_v<T, std::vector<ScriptEntity>> || std::is_same_v<T, ScriptRecord>)
                 {
-                    return Scene::FieldValue{}; // handled above
+                    return Scene::FieldValue{}; // handled above, or not a kind fields hold
                 }
                 else
                 {
@@ -701,6 +707,337 @@ Result<ScriptValue> logError(ApiContext& context, Arguments arguments)
     return ScriptValue{};
 }
 
+// ---- physics -----------------------------------------------------------------------------------------------------
+
+/// @brief A point or direction from a list argument: three numbers, or two for the 2D functions (z is then 0).
+Result<Math::Vec3> vectorArgument(const ScriptValue& value, std::string_view name, bool planar)
+{
+    const auto& numbers = std::get<std::vector<double>>(value);
+    if (numbers.size() != 3 && !(planar && numbers.size() == 2))
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("{} must be a list of {} numbers", name, planar ? "2 (or 3)" : "3"));
+    }
+    if (!std::ranges::all_of(numbers, [](double number) { return std::isfinite(number); }))
+    {
+        return fail(ErrorCode::InvalidArgument, std::format("{} must hold finite numbers", name));
+    }
+    return Math::Vec3{static_cast<float>(numbers[0]), static_cast<float>(numbers[1]),
+                      numbers.size() == 3 ? static_cast<float>(numbers[2]) : 0.0F};
+}
+
+/// @brief Three numbers for a script.
+std::vector<double> numbersOf(const Math::Vec3& vector)
+{
+    return {Scene::Detail::floatToDouble(vector.x), Scene::Detail::floatToDouble(vector.y),
+            Scene::Detail::floatToDouble(vector.z)};
+}
+
+/// @brief The body an entity owns: one of the 3D world's, or one of the 2D world's. Plain data.
+struct EntityBody
+{
+    std::optional<Physics::BodyId> body{};     ///< In the 3D world, or
+    std::optional<Physics2D::BodyId> body2D{}; ///< in the 2D one.
+};
+
+/// @brief The body an entity owns (a RigidBody, or a Collider of its own), 3D first.
+Result<EntityBody> bodyOf(const ApiContext& context, entt::entity entity)
+{
+    const ScriptPhysics& physics = context.physics;
+    if (physics.scene != nullptr && physics.world != nullptr)
+    {
+        if (const std::optional<Physics::BodyId> body = physics.scene->bodyOf(entity))
+        {
+            return EntityBody{.body = *body, .body2D = std::nullopt};
+        }
+    }
+    if (physics.scene2D != nullptr && physics.world2D != nullptr)
+    {
+        if (const std::optional<Physics2D::BodyId> body = physics.scene2D->bodyOf(entity))
+        {
+            return EntityBody{.body = std::nullopt, .body2D = *body};
+        }
+    }
+    return fail(ErrorCode::InvalidArgument,
+                "the entity has no physics body (a RigidBody or RigidBody2D, or a Collider of its own) while playing");
+}
+
+/// @brief The entity a body was made for: PhysicsScene and PhysicsScene2D keep it in the body's user data. Null when
+///        it has been destroyed since.
+ScriptEntity entityOfBody(const ApiContext& context, std::uint64_t userData)
+{
+    const auto entity = static_cast<entt::entity>(static_cast<entt::id_type>(userData));
+    return ScriptEntity{context.scene.contains(entity) ? entity : entt::null};
+}
+
+/// @brief Where a ray hit something, for a script: `{entity, point, normal, distance}`.
+ScriptValue hitRecord(ScriptEntity entity, const Math::Vec3& point, const Math::Vec3& normal, float distance)
+{
+    return ScriptRecord{{{"entity", entity},
+                         {"point", numbersOf(point)},
+                         {"normal", numbersOf(normal)},
+                         {"distance", Scene::Detail::floatToDouble(distance)}}};
+}
+
+/// @brief The entities of bodies, each once, in the bodies' order.
+template <class BodyIds, class World>
+std::vector<ScriptEntity> entitiesOf(const ApiContext& context, const BodyIds& bodies, const World& world)
+{
+    std::vector<ScriptEntity> entities;
+    for (const auto& body : bodies)
+    {
+        const ScriptEntity entity = entityOfBody(context, world.userData(body));
+        if (entity.entity != entt::null && std::ranges::find(entities, entity) == entities.end())
+        {
+            entities.push_back(entity);
+        }
+    }
+    return entities;
+}
+
+/// @brief What a body function changes: a force, an impulse, or the velocity.
+enum class BodyChange : std::uint8_t
+{
+    Force,
+    Impulse,
+    Velocity,
+};
+
+/// @brief Applies a change to an entity's body, in whichever world it's in (2D bodies ignore z).
+Result<ScriptValue> changeBody(ApiContext& context, Arguments arguments, BodyChange change)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    Result<EntityBody> found = bodyOf(context, entity);
+    if (!found)
+    {
+        return Unexpected<Error>{found.error()};
+    }
+    const Math::Vec3 vector{
+        static_cast<float>(std::get<double>(arguments[1])), static_cast<float>(std::get<double>(arguments[2])),
+        static_cast<float>(std::holds_alternative<double>(arguments[3]) ? std::get<double>(arguments[3]) : 0.0)};
+    if (!std::isfinite(vector.x) || !std::isfinite(vector.y) || !std::isfinite(vector.z))
+    {
+        return fail(ErrorCode::InvalidArgument, "x, y and z must be finite");
+    }
+    if (found->body)
+    {
+        Physics::PhysicsWorld& world = *context.physics.world;
+        switch (change)
+        {
+            case BodyChange::Force:
+                world.addForce(*found->body, vector);
+                break;
+            case BodyChange::Impulse:
+                world.addImpulse(*found->body, vector);
+                break;
+            case BodyChange::Velocity:
+                world.setLinearVelocity(*found->body, vector);
+                break;
+        }
+        return ScriptValue{};
+    }
+    Physics2D::PhysicsWorld2D& world = *context.physics.world2D;
+    const Math::Vec2 planar{vector.x, vector.y};
+    switch (change)
+    {
+        case BodyChange::Force:
+            world.addForce(*found->body2D, planar);
+            break;
+        case BodyChange::Impulse:
+            world.addImpulse(*found->body2D, planar);
+            break;
+        case BodyChange::Velocity:
+            world.setLinearVelocity(*found->body2D, planar);
+            break;
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entityAddForce(ApiContext& context, Arguments arguments)
+{
+    return changeBody(context, arguments, BodyChange::Force);
+}
+
+Result<ScriptValue> entityAddImpulse(ApiContext& context, Arguments arguments)
+{
+    return changeBody(context, arguments, BodyChange::Impulse);
+}
+
+Result<ScriptValue> entitySetVelocity(ApiContext& context, Arguments arguments)
+{
+    return changeBody(context, arguments, BodyChange::Velocity);
+}
+
+Result<ScriptValue> entityVelocity(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    Result<EntityBody> found = bodyOf(context, entity);
+    if (!found)
+    {
+        return Unexpected<Error>{found.error()};
+    }
+    if (found->body)
+    {
+        return numbersOf(context.physics.world->linearVelocity(*found->body));
+    }
+    const Math::Vec2 velocity = context.physics.world2D->linearVelocity(*found->body2D);
+    return numbersOf({velocity.x, velocity.y, 0.0F});
+}
+
+/// @brief A ray's checked arguments: start, unit direction, length, and the entity to skip. Plain data.
+struct RayArguments
+{
+    Math::Vec3 origin{};
+    Math::Vec3 direction{};
+    float distance = 0.0F;
+    entt::entity ignore = entt::null;
+};
+
+/// @brief Reads `(origin, direction, distance, ignore)`.
+Result<RayArguments> rayArguments(const ApiContext& context, Arguments arguments, bool planar)
+{
+    Result<Math::Vec3> origin = vectorArgument(arguments[0], "origin", planar);
+    Result<Math::Vec3> direction = vectorArgument(arguments[1], "direction", planar);
+    if (!origin || !direction)
+    {
+        return Unexpected<Error>{!origin ? origin.error() : direction.error()};
+    }
+    const Math::Vec3 d = planar ? Math::Vec3{direction->x, direction->y, 0.0F} : *direction;
+    const float length = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    const double distance = std::get<double>(arguments[2]);
+    if (length < 1e-6F)
+    {
+        return fail(ErrorCode::InvalidArgument, "direction must not be zero");
+    }
+    if (!std::isfinite(distance) || distance < 0.0)
+    {
+        return fail(ErrorCode::InvalidArgument, "distance must be a finite number ≥ 0");
+    }
+    RayArguments ray{.origin = *origin,
+                     .direction = {d.x / length, d.y / length, d.z / length},
+                     .distance = static_cast<float>(distance),
+                     .ignore = entt::null};
+    if (const auto* ignore = std::get_if<ScriptEntity>(&arguments[3]);
+        ignore != nullptr && context.scene.contains(ignore->entity))
+    {
+        ray.ignore = ignore->entity;
+    }
+    return ray;
+}
+
+Result<ScriptValue> physicsRaycast(ApiContext& context, Arguments arguments)
+{
+    Result<RayArguments> ray = rayArguments(context, arguments, false);
+    if (!ray)
+    {
+        return Unexpected<Error>{ray.error()};
+    }
+    const ScriptPhysics& physics = context.physics;
+    if (physics.world == nullptr)
+    {
+        return ScriptValue{}; // no 3D physics: nothing to hit
+    }
+    Physics::QueryFilter filter{};
+    if (const std::optional<Physics::BodyId> skip =
+            physics.scene != nullptr && ray->ignore != entt::null ? physics.scene->bodyOf(ray->ignore) : std::nullopt)
+    {
+        filter.ignore = *skip;
+    }
+    const Math::Vec3 translation{ray->direction.x * ray->distance, ray->direction.y * ray->distance,
+                                 ray->direction.z * ray->distance};
+    const std::optional<Physics::RayHit> hit = physics.world->castRay(ray->origin, translation, filter);
+    if (!hit)
+    {
+        return ScriptValue{};
+    }
+    return hitRecord(entityOfBody(context, hit->userData), hit->point, hit->normal, hit->fraction * ray->distance);
+}
+
+Result<ScriptValue> physicsRaycast2D(ApiContext& context, Arguments arguments)
+{
+    Result<RayArguments> ray = rayArguments(context, arguments, true);
+    if (!ray)
+    {
+        return Unexpected<Error>{ray.error()};
+    }
+    const ScriptPhysics& physics = context.physics;
+    if (physics.world2D == nullptr)
+    {
+        return ScriptValue{};
+    }
+    Physics2D::QueryFilter filter{};
+    if (const std::optional<Physics2D::BodyId> skip = physics.scene2D != nullptr && ray->ignore != entt::null
+                                                          ? physics.scene2D->bodyOf(ray->ignore)
+                                                          : std::nullopt)
+    {
+        filter.ignore = *skip;
+    }
+    const std::optional<Physics2D::RayHit> hit = physics.world2D->castRay(
+        {ray->origin.x, ray->origin.y}, {ray->direction.x * ray->distance, ray->direction.y * ray->distance}, filter);
+    if (!hit)
+    {
+        return ScriptValue{};
+    }
+    return hitRecord(entityOfBody(context, hit->userData), {hit->point.x, hit->point.y, 0.0F},
+                     {hit->normal.x, hit->normal.y, 0.0F}, hit->fraction * ray->distance);
+}
+
+/// @brief Reads `(center, radius)`.
+Result<std::pair<Math::Vec3, float>> overlapArguments(Arguments arguments, bool planar)
+{
+    Result<Math::Vec3> center = vectorArgument(arguments[0], "center", planar);
+    if (!center)
+    {
+        return Unexpected<Error>{center.error()};
+    }
+    const double radius = std::get<double>(arguments[1]);
+    if (!std::isfinite(radius) || radius <= 0.0)
+    {
+        return fail(ErrorCode::InvalidArgument, "radius must be a finite number > 0");
+    }
+    return std::pair{*center, static_cast<float>(radius)};
+}
+
+Result<ScriptValue> physicsOverlapSphere(ApiContext& context, Arguments arguments)
+{
+    Result<std::pair<Math::Vec3, float>> sphere = overlapArguments(arguments, false);
+    if (!sphere)
+    {
+        return Unexpected<Error>{sphere.error()};
+    }
+    if (context.physics.world == nullptr)
+    {
+        return std::vector<ScriptEntity>{};
+    }
+    Result<std::vector<Physics::BodyId>> bodies =
+        context.physics.world->overlap(Physics::SphereShape{.radius = sphere->second}, sphere->first, Math::Quat{});
+    if (!bodies)
+    {
+        return Unexpected<Error>{bodies.error()};
+    }
+    return entitiesOf(context, *bodies, *context.physics.world);
+}
+
+Result<ScriptValue> physicsOverlapCircle(ApiContext& context, Arguments arguments)
+{
+    Result<std::pair<Math::Vec3, float>> circle = overlapArguments(arguments, true);
+    if (!circle)
+    {
+        return Unexpected<Error>{circle.error()};
+    }
+    if (context.physics.world2D == nullptr)
+    {
+        return std::vector<ScriptEntity>{};
+    }
+    Result<std::vector<Physics2D::BodyId>> bodies = context.physics.world2D->overlap(
+        Physics2D::CircleShape{.radius = circle->second}, {circle->first.x, circle->first.y}, 0.0F);
+    if (!bodies)
+    {
+        return Unexpected<Error>{bodies.error()};
+    }
+    return entitiesOf(context, *bodies, *context.physics.world2D);
+}
+
 #undef MEOW2_ENTITY_OR_FAIL
 
 /// @brief The `entity` parameter every entity function starts with.
@@ -727,6 +1064,10 @@ std::string_view valueKindName(ValueKind kind)
             return "strings";
         case ValueKind::Entity:
             return "entity";
+        case ValueKind::Entities:
+            return "entities";
+        case ValueKind::Record:
+            return "record";
         case ValueKind::Any:
             return "any";
     }
@@ -745,8 +1086,10 @@ std::string_view scriptPhaseFunction(ScriptPhase phase)
             return "onUpdate";
         case ScriptPhase::Destroy:
             return "onDestroy";
+        case ScriptPhase::Physics:
+            return "";
     }
-    return "onUpdate";
+    return "";
 }
 
 std::span<const ApiFunction> scriptApi()
@@ -800,6 +1143,27 @@ std::span<const ApiFunction> scriptApi()
          Nil,
          entitySetParent},
         {"entity", "destroy", "Destroys it and its descendants.", {c_self}, Nil, entityDestroy},
+        {"entity",
+         "addForce",
+         "Pushes its body (RigidBody or RigidBody2D) during this step, in newtons (z may be left out, and 2D bodies "
+         "ignore it); call "
+         "it every fixed step for a steady push.",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number, true}},
+         Nil,
+         entityAddForce},
+        {"entity",
+         "addImpulse",
+         "Changes its body's momentum at once, in newton-seconds (a jump, a hit).",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number, true}},
+         Nil,
+         entityAddImpulse},
+        {"entity", "velocity", "Its body's velocity in m/s: {x, y, z}.", {c_self}, Numbers, entityVelocity},
+        {"entity",
+         "setVelocity",
+         "Sets its body's velocity in m/s.",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number, true}},
+         Nil,
+         entitySetVelocity},
         {"scene",
          "find",
          "The entity with a name (the saved one with the lowest ID when several have it); nil if none.",
@@ -847,6 +1211,32 @@ std::span<const ApiFunction> scriptApi()
         {"log", "info", "Writes a line to the log (and the editor's console).", {{"message", String}}, Nil, logInfo},
         {"log", "warn", "Writes a warning.", {{"message", String}}, Nil, logWarn},
         {"log", "error", "Writes an error (the script goes on).", {{"message", String}}, Nil, logError},
+        {"physics",
+         "raycast",
+         "The first 3D body a ray hits: {entity, point, normal, distance}, or nil. Sensors aren't hit; the body of "
+         "`ignore` (an entity, optional) is skipped.",
+         {{"origin", Numbers}, {"direction", Numbers}, {"distance", Number}, {"ignore", Entity, true}},
+         Record,
+         physicsRaycast},
+        {"physics",
+         "overlapSphere",
+         "The entities whose 3D bodies a sphere touches (sensors left out).",
+         {{"center", Numbers}, {"radius", Number}},
+         Entities,
+         physicsOverlapSphere},
+        {"physics2d",
+         "raycast",
+         "The first 2D body a ray in the XY plane hits ({x, y}; a z is ignored): {entity, point, normal, distance}, "
+         "or nil.",
+         {{"origin", Numbers}, {"direction", Numbers}, {"distance", Number}, {"ignore", Entity, true}},
+         Record,
+         physicsRaycast2D},
+        {"physics2d",
+         "overlapCircle",
+         "The entities whose 2D bodies a circle touches (sensors left out).",
+         {{"center", Numbers}, {"radius", Number}},
+         Entities,
+         physicsOverlapCircle},
     };
     return c_api;
 }
@@ -865,16 +1255,28 @@ const ApiFunction* findApi(std::string_view module, std::string_view name)
 
 Result<ScriptValue> callApi(const ApiFunction& function, ApiContext& context, std::span<const ScriptValue> arguments)
 {
-    if (arguments.size() != function.params.size())
+    const std::size_t total = function.params.size();
+    const auto required = static_cast<std::size_t>(
+        std::ranges::count_if(function.params, [](const ApiParam& param) { return !param.optional; }));
+    if (arguments.size() < required || arguments.size() > total)
     {
+        const std::string count =
+            required == total ? std::format("{}", total) : std::format("{} to {}", required, total);
         return fail(ErrorCode::InvalidArgument,
-                    std::format("{}.{} takes {} argument{}, not {}", function.module, function.name,
-                                function.params.size(), function.params.size() == 1 ? "" : "s", arguments.size()));
+                    std::format("{}.{} takes {} argument{}, not {}", function.module, function.name, count,
+                                total == 1 ? "" : "s", arguments.size()));
     }
     std::vector<ScriptValue> checked;
-    checked.reserve(arguments.size());
-    for (std::size_t i = 0; i < arguments.size(); ++i)
+    checked.reserve(total);
+    for (std::size_t i = 0; i < total; ++i)
     {
+        // A left-out optional argument is nil, and so may be one passed as nil.
+        if (function.params[i].optional &&
+            (i >= arguments.size() || std::holds_alternative<std::monostate>(arguments[i])))
+        {
+            checked.emplace_back();
+            continue;
+        }
         std::optional<ScriptValue> value = asKind(arguments[i], function.params[i].kind);
         if (!value)
         {
@@ -893,4 +1295,134 @@ Result<ScriptValue> callApi(const ApiFunction& function, ApiContext& context, st
     }
     return result;
 }
+const ScriptValue* findField(const ScriptRecord& record, std::string_view name)
+{
+    const auto found =
+        std::ranges::find_if(record.fields, [name](const ScriptField& field) { return field.name == name; });
+    return found != record.fields.end() ? &found->value : nullptr;
+}
+
+ValueKind kindOf(const ScriptValue& value)
+{
+    constexpr std::array<ValueKind, std::variant_size_v<ScriptValue>> c_kinds{
+        ValueKind::Nil,     ValueKind::Bool,    ValueKind::Int,    ValueKind::Number,   ValueKind::String,
+        ValueKind::Numbers, ValueKind::Strings, ValueKind::Entity, ValueKind::Entities, ValueKind::Record};
+    return c_kinds[value.index()];
+}
+
+Result<ScriptValue> parsePropertyValue(std::string_view text, ValueKind kind)
+{
+    // Spaces around a value don't count (`speed = 5` reads as `5`); text keeps its inner spaces.
+    const auto trim = [](std::string_view s)
+    {
+        const std::size_t first = s.find_first_not_of(" \t");
+        return first == std::string_view::npos ? std::string_view{}
+                                               : s.substr(first, s.find_last_not_of(" \t") - first + 1);
+    };
+    // std::from_chars: no locale (a German locale's decimal comma can't change what a scene file means).
+    const auto number = [](std::string_view s) -> std::optional<double>
+    {
+        double value = 0.0;
+        const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value);
+        if (error != std::errc{} || end != s.data() + s.size() || !std::isfinite(value))
+        {
+            return std::nullopt;
+        }
+        return value;
+    };
+    const std::string_view value = kind == ValueKind::String ? text : trim(text);
+    switch (kind)
+    {
+        case ValueKind::Bool:
+            if (value == "true" || value == "false")
+            {
+                return ScriptValue{value == "true"};
+            }
+            return fail(ErrorCode::InvalidArgument, std::format("'{}' isn't true or false", value));
+        case ValueKind::Int:
+        {
+            std::int64_t whole = 0;
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), whole);
+            if (error == std::errc{} && end == value.data() + value.size())
+            {
+                return ScriptValue{whole};
+            }
+            return fail(ErrorCode::InvalidArgument, std::format("'{}' isn't a whole number", value));
+        }
+        case ValueKind::Number:
+            if (const std::optional<double> parsed = number(value))
+            {
+                return ScriptValue{*parsed};
+            }
+            return fail(ErrorCode::InvalidArgument, std::format("'{}' isn't a number", value));
+        case ValueKind::String:
+            return ScriptValue{std::string{value}};
+        case ValueKind::Numbers:
+        {
+            std::vector<double> numbers;
+            std::size_t start = 0;
+            while (start < value.size())
+            {
+                const std::size_t end = value.find_first_of(", \t", start);
+                const std::string_view part = value.substr(start, end == std::string_view::npos ? end : end - start);
+                start = end == std::string_view::npos ? value.size() : end + 1;
+                if (part.empty())
+                {
+                    continue; // "1, 2": the space after a comma
+                }
+                const std::optional<double> parsed = number(part);
+                if (!parsed)
+                {
+                    return fail(ErrorCode::InvalidArgument, std::format("'{}' isn't a number", part));
+                }
+                numbers.push_back(*parsed);
+            }
+            return ScriptValue{std::move(numbers)};
+        }
+        case ValueKind::Nil:
+        case ValueKind::Strings:
+        case ValueKind::Entity:
+        case ValueKind::Entities:
+        case ValueKind::Record:
+        case ValueKind::Any:
+            break;
+    }
+    return fail(ErrorCode::InvalidArgument,
+                std::format("a property can't hold a value of kind {}", valueKindName(kind)));
+}
+
+std::string formatPropertyValue(const ScriptValue& value)
+{
+    return std::visit(
+        []<class T>(const T& held) -> std::string
+        {
+            if constexpr (std::is_same_v<T, bool>)
+            {
+                return held ? "true" : "false";
+            }
+            else if constexpr (std::is_same_v<T, std::int64_t> || std::is_same_v<T, double>)
+            {
+                return std::format("{}", held); // the shortest text that reads back the same
+            }
+            else if constexpr (std::is_same_v<T, std::string>)
+            {
+                return held;
+            }
+            else if constexpr (std::is_same_v<T, std::vector<double>>)
+            {
+                std::string text;
+                for (const double number : held)
+                {
+                    text += text.empty() ? std::format("{}", number) : std::format(", {}", number);
+                }
+                return text;
+            }
+            else
+            {
+                return {};
+            }
+        },
+        value);
+}
+
 } // namespace Meow2::Scripting

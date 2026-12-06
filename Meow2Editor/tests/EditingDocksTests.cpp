@@ -2,6 +2,7 @@
 /// @brief Tests for the Hierarchy and Inspector docks: they show the scene and run commands for what the user does
 ///        (offscreen, no GPU).
 
+#include "Editing/AssetCommands.h"
 #include "EditorTestRig.h"
 #include "EditorTheme.h"
 #include "Panels/HierarchyDock.h"
@@ -12,8 +13,13 @@
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Scene/TransformHierarchy.h>
+#include <Meow2/Scripting/ScriptComponents.h>
+#include <Meow2/Scripting/ScriptScene.h>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCompleter>
 #include <QCoreApplication>
@@ -496,4 +502,68 @@ TEST_F(InspectorDockTest, InspectorScrubsPosition)
     EXPECT_FLOAT_EQ(x(), 0.0F) << "back to where the drag began";
     ASSERT_TRUE(m_commands.execute(u"edit.redo"));
     EXPECT_FLOAT_EQ(x(), 2.0F);
+}
+
+// #278 T14: the Script component's properties show each script's properties with their defaults; an edit becomes a
+//           "name=value" entry (shown bold, with a reset button), the reset removes it, and flags are check boxes.
+TEST_F(InspectorDockTest, ScriptProperties)
+{
+    if (!Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::Lua))
+    {
+        GTEST_SKIP() << "built without Lua (MEOW2_SCRIPTING_LUA)";
+    }
+    Meow2::Editor::AssetCommands assets{{.commands = m_commands,
+                                         .document = *m_document,
+                                         .assets = m_assets,
+                                         .world = m_world,
+                                         .jobs = m_jobs,
+                                         .log = m_log}};
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    const QString script = m_commands.execute(u"script.create", {{u"path"_s, u"Assets/Walker.lua"_s}})
+                               .value()
+                               .toObject()
+                               .value(u"id")
+                               .toString();
+    {
+        std::ofstream file(m_project / "Assets" / "Walker.lua", std::ios::binary | std::ios::trunc);
+        file << "return { speed = 2, running = false }";
+    }
+    const QString id = create(m_commands, u"Walker"_s);
+    ASSERT_TRUE(m_commands.execute(u"component.add", {{u"id"_s, id}, {u"component"_s, u"Script"_s}}));
+    ASSERT_TRUE(m_commands.execute(
+        u"component.setField",
+        {{u"id"_s, id}, {u"component"_s, u"Script"_s}, {u"field"_s, u"scripts"_s}, {u"value"_s, QJsonArray{script}}}));
+    ASSERT_TRUE(m_commands.execute(u"selection.set", {{u"ids"_s, QJsonArray{id}}}));
+    window.tick();
+    const entt::entity walker = *m_world.scene().find(Meow2::EntityId{*Meow2::Uuid::parse(id.toStdString())});
+    const auto properties = [&]
+    {
+        return m_world.scene().registry().get<Meow2::Scripting::Script>(walker).properties;
+    };
+
+    auto* speed = window.inspectorDock().findChild<QLineEdit*>(u"Script.properties.speed"_s);
+    ASSERT_NE(speed, nullptr);
+    EXPECT_EQ(speed->text(), u"2"_s) << "the default";
+    EXPECT_EQ(window.inspectorDock().findChild<QToolButton*>(u"Script.properties.speed.Reset"_s), nullptr);
+    speed->setText(u"5.5"_s);
+    emit speed->editingFinished();
+    EXPECT_EQ(properties(), std::vector<std::string>{"speed=5.5"});
+
+    window.tick();
+    auto* running = window.inspectorDock().findChild<QCheckBox*>(u"Script.properties.running"_s);
+    ASSERT_NE(running, nullptr);
+    EXPECT_FALSE(running->isChecked());
+    running->setChecked(true);
+    EXPECT_EQ(properties(), (std::vector<std::string>{"speed=5.5", "running=true"}));
+
+    window.tick();
+    speed = window.inspectorDock().findChild<QLineEdit*>(u"Script.properties.speed"_s);
+    ASSERT_NE(speed, nullptr);
+    EXPECT_EQ(speed->text(), u"5.5"_s) << "the override";
+    auto* reset = window.inspectorDock().findChild<QToolButton*>(u"Script.properties.speed.Reset"_s);
+    ASSERT_NE(reset, nullptr);
+    reset->click();
+    EXPECT_EQ(properties(), std::vector<std::string>{"running=true"});
+    EXPECT_TRUE(m_history.undo());
+    EXPECT_EQ(properties(), (std::vector<std::string>{"speed=5.5", "running=true"})) << "edits are undoable";
 }

@@ -13,6 +13,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <map>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -121,6 +123,15 @@ void pushValue(lua_State* state, const ScriptValue& value)
             else if constexpr (std::is_same_v<T, ScriptEntity>)
             {
                 pushEntity(state, held);
+            }
+            else if constexpr (std::is_same_v<T, ScriptRecord>) // a table by field names
+            {
+                lua_createtable(state, 0, static_cast<int>(held.fields.size()));
+                for (const ScriptField& field : held.fields)
+                {
+                    pushValue(state, field.value);
+                    lua_setfield(state, -2, field.name.c_str());
+                }
             }
             else // lists: 1-based arrays
             {
@@ -253,23 +264,158 @@ struct LuaInstance
 /// @brief The state and what lives in it. Declared in this order so the references go before the state.
 struct LuaRuntime::Impl
 {
-    /// @brief The state, sandboxed, with the API bound.
-    explicit Impl(ApiContext& apiContext);
+    /// @brief The state, sandboxed, with the API bound (none without a context: describe()).
+    Impl(ApiContext* apiContext, ReadScriptFile reader);
 
     /// @brief Calls an API function from Lua (a C closure: the Impl and the function are its upvalues).
     static int dispatch(lua_State* state);
     /// @brief `print(...)`: the arguments as text, tab-separated, to the log.
     static int print(lua_State* state);
+    /// @brief `require(path)` (a C closure: the Impl is its upvalue).
+    static int require(lua_State* state);
+    /// @brief describe()'s instruction count hook: raises an error once the budget is spent.
+    static void countHook(lua_State* state, lua_Debug* debug);
 
-    ApiContext& context;
+    /// @brief Runs a chunk and leaves what it returned on the stack.
+    /// @return Nothing, or the syntax or runtime error (nothing pushed then).
+    Result<void> run(std::string_view path, std::string_view text);
+
+    ApiContext* context; ///< Null in describe(): no API, `print` says nothing.
+    ReadScriptFile readFile;
     sol::state lua;
     std::unordered_map<AssetId, LuaModule> modules;
     std::unordered_map<std::uint32_t, LuaInstance> instances;
     std::uint32_t nextInstance = 1;
+    sol::table required;                                             ///< What each required path returned.
+    std::vector<std::string> loading;                                ///< Required files running now (finds cycles).
+    std::map<std::string, std::optional<std::string>> requiredTexts; ///< Their texts as read; nothing: unreadable.
+    long long budget = 0; ///< describe(): instructions left before the top level counts as an endless loop.
 };
 
-LuaRuntime::Impl::Impl(ApiContext& apiContext)
+namespace
+{
+/// @brief How many instructions describe() lets a script's top level (and what it requires) run.
+constexpr long long c_describeBudget = 10'000'000;
+/// @brief How often the count hook runs, in instructions.
+constexpr int c_hookInterval = 1000;
+
+/// @brief The path `require(name)` means from a file: relative to that file's folder, inside its mount (the first
+///        segment), `.lua` added when the last segment has no extension.
+Result<std::string> resolvePath(std::string_view from, std::string_view name)
+{
+    if (name.empty() || name.front() == '/' || name.front() == '\\' || name.find(':') != std::string_view::npos)
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("require \"{}\": give a path relative to the requiring file", name));
+    }
+    std::vector<std::string> segments;
+    const auto split = [&segments](std::string_view text, bool folderOnly)
+    {
+        std::string segment;
+        for (const char c : text)
+        {
+            if (c == '/' || c == '\\')
+            {
+                segments.push_back(std::move(segment));
+                segment.clear();
+            }
+            else
+            {
+                segment += c;
+            }
+        }
+        if (!folderOnly)
+        {
+            segments.push_back(std::move(segment));
+        }
+    };
+    split(from, true); // the requiring file's folders
+    std::vector<std::string> folders = std::move(segments);
+    segments.clear();
+    split(name, false);
+    for (std::string& segment : segments)
+    {
+        if (segment.empty() || segment == ".")
+        {
+            continue;
+        }
+        if (segment == "..")
+        {
+            if (folders.size() <= 1) // the mount itself stays
+            {
+                return fail(ErrorCode::InvalidArgument, std::format("require \"{}\": goes above its mount", name));
+            }
+            folders.pop_back();
+            continue;
+        }
+        folders.push_back(std::move(segment));
+    }
+    if (folders.empty())
+    {
+        return fail(ErrorCode::InvalidArgument, std::format("require \"{}\": names no file", name));
+    }
+    if (folders.back().find('.') == std::string::npos)
+    {
+        folders.back() += ".lua";
+    }
+    std::string path;
+    for (const std::string& folder : folders)
+    {
+        if (!path.empty())
+        {
+            path += '/';
+        }
+        path += folder;
+    }
+    return path;
+}
+
+/// @brief The path of the Lua function `level` steps up the stack (its chunk is named `@path`), or "".
+std::string callerPath(lua_State* state, int level)
+{
+    lua_Debug debug{};
+    if (lua_getstack(state, level, &debug) == 0 || lua_getinfo(state, "S", &debug) == 0 || debug.source == nullptr ||
+        debug.source[0] != '@')
+    {
+        return {};
+    }
+    return std::string{debug.source + 1};
+}
+
+/// @brief A property's value: a flag, number, text or non-empty list of numbers at `index`; nothing otherwise.
+std::optional<ScriptValue> propertyValue(lua_State* state, int index)
+{
+    switch (lua_type(state, index))
+    {
+        case LUA_TBOOLEAN:
+        case LUA_TNUMBER:
+        case LUA_TSTRING:
+        {
+            Result<ScriptValue> value = toValue(state, index);
+            return value ? std::optional<ScriptValue>{std::move(*value)} : std::nullopt;
+        }
+        case LUA_TTABLE:
+        {
+            if (lua_rawlen(state, index) == 0)
+            {
+                return std::nullopt;
+            }
+            Result<ScriptValue> value = tableValue(state, lua_absindex(state, index));
+            if (value && std::holds_alternative<std::vector<double>>(*value))
+            {
+                return std::move(*value);
+            }
+            return std::nullopt;
+        }
+        default:
+            return std::nullopt;
+    }
+}
+} // namespace
+
+LuaRuntime::Impl::Impl(ApiContext* apiContext, ReadScriptFile reader)
     : context(apiContext)
+    , readFile(std::move(reader))
     , lua(sol::default_at_panic, &luaAllocate, nullptr)
 {
     lua.open_libraries(sol::lib::base, sol::lib::coroutine, sol::lib::string, sol::lib::table, sol::lib::math,
@@ -279,10 +425,20 @@ LuaRuntime::Impl::Impl(ApiContext& apiContext)
     {
         lua[unsafe] = sol::lua_nil;
     }
+    required = lua.create_table();
     lua_State* state = lua.lua_state();
+    // The hook has no upvalues: it finds the Impl in the state's extra space (LUA_EXTRASPACE, a pointer's size).
+    *static_cast<Impl**>(lua_getextraspace(state)) = this;
     lua_pushlightuserdata(state, this);
     lua_pushcclosure(state, &Impl::print, 1);
     lua_setglobal(state, "print");
+    lua_pushlightuserdata(state, this);
+    lua_pushcclosure(state, &Impl::require, 1);
+    lua_setglobal(state, "require");
+    if (context == nullptr)
+    {
+        return; // describe(): the script's top level only, which shouldn't call the API
+    }
 
     // Entities: a userdata holding the handle, compared by handle; its methods are the `entity` module's functions.
     luaL_newmetatable(state, c_entityType);
@@ -367,7 +523,7 @@ int LuaRuntime::Impl::dispatch(lua_State* state)
         }
         if (error.empty())
         {
-            Result<ScriptValue> result = callApi(*function, impl->context, arguments);
+            Result<ScriptValue> result = callApi(*function, *impl->context, arguments);
             if (result)
             {
                 pushValue(state, *result);
@@ -384,6 +540,10 @@ int LuaRuntime::Impl::dispatch(lua_State* state)
 int LuaRuntime::Impl::print(lua_State* state)
 {
     auto* impl = static_cast<Impl*>(lua_touserdata(state, lua_upvalueindex(1)));
+    if (impl->context == nullptr)
+    {
+        return 0; // describe(): nowhere to print
+    }
     std::string line;
     const int count = lua_gettop(state);
     for (int i = 1; i <= count; ++i)
@@ -397,20 +557,89 @@ int LuaRuntime::Impl::print(lua_State* state)
         line.append(text, length);
         lua_pop(state, 1);
     }
-    MEOW2_LOG_INFO(impl->context.log, "{}: {}", impl->context.script, line);
+    MEOW2_LOG_INFO(impl->context->log, "{}: {}", impl->context->script, line);
     return 0;
 }
 
-LuaRuntime::LuaRuntime(ApiContext& context)
-    : m_impl(std::make_unique<Impl>(context))
+int LuaRuntime::Impl::require(lua_State* state)
 {
+    auto* impl = static_cast<Impl*>(lua_touserdata(state, lua_upvalueindex(1)));
+    std::size_t length = 0;
+    const char* name = luaL_checklstring(state, 1, &length);
+    std::string error;
+    {
+        // Relative to the file of the function calling require (level 1).
+        Result<std::string> path = resolvePath(callerPath(state, 1), std::string_view{name, length});
+        if (!path)
+        {
+            error = path.error().message;
+        }
+        else
+        {
+            impl->required.push(); // [name, required]
+            if (lua_getfield(state, -1, path->c_str()) != LUA_TNIL)
+            {
+                return 1; // run before: the same value
+            }
+            lua_pop(state, 2);
+            if (std::ranges::find(impl->loading, *path) != impl->loading.end())
+            {
+                error = std::format("require \"{}\": {} requires itself (through the files it requires)",
+                                    std::string_view{name, length}, *path);
+            }
+            else
+            {
+                Result<std::string> text =
+                    impl->readFile ? impl->readFile(*path)
+                                   : Result<std::string>{fail(ErrorCode::Unsupported, "this app reads no files")};
+                if (!text)
+                {
+                    impl->requiredTexts[*path] = std::nullopt; // its appearing later counts as a change
+                    error = std::format("require \"{}\": {}", std::string_view{name, length}, text.error().message);
+                }
+                else
+                {
+                    impl->requiredTexts[*path] = *text;
+                    impl->loading.push_back(*path);
+                    Result<void> ran = impl->run(*path, *text);
+                    impl->loading.pop_back();
+                    if (!ran)
+                    {
+                        // Its own error, with its own path and line.
+                        lua_pushlstring(state, ran.error().message.data(), ran.error().message.size());
+                        return lua_error(state);
+                    }
+                    if (lua_isnil(state, -1))
+                    {
+                        lua_pop(state, 1);
+                        lua_pushboolean(state, 1); // as Lua's require: "ran" is remembered too
+                    }
+                    impl->required.push();
+                    lua_pushvalue(state, -2);
+                    lua_setfield(state, -2, path->c_str());
+                    lua_pop(state, 1); // required
+                    return 1;
+                }
+            }
+        }
+    }
+    // luaL_error adds the requiring line. Lua is built as C++, so this throws and `error` is destroyed on the way out.
+    return luaL_error(state, "%s", error.c_str());
 }
 
-LuaRuntime::~LuaRuntime() = default;
-
-Result<void> LuaRuntime::load(AssetId script, std::string_view path, std::string_view text)
+void LuaRuntime::Impl::countHook(lua_State* state, lua_Debug* /*debug*/)
 {
-    lua_State* state = m_impl->lua.lua_state();
+    Impl* impl = *static_cast<Impl**>(lua_getextraspace(state));
+    impl->budget -= c_hookInterval;
+    if (impl->budget <= 0)
+    {
+        luaL_error(state, "ran too long without returning (an endless loop?)");
+    }
+}
+
+Result<void> LuaRuntime::Impl::run(std::string_view path, std::string_view text)
+{
+    lua_State* state = lua.lua_state();
     // "@path": Lua names the chunk after the file, so every error says `path:line:`.
     const std::string chunk = std::format("@{}", path);
     if (luaL_loadbufferx(state, text.data(), text.size(), chunk.c_str(), "t") != LUA_OK)
@@ -424,6 +653,23 @@ Result<void> LuaRuntime::load(AssetId script, std::string_view path, std::string
         std::string message = errorText(state, -1);
         lua_pop(state, 1);
         return fail(ErrorCode::InvalidArgument, std::move(message));
+    }
+    return {};
+}
+
+LuaRuntime::LuaRuntime(ApiContext& context, ReadScriptFile readFile)
+    : m_impl(std::make_unique<Impl>(&context, std::move(readFile)))
+{
+}
+
+LuaRuntime::~LuaRuntime() = default;
+
+Result<void> LuaRuntime::load(AssetId script, std::string_view path, std::string_view text)
+{
+    lua_State* state = m_impl->lua.lua_state();
+    if (Result<void> ran = m_impl->run(path, text); !ran)
+    {
+        return ran;
     }
     if (!lua_istable(state, -1))
     {
@@ -465,13 +711,23 @@ Result<std::uint32_t> LuaRuntime::instantiate(AssetId script, entt::entity entit
 
 Result<void> LuaRuntime::call(std::uint32_t instance, ScriptPhase phase)
 {
+    if (phase == ScriptPhase::FixedUpdate || phase == ScriptPhase::Update)
+    {
+        const ScriptValue delta{static_cast<double>(m_impl->context->delta)};
+        return call(instance, scriptPhaseFunction(phase), std::span{&delta, 1});
+    }
+    return call(instance, scriptPhaseFunction(phase), {});
+}
+
+Result<void> LuaRuntime::call(std::uint32_t instance, std::string_view function, std::span<const ScriptValue> arguments)
+{
     const auto found = m_impl->instances.find(instance);
     if (found == m_impl->instances.end())
     {
         return fail(ErrorCode::NotFound, "no such instance");
     }
     lua_State* state = m_impl->lua.lua_state();
-    const std::string name{scriptPhaseFunction(phase)};
+    const std::string name{function};
     found->second.self.push();                              // [self]
     const int type = lua_getfield(state, -1, name.c_str()); // [self, fn] (through the module)
     if (type == LUA_TNIL)
@@ -489,13 +745,11 @@ Result<void> LuaRuntime::call(std::uint32_t instance, ScriptPhase phase)
                                 lua_typename(state, type)));
     }
     lua_pushvalue(state, -2); // self
-    int arguments = 1;
-    if (phase == ScriptPhase::FixedUpdate || phase == ScriptPhase::Update)
+    for (const ScriptValue& argument : arguments)
     {
-        lua_pushnumber(state, static_cast<lua_Number>(m_impl->context.delta));
-        ++arguments;
+        pushValue(state, argument);
     }
-    if (lua_pcall(state, arguments, 0, 0) != LUA_OK)
+    if (lua_pcall(state, static_cast<int>(arguments.size()) + 1, 0, 0) != LUA_OK)
     {
         std::string message = errorText(state, -1);
         lua_pop(state, 2); // the error, self
@@ -503,6 +757,103 @@ Result<void> LuaRuntime::call(std::uint32_t instance, ScriptPhase phase)
     }
     lua_pop(state, 1); // self
     return {};
+}
+
+std::optional<ScriptValue> LuaRuntime::moduleValue(AssetId script, std::string_view name) const
+{
+    const auto module = m_impl->modules.find(script);
+    if (module == m_impl->modules.end())
+    {
+        return std::nullopt;
+    }
+    lua_State* state = m_impl->lua.lua_state();
+    module->second.meta.push();         // [meta]
+    lua_getfield(state, -1, "__index"); // [meta, module]
+    lua_pushlstring(state, name.data(), name.size());
+    lua_rawget(state, -2); // [meta, module, value]
+    std::optional<ScriptValue> value = propertyValue(state, -1);
+    lua_pop(state, 3);
+    return value;
+}
+
+void LuaRuntime::setField(std::uint32_t instance, std::string_view name, const ScriptValue& value)
+{
+    const auto found = m_impl->instances.find(instance);
+    if (found == m_impl->instances.end())
+    {
+        return;
+    }
+    lua_State* state = m_impl->lua.lua_state();
+    found->second.self.push();
+    lua_pushlstring(state, name.data(), name.size());
+    pushValue(state, value);
+    lua_rawset(state, -3);
+    lua_pop(state, 1);
+}
+
+bool LuaRuntime::dropChangedRequires()
+{
+    bool changed = false;
+    for (const auto& [path, text] : m_impl->requiredTexts)
+    {
+        Result<std::string> now =
+            m_impl->readFile ? m_impl->readFile(path) : Result<std::string>{fail(ErrorCode::Unsupported)};
+        const std::optional<std::string> current = now ? std::optional<std::string>{std::move(*now)} : std::nullopt;
+        if (current != text)
+        {
+            changed = true;
+            break;
+        }
+    }
+    if (changed)
+    {
+        m_impl->required = m_impl->lua.create_table();
+        m_impl->requiredTexts.clear();
+    }
+    return changed;
+}
+
+Result<std::vector<ScriptProperty>> LuaRuntime::describe(std::string_view path, std::string_view text,
+                                                         const ReadScriptFile& readFile)
+{
+    Impl impl{nullptr, readFile};
+    lua_State* state = impl.lua.lua_state();
+    impl.budget = c_describeBudget;
+    lua_sethook(state, &Impl::countHook, LUA_MASKCOUNT, c_hookInterval);
+    if (Result<void> ran = impl.run(path, text); !ran)
+    {
+        return fail(ran.error().code, ran.error().message);
+    }
+    lua_sethook(state, nullptr, 0, 0);
+    if (!lua_istable(state, -1))
+    {
+        const std::string type = luaL_typename(state, -1);
+        lua_pop(state, 1);
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("{}: a script must return a table of functions (this one returns {})", path, type));
+    }
+    std::vector<ScriptProperty> properties;
+    lua_pushnil(state);              // [module, nil]: lua_next starts from nil
+    while (lua_next(state, -2) != 0) // [module, key, value]
+    {
+        if (lua_type(state, -2) == LUA_TSTRING)
+        {
+            std::size_t size = 0;
+            const char* key = lua_tolstring(state, -2, &size);
+            const std::string_view name{key, size};
+            if (!name.empty() && name.front() != '_')
+            {
+                if (std::optional<ScriptValue> value = propertyValue(state, -1))
+                {
+                    properties.push_back(ScriptProperty{.name = std::string{name}, .value = std::move(*value)});
+                }
+            }
+        }
+        lua_pop(state, 1); // the value; the key stays for lua_next
+    }
+    lua_pop(state, 1);
+    std::ranges::sort(properties, {}, &ScriptProperty::name);
+    return properties;
 }
 
 void LuaRuntime::release(std::uint32_t instance)

@@ -8,10 +8,15 @@
 #include "Scripting/Lua/LuaRuntime.h"
 #endif
 
+#include <Meow2/Physics/PhysicsWorld.h>
+#include <Meow2/Physics2D/PhysicsWorld2D.h>
+
 #include <algorithm>
+#include <array>
 #include <format>
 #include <map>
 #include <tuple>
+#include <unordered_map>
 
 namespace Meow2::Scripting
 {
@@ -51,7 +56,7 @@ std::string_view languageName(ScriptLanguage language)
 constexpr std::size_t c_maxErrors = 100;
 
 /// @brief One script read for the scene. Plain data.
-struct ScriptRecord
+struct ScriptFile
 {
     std::optional<ScriptLanguage> language{}; ///< By its extension; nothing for an unknown one.
     std::string path;                         ///< Its path (the asset ID until it's read).
@@ -65,7 +70,7 @@ struct Instance
 {
     entt::entity entity = entt::null; ///< The entity it drives.
     AssetId script;                   ///< Its script.
-    ScriptRecord* record = nullptr;   ///< Its script's record (map nodes don't move).
+    ScriptFile* record = nullptr;     ///< Its script's record (map nodes don't move).
     std::uint32_t handle = 0;         ///< In its language's runtime; 0 while it isn't made (its script didn't load).
     bool stopped = false;             ///< Raised an error: no more calls until its script is reloaded.
     bool gone = false;                ///< Its entity was destroyed: dropped after the phase.
@@ -103,6 +108,7 @@ struct ScriptScene::Impl
                   .log = deps.log,
                   .input = deps.input}
     {
+        context.physics = deps.physics;
     }
 
     /// @brief Logs a problem and adds it to a report.
@@ -124,7 +130,7 @@ struct ScriptScene::Impl
     }
 
     /// @brief Loads a script's text into its language's runtime.
-    Result<void> loadScript(AssetId id, ScriptRecord& record)
+    Result<void> loadScript(AssetId id, ScriptFile& record)
     {
         context.script = record.path;
         context.phase = ScriptPhase::Start;
@@ -186,6 +192,182 @@ struct ScriptScene::Impl
         return result;
     }
 
+    /// @brief Calls an event callback of an instance (ScriptPhase::Physics); on an error, stops it and logs it.
+    void callEvent(Instance& instance, std::string_view function, std::span<const ScriptValue> arguments)
+    {
+        context.script = instance.record->path;
+        context.phase = ScriptPhase::Physics;
+        Result<void> result = fail(ErrorCode::Unsupported);
+        switch (*instance.record->language)
+        {
+            case ScriptLanguage::Lua:
+#if MEOW2_SCRIPTING_LUA
+                result = lua->call(instance.handle, function, arguments);
+#endif
+                break;
+        }
+        if (!result)
+        {
+            instance.stopped = true;
+            std::string line = std::format("{} (in {}; this instance stops until the script is reloaded)",
+                                           result.error().message, function);
+            MEOW2_LOG_ERROR(deps.log, "{}", line);
+            remember(std::move(line));
+        }
+    }
+
+    /// @brief A property's default in an instance's script: nothing when the script has no such property.
+    std::optional<ScriptValue> defaultOf(const Instance& instance, std::string_view name) const
+    {
+        if (instance.handle == 0)
+        {
+            return std::nullopt;
+        }
+        switch (*instance.record->language)
+        {
+            case ScriptLanguage::Lua:
+#if MEOW2_SCRIPTING_LUA
+                return lua->moduleValue(instance.script, name);
+#else
+                break;
+#endif
+        }
+        return std::nullopt;
+    }
+
+    /// @brief Starts a new instance with its entity's property overrides (the ones its script has).
+    void applyProperties(Instance& instance, std::vector<std::string>& report)
+    {
+        const auto* script = deps.scene.registry().try_get<Script>(instance.entity);
+        if (script == nullptr)
+        {
+            return;
+        }
+        for (const std::string& entry : script->properties)
+        {
+            const std::optional<PropertyOverride> property = splitProperty(entry);
+            if (!property)
+            {
+                continue; // reported by checkProperties()
+            }
+            const std::optional<ScriptValue> fallback = defaultOf(instance, property->name);
+            if (!fallback)
+            {
+                continue;
+            }
+            const ValueKind kind = kindOf(*fallback);
+            Result<ScriptValue> value = parsePropertyValue(property->value, kind);
+            if (!value && kind == ValueKind::Int)
+            {
+                value = parsePropertyValue(property->value, ValueKind::Number); // `speed = 5` may be given 5.5
+            }
+            if (!value)
+            {
+                report.push_back(std::format("{}: property {}: {} (the default stays)", instance.record->path,
+                                             property->name, value.error().message));
+                MEOW2_LOG_ERROR(deps.log, "{}", report.back());
+                remember(report.back());
+                continue;
+            }
+            switch (*instance.record->language)
+            {
+                case ScriptLanguage::Lua:
+#if MEOW2_SCRIPTING_LUA
+                    lua->setField(instance.handle, property->name, *value);
+#endif
+                    break;
+            }
+        }
+    }
+
+    /// @brief Reports overrides of an entity that none of its loaded scripts has, or that aren't `name=value`.
+    void checkProperties(entt::entity entity, std::vector<std::string>& report)
+    {
+        const auto* script = deps.scene.registry().try_get<Script>(entity);
+        if (script == nullptr)
+        {
+            return;
+        }
+        bool allLoaded = true;
+        std::vector<const Instance*> own;
+        for (const Instance& instance : instances)
+        {
+            if (instance.entity == entity)
+            {
+                own.push_back(&instance);
+                allLoaded = allLoaded && instance.handle != 0;
+            }
+        }
+        for (const std::string& entry : script->properties)
+        {
+            const std::optional<PropertyOverride> property = splitProperty(entry);
+            std::string line;
+            if (!property)
+            {
+                line = std::format("Entity {}: property \"{}\" isn't name=value", entt::to_integral(entity), entry);
+            }
+            else if (allLoaded && std::ranges::none_of(own, [&](const Instance* instance)
+                                                       { return defaultOf(*instance, property->name).has_value(); }))
+            {
+                // Only said when every script loaded: one that didn't may have it.
+                line = std::format("Entity {}: none of its scripts has a property {}", entt::to_integral(entity),
+                                   property->name);
+            }
+            if (!line.empty())
+            {
+                MEOW2_LOG_ERROR(deps.log, "{}", line);
+                remember(line);
+                report.push_back(std::move(line));
+            }
+        }
+    }
+
+    /// @brief The instances of each entity (indices into `instances`), for events.
+    [[nodiscard]] std::unordered_map<entt::entity, std::vector<std::size_t>> instancesByEntity() const
+    {
+        std::unordered_map<entt::entity, std::vector<std::size_t>> byEntity;
+        for (std::size_t i = 0; i < instances.size(); ++i)
+        {
+            byEntity[instances[i].entity].push_back(i);
+        }
+        return byEntity;
+    }
+
+    /// @brief Calls a callback on every running instance of an entity.
+    void notify(const std::unordered_map<entt::entity, std::vector<std::size_t>>& byEntity, entt::entity entity,
+                std::string_view function, std::span<const ScriptValue> arguments)
+    {
+        if (entity == entt::null)
+        {
+            return;
+        }
+        const auto found = byEntity.find(entity);
+        if (found == byEntity.end())
+        {
+            return;
+        }
+        for (const std::size_t i : found->second)
+        {
+            Instance& instance = instances[i];
+            if (instance.handle != 0 && !instance.stopped && !instance.gone && deps.scene.contains(instance.entity))
+            {
+                callEvent(instance, function, arguments);
+            }
+        }
+    }
+
+    /// @brief The entity a body was made for (PhysicsScene keeps it in the body's userData), or null.
+    template <class World, class Body>
+    [[nodiscard]] entt::entity entityOf(const World& world, Body body) const
+    {
+        if (!world.contains(body))
+        {
+            return entt::null;
+        }
+        const auto entity = static_cast<entt::entity>(static_cast<entt::id_type>(world.userData(body)));
+        return deps.scene.contains(entity) ? entity : entt::null;
+    }
+
     /// @brief Drops an instance from its runtime.
     void release(Instance& instance)
     {
@@ -240,10 +422,10 @@ struct ScriptScene::Impl
 #if MEOW2_SCRIPTING_LUA
     std::unique_ptr<LuaRuntime> lua; ///< Before the instances that point into it go (they're plain handles).
 #endif
-    std::map<AssetId, ScriptRecord> scripts; ///< By ID: reports list scripts in a stable order.
-    std::vector<Instance> instances;         ///< In EntityId order, then list order.
-    double seconds = 0.0;                    ///< Played since build().
-    std::vector<std::string> errors;         ///< The latest errors, oldest first (errors()).
+    std::map<AssetId, ScriptFile> scripts; ///< By ID: reports list scripts in a stable order.
+    std::vector<Instance> instances;       ///< In EntityId order, then list order.
+    double seconds = 0.0;                  ///< Played since build().
+    std::vector<std::string> errors;       ///< The latest errors, oldest first (errors()).
 };
 
 ScriptScene::ScriptScene(ScriptSceneDeps deps)
@@ -264,7 +446,8 @@ std::vector<std::string> ScriptScene::build()
     impl.errors.clear();
     impl.seconds = 0.0;
 #if MEOW2_SCRIPTING_LUA
-    impl.lua = std::make_unique<LuaRuntime>(impl.context); // a fresh state: nothing left from the last run
+    impl.lua =
+        std::make_unique<LuaRuntime>(impl.context, impl.deps.readFile); // a fresh state: nothing left from the last run
 #endif
     std::vector<std::string> report;
 
@@ -291,7 +474,7 @@ std::vector<std::string> ScriptScene::build()
                 continue; // an empty slot in the list
             }
             auto [found, added] = impl.scripts.try_emplace(id);
-            ScriptRecord& record = found->second;
+            ScriptFile& record = found->second;
             if (added)
             {
                 record.path = id.uuid().toString();
@@ -327,7 +510,14 @@ std::vector<std::string> ScriptScene::build()
     }
     for (Instance& instance : impl.instances)
     {
-        static_cast<void>(impl.make(instance));
+        if (impl.make(instance))
+        {
+            impl.applyProperties(instance, report);
+        }
+    }
+    for (const entt::entity entity : entities)
+    {
+        impl.checkProperties(entity, report);
     }
     impl.context.delta = 0.0F;
     impl.context.seconds = 0.0;
@@ -350,6 +540,110 @@ void ScriptScene::fixedUpdate(float seconds)
     m_impl->seconds += static_cast<double>(seconds);
 }
 
+void ScriptScene::dispatchPhysicsEvents()
+{
+    Impl& impl = *m_impl;
+    const ScriptPhysics& physics = impl.deps.physics;
+    if (impl.instances.empty() || (physics.world == nullptr && physics.world2D == nullptr))
+    {
+        return;
+    }
+    const auto byEntity = impl.instancesByEntity();
+    const auto entityValue = [](entt::entity entity)
+    {
+        return ScriptValue{ScriptEntity{entity}};
+    };
+    impl.context.seconds = impl.seconds;
+    // Both entities hear about each event; the normal is flipped for B, so it always points away from the listener.
+    const auto contact =
+        [&](entt::entity a, entt::entity b, bool begin, std::vector<double> point, std::vector<double> normal)
+    {
+        if (begin)
+        {
+            std::vector<double> flipped = normal;
+            for (double& component : flipped)
+            {
+                component = -component;
+            }
+            const std::array<ScriptValue, 3> forA{entityValue(b), ScriptValue{point}, ScriptValue{std::move(normal)}};
+            impl.notify(byEntity, a, "onCollisionEnter", forA);
+            const std::array<ScriptValue, 3> forB{entityValue(a), ScriptValue{std::move(point)},
+                                                  ScriptValue{std::move(flipped)}};
+            impl.notify(byEntity, b, "onCollisionEnter", forB);
+        }
+        else
+        {
+            const std::array<ScriptValue, 1> forA{entityValue(b)};
+            impl.notify(byEntity, a, "onCollisionExit", forA);
+            const std::array<ScriptValue, 1> forB{entityValue(a)};
+            impl.notify(byEntity, b, "onCollisionExit", forB);
+        }
+    };
+    const auto sensor = [&](entt::entity trigger, entt::entity other, bool begin)
+    {
+        const char* function = begin ? "onTriggerEnter" : "onTriggerExit";
+        const std::array<ScriptValue, 1> forTrigger{entityValue(other)};
+        impl.notify(byEntity, trigger, function, forTrigger);
+        const std::array<ScriptValue, 1> forOther{entityValue(trigger)};
+        impl.notify(byEntity, other, function, forOther);
+    };
+    if (physics.world != nullptr)
+    {
+        const Physics::PhysicsWorld& world = *physics.world;
+        for (const Physics::ContactEvent& event : world.contactEvents())
+        {
+            const Math::Vec3& p = event.point;
+            contact(impl.entityOf(world, event.bodyA), impl.entityOf(world, event.bodyB),
+                    event.type == Physics::EventType::Begin,
+                    {static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)},
+                    {static_cast<double>(event.normal.x), static_cast<double>(event.normal.y),
+                     static_cast<double>(event.normal.z)});
+        }
+        for (const Physics::SensorEvent& event : world.sensorEvents())
+        {
+            sensor(impl.entityOf(world, event.sensor), impl.entityOf(world, event.other),
+                   event.type == Physics::EventType::Begin);
+        }
+    }
+    if (physics.world2D != nullptr)
+    {
+        const Physics2D::PhysicsWorld2D& world = *physics.world2D;
+        for (const Physics2D::ContactEvent& event : world.contactEvents())
+        {
+            contact(impl.entityOf(world, event.bodyA), impl.entityOf(world, event.bodyB),
+                    event.type == Physics2D::EventType::Begin,
+                    {static_cast<double>(event.point.x), static_cast<double>(event.point.y)},
+                    {static_cast<double>(event.normal.x), static_cast<double>(event.normal.y)});
+        }
+        for (const Physics2D::SensorEvent& event : world.sensorEvents())
+        {
+            sensor(impl.entityOf(world, event.sensor), impl.entityOf(world, event.other),
+                   event.type == Physics2D::EventType::Begin);
+        }
+    }
+}
+
+Result<std::vector<ScriptProperty>> describeScript(const ScriptSource& source, const ReadScriptFile& readFile)
+{
+    const std::optional<ScriptLanguage> language = scriptLanguageOf(source.path);
+    if (!language)
+    {
+        return fail(ErrorCode::Unsupported,
+                    std::format("{}: no scripting language runs this kind of file", source.path));
+    }
+    switch (*language)
+    {
+        case ScriptLanguage::Lua:
+#if MEOW2_SCRIPTING_LUA
+            return LuaRuntime::describe(source.path, source.text, readFile);
+#else
+            break;
+#endif
+    }
+    static_cast<void>(readFile);
+    return fail(ErrorCode::Unsupported, std::format("{}: this build has no {}", source.path, languageName(*language)));
+}
+
 void ScriptScene::update(float seconds)
 {
     m_impl->runPhase(ScriptPhase::Update, seconds);
@@ -359,6 +653,11 @@ std::vector<std::string> ScriptScene::reloadChanged()
 {
     Impl& impl = *m_impl;
     std::vector<std::string> report;
+    // A changed `require`d file: its old value is cached in every script that required it, so all load again.
+    bool reloadAll = false;
+#if MEOW2_SCRIPTING_LUA
+    reloadAll = impl.lua != nullptr && impl.lua->dropChangedRequires();
+#endif
     for (auto& [id, record] : impl.scripts)
     {
         Result<ScriptSource> source =
@@ -374,7 +673,7 @@ std::vector<std::string> ScriptScene::reloadChanged()
             continue;
         }
         record.readError.clear();
-        if (source->text == record.text && source->path == record.path)
+        if (!reloadAll && source->text == record.text && source->path == record.path)
         {
             continue;
         }
@@ -403,6 +702,7 @@ std::vector<std::string> ScriptScene::reloadChanged()
             instance.stopped = false;
             if (instance.handle == 0 && impl.deps.scene.contains(instance.entity) && impl.make(instance))
             {
+                impl.applyProperties(instance, report);
                 impl.context.seconds = impl.seconds;
                 if (Result<void> started = impl.call(instance, ScriptPhase::Start); !started)
                 {

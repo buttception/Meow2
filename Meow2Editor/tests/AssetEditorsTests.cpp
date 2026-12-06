@@ -8,6 +8,8 @@
 #include "Panels/MaterialEditorDock.h"
 #include "Panels/TextureViewerDock.h"
 
+#include <Meow2/Scripting/ScriptScene.h>
+
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -21,6 +23,7 @@
 #include <QLabel>
 #include <QToolButton>
 #include <string>
+#include <string_view>
 
 namespace
 {
@@ -378,4 +381,44 @@ TEST_F(AssetCommands, CreatesScript)
     EXPECT_FALSE(m_commands.execute(u"script.create", {{u"path"_s, u"Assets/Scripts/Player.lua"_s}})) << "exists";
     EXPECT_FALSE(m_commands.execute(u"script.create", {{u"path"_s, u"Assets/Scripts/Player.txt"_s}})) << "not a .lua";
     EXPECT_EQ(Meow2::Editor::assetIconName(QFileInfo(QString::fromStdWString(file.wstring()))), u"Script"_s);
+}
+
+// #278 T13: script.describe lists a script's properties with their kinds and defaults, and says why a script that
+//           doesn't load has none.
+TEST_F(AssetCommands, DescribesScript)
+{
+    if (!Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::Lua))
+    {
+        GTEST_SKIP() << "built without Lua (MEOW2_SCRIPTING_LUA)";
+    }
+    const QString id = ok(u"script.create", {{u"path"_s, u"Assets/Scripts/Turret.lua"_s}}).value(u"id").toString();
+    const auto write = [this](std::string_view text)
+    {
+        std::ofstream file(m_project / "Assets" / "Scripts" / "Turret.lua", std::ios::binary | std::ios::trunc);
+        file << text;
+    };
+    write("return { range = 12.5, shots = 3, team = 'red', armed = true, aim = { 0, 1, 0 }, _cooldown = 1 }");
+    const QJsonObject described = ok(u"script.describe", {{u"script"_s, id}});
+    EXPECT_EQ(described.value(u"path").toString(), u"Assets/Scripts/Turret.lua"_s);
+    EXPECT_FALSE(described.contains(u"error"));
+    const QJsonArray properties = described.value(u"properties").toArray();
+    ASSERT_EQ(properties.size(), 5);
+    const auto row = [&](qsizetype i)
+    {
+        const QJsonObject property = properties[i].toObject();
+        return property.value(u"name").toString() + u'/' + property.value(u"kind").toString() + u'/' +
+               property.value(u"default").toString();
+    };
+    EXPECT_EQ(row(0), u"aim/numbers/0, 1, 0"_s);
+    EXPECT_EQ(row(1), u"armed/bool/true"_s);
+    EXPECT_EQ(row(2), u"range/number/12.5"_s);
+    EXPECT_EQ(row(3), u"shots/int/3"_s);
+    EXPECT_EQ(row(4), u"team/string/red"_s);
+
+    write("return {\n  range = \n");
+    const QJsonObject broken = ok(u"script.describe", {{u"script"_s, u"Assets/Scripts/Turret.lua"_s}});
+    EXPECT_TRUE(broken.value(u"properties").toArray().isEmpty());
+    EXPECT_TRUE(broken.value(u"error").toString().contains(u"Turret.lua:3:"_s))
+        << broken.value(u"error").toString().toStdString();
+    EXPECT_FALSE(m_commands.execute(u"script.describe", {{u"script"_s, u"Assets/Scripts/Nope.lua"_s}}));
 }

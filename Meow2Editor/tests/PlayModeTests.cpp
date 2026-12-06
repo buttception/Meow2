@@ -694,3 +694,68 @@ return Mover
         m_world.scene().registry().get<Meow2::Scene::LocalTransform>(entityOf(m_world, mover)).value.position.x, 0.0F)
         << "Stop puts the scene back";
 }
+
+// #278 T12: on Play, scripts start with their entity's property overrides, require project files, and hear the
+//           physics: a box lands on the floor and its script names it after what it hit.
+TEST_F(PlayModeTest, ScriptsHearCollisions)
+{
+    if (!Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::Lua))
+    {
+        GTEST_SKIP() << "built without Lua (MEOW2_SCRIPTING_LUA)";
+    }
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Editor::PlayMode play{{.commands = m_commands,
+                                  .history = m_history,
+                                  .world = m_world,
+                                  .jobs = m_jobs,
+                                  .physics = &physics,
+                                  .log = m_log,
+                                  .input = &m_input,
+                                  .physics2D = nullptr}};
+    Meow2::Editor::AssetCommands assets{{.commands = m_commands,
+                                         .document = *m_document,
+                                         .assets = m_assets,
+                                         .world = m_world,
+                                         .jobs = m_jobs,
+                                         .log = m_log}};
+    std::filesystem::create_directories(m_project / "Assets" / "Scripts");
+    const QString script =
+        ok(m_commands, u"script.create", {{u"path"_s, u"Assets/Scripts/Lander.lua"_s}}).value(u"id").toString();
+    {
+        std::ofstream file(m_project / "Assets" / "Scripts" / "Lander.lua", std::ios::binary | std::ios::trunc);
+        file << R"(
+local words = require("words")
+local Lander = { label = "unset" }
+function Lander:onCollisionEnter(other) self.entity:setName(words.join(self.label, other:name())) end
+return Lander
+)";
+    }
+    {
+        std::ofstream file(m_project / "Assets" / "Scripts" / "words.lua", std::ios::binary | std::ios::trunc);
+        file << "return { join = function(a, b) return a .. ':' .. b end }";
+    }
+    const BoxOnFloor made = makeBoxOnFloor(m_commands);
+    ok(m_commands, u"component.add", {{u"id"_s, made.box}, {u"component"_s, u"Script"_s}});
+    setField(m_commands, made.box, u"Script"_s, u"scripts"_s, QJsonArray{script});
+    setField(m_commands, made.box, u"Script"_s, u"properties"_s, QJsonArray{u"label=landed"_s});
+
+    const Meow2::Result<QJsonValue> started = m_commands.execute(u"play.start");
+    if (!started && started.error().code == Meow2::ErrorCode::Unsupported)
+    {
+        GTEST_SKIP() << "built without physics (MEOW2_PHYSICS_BACKEND=None)";
+    }
+    ASSERT_TRUE(started) << started.error().message;
+    EXPECT_TRUE(started->toObject().value(u"warnings").toArray().isEmpty())
+        << QJsonDocument(started->toObject()).toJson().toStdString();
+    for (int i = 0; i < 120; ++i)
+    {
+        play.fixedUpdate(1.0F / 60.0F);
+    }
+    EXPECT_EQ(m_world.scene().registry().get<Meow2::Scene::NameComponent>(entityOf(m_world, made.box)).name,
+              "landed:Floor");
+    const QJsonObject state = ok(m_commands, u"play.state");
+    EXPECT_TRUE(state.value(u"scriptErrors").toArray().isEmpty())
+        << QJsonDocument(state.value(u"scriptErrors").toArray()).toJson().toStdString();
+    ok(m_commands, u"play.stop");
+    EXPECT_EQ(m_world.scene().registry().get<Meow2::Scene::NameComponent>(entityOf(m_world, made.box)).name, "Box");
+}
