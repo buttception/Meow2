@@ -109,7 +109,8 @@ float rms(const std::vector<float>& samples, std::uint32_t channel)
     std::size_t count = 0;
     for (std::size_t i = channel; i < samples.size(); i += c_channels)
     {
-        sum += static_cast<double>(samples[i]) * samples[i];
+        const double sample = static_cast<double>(samples[i]);
+        sum += sample * sample;
         ++count;
     }
     return count == 0 ? 0.0F : static_cast<float>(std::sqrt(sum / static_cast<double>(count)));
