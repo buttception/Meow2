@@ -313,8 +313,11 @@ void registerRenderComponents(Scene::ComponentRegistry& registry)
 {
     Scene::ComponentDesc meshRenderer = Scene::component<MeshRenderer>(
         "MeshRenderer", 3,
-        {Scene::field<MeshRenderer>("mesh", [](MeshRenderer& c) -> auto& { return c.mesh; }),
-         Scene::field<MeshRenderer>("materials", [](MeshRenderer& c) -> auto& { return c.materials; })});
+        {Scene::withAssetKind(Scene::field<MeshRenderer>("mesh", [](MeshRenderer& c) -> auto& { return c.mesh; }),
+                              "mesh"),
+         Scene::withAssetKind(
+             Scene::field<MeshRenderer>("materials", [](MeshRenderer& c) -> auto& { return c.materials; }),
+             "material")});
     // Version 3 added `materials` (overrides by slot): an older file has none, and an older build drops them.
     meshRenderer.migrations.push_back(
         {.from = 2,

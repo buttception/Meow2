@@ -33,6 +33,7 @@ enum class MemTag : std::uint8_t
     Profiler,  ///< Profiler (Tracy).
     Scene,     ///< Entities and components (the EnTT registry of each Scene).
     Scripting, ///< Script runtimes (Lua states, and later .NET).
+    Audio,     ///< Sound: loaded sounds, voices and the mixer (miniaudio).
     Count      ///< Number of tags; not a tag.
 };
 

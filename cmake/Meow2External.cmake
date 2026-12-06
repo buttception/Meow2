@@ -413,6 +413,38 @@ if(MEOW2_PHYSICS2D_BACKEND STREQUAL "Box2D")
     endif()
 endif()
 
+# ---- Audio backend (techstack.md §3, M11) ---------------------------------------------------------------------------
+# MEOW2_AUDIO_BACKEND picks which src/Audio/<Backend>/ the engine compiles: Miniaudio (default), or None (the engine
+# without sound; AudioSystem::create() then reports Unsupported).
+set(MEOW2_AUDIO_BACKEND "Miniaudio" CACHE STRING "Audio library: Miniaudio or None")
+set_property(CACHE MEOW2_AUDIO_BACKEND PROPERTY STRINGS Miniaudio None)
+if(NOT MEOW2_AUDIO_BACKEND MATCHES "^(Miniaudio|None)$")
+    message(FATAL_ERROR "MEOW2_AUDIO_BACKEND must be Miniaudio or None, not '${MEOW2_AUDIO_BACKEND}'")
+endif()
+message(STATUS "Audio: ${MEOW2_AUDIO_BACKEND}")
+
+# ---- miniaudio (the audio backend) ----------------------------------------------------------------------------------
+# One C file (miniaudio.h with MINIAUDIO_IMPLEMENTATION), built as its own library outside the engine's warnings, with
+# stb_vorbis from its extras/ for OGG Vorbis (miniaudio decodes WAV, MP3 and FLAC itself). The implementation file is
+# ours (src/Audio/Miniaudio/MiniaudioLibrary.c), because stb_vorbis must be included around miniaudio's
+# implementation in a set order. No encoders (MA_NO_ENCODING): the engine only plays sound. No resource manager
+# (MA_NO_RESOURCE_MANAGER): the engine keeps its sounds itself (src/Audio/Miniaudio/), so no job thread of the
+# library's runs, and a stream is decoded on the mixing thread as it plays. The sound backends are
+# loaded at run time (WASAPI, DirectSound; ALSA, PulseAudio, JACK), so nothing extra is linked or needed to build.
+# Only src/Audio/Miniaudio/ includes it.
+if(MEOW2_AUDIO_BACKEND STREQUAL "Miniaudio")
+    enable_language(C)
+    set(meow2MiniaudioDir "${PROJECT_SOURCE_DIR}/external/miniaudio")
+    meow2_require_submodule(miniaudio "${meow2MiniaudioDir}")
+    add_library(meow2_miniaudio STATIC "${PROJECT_SOURCE_DIR}/Meow2Engine/src/Audio/Miniaudio/MiniaudioLibrary.c")
+    target_include_directories(meow2_miniaudio SYSTEM PUBLIC "${meow2MiniaudioDir}")
+    target_compile_definitions(meow2_miniaudio PUBLIC MA_NO_ENCODING MA_NO_RESOURCE_MANAGER)
+    set_target_properties(meow2_miniaudio PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON FOLDER "External")
+    if(UNIX)
+        target_link_libraries(meow2_miniaudio PUBLIC ${CMAKE_DL_LIBS} m Threads::Threads)
+    endif()
+endif()
+
 # ---- Scripting languages (techstack.md §3, M10) ---------------------------------------------------------------------
 # Every language compiled in runs side by side, picked per script by its file's extension (owner decision 2026-12-05:
 # the editor has them all; an exported game turns off the ones it doesn't use). Lua is the first.
