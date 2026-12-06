@@ -77,8 +77,11 @@ namespace Meow2
         public static bool operator !=(Entity a, Entity b) => !a.Equals(b);
     }
 
-    /// <summary>Named values, e.g. where a ray hit (<c>entity</c>, <c>point</c>, <c>normal</c>, <c>distance</c>).</summary>
-    public sealed class Record
+    /// <summary>
+    /// Named values, e.g. where a ray hit (<c>entity</c>, <c>point</c>, <c>normal</c>, <c>distance</c>), or options a
+    /// script passes: <c>new Record { { "bus", "ui" }, { "volume", 0.5 } }</c>.
+    /// </summary>
+    public sealed class Record : IEnumerable<KeyValuePair<string, object?>>
     {
         private readonly Dictionary<string, object?> m_fields = new();
 
@@ -111,16 +114,28 @@ namespace Meow2
         /// <returns>The numbers.</returns>
         public double[] GetNumbers(string name) => this[name] as double[] ?? Array.Empty<double>();
 
-        /// <summary>Adds a field (the host does, decoding the engine's values).</summary>
+        /// <summary>Adds a field (a later one of the same name is ignored); a collection initializer calls it.</summary>
         /// <param name="name">Its name.</param>
         /// <param name="value">Its value.</param>
-        internal void Add(string name, object? value)
+        public void Add(string name, object? value)
         {
             if (m_fields.TryAdd(name, value))
             {
                 m_names.Add(name);
             }
         }
+
+        /// <summary>The fields in order (what a collection initializer needs).</summary>
+        /// <returns>Name and value pairs.</returns>
+        public IEnumerator<KeyValuePair<string, object?>> GetEnumerator()
+        {
+            foreach (string name in m_names)
+            {
+                yield return new KeyValuePair<string, object?>(name, m_fields[name]);
+            }
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     /// <summary>

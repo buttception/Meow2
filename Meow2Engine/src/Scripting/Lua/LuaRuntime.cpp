@@ -16,6 +16,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -164,12 +165,69 @@ std::vector<double> namedNumbers(lua_State* state, int index, std::initializer_l
     return numbers;
 }
 
-/// @brief A Lua table as a list: numbers or texts (an array), or a vector or colour by field names.
+Result<ScriptValue> toValue(lua_State* state, int index);
+
+/// @brief Whether a table without an array part has a field that isn't a vector's or a colour's (x, y, z, w, r, g, b,
+///        a): then it's a record (options such as `{bus = "ui", volume = 0.5}`).
+bool isRecordTable(lua_State* state, int index)
+{
+    bool record = false;
+    lua_pushnil(state);
+    while (lua_next(state, index) != 0)
+    {
+        lua_pop(state, 1); // the value; the key stays for lua_next
+        if (lua_type(state, -1) != LUA_TSTRING)
+        {
+            continue;
+        }
+        const std::string_view key = lua_tostring(state, -1);
+        if (key.size() != 1 || std::string_view{"xyzwrgba"}.find(key[0]) == std::string_view::npos)
+        {
+            record = true;
+            lua_pop(state, 1); // the key: the walk stops here
+            break;
+        }
+    }
+    return record;
+}
+
+/// @brief A record table's fields, sorted by name (Lua's table order isn't defined, the engine's is).
+Result<ScriptValue> recordValue(lua_State* state, int index)
+{
+    ScriptRecord record;
+    lua_pushnil(state);
+    while (lua_next(state, index) != 0)
+    {
+        if (lua_type(state, -2) != LUA_TSTRING)
+        {
+            lua_pop(state, 2);
+            return fail(ErrorCode::InvalidArgument, "a record's fields must be named");
+        }
+        Result<ScriptValue> value = toValue(state, -1);
+        if (!value)
+        {
+            lua_pop(state, 2);
+            return value;
+        }
+        // lua_tostring on a key that's a string doesn't change it, so lua_next can go on.
+        record.fields.push_back(ScriptField{.name = lua_tostring(state, -2), .value = std::move(*value)});
+        lua_pop(state, 1);
+    }
+    std::ranges::sort(record.fields, {}, &ScriptField::name);
+    return record;
+}
+
+/// @brief A Lua table as a list: numbers or texts (an array), a vector or colour by field names, or a record (other
+///        names).
 Result<ScriptValue> tableValue(lua_State* state, int index)
 {
     const auto length = static_cast<std::size_t>(lua_rawlen(state, index));
     if (length == 0)
     {
+        if (isRecordTable(state, index))
+        {
+            return recordValue(state, index);
+        }
         if (std::vector<double> xyzw = namedNumbers(state, index, {"x", "y", "z", "w"}); !xyzw.empty())
         {
             return xyzw;

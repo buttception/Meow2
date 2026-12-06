@@ -1,6 +1,9 @@
 /// @file
 /// @brief The script API's table and functions (ScriptApi.h).
 
+#include <Meow2/Audio/AudioComponents.h>
+#include <Meow2/Audio/AudioScene.h>
+#include <Meow2/Audio/AudioSystem.h>
 #include <Meow2/Physics/PhysicsScene.h>
 #include <Meow2/Physics/PhysicsWorld.h>
 #include <Meow2/Physics2D/PhysicsScene2D.h>
@@ -214,11 +217,17 @@ std::optional<ScriptValue> asKind(const ScriptValue& value, ValueKind kind)
                 return std::vector<ScriptEntity>{};
             }
             break;
+        case ValueKind::Record:
+            // And an empty record (options left empty: `{}` in Lua).
+            if (const auto* numbers = std::get_if<std::vector<double>>(&value); numbers != nullptr && numbers->empty())
+            {
+                return ScriptRecord{};
+            }
+            break;
         case ValueKind::Nil:
         case ValueKind::Bool:
         case ValueKind::String:
         case ValueKind::Entity:
-        case ValueKind::Record:
             break;
     }
     if (kindOf(value) == kind)
@@ -1038,6 +1047,271 @@ Result<ScriptValue> physicsOverlapCircle(ApiContext& context, Arguments argument
     return entitiesOf(context, *bodies, *context.physics.world2D);
 }
 
+// ---- audio -------------------------------------------------------------------------------------------------------
+
+/// @brief An optional number argument (nil: `fallback`).
+float numberOr(const ScriptValue& value, float fallback)
+{
+    const double* number = std::get_if<double>(&value);
+    return number != nullptr ? static_cast<float>(*number) : fallback;
+}
+
+/// @brief A voice id from a script (ids are positive; anything else names no voice).
+Audio::VoiceId voiceOf(const ScriptValue& value)
+{
+    const std::int64_t id = std::get<std::int64_t>(value);
+    return Audio::VoiceId{.value = id > 0 ? static_cast<std::uint64_t>(id) : 0U};
+}
+
+/// @brief A voice id for a script.
+std::int64_t voiceValue(Audio::VoiceId voice)
+{
+    return static_cast<std::int64_t>(voice.value);
+}
+
+/// @brief A bus by name: "music", "effects", "ui" (or "master" where `master` is allowed).
+Result<Audio::Bus> busNamed(std::string_view name, bool master)
+{
+    const std::optional<Audio::Bus> bus = Audio::busFromName(name);
+    if (!bus || (!master && *bus == Audio::Bus::Master))
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("unknown bus \"{}\": expected {}\"music\", \"effects\" or \"ui\"", name,
+                                master ? "\"master\", " : ""));
+    }
+    return *bus;
+}
+
+/// @brief audio.play's options, read from a record: bus, volume, pitch, loop, position or at (spatial), minDistance,
+///        maxDistance, rolloff, fadeIn. Unknown names are refused, so a typo doesn't go unnoticed.
+Result<Audio::PlayDesc> playOptions(const ApiContext& context, const ScriptValue& value)
+{
+    Audio::PlayDesc desc;
+    const auto* record = std::get_if<ScriptRecord>(&value);
+    if (record == nullptr)
+    {
+        return desc;
+    }
+    const auto number = [](const ScriptValue& field, std::string_view name) -> Result<float>
+    {
+        if (const auto* real = std::get_if<double>(&field))
+        {
+            return static_cast<float>(*real);
+        }
+        if (const auto* whole = std::get_if<std::int64_t>(&field))
+        {
+            return static_cast<float>(*whole);
+        }
+        return fail(ErrorCode::InvalidArgument, std::format("option {} must be a number", name));
+    };
+    for (const ScriptField& field : record->fields)
+    {
+        const std::string_view name = field.name;
+        if (name == "bus")
+        {
+            const auto* text = std::get_if<std::string>(&field.value);
+            Result<Audio::Bus> bus =
+                text != nullptr ? busNamed(*text, false)
+                                : Result<Audio::Bus>{fail(ErrorCode::InvalidArgument, "option bus must be a name")};
+            if (!bus)
+            {
+                return Unexpected<Error>{bus.error()};
+            }
+            desc.bus = *bus;
+        }
+        else if (name == "loop")
+        {
+            const auto* flag = std::get_if<bool>(&field.value);
+            if (flag == nullptr)
+            {
+                return fail(ErrorCode::InvalidArgument, "option loop must be true or false");
+            }
+            desc.loop = *flag;
+        }
+        else if (name == "position")
+        {
+            if (!std::holds_alternative<std::vector<double>>(field.value))
+            {
+                return fail(ErrorCode::InvalidArgument, "option position must be a list of 3 numbers");
+            }
+            Result<Math::Vec3> position = vectorArgument(field.value, "option position", false);
+            if (!position)
+            {
+                return Unexpected<Error>{position.error()};
+            }
+            desc.spatial = true;
+            desc.position = *position;
+        }
+        else if (name == "at")
+        {
+            if (!std::holds_alternative<ScriptEntity>(field.value))
+            {
+                return fail(ErrorCode::InvalidArgument, "option at must be an entity");
+            }
+            Result<entt::entity> entity = liveEntity(context, field.value);
+            if (!entity)
+            {
+                return Unexpected<Error>{entity.error()};
+            }
+            const auto* world = context.scene.registry().try_get<Scene::WorldTransform>(*entity);
+            desc.spatial = true;
+            desc.position =
+                world != nullptr ? Math::Vec3{world->matrix._41, world->matrix._42, world->matrix._43} : Math::Vec3{};
+        }
+        else
+        {
+            float* target = name == "volume"        ? &desc.volume
+                            : name == "pitch"       ? &desc.pitch
+                            : name == "minDistance" ? &desc.minDistance
+                            : name == "maxDistance" ? &desc.maxDistance
+                            : name == "rolloff"     ? &desc.rolloff
+                            : name == "fadeIn"      ? &desc.fadeInSeconds
+                                                    : nullptr;
+            if (target == nullptr)
+            {
+                return fail(ErrorCode::InvalidArgument,
+                            std::format("unknown option \"{}\" (bus, volume, pitch, loop, position, at, minDistance, "
+                                        "maxDistance, rolloff, fadeIn)",
+                                        name));
+            }
+            Result<float> read = number(field.value, name);
+            if (!read)
+            {
+                return Unexpected<Error>{read.error()};
+            }
+            *target = *read;
+        }
+    }
+    return desc;
+}
+
+Result<ScriptValue> entityPlaySound(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (context.audio.scene == nullptr)
+    {
+        return std::int64_t{0}; // no sound in this game: nothing plays
+    }
+    if (!context.scene.registry().all_of<Audio::AudioSource>(entity))
+    {
+        return fail(ErrorCode::NotFound, "the entity has no AudioSource");
+    }
+    Result<Audio::VoiceId> voice = context.audio.scene->play(entity, numberOr(arguments[1], 0.0F));
+    if (!voice)
+    {
+        return Unexpected<Error>{voice.error()};
+    }
+    return voiceValue(*voice);
+}
+
+Result<ScriptValue> entityStopSound(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (context.audio.scene != nullptr)
+    {
+        context.audio.scene->stop(entity, numberOr(arguments[1], 0.0F));
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entityIsPlayingSound(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    return context.audio.scene != nullptr && context.audio.scene->isPlaying(entity);
+}
+
+Result<ScriptValue> entitySetSoundVolume(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const auto volume = static_cast<float>(std::get<double>(arguments[1]));
+    if (!(volume >= 0.0F))
+    {
+        return fail(ErrorCode::InvalidArgument, "the volume must be 0 or more");
+    }
+    if (context.audio.scene != nullptr)
+    {
+        context.audio.scene->setVolume(entity, volume, numberOr(arguments[2], 0.0F));
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> audioPlay(ApiContext& context, Arguments arguments)
+{
+    Result<Uuid> parsed = Uuid::parse(std::get<std::string>(arguments[0]));
+    if (!parsed || parsed->kind() != IdKind::Asset)
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("\"{}\" isn't a sound asset's ID", std::get<std::string>(arguments[0])));
+    }
+    Result<Audio::PlayDesc> desc = playOptions(context, arguments[1]);
+    if (!desc)
+    {
+        return Unexpected<Error>{desc.error()};
+    }
+    if (context.audio.scene == nullptr)
+    {
+        return std::int64_t{0};
+    }
+    Result<Audio::VoiceId> voice = context.audio.scene->playSound(AssetId{*parsed}, *desc);
+    if (!voice)
+    {
+        return Unexpected<Error>{voice.error()};
+    }
+    return voiceValue(*voice);
+}
+
+Result<ScriptValue> audioStop(ApiContext& context, Arguments arguments)
+{
+    if (context.audio.system != nullptr)
+    {
+        context.audio.system->stop(voiceOf(arguments[0]), numberOr(arguments[1], 0.0F));
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> audioSetVolume(ApiContext& context, Arguments arguments)
+{
+    const auto volume = static_cast<float>(std::get<double>(arguments[1]));
+    if (!(volume >= 0.0F))
+    {
+        return fail(ErrorCode::InvalidArgument, "the volume must be 0 or more");
+    }
+    if (context.audio.system != nullptr)
+    {
+        context.audio.system->setVolume(voiceOf(arguments[0]), volume, numberOr(arguments[2], 0.0F));
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> audioIsPlaying(ApiContext& context, Arguments arguments)
+{
+    return context.audio.system != nullptr && context.audio.system->isPlaying(voiceOf(arguments[0]));
+}
+
+Result<ScriptValue> audioSetBusVolume(ApiContext& context, Arguments arguments)
+{
+    Result<Audio::Bus> bus = busNamed(std::get<std::string>(arguments[0]), true);
+    if (!bus)
+    {
+        return Unexpected<Error>{bus.error()};
+    }
+    if (context.audio.system != nullptr)
+    {
+        context.audio.system->setBusVolume(*bus, static_cast<float>(std::get<double>(arguments[1])));
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> audioBusVolume(ApiContext& context, Arguments arguments)
+{
+    Result<Audio::Bus> bus = busNamed(std::get<std::string>(arguments[0]), true);
+    if (!bus)
+    {
+        return Unexpected<Error>{bus.error()};
+    }
+    return context.audio.system != nullptr ? static_cast<double>(context.audio.system->busVolume(*bus)) : 1.0;
+}
+
 #undef MEOW2_ENTITY_OR_FAIL
 
 /// @brief The `entity` parameter every entity function starts with.
@@ -1159,6 +1433,26 @@ std::span<const ApiFunction> scriptApi()
          entityAddImpulse},
         {"entity", "velocity", "Its body's velocity in m/s: {x, y, z}.", {c_self}, Numbers, entityVelocity},
         {"entity",
+         "playSound",
+         "Plays its AudioSource (from the start, if it was playing), reaching its volume after `fadeIn` seconds "
+         "(optional). Returns the voice (0 in a game without sound).",
+         {c_self, {"fadeIn", Number, true}},
+         Int,
+         entityPlaySound},
+        {"entity",
+         "stopSound",
+         "Stops its AudioSource, fading out over `fade` seconds (optional).",
+         {c_self, {"fade", Number, true}},
+         Nil,
+         entityStopSound},
+        {"entity", "isPlayingSound", "Whether its AudioSource is playing.", {c_self}, Bool, entityIsPlayingSound},
+        {"entity",
+         "setSoundVolume",
+         "Changes its playing AudioSource's volume (linear, 1 as recorded), over `fade` seconds (optional).",
+         {c_self, {"volume", Number}, {"fade", Number, true}},
+         Nil,
+         entitySetSoundVolume},
+        {"entity",
          "setVelocity",
          "Sets its body's velocity in m/s.",
          {c_self, {"x", Number}, {"y", Number}, {"z", Number, true}},
@@ -1237,6 +1531,34 @@ std::span<const ApiFunction> scriptApi()
          {{"center", Numbers}, {"radius", Number}},
          Entities,
          physicsOverlapCircle},
+        {"audio",
+         "play",
+         "Plays a sound asset (its ID) once and returns the voice (0 in a game without sound). Options (a record, "
+         "optional): bus (\"effects\", \"music\", \"ui\"), volume, pitch, loop, position {x, y, z} or at (an entity) "
+         "to place it in the world, minDistance, maxDistance, rolloff, fadeIn (seconds).",
+         {{"sound", String}, {"options", Record, true}},
+         Int,
+         audioPlay},
+        {"audio",
+         "stop",
+         "Stops a voice, fading out over `fade` seconds (optional). Nothing for a voice that has ended.",
+         {{"voice", Int}, {"fade", Number, true}},
+         Nil,
+         audioStop},
+        {"audio",
+         "setVolume",
+         "Changes a voice's volume (linear), over `fade` seconds (optional).",
+         {{"voice", Int}, {"volume", Number}, {"fade", Number, true}},
+         Nil,
+         audioSetVolume},
+        {"audio", "isPlaying", "Whether a voice is still playing.", {{"voice", Int}}, Bool, audioIsPlaying},
+        {"audio",
+         "setBusVolume",
+         "Sets a bus's volume, 0 to 1: \"master\", \"music\", \"effects\" or \"ui\" (a game's sound settings).",
+         {{"bus", String}, {"volume", Number}},
+         Nil,
+         audioSetBusVolume},
+        {"audio", "busVolume", "A bus's volume, 0 to 1.", {{"bus", String}}, Number, audioBusVolume},
     };
     return c_api;
 }
