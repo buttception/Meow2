@@ -267,6 +267,14 @@ struct AudioSystem::Impl
 {
     Log::Logger& log;
     ma_allocation_callbacks callbacks = allocationCallbacks();
+    /// @brief The hooks for calls that take a pointer to them (node init and uninit): null without memory tracking.
+    /// miniaudio's ma_malloc() returns null for a struct without onMalloc instead of using malloc, so an all-null
+    /// struct (Release, sanitizer builds) would fail every such allocation. Configs copy the struct, which does fall
+    /// back.
+    [[nodiscard]] const ma_allocation_callbacks* hooks() const
+    {
+        return callbacks.onMalloc != nullptr ? &callbacks : nullptr;
+    }
     std::unique_ptr<ma_context> context;    ///< Silent only: a context with miniaudio's null backend.
     std::unique_ptr<ma_engine> engine;      ///< The mixer and the output.
     std::array<BusState, c_busCount> buses; ///< By Bus: Master's group feeds the endpoint, the others feed Master's.
@@ -390,22 +398,22 @@ struct AudioSystem::Impl
         // Uninitialising a node detaches it, and waits for the mixer to finish any read of it.
         if (state.lowPass)
         {
-            ma_lpf_node_uninit(state.lowPass.get(), &callbacks);
+            ma_lpf_node_uninit(state.lowPass.get(), hooks());
             state.lowPass.reset();
         }
         if (state.highPass)
         {
-            ma_hpf_node_uninit(state.highPass.get(), &callbacks);
+            ma_hpf_node_uninit(state.highPass.get(), hooks());
             state.highPass.reset();
         }
         if (state.echo)
         {
-            ma_delay_node_uninit(state.echo.get(), &callbacks);
+            ma_delay_node_uninit(state.echo.get(), hooks());
             state.echo.reset();
         }
         if (state.reverb)
         {
-            ma_reverb_node_uninit(state.reverb.get(), &callbacks);
+            ma_reverb_node_uninit(state.reverb.get(), hooks());
             state.reverb.reset();
         }
         state.echoFrames = 0;
@@ -449,12 +457,14 @@ struct AudioSystem::Impl
             const ma_lpf_node_config config =
                 ma_lpf_node_config_init(channels, rate, static_cast<double>(mix.lowPassCutoff), c_filterOrder);
             state.lowPass = std::make_unique<ma_lpf_node>();
-            if (ma_lpf_node_init(graph, &config, &callbacks, state.lowPass.get()) == MA_SUCCESS)
+            if (ma_lpf_node_init(graph, &config, hooks(), state.lowPass.get()) == MA_SUCCESS)
             {
                 chain.push_back(state.lowPass.get());
             }
             else
             {
+                MEOW2_LOG_WARN(log, "Audio: the low-pass filter on bus {} couldn't be made; left out",
+                               busName(static_cast<Bus>(bus)));
                 state.lowPass.reset();
             }
         }
@@ -463,12 +473,14 @@ struct AudioSystem::Impl
             const ma_hpf_node_config config =
                 ma_hpf_node_config_init(channels, rate, static_cast<double>(mix.highPassCutoff), c_filterOrder);
             state.highPass = std::make_unique<ma_hpf_node>();
-            if (ma_hpf_node_init(graph, &config, &callbacks, state.highPass.get()) == MA_SUCCESS)
+            if (ma_hpf_node_init(graph, &config, hooks(), state.highPass.get()) == MA_SUCCESS)
             {
                 chain.push_back(state.highPass.get());
             }
             else
             {
+                MEOW2_LOG_WARN(log, "Audio: the high-pass filter on bus {} couldn't be made; left out",
+                               busName(static_cast<Bus>(bus)));
                 state.highPass.reset();
             }
         }
@@ -477,7 +489,7 @@ struct AudioSystem::Impl
             const ma_uint32 frames = std::max<ma_uint32>(echoFrames(mix), 1);
             const ma_delay_node_config config = ma_delay_node_config_init(channels, rate, frames, mix.echoDecay);
             state.echo = std::make_unique<ma_delay_node>();
-            if (ma_delay_node_init(graph, &config, &callbacks, state.echo.get()) == MA_SUCCESS)
+            if (ma_delay_node_init(graph, &config, hooks(), state.echo.get()) == MA_SUCCESS)
             {
                 ma_delay_node_set_wet(state.echo.get(), mix.echoWet);
                 ma_delay_node_set_dry(state.echo.get(), 1.0F);
@@ -486,6 +498,8 @@ struct AudioSystem::Impl
             }
             else
             {
+                MEOW2_LOG_WARN(log, "Audio: the echo on bus {} couldn't be made; left out",
+                               busName(static_cast<Bus>(bus)));
                 state.echo.reset();
             }
         }
@@ -497,12 +511,14 @@ struct AudioSystem::Impl
             config.wetVolume = mix.reverbWet / verblib_scalewet; // verblib scales by 3: 1 is its full wet level
             config.dryVolume = 1.0F / verblib_scaledry;          // ... and the dry by 2: the dry at its own level
             state.reverb = std::make_unique<ma_reverb_node>();
-            if (ma_reverb_node_init(graph, &config, &callbacks, state.reverb.get()) == MA_SUCCESS)
+            if (ma_reverb_node_init(graph, &config, hooks(), state.reverb.get()) == MA_SUCCESS)
             {
                 chain.push_back(state.reverb.get());
             }
             else
             {
+                MEOW2_LOG_WARN(log, "Audio: the reverb on bus {} couldn't be made; left out",
+                               busName(static_cast<Bus>(bus)));
                 state.reverb.reset();
             }
         }
