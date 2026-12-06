@@ -274,7 +274,8 @@ TEST_F(AudioSystemTest, MemoryTagged)
     }
     const std::size_t before = Memory::globalTracker().stats(Memory::MemTag::Audio).currentBytes;
     const SoundId sound = load(sineWav(48000));
-    EXPECT_GT(Memory::globalTracker().stats(Memory::MemTag::Audio).currentBytes, before + 48000 * sizeof(float));
+    // At least the decoded samples (48000 mono floats): exactly that when optimised, more in Debug.
+    EXPECT_GE(Memory::globalTracker().stats(Memory::MemTag::Audio).currentBytes, before + 48000 * sizeof(float));
     m_audio->unloadSound(sound);
     EXPECT_EQ(Memory::globalTracker().stats(Memory::MemTag::Audio).currentBytes, before);
 }
