@@ -248,7 +248,8 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                                                          .physics = deps.physics,
                                                          .log = deps.log,
                                                          .input = &deps.input,
-                                                         .physics2D = deps.physics2D});
+                                                         .physics2D = deps.physics2D,
+                                                         .dotnet = deps.dotnet});
     connect(
         &m_gameDock->renderScaleBox(), &QComboBox::activated, this, [this](int index)
         { run(u"viewport.setRenderScale"_s, {{u"percent"_s, m_gameDock->renderScaleBox().itemData(index).toInt()}}); });
@@ -946,7 +947,7 @@ void EditorMainWindow::activateAsset(const QString& nativePath)
     {
         tryRun(u"asset.importModel"_s, {{u"path"_s, path}});
     }
-    else if (path.endsWith(u".lua"_s, Qt::CaseInsensitive))
+    else if (path.endsWith(u".lua"_s, Qt::CaseInsensitive) || path.endsWith(u".cs"_s, Qt::CaseInsensitive))
     {
         // Scripts are edited in the user's own text editor; Play reloads them when they're saved.
         QDesktopServices::openUrl(QUrl::fromLocalFile(nativePath));
@@ -1038,7 +1039,8 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
     };
     QMenu menu(this);
     QAction* createMaterial = menu.addAction(u"Create material"_s);
-    QAction* createScript = menu.addAction(u"Create script"_s);
+    QAction* createScript = menu.addAction(u"Create Lua script"_s);
+    QAction* createCSharpScript = menu.addAction(u"Create C# script"_s);
     QAction* createInstance = nullptr;
     if (path.endsWith(u".m2material"_s, Qt::CaseInsensitive))
     {
@@ -1059,9 +1061,9 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
         activateAsset(nativePath);
         return;
     }
-    if (chosen == createScript)
+    if (chosen == createScript || chosen == createCSharpScript)
     {
-        const QString script = freeName(u"NewScript"_s, u".lua"_s);
+        const QString script = freeName(u"NewScript"_s, chosen == createScript ? u".lua"_s : u".cs"_s);
         if (const Result<QJsonValue> made = m_commands.execute(u"script.create", {{u"path"_s, script}}); !made)
         {
             MEOW2_LOG_WARN(m_log, "Create script: {}", made.error());

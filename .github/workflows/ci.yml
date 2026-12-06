@@ -39,17 +39,21 @@ jobs:
           - name: Clang Debug
             preset: linux-clang-debug
             qt: true
+            dotnet: true
           - name: GCC Debug
             preset: ""
             qt: true
+            dotnet: true
           # Sanitizers (techstack.md §19): every test under ASan+UBSan and under TSan. Engine, Player and Renderer
           # only: the editor (and so Qt) is off in these presets, and memory tracking and profiling too.
           - name: Clang ASan+UBSan
             preset: linux-clang-asan
             qt: false
+            dotnet: false # the .NET runtime doesn't run under ASan or TSan; MEOW2_SCRIPTING_DOTNET is off there
           - name: Clang TSan
             preset: linux-clang-tsan
             qt: false
+            dotnet: false
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -108,6 +112,14 @@ jobs:
       - name: Point CMake at Qt
         if: matrix.qt
         run: echo "CMAKE_PREFIX_PATH=$HOME/Qt/6.12.0/gcc_64" >> "$GITHUB_ENV"
+
+      # The .NET 10 SDK for C# scripts (MEOW2_SCRIPTING_DOTNET; techstack.md §4): it builds the managed host and
+      # brings the runtime the tests start. GitHub's own action, pinned like the others.
+      - name: Install .NET
+        if: matrix.dotnet
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
 
       - name: Build and test (preset)
         if: matrix.preset != ''

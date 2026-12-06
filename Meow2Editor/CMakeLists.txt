@@ -166,6 +166,9 @@ meow2_deploy_qt(Meow2Editor)
 if(TARGET Meow2Shaders)
     add_dependencies(Meow2Editor Meow2Shaders) # the viewports draw with the cooked shaders next to the exe
 endif()
+if(TARGET meow2_scripting_dotnet)
+    add_dependencies(Meow2Editor meow2_scripting_dotnet) # C# scripts: the managed host in dotnet/ next to the exe
+endif()
 if(MEOW2_RHI_D3D12)
     meow2_use_agility(Meow2Editor) # the D3D12 runtime in D3D12/ next to the exe
 endif()

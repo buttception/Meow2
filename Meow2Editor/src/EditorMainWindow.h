@@ -14,6 +14,7 @@
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics2D/PhysicsLibrary2D.h>
 #include <Meow2/Platform/Input/InputSystem.h>
+#include <Meow2/Scripting/DotNetLibrary.h>
 
 #include <cstdint>
 #include <functional>
@@ -77,6 +78,7 @@ struct EditorMainWindowDeps
     std::optional<std::pair<std::uint32_t, std::uint32_t>> headlessSize = std::nullopt;
     Physics::PhysicsLibrary* physics = nullptr;       ///< For Play; null: Play is refused (tests without physics).
     Physics2D::PhysicsLibrary2D* physics2D = nullptr; ///< For Play's 2D bodies; null: they don't move.
+    Scripting::DotNetLibrary* dotnet = nullptr;       ///< For Play and script.describe: C# scripts; null: they fail.
     AssetCommands* assets =
         nullptr; ///< Material and texture commands, for the asset windows; null: they never refresh.
     /// The Tile palette's painter: the Tile palette dock and painting in the editor viewport; null: neither.

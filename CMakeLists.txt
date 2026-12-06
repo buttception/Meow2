@@ -12,7 +12,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
 endif()
 
 project(Meow2
-    VERSION 0.10.0
+    VERSION 0.11.0
     DESCRIPTION "Modular C++20 game engine"
     LANGUAGES CXX)
 
@@ -88,6 +88,7 @@ include(Meow2Subsystem)
 include(Meow2Packaging) # meow2_install_app(); meow2_package() is called at the end
 include(Meow2AppResources) # meow2_app_icon(), meow2_app_fonts()
 include(Meow2Agility)   # after the packaging module: it adds the runtime to the release zip
+include(Meow2DotNet)    # after the packaging module: it adds the C# host to the release zip
 if(MEOW2_BUILD_TESTS)
     include(Meow2Tests)
 endif()

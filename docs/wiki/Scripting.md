@@ -1,13 +1,18 @@
 # Scripting
 
 Gameplay code outside the engine: scripts attached to entities, run while the game plays, and reloaded when you save
-them. Lua 5.4 is the first language (M10 PR 1, #276; physics, properties and
-`require` in PR 2, #278); .NET follows behind the same API (owner decision 2026-12-05).
+them, in Lua 5.4 or C# on .NET, side by side, picked per script by its file's extension (owner decision 2026-12-05).
+Lua came first (M10 PR 1, #276; physics, properties and `require` in PR 2, #278), C# with M10 PR 3 (#280).
 
 - Public headers: `Meow2/Scripting/ScriptComponents.h`, `ScriptApi.h`, `ScriptScene.h`
-- Private code: `src/Scripting/` (language-neutral), `src/Scripting/Lua/` (the Lua runtime)
+- Public headers also: `DotNetLibrary.h` (the process's .NET runtime, created by the app)
+- Private code: `src/Scripting/` (language-neutral), `src/Scripting/Lua/` (the Lua runtime), `src/Scripting/DotNet/`
+  (the .NET host, and its managed side in `DotNet/Managed/`, a C# project built into `dotnet/` next to the exes)
 - Libraries: Lua v5.4.9 and sol2 v3.5.0 (submodules, `meow2_lua`), only included under `src/Scripting/Lua/`
-- Option: `MEOW2_SCRIPTING_LUA` (ON); off, `.lua` scripts are reported and skipped
+- Options: `MEOW2_SCRIPTING_LUA` (ON); off, `.lua` scripts are reported and skipped. `MEOW2_SCRIPTING_DOTNET` (ON,
+  off in the sanitizer presets): needs the .NET 10 SDK to build ([Building](Building.md)); off, `.cs` scripts are
+  reported and skipped
+- Running C# needs the .NET 10 runtime on the machine (the SDK brings it; players install the .NET 10 Runtime)
 
 ## Writing a script
 
@@ -150,14 +155,62 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 - Wrong arguments are errors with the script's line: `entity.setPosition: x must be number, not string`. Parameters
   in brackets may be left out (or nil): `physics.raycast takes 3 to 4 arguments, not 2`.
 
+## C# scripts
+
+A `.cs` script is a class deriving from `Meow2.Script`, named after its file (or the file's only such class). The
+engine calls its methods by their names in PascalCase, with the same lifecycle and callbacks as Lua; trailing
+parameters may be left off (`OnCollisionEnter(Entity other)`).
+
+```csharp
+using Meow2;
+
+public class Spinner : Script
+{
+    public float Speed = 90;        // a property: a public field of a plain type, overridable per entity
+    private double _turned;         // private (or starting with _): not a property
+
+    public void OnStart() => Log.Info("spinning " + Entity.Name());
+
+    public void OnFixedUpdate(float dt)
+    {
+        if (Input.WasPressed("Space")) Speed = -Speed;
+    }
+
+    public void OnUpdate(float dt)
+    {
+        _turned += Speed * dt;
+        double[] p = Entity.Position();
+        Entity.SetPosition(p[0], System.Math.Sin(Time.Seconds()), p[2]);
+    }
+
+    public void OnCollisionEnter(Entity other, double[] point, double[] normal) => Log.Info("hit " + other.Name());
+}
+```
+
+- **The API** is the [same table](#the-api), generated into C# when the runtime starts: a static class per module
+  (`Scene`, `Input`, `Time`, `Log`, `Physics`, `Physics2D`) and the `entity` module's functions as methods of `Entity`
+  (`Entity.SetPosition(...)`, `other.Name()`), all in PascalCase. Numbers are `double` (whole numbers `long`), lists of
+  numbers `double[]`, entities `Entity` (`Entity.None` for none, `IsNone` to check; `Valid()` says whether it still
+  exists), components' records `Record`.
+  An API error is a `Meow2.ScriptException`, which stops the instance like any exception, with the script's line.
+- **Properties** are public, non-readonly fields of `bool`, whole and real numbers, `string`, numeric arrays and
+  `System.Numerics` vectors (`Vector2`, `Vector3`, `Vector4`), with their initialisers as defaults. `script.describe`
+  compiles the script to list them.
+- **Hot reload** compiles the new code and moves each instance to it: a fresh object of the new class whose fields take
+  the old one's values by name (a field whose type changed keeps its new default).
+- **`using`** other C# files isn't supported yet: each script is compiled on its own (Lua's `require` has no C# twin).
+- **Not sandboxed:** C# reaches the whole .NET library (files, network, threads); scripts are trusted like the game's own
+  code. Lua stays the sandboxed language. The garbage-collected heap isn't counted under a `MemTag` (its size is
+  `DotNetRuntime::usedBytes()`).
+
 ## The editor
 
 - **Play** (`play.start`) runs the scene's scripts after building its physics bodies; **Stop** calls `onDestroy` and puts
   the scene back as it was. `play.state` adds `scripts` (instances), `scriptsStopped` and `scriptErrors` (the latest, with
   file and line), so an agent sees what went wrong.
-- **Assets dock:** `.lua` files are listed as scripts. Right-click → Create script writes a template with every lifecycle
-  function (`script.create` over MCP, which returns its asset ID); double-click opens a script in the system's text
-  editor.
+- **Assets dock:** `.lua` and `.cs` files are listed as scripts. Right-click → Create Lua script or Create C# script
+  writes a template with every lifecycle function (`script.create` over MCP with a `.lua` or `.cs` path, which returns its
+  asset ID; a C# class is named after the file); double-click opens a script in the system's text editor.
 - Attach a script with the Inspector's Script component, or `component.add` and `component.setField` with the script's ID.
   The component's properties section edits the [properties](#properties); `script.describe` lists them over MCP.
 - Scripts run with the physics: each fixed step is scripts' `onFixedUpdate`, the 3D and 2D physics steps, then the
@@ -194,11 +247,28 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 - **Physics:** `ScriptSceneDeps::physics` hands scripts the PhysicsScenes (entity → body) and worlds. The body
   functions and queries are API functions like the rest; `ScriptScene::dispatchPhysicsEvents()` turns the worlds' contact
   and sensor events into callbacks (the body's user data is its entity), flipping the normal for the second body.
+- **.NET** (`src/Scripting/DotNet/`):
+  - **Hosting:** `DotNetLibrary` (created by the app, like the physics library) finds `hostfxr` (`DOTNET_ROOT`, `PATH`,
+    the usual install folders), starts the runtime from `dotnet/Meow2.Scripting.runtimeconfig.json` at the first C#
+    script, and gets the managed host's exports as `[UnmanagedCallersOnly]` function pointers. A runtime can't be
+    unloaded, so it stays for the process; Play and Stop make and drop *sessions* in it.
+  - **The managed host** (`Meow2.Scripting.dll`, built by `dotnet build` as the `meow2_scripting_dotnet` target)
+    compiles each script with **Roslyn** (Microsoft.CodeAnalysis.CSharp, in-process: no `dotnet` command at run time)
+    into its own **collectible `AssemblyLoadContext`**, so a reloaded or stopped script's code is unloaded. The API
+    bindings are generated from `scriptApi()` once and compiled the same way.
+  - **Calls** cross as plain bytes: `DotNetValues` encodes `ScriptValue`s (a tag byte per value), the host decodes them.
+    API calls come back through one native function (`DotNetRuntime::callApiFromDotNet`) that runs `callApi()`, so C#
+    gets the same checks and error text as Lua. Exceptions never cross the boundary: each side returns an error text.
+  - **Errors** are `path:line: Type: message`, from the exception's stack trace (scripts are compiled with their path
+    and portable PDBs); compile errors are Roslyn's `path:line: error CSxxxx: message`.
+  - **Sanitizers:** the CLR doesn't run under ASan or TSan (it has its own signal handling and memory manager), so the
+    sanitizer presets build without it.
 - **Threading:** not thread-safe; the main thread, between the game loop's phases (techstack.md §19, §23).
 
 ## Not yet
 
-.NET as the second language behind the same API (M10 PR 3); scripts in `Meow2Player` with export (M13).
+Scripts in `Meow2Player` with export (M13), and with it which languages a game ships; C# scripts using each other's
+classes; a debugger attached to C# scripts; sandboxing C# (if a game takes scripts from players).
 
 ## Tests
 
@@ -206,6 +276,8 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 the language contract every language passes (lifecycle order, moving and making entities, input, syntax and runtime
 errors with file and line, hot reload keeping state, the sandbox, unknown languages, memory tags, properties, `require`
 and its hot reload, describing a script), skipped in a build without the language; `LuaPhysicsTest` adds forces,
-queries and contact and sensor events in 3D and 2D (skipped without physics). The editor's `PlayModeTest.RunsScripts`,
-`PlayModeTest.ScriptsHearCollisions`, `AssetCommands.CreatesScript`, `AssetCommands.DescribesScript` and
+queries and contact and sensor events in 3D and 2D (skipped without physics). `CSharpScriptTest` and
+`CSharpPhysicsTest` run the same contract on C# (skipped without `MEOW2_SCRIPTING_DOTNET`), plus every API function
+bound in C#, C# and Lua side by side, and a C# script without a `DotNetLibrary`. The editor's `PlayModeTest.RunsScripts`,
+`PlayModeTest.ScriptsHearCollisions`, `AssetCommands.CreatesScript`, `AssetCommands.CreatesCSharpScript`, `AssetCommands.DescribesScript` and
 `InspectorDockTest.ScriptProperties` cover Play, `script.create`, `script.describe` and the Inspector.

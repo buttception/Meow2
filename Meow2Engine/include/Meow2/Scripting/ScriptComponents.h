@@ -16,15 +16,18 @@ namespace Meow2::Scripting
 /// @brief The extension of Lua scripts.
 inline constexpr std::string_view c_luaExtension = ".lua";
 
+/// @brief The extension of C# scripts.
+inline constexpr std::string_view c_csExtension = ".cs";
+
 /// @brief The scripts that run on an entity while the game plays (ScriptScene). Plain data.
 ///
-/// Each entry is a script asset (a `.lua` file with its `.meta`); every entity gets its own instance of each, with its
-/// own state, so one script can drive many entities. They run in list order. An empty entry is skipped.
+/// Each entry is a script asset (a `.lua` or `.cs` file with its `.meta`); every entity gets its own instance of each,
+/// with its own state, so one script can drive many entities. They run in list order. An empty entry is skipped.
 ///
-/// A script's top-level values (`speed = 90` in the table it returns) are its **properties**: every instance starts
-/// with them. `properties` overrides them for this entity's instances, as `name=value` texts read by the default's
-/// kind (parsePropertyValue()), e.g. `speed=120`, `label=Hello`, `tint=1, 0, 0`. A name is applied to every listed
-/// script that has a property of that name.
+/// A script's top-level values (`speed = 90` in the table it returns; a C# class's public fields) are its
+/// **properties**: every instance starts with them. `properties` overrides them for this entity's instances, as
+/// `name=value` texts read by the default's kind (parsePropertyValue()), e.g. `speed=120`, `label=Hello`,
+/// `tint=1, 0, 0`. A name is applied to every listed script that has a property of that name.
 struct Script
 {
     std::vector<AssetId> scripts{};        ///< The script assets, in the order they run.

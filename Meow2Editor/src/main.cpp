@@ -48,6 +48,7 @@
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Platform/Window/WindowConfig.h>
+#include <Meow2/Scripting/DotNetLibrary.h>
 #include <Meow2/Scripting/ScriptComponents.h>
 
 #include <algorithm>
@@ -220,6 +221,9 @@ int main(int argc, char** argv)
     // it.
     Meow2::Physics::PhysicsLibrary physics{engineLog};
     Meow2::Physics2D::PhysicsLibrary2D physics2D{engineLog};
+    // The .NET runtime for C# scripts (techstack.md §3), started at the first one; like physics, it outlives the window
+    // and the asset commands, which use it. A runtime once loaded stays for the process (.NET can't be unloaded).
+    Meow2::Scripting::DotNetLibrary dotnet{engineLog, Meow2::Scripting::DotNetLibrary::defaultFolder()};
     Meow2::Editor::EditorWorld world{
         {.ids = ids, .jobs = jobs, .components = components, .assets = assets, .log = engineLog}};
     std::unique_ptr<Meow2::Editor::EditorRenderer> renderer;
@@ -258,8 +262,13 @@ int main(int argc, char** argv)
     Meow2::Editor::TilePainter tilePainter{commands, editor, world, appLog};
 
     // The material and texture commands (material.*, texture.*, mesh.slots) the asset windows and agents run.
-    Meow2::Editor::AssetCommands assetCommands{
-        {.commands = commands, .document = document, .assets = assets, .world = world, .jobs = jobs, .log = appLog}};
+    Meow2::Editor::AssetCommands assetCommands{{.commands = commands,
+                                                .document = document,
+                                                .assets = assets,
+                                                .world = world,
+                                                .jobs = jobs,
+                                                .log = appLog,
+                                                .dotnet = &dotnet}};
 
     Meow2::Editor::EditorMainWindow window{{.commands = commands,
                                             .settings = settings,
@@ -273,6 +282,7 @@ int main(int argc, char** argv)
                                             .headlessSize = headlessSize(*arguments, config, renderer.get()),
                                             .physics = &physics,
                                             .physics2D = &physics2D,
+                                            .dotnet = &dotnet,
                                             .assets = &assetCommands,
                                             .tilePainter = &tilePainter}};
     if (!arguments->headless)

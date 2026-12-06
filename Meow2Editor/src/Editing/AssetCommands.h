@@ -27,6 +27,11 @@ namespace Meow2::Jobs
 class JobSystem;
 } // namespace Meow2::Jobs
 
+namespace Meow2::Scripting
+{
+class DotNetLibrary;
+} // namespace Meow2::Scripting
+
 namespace Meow2::Editor
 {
 class EditorWorld;
@@ -41,6 +46,8 @@ struct AssetCommandsDeps
     EditorWorld& world;              ///< Its MaterialLibrary hears about edits, so the viewports show them at once.
     Jobs::JobSystem& jobs;           ///< Cooks textures for texture.image.
     Log::Logger& log;                ///< What happened.
+    Scripting::DotNetLibrary* dotnet =
+        nullptr; ///< Compiles C# scripts for script.describe; null: they report an error.
 };
 
 /// @brief Material and texture commands (owner request 2026-11-28: Unreal-style materials and a texture viewer).

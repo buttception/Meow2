@@ -25,6 +25,7 @@ Build output goes to `<build dir>/bin` (executables) and `<build dir>/lib` (libr
 | `MEOW2_BUILD_PLAYER` | ON | Build `Meow2Player` |
 | `MEOW2_BUILD_RENDERER` | ON | Build `Meow2Renderer` |
 | `MEOW2_SHADER_TOOLS` | ON | Download the pinned DXC ([Shaders](Shaders.md)) |
+| `MEOW2_SCRIPTING_DOTNET` | ON | C# scripts ([Scripting](Scripting.md#c-scripts)); needs the [.NET 10 SDK](#net-sdk). Off in the sanitizer presets |
 | `MEOW2_MSVC_MP` | OFF | MSVC `/MP`: each `cl.exe` compiles several files of a project at once. Only for Visual Studio solutions (`windows-vs2022`); Ninja already runs one `cl.exe` per file in parallel, so there it does nothing. See [Parallel builds](#parallel-builds) |
 
 The engine library is always built.
@@ -199,6 +200,20 @@ After each build, `windeployqt` (a Qt tool) copies the Qt DLLs and plugins the e
 - **Windows (self-hosted runner):** `ci.yml` sets `CMAKE_PREFIX_PATH=C:\Qt\6.12.0\msvc2022_64`, the install on the owner's PC.
 - **Linux (GitHub-hosted):** Ubuntu's own Qt is 6.4, too old. A plain workflow step installs [aqtinstall](https://github.com/miurahr/aqtinstall) 3.3.0 (pinned) and downloads Qt 6.12.0 `linux_gcc_64` from Qt's servers into `~/Qt`. GitHub's `actions/cache` keeps it between runs. No Qt install *action* is used: the repository only allows GitHub's own actions ([CI](CI.md#step-2--lock-down-actions-settings)), and a third-party action stops the whole workflow from starting.
 - **When Qt is upgraded,** change the version in both places together.
+
+## .NET SDK
+
+C# scripts (`MEOW2_SCRIPTING_DOTNET`) need the **.NET 10 SDK** to build: the build runs `dotnet build` on the managed
+host (`Meow2Engine/src/Scripting/DotNet/Managed/`, target `meow2_scripting_dotnet`), which also restores its one NuGet
+package, Roslyn (Microsoft.CodeAnalysis.CSharp 5.12.0), into the build folder. The result goes into `dotnet/` next to
+the executables.
+
+- **Windows:** `winget install Microsoft.DotNet.SDK.10`, then open a new prompt so `dotnet` is on `PATH`.
+- **Linux:** Microsoft's packages or `dotnet-install.sh` (the CI uses GitHub's `actions/setup-dotnet`).
+- **Without it** configure warns and builds without C# (`.cs` scripts are then reported and skipped); in CI (`CI` set)
+  it's an error, so CI never skips C# by accident.
+- **Running** C# scripts needs the .NET 10 runtime, which the SDK brings. The apps find it through `DOTNET_ROOT`, `PATH`
+  or the standard install folder. A machine without it runs everything except C# scripts, which say why.
 
 ## Linux packages
 

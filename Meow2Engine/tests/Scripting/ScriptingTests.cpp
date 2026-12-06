@@ -1,6 +1,6 @@
 /// @file
 /// @brief Tests for scripting: the language-neutral API table and the Script component, and the contract every
-///        language passes (Lua now; .NET later runs the same scenarios). Language tests skip in a build without it.
+///        language passes (Lua and C#, the same scenarios). Language tests skip in a build without it.
 
 #include <Meow2/Assets/SceneFile.h>
 #include <Meow2/Core/Events/EventBus.h>
@@ -31,6 +31,7 @@
 #include <map>
 #include <memory>
 #include <memory_resource>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -43,12 +44,25 @@ using namespace Meow2::Scripting;
 
 constexpr float c_step = 1.0F / 60.0F;
 
-/// @brief A scene with transforms and the Script component, scripts kept in memory, and input.
+/// @brief A scene with transforms and the Script component, scripts kept in memory, and input. A fixture for one
+///        language (language()) skips in a build without it; a C# one gets a DotNetLibrary over the host built next to
+///        the test executable.
 class ScriptTest : public ::testing::Test
 {
 protected:
     void SetUp() override
     {
+        if (const std::optional<ScriptLanguage> required = language())
+        {
+            if (!scriptLanguageAvailable(*required))
+            {
+                GTEST_SKIP() << "this build doesn't have the language (MEOW2_SCRIPTING_<LANG>)";
+            }
+            if (*required == ScriptLanguage::CSharp)
+            {
+                m_dotnet = std::make_unique<DotNetLibrary>(m_log, DotNetLibrary::defaultFolder());
+            }
+        }
         Scene::registerSceneComponents(m_components);
         registerScriptComponents(m_components);
         registerMore();
@@ -57,6 +71,12 @@ protected:
 
     /// @brief Registers further components before the pools are made (the physics tests').
     virtual void registerMore() {}
+
+    /// @brief The language the fixture's tests are written in; nothing for language-neutral tests.
+    [[nodiscard]] virtual std::optional<ScriptLanguage> language() const
+    {
+        return std::nullopt;
+    }
 
     /// @brief Adds a script to the in-memory "project".
     AssetId addScript(std::string path, std::string text)
@@ -105,7 +125,8 @@ protected:
                                     return fail(ErrorCode::NotFound, std::format("{} doesn't exist", path));
                                 }
                                 return found->second;
-                            }});
+                            },
+                            .dotnet = m_dotnet.get()});
     }
 
     /// @brief Whether any error contains a text.
@@ -133,19 +154,26 @@ protected:
     std::map<AssetId, ScriptSource> m_sources;
     std::map<std::string, std::string> m_files; ///< What `require` reads, by path.
     ScriptPhysics m_physics{};                  ///< The physics scripts see (set by the physics tests).
+    std::unique_ptr<DotNetLibrary> m_dotnet;    ///< C# fixtures' runtime (started by the first C# script).
 };
 
 /// @brief The contract in Lua: skipped in a build without it.
 class LuaScriptTest : public ScriptTest
 {
 protected:
-    void SetUp() override
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
     {
-        if (!scriptLanguageAvailable(ScriptLanguage::Lua))
-        {
-            GTEST_SKIP() << "this build has no Lua (MEOW2_SCRIPTING_LUA)";
-        }
-        ScriptTest::SetUp();
+        return ScriptLanguage::Lua;
+    }
+};
+
+/// @brief The contract in C#: skipped in a build without it.
+class CSharpScriptTest : public ScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::CSharp;
     }
 };
 } // namespace
@@ -521,14 +549,14 @@ return Big
 
 namespace
 {
-/// @brief The Lua contract with physics: a 3D and a 2D world and their scenes, built by startPhysics() once the test
-///        made its entities. Skipped in a build without physics.
-class LuaPhysicsTest : public LuaScriptTest
+/// @brief The contract with physics: a 3D and a 2D world and their scenes, built by startPhysics() once the test made
+///        its entities. Skipped in a build without physics (or the language).
+class PhysicsTest : public ScriptTest
 {
 protected:
     void SetUp() override
     {
-        LuaScriptTest::SetUp();
+        ScriptTest::SetUp();
         if (IsSkipped())
         {
             return;
@@ -624,6 +652,26 @@ protected:
     std::unique_ptr<Physics2D::PhysicsWorld2D> m_world2D;
     std::unique_ptr<Physics::PhysicsScene> m_bodies;
     std::unique_ptr<Physics2D::PhysicsScene2D> m_bodies2D;
+};
+
+/// @brief The physics contract in Lua.
+class LuaPhysicsTest : public PhysicsTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::Lua;
+    }
+};
+
+/// @brief The physics contract in C#.
+class CSharpPhysicsTest : public PhysicsTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::CSharp;
+    }
 };
 } // namespace
 
@@ -1026,4 +1074,521 @@ return Roller
     EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
     EXPECT_EQ(nameOf(ball), "Ground:2:-1|Ground|1");
     EXPECT_GT(position(ball).x, 0.3F) << "the impulse rolled it along x";
+}
+
+// ---- C# (#280): the same contract as Lua, in C# scripts on .NET -----------------------------------------------------
+
+// #280 T1: OnStart once per instance, then OnFixedUpdate and OnUpdate with their deltas, OnDestroy at the end; one
+//          script drives two entities with separate state.
+TEST_F(CSharpScriptTest, LifecycleOrder)
+{
+    const AssetId counter = addScript("Scripts/Counter.cs", R"(
+public class Counter : Script
+{
+    string calls = "";
+    int fixedSteps;
+    public void OnStart() => calls = "start";
+    public void OnFixedUpdate(float dt)
+    {
+        ++fixedSteps;
+        calls += ",fixed";
+        if (Math.Abs(dt - 1.0f / 60) > 1e-6f) throw new Exception($"fixed delta {dt}");
+    }
+    public void OnUpdate(float dt)
+    {
+        calls += ",update";
+        Entity.SetName($"{calls}#{fixedSteps}");
+    }
+    public void OnDestroy() => Log.Info("destroyed " + Entity.Name());
+}
+)");
+    const entt::entity a = make("A", {counter});
+    const entt::entity b = make("B", {counter});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    EXPECT_EQ(scene->instanceCount(), 2U);
+    scene->fixedUpdate(c_step);
+    scene->fixedUpdate(c_step);
+    scene->update(0.02F);
+    scene->fixedUpdate(c_step);
+    scene->update(0.02F);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(a).name, "start,fixed,fixed,update,fixed,update#3");
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(b).name, "start,fixed,fixed,update,fixed,update#3");
+    scene->shutdown();
+    EXPECT_EQ(scene->instanceCount(), 0U);
+    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+}
+
+// #280 T2: SetPosition and the generic Get/Set of LocalTransform move the entity; the hierarchy follows.
+TEST_F(CSharpScriptTest, MovesEntity)
+{
+    const AssetId mover = addScript("Scripts/Mover.cs", R"(
+public class Mover : Script
+{
+    public double Speed = 2;
+    public void OnUpdate(float dt)
+    {
+        double[] p = Entity.Position();
+        Entity.SetPosition(p[0] + Speed * dt, p[1], p[2]);
+        var s = (double[])Entity.Get("LocalTransform", "scale")!;
+        Entity.Set("LocalTransform", "scale", new double[] { s[0], 3, s[2] });
+    }
+}
+)");
+    const entt::entity box = make("Box", {mover});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    scene->update(0.5F);
+    scene->update(0.5F);
+    EXPECT_FLOAT_EQ(position(box).x, 2.0F);
+    EXPECT_FLOAT_EQ(m_scene.registry().get<Scene::LocalTransform>(box).value.scale.y, 3.0F);
+    m_transforms.update();
+    EXPECT_FLOAT_EQ(m_scene.registry().get<Scene::WorldTransform>(box).matrix._41, 2.0F);
+    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+}
+
+// #280 T3: Input reads held keys and presses per phase; an unknown key is an error with path and line.
+TEST_F(CSharpScriptTest, ReadsInput)
+{
+    const AssetId reader = addScript("Scripts/Reader.cs", R"(
+public class Reader : Script
+{
+    public void OnUpdate() => Entity.SetName($"{Input.IsDown("W")},{Input.WasPressed("space")}".ToLowerInvariant());
+    public void OnFixedUpdate()
+    {
+        if (Input.WasPressed("Space")) Entity.SetName("jump");
+    }
+}
+)");
+    const AssetId typo = addScript("Scripts/Typo.cs", "public class Typo : Script\n{\n"
+                                                      "    public void OnUpdate() => Input.IsDown(\"Wup\");\n}\n");
+    const entt::entity entity = make("Player", {reader});
+    make("Other", {typo});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+
+    m_input.submit(Input::KeyInput{.key = Input::Key::W, .down = true});
+    m_input.submit(Input::KeyInput{.key = Input::Key::Space, .down = true});
+    m_input.beginFrame();
+    scene->update(c_step);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "true,true");
+    scene->fixedUpdate(c_step);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "jump");
+    EXPECT_TRUE(anyError(*scene, "Scripts/Typo.cs:3: input.isDown: there's no key or mouse button 'Wup'"))
+        << (scene->errors().empty() ? std::string{} : scene->errors().front());
+}
+
+// #280 T4: scripts create entities, find them by name and ID, re-parent and destroy them.
+TEST_F(CSharpScriptTest, CreatesAndDestroysEntities)
+{
+    const AssetId spawnerScript = addScript("Scripts/Spawner.cs", R"(
+public class Spawner : Script
+{
+    public void OnStart()
+    {
+        Entity bullet = Scene.Create("Bullet");
+        bullet.SetPosition(1, 2, 3);
+        Check(Scene.Find("Bullet") == bullet, "found by name");
+        Check(Scene.FindById(bullet.Id()) == bullet, "found by id");
+        Check(Scene.Find("Nobody").IsNone, "nobody is none");
+        bullet.SetParent(Entity);
+        Check(bullet.Parent() == Entity, "parent");
+        Entity old = Scene.Find("Old");
+        old.Destroy();
+        Check(!old.Valid(), "destroyed");
+    }
+    static void Check(bool ok, string what)
+    {
+        if (!ok) throw new Exception(what);
+    }
+}
+)");
+    const entt::entity spawner = make("Spawner", {spawnerScript});
+    const entt::entity old = make("Old");
+    const entt::entity child = m_scene.create("OldChild");
+    m_transforms.add(child, {}, old);
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    EXPECT_FALSE(m_scene.contains(old));
+    EXPECT_FALSE(m_scene.contains(child));
+    entt::entity bullet = entt::null;
+    for (const auto [entity, name] : m_scene.registry().view<Scene::NameComponent>().each())
+    {
+        if (name.name == "Bullet")
+        {
+            bullet = entity;
+        }
+    }
+    ASSERT_TRUE(bullet != entt::null);
+    EXPECT_FLOAT_EQ(position(bullet).z, 3.0F);
+    EXPECT_EQ(m_scene.registry().get<Scene::Parent>(bullet).entity, spawner);
+}
+
+// #280 T5: a compile error is reported as path:line and makes no instance; the others run.
+TEST_F(CSharpScriptTest, CompileErrorHasFileAndLine)
+{
+    const AssetId broken = addScript("Scripts/Broken.cs", "public class Broken : Script\n{\n"
+                                                          "    public void OnStart() { int x = \"text\"; }\n}\n");
+    const AssetId fine = addScript("Scripts/Fine.cs", "public class Fine : Script {}");
+    make("A", {broken, fine});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_EQ(report.size(), 1U);
+    EXPECT_NE(report[0].find("Scripts/Broken.cs:3: error CS"), std::string::npos) << report[0];
+    EXPECT_EQ(scene->instanceCount(), 1U);
+}
+
+// #280 T6: an exception stops that instance only, once, with path and line; another entity's instance runs on.
+TEST_F(CSharpScriptTest, RuntimeErrorStopsInstance)
+{
+    const AssetId failing = addScript("Scripts/Failing.cs", R"(
+public class Failing : Script
+{
+    int ticks;
+    public void OnUpdate()
+    {
+        ++ticks;
+        if (Entity.Name() == "Bad")
+        {
+            string? nothing = null;
+            _ = nothing!.Length;
+        }
+        Entity.Set("LocalTransform", "position", new double[] { ticks, 0, 0 });
+    }
+}
+)");
+    const entt::entity bad = make("Bad", {failing});
+    const entt::entity good = make("Good", {failing});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    for (int i = 0; i < 3; ++i)
+    {
+        scene->update(c_step);
+    }
+    EXPECT_EQ(scene->stoppedCount(), 1U);
+    ASSERT_EQ(scene->errors().size(), 1U) << "logged once, not every frame";
+    EXPECT_NE(scene->errors()[0].find("Scripts/Failing.cs:11: NullReferenceException"), std::string::npos)
+        << scene->errors()[0];
+    EXPECT_NE(scene->errors()[0].find("onUpdate"), std::string::npos) << scene->errors()[0];
+    EXPECT_FLOAT_EQ(position(good).x, 3.0F);
+    EXPECT_FLOAT_EQ(position(bad).x, 0.0F);
+}
+
+// #280 T7: a changed script keeps its instances' field values and uses the new code, a stopped one starts again;
+//          an edit that doesn't compile keeps the old code running.
+TEST_F(CSharpScriptTest, HotReloadKeepsState)
+{
+    const AssetId script = addScript("Scripts/Tick.cs", R"(
+public class Tick : Script
+{
+    int count;
+    public void OnUpdate() { ++count; Entity.SetName("v1:" + count); }
+}
+)");
+    const entt::entity entity = make("Ticker", {script});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    ASSERT_TRUE(scene->build().empty());
+    scene->update(c_step);
+    scene->update(c_step);
+    EXPECT_TRUE(scene->reloadChanged().empty()) << "nothing changed";
+
+    m_sources[script].text =
+        "public class Tick : Script { int count; public void OnUpdate() => throw new Exception(\"broken\" + count); }";
+    EXPECT_TRUE(scene->reloadChanged().empty());
+    scene->update(c_step);
+    EXPECT_EQ(scene->stoppedCount(), 1U);
+    EXPECT_TRUE(anyError(*scene, "Exception: broken2")) << "the field moved to the new code";
+
+    m_sources[script].text = "public class Tick : Script\n{ public void OnUpdate( }\n";
+    const std::vector<std::string> broken = scene->reloadChanged();
+    ASSERT_EQ(broken.size(), 1U);
+    EXPECT_NE(broken[0].find("Scripts/Tick.cs:2:"), std::string::npos) << broken[0];
+
+    m_sources[script].text = R"(
+public class Tick : Script
+{
+    int count;
+    public void OnUpdate() { count += 10; Entity.SetName("v2:" + count); }
+}
+)";
+    EXPECT_TRUE(scene->reloadChanged().empty());
+    EXPECT_EQ(scene->stoppedCount(), 0U);
+    scene->update(c_step);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "v2:12");
+}
+
+// #280 T8: public fields are properties; an entity's overrides apply before OnStart, others keep the defaults, and
+//          bad text and unknown names are reported.
+TEST_F(CSharpScriptTest, PropertiesOverrideDefaults)
+{
+    const AssetId mover = addScript("Scripts/Mover.cs", R"(
+public class Mover : Script
+{
+    public float Speed = 2;
+    public string Label = "a";
+    public bool Enabled = true;
+    public Vector3 Offset = new(1, 2, 3);
+    public int Count = 3;
+    public void OnStart() => Entity.SetName(FormattableString.Invariant($"{Speed}|{Label}|{Enabled}|{Offset.Z}|{Count}"));
+}
+)");
+    const entt::entity tuned = make("Tuned", {mover});
+    m_scene.registry().get<Script>(tuned).properties = {"Speed=5.5", "Label=hello", "Enabled=false", "Offset=4 5 6",
+                                                        "Count=7"};
+    const entt::entity plain = make("Plain", {mover});
+    const entt::entity wrong = make("Wrong", {mover});
+    m_scene.registry().get<Script>(wrong).properties = {"Speed=fast", "Missing=1", "nonsense"};
+
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    EXPECT_EQ(report.size(), 3U);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(tuned).name, "5.5|hello|False|6|7");
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(plain).name, "2|a|True|3|3");
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(wrong).name, "2|a|True|3|3");
+    EXPECT_TRUE(anyError(*scene, "Scripts/Mover.cs: property Speed: 'fast' isn't a number"));
+    EXPECT_TRUE(anyError(*scene, "none of its scripts has a property Missing"));
+}
+
+// #280 T9: describeScript() lists the public fields of plain types with their defaults, sorted; not private, readonly,
+//          static or `_` ones, nor other types; a script that doesn't compile is refused with path and line.
+TEST_F(CSharpScriptTest, DescribesProperties)
+{
+    const Result<std::vector<ScriptProperty>> properties = describeScript({.path = "Scripts/S.cs", .text = R"(
+public class S : Script
+{
+    public double Speed = 2.5;
+    public int Count = 3;
+    public string Name = "x";
+    public bool On = true;
+    public double[] Path = { 1, 2 };
+    public Vector3 Dir = new(0, 1, 0);
+    public readonly int Fixed = 1;
+    public int _private = 1;
+    public static int Shared = 1;
+    public List<int> Things = new();
+    int hidden = 1;
+    public int Hidden => hidden;
+}
+)"},
+                                                                          {}, m_dotnet.get());
+    ASSERT_TRUE(properties) << properties.error().message;
+    std::vector<std::string> names;
+    for (const ScriptProperty& property : *properties)
+    {
+        names.push_back(property.name);
+    }
+    EXPECT_EQ(names, (std::vector<std::string>{"Count", "Dir", "Name", "On", "Path", "Speed"}));
+    ASSERT_EQ(properties->size(), 6U);
+    EXPECT_EQ((*properties)[0].value, ScriptValue{std::int64_t{3}});
+    EXPECT_EQ((*properties)[1].value, (ScriptValue{std::vector<double>{0.0, 1.0, 0.0}}));
+    EXPECT_EQ((*properties)[2].value, ScriptValue{std::string{"x"}});
+    EXPECT_EQ((*properties)[3].value, ScriptValue{true});
+    EXPECT_EQ((*properties)[4].value, (ScriptValue{std::vector<double>{1.0, 2.0}}));
+    EXPECT_EQ((*properties)[5].value, ScriptValue{2.5});
+
+    const Result<std::vector<ScriptProperty>> broken =
+        describeScript({.path = "Scripts/Bad.cs", .text = "public class Bad : Script\n{\n    public int X = ;\n}\n"},
+                       {}, m_dotnet.get());
+    ASSERT_FALSE(broken);
+    EXPECT_NE(broken.error().message.find("Scripts/Bad.cs:3:"), std::string::npos) << broken.error().message;
+}
+
+// #280 T11: every scriptApi() function has a generated C# member: a static class per module (Pascal case), the entity
+//           module's as extension methods; read by a script through reflection.
+TEST_F(CSharpScriptTest, EveryApiFunctionBound)
+{
+    const AssetId lister = addScript("Scripts/Lister.cs", R"(
+using System.Reflection;
+public class Lister : Script
+{
+    public void OnStart()
+    {
+        var names = new List<string>();
+        foreach (Type type in typeof(EntityFunctions).Assembly.GetExportedTypes())
+        {
+            if (type.Namespace != "Meow2" || !type.IsAbstract || !type.IsSealed) continue; // static classes
+            string module = type == typeof(EntityFunctions) ? "entity" : type.Name.ToLowerInvariant();
+            foreach (MethodInfo method in type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            {
+                names.Add(module + "." + char.ToLowerInvariant(method.Name[0]) + method.Name[1..]);
+            }
+        }
+        names.Sort(StringComparer.Ordinal);
+        Entity.SetName(string.Join(" ", names));
+    }
+}
+)");
+    const entt::entity entity = make("Lister", {lister});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    std::set<std::string> expected;
+    for (const ApiFunction& function : scriptApi())
+    {
+        expected.insert(std::format("{}.{}", function.module, function.name));
+    }
+    std::set<std::string> bound;
+    const std::string& names = m_scene.registry().get<Scene::NameComponent>(entity).name;
+    for (std::size_t at = 0; at < names.size();)
+    {
+        const std::size_t end = std::min(names.find(' ', at), names.size());
+        bound.insert(names.substr(at, end - at));
+        at = end + 1;
+    }
+    EXPECT_EQ(bound, expected);
+}
+
+// #280 T12: a .lua and a .cs script on one entity both run, in list order, on the same API.
+TEST_F(CSharpScriptTest, SideBySideWithLua)
+{
+    if (!scriptLanguageAvailable(ScriptLanguage::Lua))
+    {
+        GTEST_SKIP() << "this build has no Lua";
+    }
+    const AssetId lua = addScript("Scripts/First.lua", R"(
+return { onStart = function(self) self.entity:setName(self.entity:name() .. "+lua") end }
+)");
+    const AssetId cs = addScript("Scripts/Second.cs", R"(
+public class Second : Script
+{
+    public void OnStart() => Entity.SetName(Entity.Name() + "+cs");
+}
+)");
+    const entt::entity entity = make("Both", {lua, cs});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    EXPECT_EQ(scene->instanceCount(), 2U);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "Both+lua+cs");
+}
+
+// #280 T13: without a DotNetLibrary (an app that runs no C#), a .cs script is reported and skipped; the rest runs.
+TEST_F(ScriptTest, CSharpWithoutLibrary)
+{
+    const AssetId cs = addScript("Scripts/Thing.cs", "public class Thing : Script {}");
+    make("A", {cs});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_EQ(report.size(), 1U);
+    EXPECT_NE(report[0].find("Scripts/Thing.cs: this app runs no C# scripts"), std::string::npos) << report[0];
+    EXPECT_EQ(scene->instanceCount(), 0U) << "a script that doesn't load makes no instances";
+    EXPECT_FALSE(describeScript({.path = "Scripts/Thing.cs", .text = ""}, {}));
+}
+
+// #280 T10: forces and velocities from C#, and contact and sensor callbacks on both entities (a ball falls through a
+//           sensor onto a floor); a body function without a body is an error.
+TEST_F(CSharpPhysicsTest, CollisionsAndForces)
+{
+    const AssetId pusher = addScript("Scripts/Pusher.cs", R"(
+public class Pusher : Script
+{
+    public void OnStart()
+    {
+        Entity.SetVelocity(1, 0, 0);
+        Entity.AddImpulse(0, 2);
+    }
+    public void OnFixedUpdate() => Entity.AddForce(0, 0, 10);
+}
+)");
+    const AssetId bodiless = addScript("Scripts/Bodiless.cs", "public class Bodiless : Script { public void "
+                                                              "OnStart() => Entity.AddForce(1, 0, 0); }");
+    const AssetId listener = addScript("Scripts/Listener.cs", R"(
+public class Listener : Script
+{
+    static readonly Dictionary<string, string> s_seen = new();
+    Entity report = Entity.None;
+    void Note(string text)
+    {
+        string name = Entity.Name();
+        s_seen[name] = s_seen.GetValueOrDefault(name, "") + text + ";";
+    }
+    public void OnUpdate()
+    {
+        if (report.IsNone) report = Scene.Find("Report");
+        if (Entity.Name() == "Floor")
+        {
+            report.SetName($"{s_seen.GetValueOrDefault("Ball")}|{s_seen.GetValueOrDefault("Floor")}|{s_seen.GetValueOrDefault("Zone")}");
+        }
+    }
+    public void OnCollisionEnter(Entity other, double[] point, double[] normal) =>
+        Note(FormattableString.Invariant($"enter:{other.Name()}:{normal[1]:0}:{point.Length}"));
+    public void OnCollisionExit(Entity other) => Note("exit:" + other.Name());
+    public void OnTriggerEnter(Entity other) => Note("in:" + other.Name());
+    public void OnTriggerExit(Entity other) => Note("out:" + other.Name());
+}
+)");
+    const entt::entity pushed = makeAt("Pushed", {20.0F, 10.0F, 0.0F}, {pusher});
+    m_scene.registry().emplace<Physics::RigidBody>(
+        pushed, Physics::RigidBody{.mass = 1.0F, .linearDamping = 0.0F, .gravityScale = 0.0F});
+    m_scene.registry().emplace<Physics::Collider>(pushed, Physics::Collider{.shape = Physics::ColliderShape::Sphere});
+    makeAt("Ghost", {}, {bodiless});
+    const entt::entity floor = makeAt("Floor", {0.0F, -0.5F, 0.0F}, {listener});
+    m_scene.registry().emplace<Physics::Collider>(floor, Physics::Collider{.size = {20.0F, 1.0F, 20.0F}});
+    const entt::entity zone = makeAt("Zone", {0.0F, 1.5F, 0.0F}, {listener});
+    m_scene.registry().emplace<Physics::Collider>(zone, Physics::Collider{.size = {4.0F, 0.5F, 4.0F}, .sensor = true});
+    const entt::entity ball = makeAt("Ball", {0.0F, 3.0F, 0.0F}, {listener});
+    m_scene.registry().emplace<Physics::RigidBody>(ball);
+    m_scene.registry().emplace<Physics::Collider>(ball, Physics::Collider{.shape = Physics::ColliderShape::Sphere});
+    const entt::entity reportEntity = make("Report");
+    startPhysics();
+
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_EQ(report.size(), 1U);
+    EXPECT_NE(report[0].find("no physics body"), std::string::npos) << report[0];
+    play(*scene, 120);
+    EXPECT_EQ(scene->errors().size(), 1U) << "only the bodiless one";
+
+    // 1 m/s along x kept, 2 N·s on 1 kg upwards, 10 N for 2 s along z.
+    const Math::Vec3 velocity = m_world->linearVelocity(*m_bodies->bodyOf(pushed));
+    EXPECT_NEAR(velocity.x, 1.0F, 0.05F);
+    EXPECT_NEAR(velocity.y, 2.0F, 0.05F);
+    EXPECT_NEAR(velocity.z, 20.0F, 0.5F);
+
+    const std::string seen = nameOf(reportEntity);
+    const std::string ballSeen = seen.substr(0, seen.find('|'));
+    const std::size_t in = ballSeen.find("in:Zone;");
+    const std::size_t out = ballSeen.find("out:Zone;");
+    const std::size_t landed = ballSeen.find("enter:Floor:-1:3;");
+    ASSERT_NE(in, std::string::npos) << seen;
+    ASSERT_NE(out, std::string::npos) << seen;
+    ASSERT_NE(landed, std::string::npos) << seen;
+    EXPECT_LT(in, out);
+    EXPECT_LT(out, landed);
+    EXPECT_NE(seen.find("|enter:Ball:1:3;"), std::string::npos) << seen;
+    EXPECT_NE(seen.find("|in:Ball;out:Ball;"), std::string::npos) << seen;
+}
+
+// #280 T10: physics queries from C#: a raycast's Record (entity, distance, normal; `ignore` skips one) and an overlap.
+TEST_F(CSharpPhysicsTest, QueriesFindEntities)
+{
+    const AssetId eye = addScript("Scripts/Eye.cs", R"(
+public class Eye : Script
+{
+    public void OnUpdate()
+    {
+        Entity wall = Scene.Find("Wall");
+        Record? hit = Physics.Raycast(new double[] { 0, 1, 0 }, new double[] { 0, 0, 1 }, 100);
+        Record? ignored = Physics.Raycast(new double[] { 0, 1, 0 }, new double[] { 0, 0, 1 }, 100, wall);
+        Entity[] near = Physics.OverlapSphere(new double[] { 0, 1, 5 }, 1);
+        Entity.SetName(FormattableString.Invariant(
+            $"{hit!.GetEntity("entity").Name()}|{hit.GetNumber("distance"):0.00}|{hit.GetNumbers("normal")[2]:0.00}|{ignored == null}|{near.Length}"));
+    }
+}
+)");
+    const entt::entity wall = makeAt("Wall", {0.0F, 1.0F, 5.0F});
+    m_scene.registry().emplace<Physics::Collider>(wall, Physics::Collider{.size = {2.0F, 2.0F, 1.0F}});
+    const entt::entity viewer = makeAt("Eye", {}, {eye});
+    startPhysics();
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    play(*scene, 1);
+    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(nameOf(viewer), "Wall|4.50|-1.00|True|1");
 }

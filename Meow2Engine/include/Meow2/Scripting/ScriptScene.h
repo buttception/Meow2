@@ -9,6 +9,7 @@
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
+#include <Meow2/Scripting/DotNetLibrary.h>
 #include <Meow2/Scripting/ScriptApi.h>
 #include <Meow2/Scripting/ScriptComponents.h>
 
@@ -31,7 +32,8 @@ namespace Meow2::Scripting
 /// @brief The languages scripts can be written in, picked by a script file's extension.
 enum class ScriptLanguage : std::uint8_t
 {
-    Lua, ///< `.lua`: Lua 5.4 (MEOW2_SCRIPTING_LUA).
+    Lua,    ///< `.lua`: Lua 5.4 (MEOW2_SCRIPTING_LUA).
+    CSharp, ///< `.cs`: C# on .NET (MEOW2_SCRIPTING_DOTNET), through a DotNetLibrary.
 };
 
 /// @brief The language of a script file, by its extension (any case).
@@ -71,12 +73,15 @@ struct ScriptProperty
 /// Properties are the table's values that are flags, numbers, texts or lists of numbers, by name; functions, other
 /// tables and names starting with `_` (private by convention) aren't. A top level that runs too long (an endless
 /// loop) is stopped.
+/// C# scripts are compiled instead: their properties are the public fields of plain types (bool, numbers, text, arrays,
+/// vectors) not starting with `_`, with the values a fresh object has.
 /// @param source   The script.
 /// @param readFile Reads what it `require`s; unset: require fails.
+/// @param dotnet   The .NET runtime for C# scripts (started here if it isn't yet); null: C# scripts fail.
 /// @return The properties sorted by name, or why the script doesn't load (with file and line), or Unsupported for a
 ///         language this build doesn't have.
-[[nodiscard]] Result<std::vector<ScriptProperty>> describeScript(const ScriptSource& source,
-                                                                 const ReadScriptFile& readFile);
+[[nodiscard]] Result<std::vector<ScriptProperty>>
+describeScript(const ScriptSource& source, const ReadScriptFile& readFile, DotNetLibrary* dotnet = nullptr);
 
 /// @brief What a ScriptScene works on. Plain data (references); everything must outlive it.
 struct ScriptSceneDeps
@@ -89,6 +94,7 @@ struct ScriptSceneDeps
     const Input::InputSystem* input = nullptr;  ///< What `input.*` reads; null: nothing is ever down.
     ScriptPhysics physics{};                    ///< What scripts' physics functions use; events come from it.
     ReadScriptFile readFile{};                  ///< Reads files scripts `require`; unset: require fails.
+    DotNetLibrary* dotnet = nullptr;            ///< Runs C# scripts (started at the first one); null: they fail.
 };
 
 /// @brief Runs a scene's scripts: one instance of each script per entity whose Script lists it.

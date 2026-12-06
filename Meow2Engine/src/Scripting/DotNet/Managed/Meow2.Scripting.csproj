@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The managed half of Meow2's C# scripting (techstack.md §3, M10): the host the engine starts through hostfxr, the
+    Roslyn compiler for scripts, and the types scripts use (Meow2.Script, Meow2.Entity, ...). Built by CMake
+    (cmake/Meow2DotNet.cmake) with `dotnet build` into the `dotnet/` folder next to the exes; its bin/ and obj/
+    go to the build folder, never here.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Meow2.Scripting</AssemblyName>
+    <RootNamespace>Meow2</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- A component loaded by a native host: a runtimeconfig.json, and its packages copied next to it. -->
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+    <!-- Roslyn's messages in English only: no satellite folders for 13 languages. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Roslyn, to compile scripts in memory (MIT; owner-approved 2026-12-06). -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+  </ItemGroup>
+</Project>

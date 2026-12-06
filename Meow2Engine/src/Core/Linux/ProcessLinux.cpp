@@ -1,8 +1,11 @@
 /// @file
-/// @brief Linux/Android implementation of Meow2::executablePath() and Meow2::systemFontDirectory().
+/// @brief Linux/Android implementation of Meow2::executablePath(), Meow2::systemFontDirectory() and
+///        Meow2::environmentVariable().
 
 #include "Meow2/Core/Process.h"
 
+#include <cstdlib>
+#include <string>
 #include <system_error>
 
 namespace Meow2
@@ -23,5 +26,17 @@ std::filesystem::path systemFontDirectory()
 {
     // Fontconfig's standard root; Android has no such folder, and its apps bundle their fonts.
     return "/usr/share/fonts";
+}
+
+std::optional<std::filesystem::path::string_type> environmentVariable(std::string_view name)
+{
+    const std::string key{name};
+    // getenv isn't safe against setenv on another thread; the engine never sets variables.
+    const char* value = std::getenv(key.c_str()); // NOLINT(concurrency-mt-unsafe)
+    if (value == nullptr || *value == '\0')
+    {
+        return std::nullopt;
+    }
+    return std::string{value};
 }
 } // namespace Meow2
