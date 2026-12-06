@@ -10,12 +10,16 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [0.12.0] — 2026-12-06
 
-M11, audio: music, effects and 3D sounds on entities, played when the game starts or from scripts, heard in the editor's Play.
+M11, audio: music, effects and 3D and 2D sounds on entities, played when the game starts or from scripts, mixed through buses with fades, ducking and effects, heard in the editor's Play.
 
 ### Added
 - Sound, on miniaudio: give an entity an `AudioSource` (a sound, its bus, volume, pitch, loop, whether it starts with the game, and for 3D sounds the distances it fades over) and it plays when the game starts; 3D sources are placed where their entity is and followed as it moves, heard from an `AudioListener` (or the main camera). Sounds mix into the master, music, effects and ui buses, whose volumes are in the editor's Settings. `.wav`, `.mp3`, `.flac` and `.ogg` files are sound assets: small ones are decoded once, large ones (music) streamed as they play, changeable per sound (`sound.setSettings`). (#283)
 - Scripts play sound: `self.entity:playSound()`, `stopSound`, `setSoundVolume` with fades, and `audio.play(sound, { bus = "ui", volume = 0.5, at = entity })` for one-shots, plus bus volumes for a game's sound settings; the same in C# (`Entity.PlaySound()`, `Audio.Play(sound, new Record { { "volume", 0.5 } })`). (#283)
 - The editor plays sound in Play and pauses it with Pause; double-clicking a sound in the Assets dock plays it, and the Inspector's sound field lists the project's sounds by path. Agents get `sound.info`, `sound.setSettings`, `sound.preview`, `sound.stopPreview` and `audio.state` over MCP. (#283)
+- Mixing: a `voice` bus for dialogue; buses fade (`audio.fadeBus("music", 0, 2)`), duck under another bus (music lowered while a voice plays) and run effects: low-pass, high-pass, echo and reverb. Each bus's ducking and effects are scene settings (`MusicBus`, `VoiceBus`, … in the Scene settings dock and the `.m2scene`), and scripts change them while the game runs (`audio.setBusMix("effects", { lowPass = true })`). (#285)
+- Variation: sound groups (`.m2soundgroup`, made from the Assets dock and edited in their own window) play one of several sounds each time, at random, never the same twice, in order or shuffled; an `AudioSource` (and `audio.play`) can vary each play's volume and pitch. A scene's random picks repeat for the same seed. (#285)
+- 2D sound: in a 2D scene, sources are panned by how far left or right of the listener they are and fade with their distance in the plane, not with the camera's distance from it. (#285)
+- The editor's Audio dock shows every bus (volume, level, ducking, effects) and every voice playing; a selected `AudioSource` shows its near and far ranges in the viewport. Agents get `soundGroup.create`, `soundGroup.info` and `soundGroup.set`, and `audio.state` reports the buses' mixes and the voices. (#285)
 
 ### Fixed
 - A script's physics callback no longer gets an entity that an earlier callback of the same step destroyed: it gets nil (C#: `Entity.None`), as for any entity that's gone. (#283)

@@ -4,6 +4,7 @@
 #include <Meow2/Audio/AudioComponents.h>
 #include <Meow2/Audio/AudioScene.h>
 #include <Meow2/Scene/Camera.h>
+#include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
 #include <DirectXMath.h>
@@ -60,12 +61,40 @@ std::vector<entt::entity> inIdOrder(Scene::Scene::Registry& registry)
 
 AudioScene::AudioScene(const AudioSceneDeps& deps)
     : m_deps(deps)
+    , m_random(deps.seed != 0 ? Math::Random{deps.seed} : Math::Random::fromEntropy())
 {
 }
 
 AudioScene::~AudioScene()
 {
     stopAll();
+    // The buses back as they were before the game: no ducking, no effects, no fade (the volumes are settings, kept).
+    if (m_appliedMix)
+    {
+        for (std::size_t bus = 0; bus < c_busCount; ++bus)
+        {
+            m_deps.audio.setBusMix(static_cast<Bus>(bus), BusMix{});
+            m_deps.audio.fadeBus(static_cast<Bus>(bus), 1.0F);
+        }
+        m_deps.audio.update();
+    }
+}
+
+void AudioScene::applyMix()
+{
+    const AudioMix mix = audioMix(m_deps.scene);
+    if (m_appliedMix && *m_appliedMix == mix)
+    {
+        return;
+    }
+    for (std::size_t bus = 0; bus < c_busCount; ++bus)
+    {
+        if (!m_appliedMix || m_appliedMix->buses[bus] != mix.buses[bus])
+        {
+            m_deps.audio.setBusMix(static_cast<Bus>(bus), mix.buses[bus]);
+        }
+    }
+    m_appliedMix = mix;
 }
 
 void AudioScene::start()
@@ -98,6 +127,7 @@ std::optional<entt::entity> AudioScene::findListener() const
 void AudioScene::update()
 {
     auto& registry = m_deps.scene.registry();
+    applyMix();
     Math::Vec3 forward{0.0F, 0.0F, 1.0F};
     Math::Vec3 up{0.0F, 1.0F, 0.0F};
     m_listener = {};
@@ -109,6 +139,10 @@ void AudioScene::update()
             m_listener = {m._41, m._42, m._43};
             forward = axis(m._31, m._32, m._33, forward);
             up = axis(m._21, m._22, m._23, up);
+        }
+        if (const auto* settings = registry.try_get<AudioListener>(*listener))
+        {
+            m_deps.audio.setPlanarWidth(settings->panWidth2D);
         }
     }
     m_deps.audio.setListener(m_listener, forward, up);
@@ -146,22 +180,23 @@ Result<VoiceId> AudioScene::play(entt::entity entity, float fadeInSeconds)
         return fail(ErrorCode::NotFound, "the entity has no AudioSource with a sound");
     }
     stop(entity);
-    Result<SoundId> sound = m_deps.sounds.get(source->sound);
+    Result<SoundChoice> sound = m_deps.sounds.pick(source->sound, m_random);
     if (!sound)
     {
         return Unexpected<Error>{sound.error()};
     }
     const PlayDesc desc{.bus = toBus(source->bus),
-                        .volume = source->volume,
-                        .pitch = source->pitch,
+                        .volume = source->volume * sound->volume * varied(m_random, source->volumeVariation),
+                        .pitch = source->pitch * sound->pitch * varied(m_random, source->pitchVariation),
                         .loop = source->loop,
                         .spatial = source->spatial,
                         .position = worldPosition(registry, entity),
                         .minDistance = source->minDistance,
                         .maxDistance = source->maxDistance,
                         .rolloff = source->rolloff,
-                        .fadeInSeconds = fadeInSeconds};
-    Result<VoiceId> voice = m_deps.audio.play(*sound, desc);
+                        .fadeInSeconds = fadeInSeconds,
+                        .planar = Scene::is2D(m_deps.scene)};
+    Result<VoiceId> voice = m_deps.audio.play(sound->sound, desc);
     if (!voice)
     {
         MEOW2_LOG_WARN(m_deps.log, "Audio: a source can't play: {}", voice.error().message);
@@ -197,14 +232,18 @@ void AudioScene::setVolume(entt::entity entity, float volume, float fadeSeconds)
     }
 }
 
-Result<VoiceId> AudioScene::playSound(AssetId sound, const PlayDesc& desc)
+Result<VoiceId> AudioScene::playSound(AssetId sound, const PlayDesc& desc, float volumeVariation, float pitchVariation)
 {
-    Result<SoundId> loaded = m_deps.sounds.get(sound);
+    Result<SoundChoice> loaded = m_deps.sounds.pick(sound, m_random);
     if (!loaded)
     {
         return Unexpected<Error>{loaded.error()};
     }
-    Result<VoiceId> voice = m_deps.audio.play(*loaded, desc);
+    PlayDesc voiceDesc = desc;
+    voiceDesc.volume *= loaded->volume * varied(m_random, volumeVariation);
+    voiceDesc.pitch *= loaded->pitch * varied(m_random, pitchVariation);
+    voiceDesc.planar = desc.spatial && Scene::is2D(m_deps.scene);
+    Result<VoiceId> voice = m_deps.audio.play(loaded->sound, voiceDesc);
     if (voice)
     {
         m_oneShots.push_back(*voice);

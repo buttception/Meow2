@@ -128,7 +128,49 @@ public:
     /// @return Its linear gain, 0..1 (0 for Count).
     [[nodiscard]] float busVolume(Bus bus) const;
 
-    /// @brief Forgets voices that have finished. Call once a frame on the main thread.
+    /// @brief Fades a bus to a level, a multiplier on top of its volume (so a game's sound settings and a fade in
+    ///        gameplay don't overwrite each other). Applied by update().
+    /// @param bus         The bus (not Count).
+    /// @param level       Where it goes, clamped to 0..1 (1: as its volume says).
+    /// @param fadeSeconds How long it takes (0: at the next update()).
+    void fadeBus(Bus bus, float level, float fadeSeconds = 0.0F);
+
+    /// @brief How loud a bus is now beyond its volume: its fade times its ducking.
+    /// @param bus The bus.
+    /// @return 0..1 (1: neither faded nor ducked); 0 for Count.
+    [[nodiscard]] float busLevel(Bus bus) const;
+
+    /// @brief Whether a bus is being ducked now (its trigger bus has a voice playing).
+    /// @param bus The bus.
+    /// @return True while ducked or on its way down.
+    [[nodiscard]] bool busDucked(Bus bus) const;
+
+    /// @brief Sets a bus's ducking and effects. Effects take effect at once; ducking at the next update().
+    /// @param bus The bus (not Count).
+    /// @param mix What to do; out-of-range values are clamped (BusMix's ranges). A bus can't duck under itself.
+    /// @note Reverb needs a mono or stereo output; with more channels it's left out (with a warning).
+    void setBusMix(Bus bus, const BusMix& mix);
+
+    /// @brief A bus's ducking and effects, as set (after clamping).
+    /// @param bus The bus.
+    /// @return Its mix; the default for Count.
+    [[nodiscard]] BusMix busMix(Bus bus) const;
+
+    /// @brief How far to the side a planar (2D) voice is fully panned (PlayDesc::planar).
+    /// @param metres Distance along X from the listener, > 0 (default 10).
+    void setPlanarWidth(float metres);
+
+    /// @brief The planar pan width (setPlanarWidth()).
+    /// @return Metres.
+    [[nodiscard]] float planarWidth() const;
+
+    /// @brief The voices not finished yet, for debug views and tests, in the order they started.
+    /// @return A snapshot.
+    [[nodiscard]] std::vector<VoiceInfo> voices() const;
+
+    /// @brief Forgets voices that have finished, moves bus fades and ducking along, and places planar voices. Call
+    ///        once a frame on the main thread. Fades and ducking follow the mixer's clock, so they keep time in
+    ///        AudioOutput::Manual too (as frames are read).
     void update();
 
     /// @brief Mixes the next frames into a buffer (AudioOutput::Manual only).

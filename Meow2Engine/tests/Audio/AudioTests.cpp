@@ -5,6 +5,7 @@
 
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Assets/SceneFile.h>
+#include <Meow2/Assets/Sound/SoundGroup.h>
 #include <Meow2/Assets/Sound/SoundSettings.h>
 #include <Meow2/Audio/AudioComponents.h>
 #include <Meow2/Audio/AudioScene.h>
@@ -15,9 +16,11 @@
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/Math/Random.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Scene/Camera.h>
 #include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
@@ -32,6 +35,8 @@
 #include <memory>
 #include <memory_resource>
 #include <numbers>
+#include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -567,4 +572,430 @@ TEST_F(AudioSceneTest, PlayStopFromCode)
     EXPECT_TRUE(m_audio->isPlaying(*oneShot));
     m_audioScene.reset();
     EXPECT_EQ(m_audio->stats().voices, 0U);
+}
+
+// ---- #284: bus fades, ducking, effects, 2D placement, voices, sound groups, variation, the scene's mix ----
+
+namespace
+{
+/// @brief Mixes `seconds` of sound in 10 ms steps, calling update() after each (as frames pass in a running game).
+std::vector<float> run(AudioSystem& audio, double seconds)
+{
+    constexpr std::size_t c_step = c_rate / 100;
+    std::vector<float> all;
+    for (double done = 0.0; done < seconds; done += 0.01)
+    {
+        std::vector<float> chunk(c_step * c_channels);
+        audio.readFrames(chunk);
+        audio.update();
+        all.insert(all.end(), chunk.begin(), chunk.end());
+    }
+    return all;
+}
+
+/// @brief A text file's bytes.
+std::vector<std::byte> bytesOf(std::string_view text)
+{
+    const auto bytes = std::as_bytes(std::span{text.data(), text.size()});
+    return {bytes.begin(), bytes.end()};
+}
+
+/// @brief The last `frames` frames of interleaved stereo samples.
+std::vector<float> tail(const std::vector<float>& samples, std::size_t frames)
+{
+    return {samples.end() - static_cast<std::ptrdiff_t>(frames * c_channels), samples.end()};
+}
+
+/// @brief A mono sine WAV of a frequency.
+std::vector<std::byte> toneWav(std::uint32_t frames, double hertz)
+{
+    return makeWav(frames, 1, c_rate, [hertz](std::uint32_t frame, std::uint32_t)
+                   { return 0.5F * static_cast<float>(std::sin(2.0 * std::numbers::pi * hertz * frame / c_rate)); });
+}
+} // namespace
+
+// T1: a bus fades to silence over its time; its level says so, and its volume setting is left alone.
+TEST_F(AudioSystemTest, BusFade)
+{
+    const SoundId sound = load(constantWav(c_rate * 2, 0.5F));
+    ASSERT_TRUE(m_audio->play(sound, {.bus = Bus::Music, .loop = true}));
+    EXPECT_NEAR(rms(run(*m_audio, 0.05), 0), 0.5F, 0.05F);
+    EXPECT_FLOAT_EQ(m_audio->busLevel(Bus::Music), 1.0F);
+
+    m_audio->fadeBus(Bus::Music, 0.0F, 0.1F);
+    const std::vector<float> fading = run(*m_audio, 0.2);
+    EXPECT_NEAR(m_audio->busLevel(Bus::Music), 0.0F, 1e-4F);
+    EXPECT_NEAR(rms(tail(fading, 480), 0), 0.0F, 0.01F);
+    EXPECT_FLOAT_EQ(m_audio->busVolume(Bus::Music), 1.0F) << "a fade isn't the volume setting";
+
+    m_audio->fadeBus(Bus::Music, 1.0F); // at once
+    EXPECT_NEAR(rms(tail(run(*m_audio, 0.05), 480), 0), 0.5F, 0.05F);
+    m_audio->fadeBus(Bus::Count, 0.0F); // nothing
+    EXPECT_EQ(m_audio->busLevel(Bus::Count), 0.0F);
+}
+
+// T2: music ducked under the voice bus goes down while a voice plays, and comes back after it ends.
+TEST_F(AudioSystemTest, Ducking)
+{
+    m_audio->setBusMix(Bus::Music,
+                       {.duckedBy = DuckBy::Voice, .duckVolume = 0.25F, .duckAttack = 0.05F, .duckRelease = 0.05F});
+    EXPECT_EQ(m_audio->busMix(Bus::Music).duckedBy, DuckBy::Voice);
+    const SoundId music = load(constantWav(c_rate * 2, 0.4F));
+    const SoundId speech = load(constantWav(c_rate / 5, 0.0F)); // 0.2 s, silent: only the music is measured
+    ASSERT_TRUE(m_audio->play(music, {.bus = Bus::Music, .loop = true}));
+    static_cast<void>(run(*m_audio, 0.03));
+    EXPECT_FALSE(m_audio->busDucked(Bus::Music));
+
+    ASSERT_TRUE(m_audio->play(speech, {.bus = Bus::Voice}));
+    const std::vector<float> ducked = run(*m_audio, 0.12);
+    EXPECT_TRUE(m_audio->busDucked(Bus::Music));
+    EXPECT_NEAR(m_audio->busLevel(Bus::Music), 0.25F, 0.01F);
+    EXPECT_NEAR(rms(tail(ducked, 480), 0), 0.1F, 0.02F); // 0.4 × 0.25
+
+    const std::vector<float> back = run(*m_audio, 0.3); // the voice ends at 0.2 s, then the release
+    EXPECT_FALSE(m_audio->busDucked(Bus::Music));
+    EXPECT_NEAR(m_audio->busLevel(Bus::Music), 1.0F, 0.01F);
+    EXPECT_NEAR(rms(tail(back, 480), 0), 0.4F, 0.03F);
+
+    m_audio->setBusMix(Bus::Voice, {.duckedBy = DuckBy::Voice}); // a bus can't duck under itself
+    EXPECT_EQ(m_audio->busMix(Bus::Voice).duckedBy, DuckBy::None);
+}
+
+// T3: a low-pass on a bus takes a high tone away; turned off, it's back.
+TEST_F(AudioSystemTest, LowPassFilters)
+{
+    const SoundId high = load(toneWav(c_rate, 6000.0));
+    ASSERT_TRUE(m_audio->play(high, {.bus = Bus::Effects, .loop = true}));
+    const float open = rms(tail(run(*m_audio, 0.05), 960), 0);
+    EXPECT_GT(open, 0.25F);
+
+    m_audio->setBusMix(Bus::Effects, {.lowPass = true, .lowPassCutoff = 200.0F});
+    EXPECT_TRUE(m_audio->busMix(Bus::Effects).lowPass);
+    const float filtered = rms(tail(run(*m_audio, 0.05), 960), 0);
+    EXPECT_LT(filtered, 0.05F * open);
+
+    m_audio->setBusMix(Bus::Effects, {.highPass = true, .highPassCutoff = 20.0F}); // the low-pass goes
+    EXPECT_GT(rms(tail(run(*m_audio, 0.05), 960), 0), 0.8F * open);
+    m_audio->setBusMix(Bus::Effects, {.lowPass = true, .lowPassCutoff = 1e9F}); // clamped
+    EXPECT_FLOAT_EQ(m_audio->busMix(Bus::Effects).lowPassCutoff, 20000.0F);
+}
+
+// T4: echo and reverb leave sound after a short click has ended; without them it's silent.
+TEST_F(AudioSystemTest, EchoAndReverbTail)
+{
+    const SoundId click = load(constantWav(c_rate / 100, 0.8F)); // 10 ms
+    const auto after = [&](const BusMix& mix)
+    {
+        m_audio->setBusMix(Bus::Effects, mix);
+        EXPECT_TRUE(m_audio->play(click, {.bus = Bus::Effects}));
+        const std::vector<float> mixed = run(*m_audio, 0.3);
+        // 0.1 to 0.2 s after the click: the echo at 0.1 s falls there, and the room's reflections.
+        const std::vector<float> window(mixed.begin() + static_cast<std::ptrdiff_t>(c_rate / 10 * c_channels),
+                                        mixed.begin() + static_cast<std::ptrdiff_t>(c_rate / 5 * c_channels));
+        static_cast<void>(run(*m_audio, 2.5)); // tails die away before the next try
+        return rms(window, 0);
+    };
+    EXPECT_NEAR(after({}), 0.0F, 1e-4F);
+    EXPECT_GT(after({.echo = true, .echoDelay = 0.1F, .echoDecay = 0.5F, .echoWet = 1.0F}), 0.01F);
+    EXPECT_GT(after({.reverb = true, .reverbRoomSize = 0.8F, .reverbWet = 1.0F}), 0.001F);
+    EXPECT_NEAR(after({}), 0.0F, 1e-3F) << "effects off again";
+}
+
+// T5: a planar (2D) voice is panned by its X from the listener and attenuated in the XY plane; depth doesn't count.
+TEST_F(AudioSystemTest, PlanarPan)
+{
+    const SoundId sound = load(sineWav(c_rate));
+    m_audio->setListener({0.0F, 0.0F, -10.0F}, {0.0F, 0.0F, 1.0F}, {0.0F, 1.0F, 0.0F});
+    m_audio->setPlanarWidth(10.0F);
+    EXPECT_FLOAT_EQ(m_audio->planarWidth(), 10.0F);
+    const auto loudness = [&](const Math::Vec3& position)
+    {
+        const Result<VoiceId> voice = m_audio->play(
+            sound, {.loop = true, .spatial = true, .position = position, .maxDistance = 50.0F, .planar = true});
+        EXPECT_TRUE(voice);
+        static_cast<void>(read(256));
+        const std::vector<float> mixed = read(2048);
+        m_audio->stop(*voice);
+        return std::pair{rms(mixed, 0), rms(mixed, 1)};
+    };
+    const auto [centreLeft, centreRight] = loudness({0.0F, 0.0F, 0.0F});
+    EXPECT_NEAR(centreLeft, centreRight, 0.01F);
+    const auto [deepLeft, deepRight] = loudness({0.0F, 0.0F, 40.0F});
+    EXPECT_NEAR(deepLeft + deepRight, centreLeft + centreRight, 0.02F) << "depth (Z) doesn't count in 2D";
+    const auto [rightLeft, rightRight] = loudness({5.0F, 0.0F, 0.0F});
+    EXPECT_GT(rightRight, 1.5F * rightLeft);
+    const auto [leftLeft, leftRight] = loudness({-5.0F, 0.0F, 0.0F});
+    EXPECT_GT(leftLeft, 1.5F * leftRight);
+    const auto [farLeft, farRight] = loudness({0.0F, 60.0F, 0.0F});
+    EXPECT_LT(farLeft + farRight, 0.25F * (centreLeft + centreRight));
+}
+
+// T6: voices() lists what plays: its sound, bus, volume, pitch, loop and place.
+TEST_F(AudioSystemTest, VoicesListed)
+{
+    const SoundId sound = load(constantWav(c_rate, 0.5F));
+    m_audio->setListener({0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F}, {0.0F, 1.0F, 0.0F});
+    const Result<VoiceId> music = m_audio->play(sound, {.bus = Bus::Music, .volume = 0.5F, .loop = true});
+    const Result<VoiceId> placed =
+        m_audio->play(sound, {.bus = Bus::Voice, .pitch = 1.5F, .spatial = true, .position = {3.0F, 0.0F, 4.0F}});
+    ASSERT_TRUE(music && placed);
+    static_cast<void>(read(480));
+    const std::vector<VoiceInfo> voices = m_audio->voices();
+    ASSERT_EQ(voices.size(), 2U);
+    EXPECT_EQ(voices[0].id, *music);
+    EXPECT_EQ(voices[0].sound, "test.wav");
+    EXPECT_EQ(voices[0].bus, Bus::Music);
+    EXPECT_NEAR(voices[0].volume, 0.5F, 1e-4F);
+    EXPECT_TRUE(voices[0].loop);
+    EXPECT_FALSE(voices[0].spatial);
+    EXPECT_NEAR(voices[0].lengthSeconds, 1.0, 1e-3);
+    EXPECT_GT(voices[0].seconds, 0.0);
+    EXPECT_EQ(voices[1].id, *placed);
+    EXPECT_EQ(voices[1].bus, Bus::Voice);
+    EXPECT_FLOAT_EQ(voices[1].pitch, 1.5F);
+    EXPECT_TRUE(voices[1].spatial);
+    EXPECT_FLOAT_EQ(voices[1].position.x, 3.0F);
+    EXPECT_NEAR(voices[1].distance, 5.0F, 1e-4F);
+    m_audio->stop(*music, 1.0F);
+    EXPECT_TRUE(m_audio->voices()[0].stopping);
+}
+
+// T7: a sound group's sounds, pick mode and variation survive writing and parsing; bad files are errors.
+TEST(SoundGroupFile, RoundTrip)
+{
+    UuidGenerator ids;
+    const Assets::SoundGroup group{.sounds = {ids.next<IdKind::Asset>(), ids.next<IdKind::Asset>()},
+                                   .pick = Assets::SoundPick::Shuffle,
+                                   .volumeVariation = 0.2F,
+                                   .pitchVariation = 0.1F};
+    const std::string text = Assets::soundGroupText(group);
+    const Result<Assets::SoundGroup> read = Assets::parseSoundGroup(text, "Steps.m2soundgroup");
+    ASSERT_TRUE(read) << read.error().message;
+    EXPECT_EQ(*read, group);
+    EXPECT_TRUE(Assets::isSoundGroupPath("a/Steps.M2SOUNDGROUP"));
+    EXPECT_FALSE(Assets::isSoundGroupPath("a/Steps.wav"));
+
+    const Result<Assets::SoundGroup> empty =
+        Assets::parseSoundGroup("format = \"meow2.soundgroup\"\nversion = 1\n", "Empty.m2soundgroup");
+    ASSERT_TRUE(empty) << empty.error().message;
+    EXPECT_TRUE(empty->sounds.empty());
+    EXPECT_EQ(empty->pick, Assets::SoundPick::RandomNoRepeat) << "the default";
+
+    for (const std::string_view bad :
+         {std::string_view{"format = \"meow2.soundgroup\"\nversion = 1\npick = \"loud\"\n"},
+          std::string_view{"format = \"meow2.soundgroup\"\nversion = 1\nsounds = [\"not an id\"]\n"},
+          std::string_view{"format = \"meow2.soundgroup\"\nversion = 1\nvolumeVariation = 2.0\n"},
+          std::string_view{"format = \"meow2.material\"\nversion = 1\n"},
+          std::string_view{"format = \"meow2.soundgroup\"\nversion = 99\n"}})
+    {
+        EXPECT_FALSE(Assets::parseSoundGroup(bad, "Bad.m2soundgroup")) << bad;
+    }
+}
+
+// T8: a SoundBank picks from a group by its mode: random, never twice running, in order, each once per round.
+TEST_F(AudioSceneTest, PicksFromGroups)
+{
+    if (!m_audio)
+    {
+        GTEST_SKIP() << "this build has no sound";
+    }
+    std::vector<AssetId> sounds;
+    for (int i = 0; i < 3; ++i)
+    {
+        sounds.push_back(addSound(std::format("Step{}.wav", i), constantWav(480, 0.1F * static_cast<float>(i + 1))));
+    }
+    const auto groupOf = [&](const std::string& name, Assets::SoundPick pick)
+    {
+        EXPECT_TRUE(m_files.writeFile("assets/" + name, bytesOf("format = \"meow2.soundgroup\"\nversion = 1\n")));
+        const Result<AssetId> id = m_assets.importSource("assets/" + name);
+        EXPECT_TRUE(id);
+        EXPECT_TRUE(Assets::writeSoundGroup(m_assets, *id, {.sounds = sounds, .pick = pick}));
+        EXPECT_TRUE(m_sounds->isGroup(*id));
+        return *id;
+    };
+    // Which of the three sounds a choice is, by the loaded sound's id.
+    std::vector<SoundId> loaded;
+    for (const AssetId sound : sounds)
+    {
+        const Result<SoundId> got = m_sounds->get(sound);
+        ASSERT_TRUE(got);
+        loaded.push_back(*got);
+    }
+    EXPECT_FALSE(m_sounds->isGroup(sounds[0]));
+    const auto indexOf = [&](const SoundChoice& choice)
+    {
+        return static_cast<std::size_t>(std::ranges::find(loaded, choice.sound) - loaded.begin());
+    };
+    Math::Random random{7};
+    const auto picks = [&](AssetId group, int count)
+    {
+        std::vector<std::size_t> out;
+        for (int i = 0; i < count; ++i)
+        {
+            const Result<SoundChoice> choice = m_sounds->pick(group, random);
+            EXPECT_TRUE(choice) << (choice ? "" : choice.error().message);
+            out.push_back(choice ? indexOf(*choice) : SIZE_MAX);
+        }
+        return out;
+    };
+
+    const std::vector<std::size_t> sequence = picks(groupOf("Seq.m2soundgroup", Assets::SoundPick::Sequence), 6);
+    EXPECT_EQ(sequence, (std::vector<std::size_t>{0, 1, 2, 0, 1, 2}));
+
+    const std::vector<std::size_t> noRepeat =
+        picks(groupOf("NoRep.m2soundgroup", Assets::SoundPick::RandomNoRepeat), 60);
+    for (std::size_t i = 1; i < noRepeat.size(); ++i)
+    {
+        EXPECT_NE(noRepeat[i], noRepeat[i - 1]) << "pick " << i;
+    }
+
+    const std::vector<std::size_t> shuffled = picks(groupOf("Shuffle.m2soundgroup", Assets::SoundPick::Shuffle), 9);
+    for (std::size_t round = 0; round < 3; ++round)
+    {
+        const std::set<std::size_t> seen(shuffled.begin() + static_cast<std::ptrdiff_t>(round * 3),
+                                         shuffled.begin() + static_cast<std::ptrdiff_t>(round * 3 + 3));
+        EXPECT_EQ(seen.size(), 3U) << "each once in round " << round;
+    }
+
+    const std::vector<std::size_t> random3 = picks(groupOf("Any.m2soundgroup", Assets::SoundPick::Random), 60);
+    EXPECT_EQ(std::set<std::size_t>(random3.begin(), random3.end()).size(), 3U);
+
+    // A plain sound picks itself, at its own volume; an empty group is NotFound.
+    const Result<SoundChoice> self = m_sounds->pick(sounds[1], random);
+    ASSERT_TRUE(self);
+    EXPECT_EQ(self->sound, loaded[1]);
+    EXPECT_FLOAT_EQ(self->volume, 1.0F);
+    EXPECT_FLOAT_EQ(self->pitch, 1.0F);
+    EXPECT_TRUE(m_files.writeFile("assets/None.m2soundgroup", bytesOf("format = \"meow2.soundgroup\"\nversion = 1\n")));
+    const Result<AssetId> none = m_assets.importSource("assets/None.m2soundgroup");
+    ASSERT_TRUE(none);
+    const Result<SoundChoice> nothing = m_sounds->pick(*none, random);
+    ASSERT_FALSE(nothing);
+    EXPECT_EQ(nothing.error().code, ErrorCode::NotFound);
+}
+
+// T9: a source's pitch variation gives each play a different pitch within its range, the same ones for the same seed.
+TEST_F(AudioSceneTest, Variation)
+{
+    if (!m_audio)
+    {
+        GTEST_SKIP() << "this build has no sound";
+    }
+    const AssetId beep = addSound("Beep.wav", constantWav(4800, 0.5F));
+    const entt::entity speaker = make("Speaker", {});
+    m_scene.registry().emplace<AudioSource>(
+        speaker,
+        AudioSource{
+            .sound = beep, .playOnStart = false, .spatial = false, .volumeVariation = 0.5F, .pitchVariation = 0.2F});
+    const auto pitches = [&](std::uint64_t seed)
+    {
+        AudioScene scene{{.scene = m_scene, .audio = *m_audio, .sounds = *m_sounds, .log = m_log, .seed = seed}};
+        scene.start();
+        std::vector<std::pair<float, float>> out;
+        for (int i = 0; i < 8; ++i)
+        {
+            EXPECT_TRUE(scene.play(speaker));
+            const std::vector<VoiceInfo> voices = m_audio->voices();
+            EXPECT_EQ(voices.size(), 1U);
+            out.emplace_back(voices.empty() ? 0.0F : voices.back().pitch, voices.empty() ? 0.0F : voices.back().volume);
+        }
+        return out;
+    };
+    const std::vector<std::pair<float, float>> first = pitches(42);
+    EXPECT_EQ(pitches(42), first) << "the same seed, the same plays";
+    EXPECT_NE(pitches(43), first);
+    std::set<float> distinct;
+    for (const auto& [pitch, volume] : first)
+    {
+        EXPECT_GE(pitch, 0.8F - 1e-4F);
+        EXPECT_LE(pitch, 1.2F + 1e-4F);
+        EXPECT_GE(volume, 0.5F - 1e-4F);
+        EXPECT_LE(volume, 1.0F + 1e-4F);
+        distinct.insert(pitch);
+    }
+    EXPECT_GT(distinct.size(), 4U);
+}
+
+// T10: the scene's bus settings are applied when it starts and when they change; reset when the scene stops.
+TEST_F(AudioSceneTest, AppliesMix)
+{
+    if (!m_audio)
+    {
+        GTEST_SKIP() << "this build has no sound";
+    }
+    AudioMix mix = audioMix(m_scene);
+    mix.buses[static_cast<std::size_t>(Bus::Music)] = {.duckedBy = DuckBy::Voice, .duckVolume = 0.2F};
+    setAudioMix(m_scene, mix);
+    m_audioScene->start();
+    EXPECT_EQ(m_audio->busMix(Bus::Music).duckedBy, DuckBy::Voice);
+    EXPECT_FLOAT_EQ(m_audio->busMix(Bus::Music).duckVolume, 0.2F);
+
+    mix.buses[static_cast<std::size_t>(Bus::Effects)] = {.reverb = true};
+    setAudioMix(m_scene, mix);
+    m_audioScene->update();
+    EXPECT_TRUE(m_audio->busMix(Bus::Effects).reverb);
+
+    m_audioScene.reset();
+    EXPECT_EQ(m_audio->busMix(Bus::Music), BusMix{}) << "the system as it was";
+    EXPECT_EQ(m_audio->busMix(Bus::Effects), BusMix{});
+}
+
+// T11: in a 2D scene a source's voice is planar, follows its entity, and the listener's pan width is used.
+TEST_F(AudioSceneTest, Planar2D)
+{
+    if (!m_audio)
+    {
+        GTEST_SKIP() << "this build has no sound";
+    }
+    Scene::Environment environment = Scene::environment(m_scene);
+    environment.mode = Scene::SceneMode::TwoD;
+    Scene::setEnvironment(m_scene, environment);
+    const AssetId hum = addSound("Hum.wav", sineWav(48000));
+    const entt::entity ears = make("Ears", {0, 0, -10});
+    m_scene.registry().emplace<AudioListener>(ears, AudioListener{.panWidth2D = 4.0F});
+    const entt::entity source = make("Bee", {2, 0, 0});
+    m_scene.registry().emplace<AudioSource>(source, AudioSource{.sound = hum, .loop = true});
+    m_transforms.update();
+    m_audioScene->start();
+    m_audioScene->update();
+    EXPECT_FLOAT_EQ(m_audio->planarWidth(), 4.0F);
+    ASSERT_EQ(m_audio->voices().size(), 1U);
+    EXPECT_TRUE(m_audio->voices()[0].planar);
+    EXPECT_NEAR(m_audio->voices()[0].distance, 2.0F, 1e-4F) << "in the XY plane";
+
+    m_scene.registry().get<Scene::LocalTransform>(source).value.position = {-3, 4, 0};
+    m_transforms.markDirty(source);
+    m_transforms.update();
+    m_audioScene->update();
+    EXPECT_FLOAT_EQ(m_audio->voices()[0].position.x, -3.0F);
+    EXPECT_NEAR(m_audio->voices()[0].distance, 5.0F, 1e-4F);
+}
+
+// T12: the bus settings are saved as [settings.MusicBus] and so on, and read back; the default isn't written.
+TEST_F(AudioSceneTest, AudioMixRoundTrip)
+{
+    AudioMix mix;
+    mix.buses[static_cast<std::size_t>(Bus::Music)] = {.duckedBy = DuckBy::Voice, .duckVolume = 0.4F, .lowPass = true};
+    mix.buses[static_cast<std::size_t>(Bus::Voice)] = {.echo = true, .echoDelay = 0.25F};
+    setAudioMix(m_scene, mix);
+    const Result<std::string> text = Assets::writeScene(m_scene, m_components);
+    ASSERT_TRUE(text) << text.error().message;
+    EXPECT_NE(text->find("[settings.MusicBus]"), std::string::npos) << *text;
+    EXPECT_NE(text->find("[settings.VoiceBus]"), std::string::npos) << *text;
+    EXPECT_EQ(busSettingName(Bus::Music), "MusicBus");
+
+    Scene::Scene copy{m_ids, *std::pmr::new_delete_resource(), m_jobs.threadCount()};
+    Scene::TransformHierarchy copyTransforms{copy, m_jobs};
+    m_components.registerAll(copy);
+    const Result<Assets::SceneReadReport> read = Assets::readScene(*text, copy, copyTransforms, m_components);
+    ASSERT_TRUE(read) << read.error().message;
+    EXPECT_TRUE(read->warnings.empty());
+    const AudioMix back = audioMix(copy);
+    EXPECT_EQ(back.buses, mix.buses);
+
+    // A setting this build doesn't know is skipped with a warning; the rest still loads.
+    const Result<Assets::SceneReadReport> unknown =
+        Assets::readScene(*text + "\n[settings.MysteryBus]\nlevel = 1.0\n", copy, copyTransforms, m_components);
+    ASSERT_TRUE(unknown) << unknown.error().message;
+    EXPECT_FALSE(unknown->warnings.empty());
 }

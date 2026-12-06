@@ -8,6 +8,7 @@
 #include "Panels/NumberScrub.h"
 
 #include <Meow2/Assets/Material/MaterialFile.h>
+#include <Meow2/Assets/Sound/SoundGroup.h>
 #include <Meow2/Assets/Sound/SoundSettings.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
@@ -59,13 +60,13 @@ constexpr double c_intStep = 0.1;     ///< Whole numbers: one every 10 pixels.
 constexpr double c_colorStep = 0.005; ///< Colour channels (0..1, HDR above).
 
 /// @brief The kind of asset a source file is, as FieldDesc::assetKind names them ("texture", "sound", ...); "" for
-///        others (models are listed by their meshes).
+///        others (models are listed by their meshes). Sound groups are sounds too: they play wherever a sound does.
 QString assetKindOf(const std::string& path)
 {
     std::string extension = std::filesystem::path{path}.extension().string();
     std::ranges::transform(extension, extension.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (Assets::isSoundExtension(extension))
+    if (Assets::isSoundExtension(extension) || extension == Assets::c_soundGroupExtension)
     {
         return u"sound"_s;
     }

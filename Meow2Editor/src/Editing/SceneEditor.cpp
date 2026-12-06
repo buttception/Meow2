@@ -1186,24 +1186,28 @@ void SceneEditor::registerCommands()
             return CommandOutcome{.result = QJsonObject{{u"components"_s, list}, {u"settings"_s, settings}}};
         });
 
-    // Scene settings: one value per scene, not on an entity (the Environment: sun and exposure).
+    // Scene settings: one value per scene, not on an entity (the Environment, the audio buses' mix).
     add({.name = u"scene.settings"_s,
          .description = u"The scene's settings and their values: Environment (the sun's angles, colour and strength, "
-                        u"and the exposure)."_s,
+                        u"the exposure, 2D or 3D) and, with sound, MasterBus, MusicBus, EffectsBus, UiBus and "
+                        u"VoiceBus (each bus's ducking and effects)."_s,
          .kind = CommandKind::Query},
         [this](const QJsonObject&) -> Result<CommandOutcome>
         {
             QJsonObject settings;
-            if (const Scene::ComponentDesc* desc = m_deps.components.find("Environment"))
+            for (const Scene::ComponentDesc& desc : m_deps.components.components())
             {
-                const Scene::Environment environment = Scene::environment(m_deps.world.scene());
-                QJsonObject fields;
-                for (const Scene::FieldDesc& field : desc->fields)
+                if (!desc.setting || desc.settingDefault == nullptr)
                 {
-                    fields.insert(QString::fromStdString(field.name),
-                                  toJson(field.get(&environment, m_deps.world.scene())));
+                    continue;
                 }
-                settings.insert(u"Environment"_s, fields);
+                const void* value = Scene::settingValue(desc, m_deps.world.scene());
+                QJsonObject fields;
+                for (const Scene::FieldDesc& field : desc.fields)
+                {
+                    fields.insert(QString::fromStdString(field.name), toJson(field.get(value, m_deps.world.scene())));
+                }
+                settings.insert(QString::fromStdString(desc.name), fields);
             }
             return CommandOutcome{.result = settings};
         });
@@ -1211,7 +1215,8 @@ void SceneEditor::registerCommands()
          .description = u"Sets one field of a scene setting, e.g. setting Environment, field sunElevation, value 40."_s,
          .parameters = objectSchema(
              {{.name = u"setting"_s,
-               .schema = propertySchema(u"string"_s, u"The setting: Environment."_s),
+               .schema = propertySchema(
+                   u"string"_s, u"The setting: Environment, MasterBus, MusicBus, EffectsBus, UiBus or VoiceBus."_s),
                .required = true},
               {.name = u"field"_s, .schema = propertySchema(u"string"_s, u"The field's name."_s), .required = true},
               {.name = u"value"_s, .schema = propertySchema(QString{}, u"The new value."_s), .required = true}})},
@@ -1219,7 +1224,7 @@ void SceneEditor::registerCommands()
         {
             const std::string settingName = parameters.value(u"setting").toString().toStdString();
             const Scene::ComponentDesc* desc = m_deps.components.find(settingName);
-            if (desc == nullptr || !desc->setting || settingName != "Environment")
+            if (desc == nullptr || !desc->setting || desc->settingOf == nullptr)
             {
                 return fail(ErrorCode::NotFound, std::format("no scene setting '{}'", settingName));
             }
@@ -1237,16 +1242,16 @@ void SceneEditor::registerCommands()
                             std::format("{}.{}: {}", settingName, fieldName, value.error().message));
             }
             const Scene::FieldDesc* fieldDesc = &*field;
-            Scene::Environment environment = Scene::environment(m_deps.world.scene());
-            const Scene::FieldValue before = fieldDesc->get(&environment, m_deps.world.scene());
-            const auto setValue = [this, fieldDesc](const Scene::FieldValue& to) -> Result<void>
+            const Scene::FieldValue before =
+                fieldDesc->get(Scene::settingValue(*desc, m_deps.world.scene()), m_deps.world.scene());
+            const auto setValue = [this, desc, fieldDesc](const Scene::FieldValue& to) -> Result<void>
             {
-                Scene::Environment changed = Scene::environment(m_deps.world.scene());
-                if (Result<void> set = fieldDesc->set(&changed, to, m_deps.world.scene()); !set)
+                // The scene's own value from here on (made with the defaults if it had none), so files keep it.
+                if (Result<void> set = fieldDesc->set(desc->settingOf(m_deps.world.scene()), to, m_deps.world.scene());
+                    !set)
                 {
                     return set;
                 }
-                Scene::setEnvironment(m_deps.world.scene(), changed);
                 m_deps.world.markChanged();
                 return {};
             };

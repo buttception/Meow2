@@ -129,13 +129,15 @@ function Pickup:onTriggerEnter(other) other:destroy() end  -- a sensor Collider
 
 ## Sound
 
-Scripts play their entity's `AudioSource` and one-shot sounds, and set the buses' volumes ([Audio](Audio.md)):
+Scripts play their entity's `AudioSource` and one-shot sounds (or sound groups), set the buses' volumes, fade them and change their ducking and effects ([Audio](Audio.md#from-scripts)):
 
 ```lua
 function Speaker:onStart()
     self.entity:playSound(0.5)                                   -- its AudioSource, fading in over half a second
     audio.play(self.click, { bus = "ui", volume = 0.5 })         -- a sound asset by ID, with options
     audio.setBusVolume("music", 0.25)
+    audio.setBusMix("effects", { lowPass = true, lowPassCutoff = 600 })  -- muffled, only the fields named change
+    audio.fadeBus("music", 0, 2.0)                               -- music out over two seconds
 end
 ```
 

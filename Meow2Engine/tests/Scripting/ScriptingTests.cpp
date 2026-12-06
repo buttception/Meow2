@@ -1872,3 +1872,40 @@ public class Speaker : Script
     EXPECT_FALSE(m_audioScene->isPlaying(entity));
     EXPECT_EQ(m_audio->stats().voices, 0U);
 }
+
+// #284 T13: a script fades a bus, reads its level, changes its mix by the fields it names and reads the mix back;
+//           an unknown bus, field or ducking trigger is refused.
+TEST_F(LuaAudioTest, BusFunctions)
+{
+    const AssetId script = addScript("Scripts/Mixer.lua", "");
+    const auto [sound, entity] = speaker(script);
+    static_cast<void>(sound);
+    m_sources[script].text = R"(
+local Mixer = {}
+function Mixer:onStart()
+    audio.fadeBus("music", 0, 0)
+    audio.setBusMix("music", { duckedBy = "voice", duckVolume = 0.5 })
+    audio.setBusMix("music", { lowPass = true, lowPassCutoff = 800 })
+    local mix = audio.busMix("music")
+    local badBus = pcall(audio.fadeBus, "drums", 0)
+    local badField = pcall(audio.setBusMix, "music", { loudness = 2 })
+    local badDuck = pcall(audio.setBusMix, "music", { duckedBy = "nobody" })
+    self.entity:setName(string.format("%s|%.1f|%s|%.0f|%s|%.1f|%s|%s|%s", mix.duckedBy, mix.duckVolume,
+        tostring(mix.lowPass), mix.lowPassCutoff, tostring(mix.reverb), audio.busLevel("effects"),
+        tostring(badBus), tostring(badField), tostring(badDuck)))
+end
+return Mixer
+)";
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    scene->update(c_step);
+    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name,
+              "voice|0.5|true|800|false|1.0|false|false|false");
+    const Audio::BusMix mix = m_audio->busMix(Audio::Bus::Music);
+    EXPECT_EQ(mix.duckedBy, Audio::DuckBy::Voice) << "the second call kept what the first set";
+    EXPECT_TRUE(mix.lowPass);
+    m_audio->update();
+    EXPECT_NEAR(m_audio->busLevel(Audio::Bus::Music), 0.0F, 1e-4F);
+}

@@ -3,6 +3,7 @@
 
 #include "EditorTestRig.h"
 #include "Panels/AssetsDock.h"
+#include "Panels/AudioDock.h"
 #include "Panels/ConsoleDock.h"
 #include "Panels/RenderGraphDock.h"
 #include "Panels/SettingsDialog.h"
@@ -155,9 +156,10 @@ TEST_F(MainWindowTest, TabbedDocksHideTheirTitle)
     QDockWidget& console = window.console();
     QDockWidget& assets = window.assetsDock();
     window.tick();
-    EXPECT_NE(console.titleBarWidget(), nullptr) << "a tab beside the Stats and Render graph docks at first";
+    EXPECT_NE(console.titleBarWidget(), nullptr) << "a tab beside the Stats, Render graph and Audio docks at first";
     window.statsDock().hide();
     window.renderGraphDock().hide();
+    window.audioDock().hide();
     window.tick();
     EXPECT_EQ(console.titleBarWidget(), nullptr) << "alone at the bottom: its title shows";
 
@@ -191,12 +193,13 @@ TEST_F(MainWindowTest, DockTitlesWaitForTheMouse)
     window.setMouseButtonsSource([&held] { return held; });
     QDockWidget& console = window.console();
     window.tick();
-    ASSERT_NE(console.titleBarWidget(), nullptr) << "a tab beside the Stats and Render graph docks at first";
+    ASSERT_NE(console.titleBarWidget(), nullptr) << "a tab beside the Stats, Render graph and Audio docks at first";
     held = Qt::LeftButton; // a drag starts
 
     // As a drag would: the console's tab mates go, so it stands alone, but its title bar isn't touched yet.
     window.statsDock().hide();
     window.renderGraphDock().hide();
+    window.audioDock().hide();
     window.tick();
     EXPECT_NE(console.titleBarWidget(), nullptr) << "unchanged while the button is down";
 

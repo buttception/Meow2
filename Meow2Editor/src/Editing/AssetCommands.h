@@ -11,6 +11,7 @@
 #include <Meow2/Assets/Texture/TextureSettings.h>
 #include <Meow2/Audio/AudioTypes.h>
 #include <Meow2/Core/Log/Logger.h>
+#include <Meow2/Math/Random.h>
 
 #include <cstdint>
 #include <QImage>
@@ -123,7 +124,7 @@ private:
     /// @brief The project-relative path of an asset's source file.
     [[nodiscard]] QString projectPathOf(AssetId asset) const;
     void registerCommands();
-    /// @brief Registers `sound.*` and `audio.state` (SoundCommands.cpp).
+    /// @brief Registers `sound.*`, `soundGroup.*` and `audio.state` (SoundCommands.cpp).
     void registerSoundCommands();
 
     AssetCommandsDeps m_deps;
@@ -131,5 +132,6 @@ private:
     std::unordered_map<AssetId, Assets::CookedTexture> m_previews; ///< previewTexture().
     std::uint64_t m_revision = 0;                                  ///< revision().
     Audio::VoiceId m_preview{};                                    ///< What sound.preview plays.
+    Math::Random m_soundRandom = Math::Random::fromEntropy();      ///< sound.preview's picks from sound groups.
 };
 } // namespace Meow2::Editor

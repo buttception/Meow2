@@ -260,7 +260,8 @@ int main(int argc, char** argv)
         for (const auto& [key, bus] : {std::pair{Meow2::Editor::c_masterVolumeKey, Meow2::Audio::Bus::Master},
                                        std::pair{Meow2::Editor::c_musicVolumeKey, Meow2::Audio::Bus::Music},
                                        std::pair{Meow2::Editor::c_effectsVolumeKey, Meow2::Audio::Bus::Effects},
-                                       std::pair{Meow2::Editor::c_uiVolumeKey, Meow2::Audio::Bus::Ui}})
+                                       std::pair{Meow2::Editor::c_uiVolumeKey, Meow2::Audio::Bus::Ui},
+                                       std::pair{Meow2::Editor::c_voiceVolumeKey, Meow2::Audio::Bus::Voice}})
         {
             audio->setBusVolume(bus, static_cast<float>(settings.intValue(QString::fromLatin1(key))) / 100.0F);
         }

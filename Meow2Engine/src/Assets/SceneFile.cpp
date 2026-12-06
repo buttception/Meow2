@@ -329,19 +329,23 @@ Result<std::string> writeScene(const Scene::Scene& scene, const Scene::Component
         perEntity.push_back(std::move(components));
     }
 
-    // The scene's settings (the Environment): one table each, in the registry's field order, listed in [components]
-    // with their version like components.
+    // The scene's settings (Environment, the audio buses, ...): one table each, in registration order and the
+    // registry's field order, listed in [components] with their version like components. Only the settings the
+    // scene has its own value for: the others are their defaults.
     std::vector<WrittenComponent> settings;
-    if (const Scene::ComponentDesc* desc = registry.find("Environment");
-        desc != nullptr && Scene::hasEnvironment(scene))
+    for (const Scene::ComponentDesc& desc : registry.components())
     {
-        const Scene::Environment environment = Scene::environment(scene);
-        WrittenComponent written{.name = desc->name, .fields = {}};
-        for (const Scene::FieldDesc& field : desc->fields)
+        const void* value = desc.setting && desc.findSetting != nullptr ? desc.findSetting(scene) : nullptr;
+        if (value == nullptr)
         {
-            written.fields.emplace_back(field.name, field.get(&environment, scene));
+            continue;
         }
-        versions[desc->name] = desc->version;
+        WrittenComponent written{.name = desc.name, .fields = {}};
+        for (const Scene::FieldDesc& field : desc.fields)
+        {
+            written.fields.emplace_back(field.name, field.get(value, scene));
+        }
+        versions[desc.name] = desc.version;
         settings.push_back(std::move(written));
     }
 
@@ -436,9 +440,10 @@ Result<SceneReadReport> readScene(std::string_view text, Scene::Scene& scene, Sc
         }
     }
 
-    // Scene settings ([settings.Environment]), read like a component's table. Applied after the entities, so a file
-    // that can't be read changes nothing.
+    // Scene settings ([settings.Environment], [settings.MusicBus], ...), read like a component's table. Applied after
+    // the entities, so a file that can't be read changes nothing.
     std::optional<Scene::Environment> readEnvironment;
+    std::vector<std::pair<const Scene::ComponentDesc*, Scene::FieldTable>> readSettings; ///< The other settings.
     if (const toml::table* settings = root["settings"].as_table())
     {
         for (const auto& [key, node] : *settings)
@@ -446,7 +451,7 @@ Result<SceneReadReport> readScene(std::string_view text, Scene::Scene& scene, Sc
             const std::string name{key.str()};
             const Scene::ComponentDesc* desc = registry.find(name);
             const toml::table* fields = node.as_table();
-            if (desc == nullptr || !desc->setting || name != "Environment" || fields == nullptr)
+            if (desc == nullptr || !desc->setting || desc->settingOf == nullptr || fields == nullptr)
             {
                 report.warnings.push_back(std::format("{}: setting '{}' isn't known here; skipped", where, name));
                 continue;
@@ -469,6 +474,11 @@ Result<SceneReadReport> readScene(std::string_view text, Scene::Scene& scene, Sc
                         std::format("{}: {}; the defaults are used", where, migrated.error().message));
                     continue;
                 }
+            }
+            if (name != "Environment")
+            {
+                readSettings.emplace_back(desc, std::move(values));
+                continue;
             }
             Scene::Environment environment;
             std::vector<std::string> fieldWarnings;
@@ -688,6 +698,18 @@ Result<SceneReadReport> readScene(std::string_view text, Scene::Scene& scene, Sc
     if (readEnvironment)
     {
         Scene::setEnvironment(scene, *readEnvironment);
+    }
+    for (const auto& [desc, values] : readSettings)
+    {
+        std::vector<std::string> fieldWarnings;
+        if (Result<void> set = Scene::fromFieldTable(*desc, desc->settingOf(scene), values, scene, fieldWarnings); !set)
+        {
+            fieldWarnings.push_back(set.error().message);
+        }
+        for (std::string& warning : fieldWarnings)
+        {
+            report.warnings.push_back(std::format("{}: settings.{}: {}", where, desc->name, std::move(warning)));
+        }
     }
     for (const entt::entity holder : holdersOnly)
     {
