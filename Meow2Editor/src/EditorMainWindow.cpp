@@ -9,6 +9,7 @@
 #include "Editing/SceneEditor.h"
 #include "EditorTheme.h"
 #include "Panels/AssetsDock.h"
+#include "Panels/AudioDock.h"
 #include "Panels/ConsoleDock.h"
 #include "Panels/DebugDock.h"
 #include "Panels/HierarchyDock.h"
@@ -17,6 +18,7 @@
 #include "Panels/RenderGraphDock.h"
 #include "Panels/SceneSettingsDock.h"
 #include "Panels/SettingsDialog.h"
+#include "Panels/SoundGroupEditorDock.h"
 #include "Panels/StatsDock.h"
 #include "Panels/TextureViewerDock.h"
 #include "Panels/TilePaletteDock.h"
@@ -112,6 +114,7 @@ constexpr QLatin1StringView c_consolePanel{"console"};
 constexpr QLatin1StringView c_settingsPanel{"settings"};
 constexpr QLatin1StringView c_gamePanel{"game"};
 constexpr QLatin1StringView c_assetsPanel{"assets"};
+constexpr QLatin1StringView c_audioPanel{"audio"};
 constexpr QLatin1StringView c_hierarchyPanel{"hierarchy"};
 constexpr QLatin1StringView c_inspectorPanel{"inspector"};
 constexpr QLatin1StringView c_sceneSettingsPanel{"sceneSettings"};
@@ -141,6 +144,7 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     , m_assetsDock(new AssetsDock(this))
     , m_debugDock(new DebugDock(deps.commands, deps.log, this))
     , m_statsDock(new StatsDock(deps.commands, this))
+    , m_audioDock(new AudioDock(deps.commands, this))
     , m_renderGraphDock(new RenderGraphDock(deps.commands, deps.log, this))
 {
     m_viewport->setObjectName(u"EditorViewport"_s);
@@ -166,6 +170,7 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     tabifyDockWidget(m_sceneSettingsDock, m_debugDock);         // the debug tools there too
     tabifyDockWidget(m_console, m_statsDock);                   // and the stats beside the console
     tabifyDockWidget(m_statsDock, m_renderGraphDock);           // and the frame capture
+    tabifyDockWidget(m_renderGraphDock, m_audioDock);           // and the audio buses and voices
     if (deps.tilePainter != nullptr)
     {
         // The Tile palette, a tab beside the Inspector: the selected Tilemap's tiles and the paint tools.
@@ -199,6 +204,7 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     m_console->setMinimumSize(320, 110);
     m_debugDock->setMinimumHeight(160);
     m_statsDock->setMinimumSize(240, 110);
+    m_audioDock->setMinimumSize(280, 160);
     m_renderGraphDock->setMinimumSize(320, 200);
     m_assetsDock->setProject(QString::fromStdString(m_document.projectFolder().string()));
     m_assetsDock->onActivate([this](const QString& path) { activateAsset(path); });
@@ -277,6 +283,7 @@ void EditorMainWindow::tick(float deltaSeconds)
     m_viewports->tick(deltaSeconds);
     m_debugDock->refresh(); // after the tick: a command run there shows at once
     m_statsDock->refresh();
+    m_audioDock->refresh();
     if (m_tilePaletteDock != nullptr)
     {
         m_tilePaletteDock->refresh();
@@ -364,6 +371,7 @@ void EditorMainWindow::refreshActions()
     m_sceneSettingsAction->setChecked(m_sceneSettingsDock->isVisible());
     m_debugAction->setChecked(m_debugDock->isVisible());
     m_statsAction->setChecked(m_statsDock->isVisible());
+    m_audioAction->setChecked(m_audioDock->isVisible());
     m_tilePaletteAction->setEnabled(m_tilePaletteDock != nullptr);
     m_tilePaletteAction->setChecked(m_tilePaletteDock != nullptr && m_tilePaletteDock->isVisible());
     m_renderGraphAction->setChecked(m_renderGraphDock->isVisible());
@@ -600,6 +608,10 @@ void EditorMainWindow::createMenusAndToolbar()
     m_statsAction->setCheckable(true);
     connect(m_statsAction, &QAction::triggered, this,
             [this](bool shown) { run(u"view.showPanel"_s, {{u"panel"_s, c_statsPanel}, {u"visible"_s, shown}}); });
+    m_audioAction = new QAction(u"Audio"_s, this);
+    m_audioAction->setCheckable(true);
+    connect(m_audioAction, &QAction::triggered, this,
+            [this](bool shown) { run(u"view.showPanel"_s, {{u"panel"_s, c_audioPanel}, {u"visible"_s, shown}}); });
     m_tilePaletteAction = new QAction(u"Tile palette"_s, this);
     m_tilePaletteAction->setCheckable(true);
     connect(m_tilePaletteAction, &QAction::triggered, this, [this](bool shown)
@@ -759,6 +771,7 @@ void EditorMainWindow::createMenusAndToolbar()
     window->addAction(m_sceneSettingsAction);
     window->addAction(m_debugAction);
     window->addAction(m_statsAction);
+    window->addAction(m_audioAction);
     window->addAction(m_tilePaletteAction);
     window->addAction(m_renderGraphAction);
     QMenu* help = menuBar()->addMenu(u"&Help"_s);
@@ -790,13 +803,14 @@ void EditorMainWindow::createMenusAndToolbar()
 void EditorMainWindow::registerViewCommands()
 {
     QJsonObject panel = propertySchema(u"string"_s, u"Which panel."_s);
-    panel.insert(u"enum", QJsonArray{c_assetsPanel, c_consolePanel, c_debugPanel, c_gamePanel, c_hierarchyPanel,
-                                     c_inspectorPanel, c_renderGraphPanel, c_sceneSettingsPanel, c_settingsPanel,
-                                     c_statsPanel, c_tilePalettePanel});
+    panel.insert(u"enum", QJsonArray{c_assetsPanel, c_audioPanel, c_consolePanel, c_debugPanel, c_gamePanel,
+                                     c_hierarchyPanel, c_inspectorPanel, c_renderGraphPanel, c_sceneSettingsPanel,
+                                     c_settingsPanel, c_statsPanel, c_tilePalettePanel});
     [[maybe_unused]] const Result<void> added = m_commands.add(
         {.name = u"view.showPanel"_s,
-         .description = u"Shows or hides a panel: the Assets, console, Debug, game view, Hierarchy, Inspector, Render "
-                        u"graph, Scene settings, Stats or Tile palette dock, or the settings window."_s,
+         .description =
+             u"Shows or hides a panel: the Assets, Audio, console, Debug, game view, Hierarchy, Inspector, Render "
+             u"graph, Scene settings, Stats or Tile palette dock, or the settings window."_s,
          .parameters = objectSchema({{.name = u"panel"_s, .schema = panel, .required = true},
                                      {.name = u"visible"_s,
                                       .schema = propertySchema(u"boolean"_s, u"Shown or hidden."_s),
@@ -817,6 +831,7 @@ void EditorMainWindow::registerViewCommands()
                               : name == c_sceneSettingsPanel ? static_cast<QWidget*>(m_sceneSettingsDock)
                               : name == c_debugPanel         ? static_cast<QWidget*>(m_debugDock)
                               : name == c_statsPanel         ? static_cast<QWidget*>(m_statsDock)
+                              : name == c_audioPanel         ? static_cast<QWidget*>(m_audioDock)
                               : name == c_renderGraphPanel   ? static_cast<QWidget*>(m_renderGraphDock)
                               : name == c_tilePalettePanel   ? static_cast<QWidget*>(m_tilePaletteDock)
                                                              : static_cast<QWidget*>(m_settingsDialog);
@@ -837,7 +852,7 @@ void EditorMainWindow::registerViewCommands()
         {.name = u"asset.open"_s,
          .description =
              u"Opens an asset's editor window: the texture viewer for a .png or .jpg, the material editor for "
-             u"a .m2material."_s,
+             u"a .m2material, the sound group editor for a .m2soundgroup."_s,
          .parameters = objectSchema({{.name = u"path"_s,
                                       .schema = propertySchema(u"string"_s, u"Relative to the project folder."_s),
                                       .required = true}})},
@@ -846,8 +861,9 @@ void EditorMainWindow::registerViewCommands()
             const QString path = parameters.value(u"path").toString();
             if (openAssetEditor(path) == nullptr)
             {
-                return fail(ErrorCode::InvalidArgument,
-                            std::format("'{}' has no editor (textures and materials do)", path.toStdString()));
+                return fail(
+                    ErrorCode::InvalidArgument,
+                    std::format("'{}' has no editor (textures, materials and sound groups do)", path.toStdString()));
             }
             return CommandOutcome{};
         });
@@ -877,6 +893,11 @@ DebugDock& EditorMainWindow::debugDock()
 StatsDock& EditorMainWindow::statsDock()
 {
     return *m_statsDock;
+}
+
+AudioDock& EditorMainWindow::audioDock()
+{
+    return *m_audioDock;
 }
 
 RenderGraphDock& EditorMainWindow::renderGraphDock()
@@ -1007,6 +1028,31 @@ QDockWidget* EditorMainWindow::openAssetEditor(const QString& path)
         };
         editor = material;
     }
+    else if (lower.endsWith(u".m2soundgroup"_s))
+    {
+        // Add asks for sound files inside the project, turned into project-relative paths.
+        const std::function<QStringList()> chooseSounds = [this]
+        {
+            const QStringList files = QFileDialog::getOpenFileNames(
+                this, u"Add sounds"_s, QString::fromStdWString(m_document.projectFolder().wstring()),
+                u"Sounds (*.wav *.mp3 *.flac *.ogg)"_s);
+            QStringList paths;
+            for (const QString& file : files)
+            {
+                if (const QString inProject = m_document.projectPath(file.toStdWString()); !inProject.isEmpty())
+                {
+                    paths.append(inProject);
+                }
+            }
+            return paths;
+        };
+        auto* group = new SoundGroupEditorDock(m_commands, path, revision, chooseSounds, m_log, this);
+        refresh = [group]
+        {
+            group->refresh();
+        };
+        editor = group;
+    }
     else
     {
         return nullptr;
@@ -1048,6 +1094,7 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
     QAction* createMaterial = menu.addAction(u"Create material"_s);
     QAction* createScript = menu.addAction(u"Create Lua script"_s);
     QAction* createCSharpScript = menu.addAction(u"Create C# script"_s);
+    QAction* createSoundGroup = menu.addAction(u"Create sound group"_s);
     QAction* createInstance = nullptr;
     if (path.endsWith(u".m2material"_s, Qt::CaseInsensitive))
     {
@@ -1077,6 +1124,17 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
             return;
         }
         activateAsset(QString::fromStdWString((m_document.projectFolder() / script.toStdWString()).wstring()));
+        return;
+    }
+    if (chosen == createSoundGroup)
+    {
+        const QString group = freeName(u"NewSoundGroup"_s, u".m2soundgroup"_s);
+        if (const Result<QJsonValue> made = m_commands.execute(u"soundGroup.create", {{u"path"_s, group}}); !made)
+        {
+            MEOW2_LOG_WARN(m_log, "Create sound group: {}", made.error());
+            return;
+        }
+        openAssetEditor(group);
         return;
     }
     if (chosen != createMaterial && chosen != createInstance)

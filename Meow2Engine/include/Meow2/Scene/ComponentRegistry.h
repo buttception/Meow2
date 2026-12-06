@@ -130,6 +130,13 @@ struct ComponentDesc
     /// @brief A scene setting, not a component: one value per scene (in the registry's context), saved as the scene
     ///        file's `[settings.<name>]` table and edited in Scene settings, never added to entities.
     bool setting = false;
+    /// @brief Settings: the scene's value, made with its defaults first when it has none (to write into).
+    void* (*settingOf)(Scene& scene) = nullptr;
+    /// @brief Settings: the scene's own value, or null when it has none (it then has the defaults, and files leave it
+    ///        out).
+    const void* (*findSetting)(const Scene& scene) = nullptr;
+    /// @brief Settings: a value with the defaults, for a scene that has none of its own.
+    const void* (*settingDefault)() = nullptr;
     /// @brief Whether an entity has the component.
     bool (*has)(const Scene::Registry& registry, entt::entity entity) = nullptr;
     /// @brief The entity's component; it must have one.
@@ -604,6 +611,16 @@ template <class C>
         scene.registerComponent<C>();
     };
     return desc;
+}
+
+/// @brief A scene setting's value in a scene: its own, or the defaults when it has none.
+/// @param desc  A setting's descriptor (ComponentDesc::setting).
+/// @param scene The scene.
+/// @return The value, of the descriptor's type.
+[[nodiscard]] inline const void* settingValue(const ComponentDesc& desc, const Scene& scene)
+{
+    const void* own = desc.findSetting != nullptr ? desc.findSetting(scene) : nullptr;
+    return own != nullptr ? own : desc.settingDefault();
 }
 
 /// @brief Reads every field of a component into a table.

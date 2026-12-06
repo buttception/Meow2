@@ -7,6 +7,8 @@
 #include "Panels/FittingScrollArea.h"
 
 #include <memory>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -157,6 +159,36 @@ void SceneSettingsDock::build()
                     connect(box, &QDoubleSpinBox::editingFinished, this, commit);
                 }
                 form->addRow(labelFor(fieldName), row);
+            }
+            else if (type == u"bool"_s)
+            {
+                auto* box = new QCheckBox(content);
+                box->setObjectName(objectName);
+                box->setChecked(value.toBool());
+                connect(box, &QCheckBox::toggled, this,
+                        [this, name, fieldName](bool checked)
+                        {
+                            run(u"scene.setSetting"_s,
+                                {{u"setting"_s, name}, {u"field"_s, fieldName}, {u"value"_s, checked}});
+                        });
+                form->addRow(labelFor(fieldName), box);
+            }
+            else if (type == u"enum"_s)
+            {
+                auto* combo = new QComboBox(content);
+                combo->setObjectName(objectName);
+                for (const QJsonValue& option : field.value(u"values").toArray())
+                {
+                    combo->addItem(option.toString());
+                }
+                combo->setCurrentText(value.toString());
+                connect(combo, &QComboBox::textActivated, this,
+                        [this, name, fieldName](const QString& text)
+                        {
+                            run(u"scene.setSetting"_s,
+                                {{u"setting"_s, name}, {u"field"_s, fieldName}, {u"value"_s, text}});
+                        });
+                form->addRow(labelFor(fieldName), combo);
             }
             else
             {

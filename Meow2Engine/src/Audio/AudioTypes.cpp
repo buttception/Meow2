@@ -1,5 +1,5 @@
 /// @file
-/// @brief Bus names (AudioTypes.h).
+/// @brief Bus names and duck triggers (AudioTypes.h).
 
 #include <Meow2/Audio/AudioTypes.h>
 
@@ -12,7 +12,7 @@ namespace Meow2::Audio
 namespace
 {
 /// @brief The names, by Bus.
-constexpr std::array<std::string_view, c_busCount> c_busNames{"master", "music", "effects", "ui"};
+constexpr std::array<std::string_view, c_busCount> c_busNames{"master", "music", "effects", "ui", "voice"};
 } // namespace
 
 std::string_view busName(Bus bus) noexcept
@@ -34,5 +34,23 @@ std::optional<Bus> busFromName(std::string_view name) noexcept
         }
     }
     return std::nullopt;
+}
+
+Bus duckBus(DuckBy by) noexcept
+{
+    switch (by)
+    {
+        case DuckBy::Music:
+            return Bus::Music;
+        case DuckBy::Effects:
+            return Bus::Effects;
+        case DuckBy::Ui:
+            return Bus::Ui;
+        case DuckBy::Voice:
+            return Bus::Voice;
+        case DuckBy::None:
+            break;
+    }
+    return Bus::Count;
 }
 } // namespace Meow2::Audio

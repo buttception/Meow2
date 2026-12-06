@@ -332,6 +332,19 @@ void registerSceneComponents(ComponentRegistry& registry)
                                               table.erase("background");
                                           }});
     environmentDesc.setting = true;
+    environmentDesc.settingOf = [](Scene& scene) -> void*
+    {
+        return &scene.registry().ctx().emplace<Environment>();
+    };
+    environmentDesc.findSetting = [](const Scene& scene) -> const void*
+    {
+        return scene.registry().ctx().find<Environment>();
+    };
+    environmentDesc.settingDefault = []() -> const void*
+    {
+        static const Environment c_default{};
+        return &c_default;
+    };
     registry.add(std::move(environmentDesc));
 }
 } // namespace Meow2::Scene

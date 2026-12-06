@@ -4,6 +4,7 @@
 #include "Viewports/ViewportController.h"
 
 #include "Commands/CommandSchema.h"
+#include "Editing/AudioLines.h"
 #include "Editing/ColliderLines.h"
 #include "Viewports/QtInputSource.h"
 
@@ -506,6 +507,9 @@ void ViewportController::updateGizmoLines()
                               return mesh != nullptr ? std::optional<AssetId>{mesh->mesh} : std::nullopt;
                           });
         overlay.lines.insert(overlay.lines.end(), colliders.begin(), colliders.end());
+        // And the selected sounds' ranges.
+        const std::vector<Renderer::DebugLine> ranges = audioLines(scene, selected);
+        overlay.lines.insert(overlay.lines.end(), ranges.begin(), ranges.end());
     }
     // Painting a Tilemap: its outline and the hovered cell instead of the gizmo (which doesn't take the mouse then).
     const bool painting = m_deps.tilePainter != nullptr && m_deps.tilePainter->target().has_value();

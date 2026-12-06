@@ -334,17 +334,23 @@ Owner decisions 2026-12-05: **Lua and .NET**, both built into the editor and pic
 **Goal:** sound in games: music, effects and 3D sound sources on entities, played from scripts and placed in the editor (owner decision 2026-11-14: after scripting, before export).
 **Depends on:** M1 (jobs, memory), M2 (scene), M4 (assets), M7, M10
 
-Owner decisions 2026-12-06: **miniaudio** (submodule, approved), one PR closing the milestone.
+Owner decisions 2026-12-06: **miniaudio** (submodule, approved); planned as one PR, then a second (owner request: "continue working on it") closes the milestone instead.
 
-- ✅ **PR 1 Audio and close** — #282 / PR #283
+- ✅ **PR 1 Audio** — #282 / PR #283
   - `AudioSystem` on miniaudio 0.11.26 (`MEOW2_AUDIO_BACKEND=Miniaudio|None`): sounds, voices with fades, buses (master, music, effects, ui), 3D placement from a listener, mixed on miniaudio's thread; device, silent and manual (test) outputs; memory under `MemTag::Audio`
   - Sound assets (`.wav`, `.mp3`, `.flac`, `.ogg`) with an `AssetId` and a `.meta` setting: decoded once or streamed (auto above 1 MiB); `SoundBank` loads them on first use
   - `AudioSource` and `AudioListener` components (scene files, Inspector, MCP); `AudioScene` plays them while the game runs, following moving sources
   - Scripts (Lua and C#): an entity's `playSound`, `stopSound`, `setSoundVolume`; `audio.play` with options as a record (Lua tables, C# `new Record { … }`), voices and bus volumes; an entity destroyed in one physics callback reaches the next as nil
   - Editor: Play plays sound, Pause pauses it; bus volumes in Settings; sounds in the Assets dock (double-click previews), the Inspector lists sounds by path; `sound.info`, `sound.setSettings`, `sound.preview`, `sound.stopPreview`, `audio.state` over MCP
-  - Closing PR bumps the version to **0.12.0**
+  - Set the version to **0.12.0**
+- ✅ **PR 2 Mix, variation, 2D and close** — #284 / PR #285
+  - Buses: a `voice` bus; fades (`fadeBus`); ducking under another bus; per-bus effects (low-pass, high-pass, echo, reverb), saved as the scene's `MasterBus` … `VoiceBus` settings and changed by scripts
+  - Variation: sound groups (`.m2soundgroup`: random, no repeat, sequence, shuffle) and per-play volume and pitch variation from a seeded random generator
+  - 2D: in a 2D scene, sources are panned by X and attenuated in the XY plane
+  - Editor: an Audio dock (buses and voices), a sound group window, source ranges drawn in the viewport, bus settings in Scene settings; `soundGroup.*` over MCP
+  - OGG Vorbis has played since PR 1; no test plays a real `.ogg` file yet (no encoder to make one)
 
-**Released as `v0.12.0`** once PR #283 is merged and tagged (with the owner's go-ahead). Not in M11: Doppler, reverb and other effects, sound in `Meow2Player` (with export, M13).
+**Released as `v0.12.0`** once PR #285 is merged and tagged (with the owner's go-ahead). Not in M11: Doppler, sound in `Meow2Player` (with export, M13).
 
 ## M12 — Game UI ⬜
 **Goal:** the built-in UI used by exported games.
@@ -439,3 +445,4 @@ Owner decisions 2026-12-06: **miniaudio** (submodule, approved), one PR closing 
 - 2026-12-06 — M10 PR 2 done: physics, properties and `require` from scripts (#278 / PR #279).
 - 2026-12-06 — M10 done (0.11.0): C# scripts on .NET (#280 / PR #281).
 - 2026-12-06 — M11 done (0.12.0): sound on miniaudio, sound assets, sources, scripts and the editor (#282 / PR #283).
+- 2026-12-06 — Owner request: M11 continues with PR 2 (#284 / PR #285: bus fades, ducking and effects, sound groups and variation, 2D sound, the Audio dock), which closes it instead; `v0.12.0` is tagged on its merge.

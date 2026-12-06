@@ -1,15 +1,19 @@
 #pragma once
 
 /// @file
-/// @brief SoundBank: sound assets loaded into the AudioSystem on first use, by AssetId.
+/// @brief SoundBank: sound assets loaded into the AudioSystem on first use, by AssetId, and sound groups picked from.
 
+#include <Meow2/Assets/Sound/SoundGroup.h>
 #include <Meow2/Audio/AudioSystem.h>
 #include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Math/Random.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <unordered_map>
+#include <vector>
 
 namespace Meow2::Assets
 {
@@ -18,6 +22,20 @@ class AssetManager;
 
 namespace Meow2::Audio
 {
+/// @brief What to play for a sound or sound group asset (SoundBank::pick()). Plain data.
+struct SoundChoice
+{
+    SoundId sound{};     ///< The loaded sound.
+    float volume = 1.0F; ///< Multiplies the voice's volume (a group's variation; 1 for a sound).
+    float pitch = 1.0F;  ///< Multiplies the voice's pitch (a group's variation; 1 for a sound).
+};
+
+/// @brief A factor 1 ± up to `variation`, uniformly, for random volume and pitch.
+/// @param random    The generator.
+/// @param variation 0..1 (0: always 1).
+/// @return The factor, ≥ 0.
+[[nodiscard]] float varied(Math::Random& random, float variation);
+
 /// @brief Loads sound assets into an AudioSystem the first time they're asked for, and keeps them.
 ///
 /// A sound's file is read through the AssetManager, decoded or streamed as its `.meta` says (Assets::SoundSettings:
@@ -47,12 +65,24 @@ public:
     /// @return Its sound; ErrorCode::NotFound for an unknown asset, the loader's error for a file that isn't a sound.
     [[nodiscard]] Result<SoundId> get(AssetId sound);
 
-    /// @brief Unloads an asset's sound (its voices stop), so the next get() reads it again: after its file or its
-    ///        settings changed.
+    /// @brief What to play for an asset: a sound asset is itself; a sound group (`.m2soundgroup`) picks one of its
+    ///        sounds by its pick mode, with its volume and pitch variation.
+    /// @param asset  A sound or a sound group asset.
+    /// @param random Draws the random picks and variations (the caller's, so a seed repeats a run).
+    /// @return The choice; get()'s errors; ErrorCode::NotFound for an empty group; the group file's errors.
+    [[nodiscard]] Result<SoundChoice> pick(AssetId asset, Math::Random& random);
+
+    /// @brief Whether an asset is a sound group (by its file's extension).
+    /// @param asset Any asset.
+    /// @return True for a `.m2soundgroup`.
+    [[nodiscard]] bool isGroup(AssetId asset) const;
+
+    /// @brief Unloads an asset's sound (its voices stop), or forgets a group, so the next get() or pick() reads it
+    ///        again: after its file or its settings changed.
     /// @param sound The sound asset.
     void forget(AssetId sound);
 
-    /// @brief Unloads every sound.
+    /// @brief Unloads every sound and forgets every group.
     void clear();
 
     /// @brief How many sounds are loaded.
@@ -68,5 +98,14 @@ private:
     Log::Logger& m_log;                            ///< Load failures.
     std::unordered_map<AssetId, SoundId> m_loaded; ///< Loaded sounds, by asset.
     std::unordered_map<AssetId, Error> m_failed;   ///< Assets that failed, reported once each.
+
+    /// @brief A group as read, with where its sequence or shuffle has got to.
+    struct Group
+    {
+        Assets::SoundGroup group;      ///< The file.
+        std::size_t last = SIZE_MAX;   ///< Index of the last pick (randomNoRepeat, sequence).
+        std::vector<std::size_t> deck; ///< Shuffle: this round's remaining indices, drawn from the back.
+    };
+    std::unordered_map<AssetId, Group> m_groups; ///< Groups read so far.
 };
 } // namespace Meow2::Audio

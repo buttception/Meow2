@@ -104,6 +104,7 @@ std::vector<SettingInfo> editorSettingList()
         volumeSetting(c_effectsVolumeKey, u"Effects volume (%)"_s,
                       u"AudioSources on the effects bus (3D sounds, by default)."_s),
         volumeSetting(c_uiVolumeKey, u"UI volume (%)"_s, u"The UI bus: interface sounds and sound previews."_s),
+        volumeSetting(c_voiceVolumeKey, u"Voice volume (%)"_s, u"AudioSources on the voice bus (dialogue)."_s),
     };
 }
 } // namespace

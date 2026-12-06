@@ -5,7 +5,9 @@
 #include "Editing/TextureChannels.h"
 #include "EditorTestRig.h"
 #include "Panels/AssetsDock.h"
+#include "Panels/AudioDock.h"
 #include "Panels/MaterialEditorDock.h"
+#include "Panels/SoundGroupEditorDock.h"
 #include "Panels/TextureViewerDock.h"
 
 #include <Meow2/Scripting/DotNetLibrary.h>
@@ -22,6 +24,9 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QTableWidget>
 #include <QToolButton>
 #include <string>
 #include <string_view>
@@ -518,4 +523,122 @@ TEST_F(AssetCommands, SoundCommands)
     EXPECT_FALSE(state.value(u"previewing").toBool());
     EXPECT_EQ(state.value(u"voices").toInt(), 0);
     EXPECT_DOUBLE_EQ(state.value(u"buses").toObject().value(u"music").toDouble(), 1.0);
+}
+
+// #284 T14: soundGroup.create makes a group, soundGroup.set changes its sounds and pick mode (one undo step each),
+//           soundGroup.info reports it, sound.preview plays a pick, and its editor window shows and edits it.
+TEST_F(AssetCommands, SoundGroupCommands)
+{
+    Meow2::Tests::writeTestWav(m_project / "Assets" / "StepA.wav", 4800);
+    Meow2::Tests::writeTestWav(m_project / "Assets" / "StepB.wav", 4800);
+    ok(u"soundGroup.create", {{u"path"_s, u"Assets/Steps.m2soundgroup"_s},
+                              {u"sounds"_s, QJsonArray{u"Assets/StepA.wav"_s}},
+                              {u"pick"_s, u"sequence"_s}});
+    EXPECT_TRUE(std::filesystem::exists(m_project / "Assets" / "Steps.m2soundgroup"));
+    EXPECT_EQ(Meow2::Editor::assetIconName(
+                  QFileInfo(QString::fromStdWString((m_project / "Assets" / "Steps.m2soundgroup").wstring()))),
+              u"Audio"_s);
+    QJsonObject info = ok(u"soundGroup.info", {{u"soundGroup"_s, u"Assets/Steps.m2soundgroup"_s}});
+    ASSERT_EQ(info.value(u"sounds").toArray().size(), 1);
+    EXPECT_EQ(info.value(u"sounds").toArray()[0].toObject().value(u"path").toString(), u"Assets/StepA.wav"_s);
+    EXPECT_EQ(info.value(u"pick").toString(), u"sequence"_s);
+    EXPECT_FALSE(m_commands.execute(u"soundGroup.create", {{u"path"_s, u"Assets/Steps.m2soundgroup"_s}}))
+        << "it exists already";
+
+    ok(u"soundGroup.set", {{u"soundGroup"_s, u"Assets/Steps.m2soundgroup"_s},
+                           {u"sounds"_s, QJsonArray{u"Assets/StepA.wav"_s, u"Assets/StepB.wav"_s}},
+                           {u"pick"_s, u"shuffle"_s},
+                           {u"pitchVariation"_s, 0.1}});
+    info = ok(u"soundGroup.info", {{u"soundGroup"_s, u"Assets/Steps.m2soundgroup"_s}});
+    EXPECT_EQ(info.value(u"sounds").toArray().size(), 2);
+    EXPECT_EQ(info.value(u"pick").toString(), u"shuffle"_s);
+    EXPECT_NEAR(info.value(u"pitchVariation").toDouble(), 0.1, 1e-6);
+    ok(u"edit.undo");
+    info = ok(u"soundGroup.info", {{u"soundGroup"_s, u"Assets/Steps.m2soundgroup"_s}});
+    EXPECT_EQ(info.value(u"sounds").toArray().size(), 1);
+    EXPECT_EQ(info.value(u"pick").toString(), u"sequence"_s);
+    ok(u"edit.redo");
+    for (const QJsonObject& bad : {QJsonObject{{u"pick"_s, u"loud"_s}}, QJsonObject{{u"volumeVariation"_s, 3.0}},
+                                   QJsonObject{{u"sounds"_s, QJsonArray{u"Assets/Missing.wav"_s}}}})
+    {
+        QJsonObject parameters = bad;
+        parameters.insert(u"soundGroup"_s, u"Assets/Steps.m2soundgroup"_s);
+        EXPECT_FALSE(m_commands.execute(u"soundGroup.set", parameters));
+    }
+
+    // The editor window: the list, the mode and the variations, edited through soundGroup.set.
+    Meow2::Editor::SoundGroupEditorDock window{m_commands, u"Assets/Steps.m2soundgroup"_s,
+                                               [this] { return m_assetCommands.revision(); },
+                                               [] { return QStringList{u"Assets/StepB.wav"_s}; }, m_log};
+    auto* list = window.findChild<QListWidget*>(u"SoundList"_s);
+    auto* pick = window.findChild<QComboBox*>(u"Pick"_s);
+    auto* pitch = window.findChild<QDoubleSpinBox*>(u"PitchVariation"_s);
+    ASSERT_TRUE(list != nullptr && pick != nullptr && pitch != nullptr);
+    EXPECT_EQ(list->count(), 2);
+    EXPECT_EQ(pick->currentText(), u"shuffle"_s);
+    EXPECT_NEAR(pitch->value(), 0.1, 1e-6);
+    list->item(0)->setSelected(true);
+    window.findChild<QPushButton*>(u"RemoveSounds"_s)->click();
+    EXPECT_EQ(list->count(), 1);
+    EXPECT_EQ(list->item(0)->text(), u"Assets/StepB.wav"_s);
+    window.findChild<QPushButton*>(u"AddSounds"_s)->click(); // the chooser gives StepB again: allowed twice
+    EXPECT_EQ(
+        ok(u"soundGroup.info", {{u"soundGroup"_s, u"Assets/Steps.m2soundgroup"_s}}).value(u"sounds").toArray().size(),
+        2);
+    ok(u"edit.undo");
+    window.refresh();
+    EXPECT_EQ(list->count(), 1) << "an undo shows in the window";
+
+    if (m_audio)
+    {
+        const QJsonObject preview = ok(u"sound.preview", {{u"sound"_s, u"Assets/Steps.m2soundgroup"_s}});
+        EXPECT_NEAR(preview.value(u"seconds").toDouble(), 0.1, 1e-3) << "one of its sounds";
+        ok(u"sound.stopPreview");
+    }
+}
+
+// #284 T16: the Audio dock lists every bus with its volume, level, ducking and effects, and the voices playing, as
+//           audio.state reports them.
+TEST_F(AssetCommands, AudioDockShowsVoicesAndBuses)
+{
+    Meow2::Editor::AudioDock dock{m_commands};
+    if (!m_audio)
+    {
+        dock.refresh(true);
+        EXPECT_EQ(dock.busTable().rowCount(), 0) << "no sound in this build";
+        return;
+    }
+    Meow2::Audio::BusMix mix;
+    mix.duckedBy = Meow2::Audio::DuckBy::Voice;
+    mix.reverb = true;
+    m_audio->setBusMix(Meow2::Audio::Bus::Music, mix);
+    Meow2::Tests::writeTestWav(m_project / "Assets" / "Hum.wav", 24000);
+    ok(u"sound.preview", {{u"sound"_s, u"Assets/Hum.wav"_s}});
+
+    const QJsonObject state = ok(u"audio.state");
+    ASSERT_EQ(state.value(u"mix").toArray().size(), static_cast<qsizetype>(Meow2::Audio::c_busCount));
+    const QJsonObject music = state.value(u"mix").toArray()[1].toObject();
+    EXPECT_EQ(music.value(u"name").toString(), u"music"_s);
+    EXPECT_EQ(music.value(u"duckedBy").toString(), u"voice"_s);
+    EXPECT_EQ(music.value(u"effects").toArray(), QJsonArray{u"reverb"_s});
+    ASSERT_EQ(state.value(u"playing").toArray().size(), 1);
+    EXPECT_EQ(state.value(u"playing").toArray()[0].toObject().value(u"bus").toString(), u"ui"_s);
+
+    dock.refresh(true);
+    const QTableWidget& buses = dock.busTable();
+    ASSERT_EQ(buses.rowCount(), static_cast<int>(Meow2::Audio::c_busCount));
+    EXPECT_EQ(buses.item(1, 0)->text(), u"music"_s);
+    EXPECT_EQ(buses.item(1, 3)->text(), u"no (voice)"_s);
+    EXPECT_EQ(buses.item(1, 4)->text(), u"reverb"_s);
+    EXPECT_EQ(buses.item(4, 0)->text(), u"voice"_s);
+    const QTableWidget& voices = dock.voiceTable();
+    ASSERT_EQ(voices.rowCount(), 1);
+    EXPECT_TRUE(voices.item(0, 0)->text().contains(u"Hum.wav"_s));
+    EXPECT_EQ(voices.item(0, 1)->text(), u"ui"_s);
+
+    ok(u"sound.stopPreview");
+    m_audio->update();
+    dock.refresh(true);
+    EXPECT_EQ(voices.rowCount(), 0);
+    m_audio->setBusMix(Meow2::Audio::Bus::Music, {});
 }

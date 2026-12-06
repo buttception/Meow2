@@ -3,6 +3,8 @@
 
 #include "EditorTestRig.h"
 
+#include <Meow2/Audio/AudioComponents.h>
+#include <Meow2/Audio/AudioTypes.h>
 #include <Meow2/Graphics/Renderer/Sprites.h>
 #include <Meow2/Scene/Camera.h>
 #include <Meow2/Scene/Environment.h>
@@ -327,7 +329,8 @@ TEST_F(SceneEditorTest, EnvironmentIsASceneSetting)
         listedAsComponent = listedAsComponent || entry.toObject().value(u"name").toString() == u"Environment"_s;
     }
     EXPECT_FALSE(listedAsComponent);
-    ASSERT_EQ(list.value(u"settings").toArray().size(), 1);
+    // The Environment first, then the audio buses' mixes (MasterBus … VoiceBus, AudioComponents.h).
+    ASSERT_EQ(list.value(u"settings").toArray().size(), 1 + static_cast<qsizetype>(Meow2::Audio::c_busCount));
     EXPECT_EQ(list.value(u"settings").toArray().at(0).toObject().value(u"name").toString(), u"Environment"_s);
 
     const QString id = ok(m_commands, u"entity.create", {{u"name"_s, u"Box"_s}}).value(u"id").toString();
@@ -504,4 +507,41 @@ TEST_F(SceneEditorTest, TilemapFloodFillAndStrokes)
     EXPECT_FALSE(m_commands.execute(u"tilemap.setTiles",
                                     {{u"id"_s, id}, {u"tiles"_s, QJsonArray{}}, {u"from"_s, QJsonArray{0.5}}}))
         << "from: whole numbers";
+}
+
+// #284 T15: the audio buses' mixes are scene settings: listed with their fields, changed by scene.setSetting (bools
+//           and enums too), saved with the scene's revision, and undone.
+TEST_F(SceneEditorTest, AudioBusSettings)
+{
+    m_world.newScene();
+    const QJsonObject settings = ok(m_commands, u"scene.settings");
+    for (const char* name : {"MasterBus", "MusicBus", "EffectsBus", "UiBus", "VoiceBus"})
+    {
+        EXPECT_TRUE(settings.contains(QLatin1StringView{name})) << name;
+    }
+    EXPECT_EQ(settings.value(u"MusicBus").toObject().value(u"duckedBy").toString(), u"none"_s);
+    EXPECT_FALSE(settings.value(u"MusicBus").toObject().value(u"reverb").toBool());
+
+    const std::uint64_t revision = m_world.revision();
+    ok(m_commands, u"scene.setSetting",
+       {{u"setting"_s, u"MusicBus"_s}, {u"field"_s, u"duckedBy"_s}, {u"value"_s, u"voice"_s}});
+    ok(m_commands, u"scene.setSetting", {{u"setting"_s, u"MusicBus"_s}, {u"field"_s, u"reverb"_s}, {u"value"_s, true}});
+    ok(m_commands, u"scene.setSetting",
+       {{u"setting"_s, u"MusicBus"_s}, {u"field"_s, u"duckVolume"_s}, {u"value"_s, 0.4}});
+    EXPECT_GT(m_world.revision(), revision);
+    const Meow2::Audio::BusMix music =
+        Meow2::Audio::audioMix(m_world.scene()).buses[static_cast<std::size_t>(Meow2::Audio::Bus::Music)];
+    EXPECT_EQ(music.duckedBy, Meow2::Audio::DuckBy::Voice);
+    EXPECT_TRUE(music.reverb);
+    EXPECT_FLOAT_EQ(music.duckVolume, 0.4F);
+    EXPECT_FALSE(m_commands.execute(
+        u"scene.setSetting", {{u"setting"_s, u"MusicBus"_s}, {u"field"_s, u"duckedBy"_s}, {u"value"_s, u"x"_s}}));
+    EXPECT_FALSE(m_commands.execute(u"scene.setSetting",
+                                    {{u"setting"_s, u"DrumBus"_s}, {u"field"_s, u"reverb"_s}, {u"value"_s, true}}));
+
+    ok(m_commands, u"edit.undo");
+    ok(m_commands, u"edit.undo");
+    ok(m_commands, u"edit.undo");
+    EXPECT_EQ(Meow2::Audio::audioMix(m_world.scene()).buses[static_cast<std::size_t>(Meow2::Audio::Bus::Music)],
+              Meow2::Audio::BusMix{});
 }

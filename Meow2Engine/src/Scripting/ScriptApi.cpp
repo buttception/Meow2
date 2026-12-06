@@ -1076,21 +1076,31 @@ Result<Audio::Bus> busNamed(std::string_view name, bool master)
     if (!bus || (!master && *bus == Audio::Bus::Master))
     {
         return fail(ErrorCode::InvalidArgument,
-                    std::format("unknown bus \"{}\": expected {}\"music\", \"effects\" or \"ui\"", name,
+                    std::format("unknown bus \"{}\": expected {}\"music\", \"effects\", \"ui\" or \"voice\"", name,
                                 master ? "\"master\", " : ""));
     }
     return *bus;
 }
 
-/// @brief audio.play's options, read from a record: bus, volume, pitch, loop, position or at (spatial), minDistance,
-///        maxDistance, rolloff, fadeIn. Unknown names are refused, so a typo doesn't go unnoticed.
-Result<Audio::PlayDesc> playOptions(const ApiContext& context, const ScriptValue& value)
+/// @brief What audio.play's options give: how the voice plays, and its random variations. Plain data.
+struct PlayOptions
 {
-    Audio::PlayDesc desc;
+    Audio::PlayDesc desc;         ///< How it plays.
+    float volumeVariation = 0.0F; ///< 0..1.
+    float pitchVariation = 0.0F;  ///< 0..1.
+};
+
+/// @brief audio.play's options, read from a record: bus, volume, pitch, loop, position or at (spatial), minDistance,
+///        maxDistance, rolloff, fadeIn, volumeVariation, pitchVariation. Unknown names are refused, so a typo doesn't
+///        go unnoticed.
+Result<PlayOptions> playOptions(const ApiContext& context, const ScriptValue& value)
+{
+    PlayOptions options;
+    Audio::PlayDesc& desc = options.desc;
     const auto* record = std::get_if<ScriptRecord>(&value);
     if (record == nullptr)
     {
-        return desc;
+        return options;
     }
     const auto number = [](const ScriptValue& field, std::string_view name) -> Result<float>
     {
@@ -1160,18 +1170,20 @@ Result<Audio::PlayDesc> playOptions(const ApiContext& context, const ScriptValue
         }
         else
         {
-            float* target = name == "volume"        ? &desc.volume
-                            : name == "pitch"       ? &desc.pitch
-                            : name == "minDistance" ? &desc.minDistance
-                            : name == "maxDistance" ? &desc.maxDistance
-                            : name == "rolloff"     ? &desc.rolloff
-                            : name == "fadeIn"      ? &desc.fadeInSeconds
-                                                    : nullptr;
+            float* target = name == "volume"            ? &desc.volume
+                            : name == "pitch"           ? &desc.pitch
+                            : name == "minDistance"     ? &desc.minDistance
+                            : name == "maxDistance"     ? &desc.maxDistance
+                            : name == "rolloff"         ? &desc.rolloff
+                            : name == "fadeIn"          ? &desc.fadeInSeconds
+                            : name == "volumeVariation" ? &options.volumeVariation
+                            : name == "pitchVariation"  ? &options.pitchVariation
+                                                        : nullptr;
             if (target == nullptr)
             {
                 return fail(ErrorCode::InvalidArgument,
                             std::format("unknown option \"{}\" (bus, volume, pitch, loop, position, at, minDistance, "
-                                        "maxDistance, rolloff, fadeIn)",
+                                        "maxDistance, rolloff, fadeIn, volumeVariation, pitchVariation)",
                                         name));
             }
             Result<float> read = number(field.value, name);
@@ -1182,7 +1194,7 @@ Result<Audio::PlayDesc> playOptions(const ApiContext& context, const ScriptValue
             *target = *read;
         }
     }
-    return desc;
+    return options;
 }
 
 Result<ScriptValue> entityPlaySound(ApiContext& context, Arguments arguments)
@@ -1243,7 +1255,7 @@ Result<ScriptValue> audioPlay(ApiContext& context, Arguments arguments)
         return fail(ErrorCode::InvalidArgument,
                     std::format("\"{}\" isn't a sound asset's ID", std::get<std::string>(arguments[0])));
     }
-    Result<Audio::PlayDesc> desc = playOptions(context, arguments[1]);
+    Result<PlayOptions> desc = playOptions(context, arguments[1]);
     if (!desc)
     {
         return Unexpected<Error>{desc.error()};
@@ -1252,7 +1264,8 @@ Result<ScriptValue> audioPlay(ApiContext& context, Arguments arguments)
     {
         return std::int64_t{0};
     }
-    Result<Audio::VoiceId> voice = context.audio.scene->playSound(AssetId{*parsed}, *desc);
+    Result<Audio::VoiceId> voice =
+        context.audio.scene->playSound(AssetId{*parsed}, desc->desc, desc->volumeVariation, desc->pitchVariation);
     if (!voice)
     {
         return Unexpected<Error>{voice.error()};
@@ -1310,6 +1323,140 @@ Result<ScriptValue> audioBusVolume(ApiContext& context, Arguments arguments)
         return Unexpected<Error>{bus.error()};
     }
     return context.audio.system != nullptr ? static_cast<double>(context.audio.system->busVolume(*bus)) : 1.0;
+}
+
+/// @brief BusMix's number fields by name, for audio.setBusMix and audio.busMix.
+constexpr std::array<std::pair<std::string_view, float Audio::BusMix::*>, 11> c_busMixNumbers{{
+    {"duckVolume", &Audio::BusMix::duckVolume},
+    {"duckAttack", &Audio::BusMix::duckAttack},
+    {"duckRelease", &Audio::BusMix::duckRelease},
+    {"lowPassCutoff", &Audio::BusMix::lowPassCutoff},
+    {"highPassCutoff", &Audio::BusMix::highPassCutoff},
+    {"echoDelay", &Audio::BusMix::echoDelay},
+    {"echoDecay", &Audio::BusMix::echoDecay},
+    {"echoWet", &Audio::BusMix::echoWet},
+    {"reverbRoomSize", &Audio::BusMix::reverbRoomSize},
+    {"reverbDamping", &Audio::BusMix::reverbDamping},
+    {"reverbWet", &Audio::BusMix::reverbWet},
+}};
+
+/// @brief BusMix's flags by name.
+constexpr std::array<std::pair<std::string_view, bool Audio::BusMix::*>, 4> c_busMixFlags{{
+    {"lowPass", &Audio::BusMix::lowPass},
+    {"highPass", &Audio::BusMix::highPass},
+    {"echo", &Audio::BusMix::echo},
+    {"reverb", &Audio::BusMix::reverb},
+}};
+
+/// @brief DuckBy's names (as in scene files).
+constexpr std::array<std::string_view, 5> c_duckByNames{"none", "music", "effects", "ui", "voice"};
+
+Result<ScriptValue> audioFadeBus(ApiContext& context, Arguments arguments)
+{
+    Result<Audio::Bus> bus = busNamed(std::get<std::string>(arguments[0]), true);
+    if (!bus)
+    {
+        return Unexpected<Error>{bus.error()};
+    }
+    if (context.audio.system != nullptr)
+    {
+        context.audio.system->fadeBus(*bus, static_cast<float>(std::get<double>(arguments[1])),
+                                      numberOr(arguments[2], 0.0F));
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> audioBusLevel(ApiContext& context, Arguments arguments)
+{
+    Result<Audio::Bus> bus = busNamed(std::get<std::string>(arguments[0]), true);
+    if (!bus)
+    {
+        return Unexpected<Error>{bus.error()};
+    }
+    return context.audio.system != nullptr ? static_cast<double>(context.audio.system->busLevel(*bus)) : 1.0;
+}
+
+Result<ScriptValue> audioSetBusMix(ApiContext& context, Arguments arguments)
+{
+    Result<Audio::Bus> bus = busNamed(std::get<std::string>(arguments[0]), true);
+    if (!bus)
+    {
+        return Unexpected<Error>{bus.error()};
+    }
+    // Only the fields given change: start from the bus's mix now.
+    Audio::BusMix mix = context.audio.system != nullptr ? context.audio.system->busMix(*bus) : Audio::BusMix{};
+    for (const ScriptField& field : std::get<ScriptRecord>(arguments[1]).fields)
+    {
+        if (const auto number = std::ranges::find(c_busMixNumbers, std::string_view{field.name},
+                                                  &decltype(c_busMixNumbers)::value_type::first);
+            number != c_busMixNumbers.end())
+        {
+            const auto* real = std::get_if<double>(&field.value);
+            const auto* whole = std::get_if<std::int64_t>(&field.value);
+            if (real == nullptr && whole == nullptr)
+            {
+                return fail(ErrorCode::InvalidArgument, std::format("{} must be a number", field.name));
+            }
+            mix.*(number->second) = real != nullptr ? static_cast<float>(*real) : static_cast<float>(*whole);
+        }
+        else if (const auto flag = std::ranges::find(c_busMixFlags, std::string_view{field.name},
+                                                     &decltype(c_busMixFlags)::value_type::first);
+                 flag != c_busMixFlags.end())
+        {
+            const auto* value = std::get_if<bool>(&field.value);
+            if (value == nullptr)
+            {
+                return fail(ErrorCode::InvalidArgument, std::format("{} must be true or false", field.name));
+            }
+            mix.*(flag->second) = *value;
+        }
+        else if (field.name == "duckedBy")
+        {
+            const auto* text = std::get_if<std::string>(&field.value);
+            const auto found = text != nullptr ? std::ranges::find(c_duckByNames, *text) : c_duckByNames.end();
+            if (found == c_duckByNames.end())
+            {
+                return fail(ErrorCode::InvalidArgument,
+                            "duckedBy must be \"none\", \"music\", \"effects\", \"ui\" or \"voice\"");
+            }
+            mix.duckedBy = static_cast<Audio::DuckBy>(found - c_duckByNames.begin());
+        }
+        else
+        {
+            return fail(ErrorCode::InvalidArgument,
+                        std::format("unknown bus mix field \"{}\" (duckedBy, duckVolume, duckAttack, duckRelease, "
+                                    "lowPass, lowPassCutoff, highPass, highPassCutoff, echo, echoDelay, echoDecay, "
+                                    "echoWet, reverb, reverbRoomSize, reverbDamping, reverbWet)",
+                                    field.name));
+        }
+    }
+    if (context.audio.system != nullptr)
+    {
+        context.audio.system->setBusMix(*bus, mix);
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> audioBusMix(ApiContext& context, Arguments arguments)
+{
+    Result<Audio::Bus> bus = busNamed(std::get<std::string>(arguments[0]), true);
+    if (!bus)
+    {
+        return Unexpected<Error>{bus.error()};
+    }
+    const Audio::BusMix mix = context.audio.system != nullptr ? context.audio.system->busMix(*bus) : Audio::BusMix{};
+    ScriptRecord record;
+    record.fields.push_back(
+        {.name = "duckedBy", .value = std::string{c_duckByNames[static_cast<std::size_t>(mix.duckedBy)]}});
+    for (const auto& [name, member] : c_busMixFlags)
+    {
+        record.fields.push_back({.name = std::string{name}, .value = mix.*member});
+    }
+    for (const auto& [name, member] : c_busMixNumbers)
+    {
+        record.fields.push_back({.name = std::string{name}, .value = static_cast<double>(mix.*member)});
+    }
+    return record;
 }
 
 #undef MEOW2_ENTITY_OR_FAIL
@@ -1534,8 +1681,9 @@ std::span<const ApiFunction> scriptApi()
         {"audio",
          "play",
          "Plays a sound asset (its ID) once and returns the voice (0 in a game without sound). Options (a record, "
-         "optional): bus (\"effects\", \"music\", \"ui\"), volume, pitch, loop, position {x, y, z} or at (an entity) "
-         "to place it in the world, minDistance, maxDistance, rolloff, fadeIn (seconds).",
+         "optional): bus (\"effects\", \"music\", \"ui\", \"voice\"), volume, pitch, loop, position {x, y, z} or at "
+         "(an entity) to place it in the world, minDistance, maxDistance, rolloff, fadeIn (seconds), volumeVariation "
+         "and pitchVariation (0 to 1: random ± per play). A sound group asset picks one of its sounds.",
          {{"sound", String}, {"options", Record, true}},
          Int,
          audioPlay},
@@ -1554,11 +1702,40 @@ std::span<const ApiFunction> scriptApi()
         {"audio", "isPlaying", "Whether a voice is still playing.", {{"voice", Int}}, Bool, audioIsPlaying},
         {"audio",
          "setBusVolume",
-         "Sets a bus's volume, 0 to 1: \"master\", \"music\", \"effects\" or \"ui\" (a game's sound settings).",
+         "Sets a bus's volume, 0 to 1: \"master\", \"music\", \"effects\", \"ui\" or \"voice\" (a game's sound "
+         "settings).",
          {{"bus", String}, {"volume", Number}},
          Nil,
          audioSetBusVolume},
         {"audio", "busVolume", "A bus's volume, 0 to 1.", {{"bus", String}}, Number, audioBusVolume},
+        {"audio",
+         "fadeBus",
+         "Fades a bus to a level, 0 to 1, over `seconds` (optional): a multiplier on top of its volume, for gameplay "
+         "(a cutscene, a pause menu) without touching the player's sound settings.",
+         {{"bus", String}, {"level", Number}, {"seconds", Number, true}},
+         Nil,
+         audioFadeBus},
+        {"audio",
+         "busLevel",
+         "How loud a bus is now beyond its volume: its fade times its ducking, 0 to 1.",
+         {{"bus", String}},
+         Number,
+         audioBusLevel},
+        {"audio",
+         "setBusMix",
+         "Changes a bus's ducking and effects; only the fields given change. Fields: duckedBy (\"none\", "
+         "\"music\", \"effects\", \"ui\", \"voice\"), duckVolume, duckAttack, duckRelease (seconds), lowPass, "
+         "lowPassCutoff (Hz), highPass, highPassCutoff, echo, echoDelay (seconds), echoDecay, echoWet, reverb, "
+         "reverbRoomSize, reverbDamping, reverbWet.",
+         {{"bus", String}, {"mix", Record}},
+         Nil,
+         audioSetBusMix},
+        {"audio",
+         "busMix",
+         "A bus's ducking and effects, as a record (setBusMix's fields).",
+         {{"bus", String}},
+         Record,
+         audioBusMix},
     };
     return c_api;
 }

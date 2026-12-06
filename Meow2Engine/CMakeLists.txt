@@ -106,6 +106,7 @@ target_sources(Meow2Engine
             include/Meow2/Assets/Shader/ShaderCooker.h
             include/Meow2/Assets/Shader/ShaderHotReload.h
             include/Meow2/Assets/Shader/ShaderMeta.h
+            include/Meow2/Assets/Sound/SoundGroup.h
             include/Meow2/Assets/Sound/SoundSettings.h
             include/Meow2/Assets/Texture/CookedTexture.h
             include/Meow2/Assets/Texture/Image.h
@@ -342,6 +343,7 @@ endif()
 # Audio (M11, techstack.md §3): the shared parts are always built; the library MEOW2_AUDIO_BACKEND picks
 # (cmake/Meow2External.cmake) behind Meow2/Audio.
 target_sources(Meow2Engine PRIVATE
+    src/Assets/Sound/SoundGroup.cpp
     src/Assets/Sound/SoundSettings.cpp
     src/Audio/AudioComponents.cpp
     src/Audio/AudioScene.cpp

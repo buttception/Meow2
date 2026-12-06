@@ -119,4 +119,6 @@ inline constexpr const char* c_musicVolumeKey = "audio.musicVolume";
 inline constexpr const char* c_effectsVolumeKey = "audio.effectsVolume";
 /// @brief `audio.uiVolume`: the UI bus, in percent.
 inline constexpr const char* c_uiVolumeKey = "audio.uiVolume";
+/// @brief `audio.voiceVolume`: the voice (dialogue) bus, in percent.
+inline constexpr const char* c_voiceVolumeKey = "audio.voiceVolume";
 } // namespace Meow2::Editor

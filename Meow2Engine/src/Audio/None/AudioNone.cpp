@@ -82,6 +82,37 @@ float AudioSystem::busVolume(Bus /*bus*/) const
     return 0.0F;
 }
 
+void AudioSystem::fadeBus(Bus /*bus*/, float /*level*/, float /*fadeSeconds*/) {}
+
+float AudioSystem::busLevel(Bus /*bus*/) const
+{
+    return 0.0F;
+}
+
+bool AudioSystem::busDucked(Bus /*bus*/) const
+{
+    return false;
+}
+
+void AudioSystem::setBusMix(Bus /*bus*/, const BusMix& /*mix*/) {}
+
+BusMix AudioSystem::busMix(Bus /*bus*/) const
+{
+    return {};
+}
+
+void AudioSystem::setPlanarWidth(float /*metres*/) {}
+
+float AudioSystem::planarWidth() const
+{
+    return 10.0F;
+}
+
+std::vector<VoiceInfo> AudioSystem::voices() const
+{
+    return {};
+}
+
 void AudioSystem::update() {}
 
 std::size_t AudioSystem::readFrames(std::span<float> /*interleaved*/)
