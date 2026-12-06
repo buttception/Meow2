@@ -19,11 +19,11 @@ namespace Meow2::Scripting
 /// @brief A DotNetRuntime's state: the session and the buffer API results are returned in.
 struct DotNetRuntime::Impl
 {
-    ApiContext& context;            ///< What API calls work on.
-    DotNetLibrary::Impl& library;   ///< The host's entry points.
-    std::intptr_t session = 0;      ///< The managed Session.
-    std::string scratch;            ///< The last API call's result or error (callApiFromDotNet).
-    std::vector<ScriptValue> input; ///< The last API call's arguments (reused).
+    ApiContext& context;              ///< What API calls work on.
+    DotNetLibrary::Impl& library;     ///< The host's entry points.
+    std::intptr_t session = 0;        ///< The managed Session.
+    std::string scratch{};            ///< The last API call's result or error (callApiFromDotNet).
+    std::vector<ScriptValue> input{}; ///< The last API call's arguments (reused).
 };
 
 namespace

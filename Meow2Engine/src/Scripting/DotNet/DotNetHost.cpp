@@ -127,7 +127,8 @@ std::vector<std::filesystem::path> dotnetRoots()
     roots.push_back(environmentPath("DOTNET_ROOT_X64"));
 #endif
     roots.push_back(environmentPath("DOTNET_ROOT"));
-    const std::filesystem::path::string_type path = environmentVariable("PATH").value_or({});
+    const std::filesystem::path::string_type path =
+        environmentVariable("PATH").value_or(std::filesystem::path::string_type{});
     std::size_t start = 0;
     while (start <= path.size())
     {

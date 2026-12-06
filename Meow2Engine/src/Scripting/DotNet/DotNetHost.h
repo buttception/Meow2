@@ -83,13 +83,13 @@ namespace Meow2::Scripting
 /// @brief DotNetLibrary's state: where the host is, and once started, the entry points and the host.
 struct DotNetLibrary::Impl
 {
-    Log::Logger& log;                     ///< Receives what happens.
-    std::filesystem::path folder;         ///< Where Meow2.Scripting.dll is.
-    std::optional<Result<void>> started;  ///< The first start()'s result.
-    std::optional<SharedLibrary> hostfxr; ///< Kept loaded (the runtime never unloads).
-    DotNet::NativeApi api{};              ///< What the host calls back.
-    DotNet::Exports exports{};            ///< The host's entry points.
-    std::intptr_t host = 0;               ///< The managed Host, once started.
+    Log::Logger& log;                       ///< Receives what happens.
+    std::filesystem::path folder;           ///< Where Meow2.Scripting.dll is.
+    std::optional<Result<void>> started{};  ///< The first start()'s result.
+    std::optional<SharedLibrary> hostfxr{}; ///< Kept loaded (the runtime never unloads).
+    DotNet::NativeApi api{};                ///< What the host calls back.
+    DotNet::Exports exports{};              ///< The host's entry points.
+    std::intptr_t host = 0;                 ///< The managed Host, once started.
 
     /// @brief Finds hostfxr, starts the runtime, gets the entry points and creates the host.
     Result<void> startHost();
