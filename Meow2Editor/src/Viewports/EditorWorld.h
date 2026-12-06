@@ -293,6 +293,13 @@ public:
         return m_deps.jobs;
     }
 
+    /// @brief The component registry it was made with (Play's scripts get and set components by name).
+    /// @return It.
+    [[nodiscard]] const Scene::ComponentRegistry& components() const
+    {
+        return m_deps.components;
+    }
+
     /// @brief The asset manager it was made with (Play reads height maps through it).
     /// @return It.
     [[nodiscard]] Assets::AssetManager& assets()

@@ -18,21 +18,22 @@ namespace Meow2::Memory
 /// @brief The subsystem an allocation is counted under. One value per subsystem.
 enum class MemTag : std::uint8_t
 {
-    General,  ///< Anything without a more specific tag (the default).
-    Logging,  ///< Logging (spdlog, sinks, message buffers).
-    Config,   ///< Configuration files and values.
-    Jobs,     ///< Job system and its task data.
-    Events,   ///< Event bus queues.
-    Platform, ///< Window, input and OS layer.
-    Renderer, ///< Renderer and render graph (CPU side).
-    Rhi,      ///< Graphics API backends (CPU side).
-    Physics,  ///< Physics engine.
-    Assets,   ///< Asset import and registry.
-    Editor,   ///< Editor-only data.
-    ImGui,    ///< Dear ImGui.
-    Profiler, ///< Profiler (Tracy).
-    Scene,    ///< Entities and components (the EnTT registry of each Scene).
-    Count     ///< Number of tags; not a tag.
+    General,   ///< Anything without a more specific tag (the default).
+    Logging,   ///< Logging (spdlog, sinks, message buffers).
+    Config,    ///< Configuration files and values.
+    Jobs,      ///< Job system and its task data.
+    Events,    ///< Event bus queues.
+    Platform,  ///< Window, input and OS layer.
+    Renderer,  ///< Renderer and render graph (CPU side).
+    Rhi,       ///< Graphics API backends (CPU side).
+    Physics,   ///< Physics engine.
+    Assets,    ///< Asset import and registry.
+    Editor,    ///< Editor-only data.
+    ImGui,     ///< Dear ImGui.
+    Profiler,  ///< Profiler (Tracy).
+    Scene,     ///< Entities and components (the EnTT registry of each Scene).
+    Scripting, ///< Script runtimes (Lua states, and later .NET).
+    Count      ///< Number of tags; not a tag.
 };
 
 /// @brief Number of real tags (MemTag::Count), for arrays indexed by tag.

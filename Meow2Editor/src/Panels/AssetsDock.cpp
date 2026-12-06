@@ -45,6 +45,10 @@ QString assetIconName(const QFileInfo& file)
     {
         return u"Material"_s;
     }
+    if (suffix == u"lua"_s)
+    {
+        return u"Script"_s;
+    }
     if (suffix == u"hlsl"_s || suffix == u"m2shader"_s)
     {
         return u"Shader"_s;
@@ -98,9 +102,10 @@ AssetsDock::AssetsDock(QWidget* parent)
     setObjectName(u"AssetsDock"_s); // QMainWindow::saveState() keys docks by object name
     m_icons = std::make_unique<AssetIconProvider>();
     m_model->setIconProvider(m_icons.get());
-    // The project's scenes, models and textures (Scenes/, Assets/); not the .meta sidecars or the project file.
-    m_model->setNameFilters(
-        {u"*.m2scene"_s, u"*.m2material"_s, u"*.gltf"_s, u"*.glb"_s, u"*.png"_s, u"*.jpg"_s, u"*.jpeg"_s, u"*.hlsl"_s});
+    // The project's scenes, models, textures and scripts (Scenes/, Assets/); not the .meta sidecars or the project
+    // file.
+    m_model->setNameFilters({u"*.m2scene"_s, u"*.m2material"_s, u"*.gltf"_s, u"*.glb"_s, u"*.png"_s, u"*.jpg"_s,
+                             u"*.jpeg"_s, u"*.hlsl"_s, u"*.lua"_s});
     m_model->setNameFilterDisables(false); // hide what doesn't match, rather than greying it out
     m_tree->setModel(m_model);
     m_tree->setObjectName(u"AssetsTree"_s);

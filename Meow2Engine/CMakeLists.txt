@@ -211,6 +211,9 @@ target_sources(Meow2Engine
             include/Meow2/Scene/Environment.h
             include/Meow2/Scene/Scene.h
             include/Meow2/Scene/TransformHierarchy.h
+            include/Meow2/Scripting/ScriptApi.h
+            include/Meow2/Scripting/ScriptComponents.h
+            include/Meow2/Scripting/ScriptScene.h
             "${meow2GeneratedDir}/Meow2/Core/Version.h")
 
 # OS-specific implementations (AGENTS.md: only in Win32/Linux/Android backend folders).
@@ -328,6 +331,26 @@ if(MEOW2_PHYSICS2D_BACKEND STREQUAL "Box2D")
 else()
     target_sources(Meow2Engine PRIVATE src/Physics2D/None/Physics2DNone.cpp)
 endif()
+
+# Scripting (M10): the shared core is always built; each language under its option (cmake/Meow2External.cmake),
+# all of them side by side, picked per script by file extension.
+target_sources(Meow2Engine PRIVATE
+    src/Scripting/ScriptApi.cpp
+    src/Scripting/ScriptComponents.cpp
+    src/Scripting/ScriptScene.cpp)
+if(MEOW2_SCRIPTING_LUA)
+    target_sources(Meow2Engine PRIVATE
+        src/Scripting/Lua/LuaRuntime.cpp
+        src/Scripting/Lua/LuaRuntime.h)
+    target_link_libraries(Meow2Engine PRIVATE meow2_lua)
+    if(MSVC)
+        # sol2 instantiates its type checks with handlers that never return, so their "return false" is unreachable
+        # (C4702). In Release (/GL) that warning is raised at link-time code generation, where a #pragma around the
+        # include no longer applies, so it is turned off for the one file that includes sol2.
+        set_source_files_properties(src/Scripting/Lua/LuaRuntime.cpp PROPERTIES COMPILE_OPTIONS "/wd4702")
+    endif()
+endif()
+target_compile_definitions(Meow2Engine PRIVATE MEOW2_SCRIPTING_LUA=$<BOOL:${MEOW2_SCRIPTING_LUA}>)
 
 # Meow2Shared.hlsli, the structs shared with HLSL, is included by Meow2/Graphics/Shader/BindlessLayout.h.
 target_include_directories(Meow2Engine PUBLIC "${PROJECT_SOURCE_DIR}/shaders")

@@ -14,6 +14,7 @@
 #include <Meow2/Graphics/Renderer/MaterialLibrary.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scripting/ScriptComponents.h>
 
 #include <algorithm>
 #include <format>
@@ -22,6 +23,7 @@
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <string_view>
 
 namespace Meow2::Editor
 {
@@ -31,6 +33,33 @@ namespace
 {
 /// @brief The extensions texture assets have.
 constexpr std::initializer_list<const char*> c_textureExtensions{".png", ".jpg", ".jpeg"};
+
+/// @brief What script.create writes: a module with every lifecycle function, each saying what it's for.
+constexpr std::string_view c_luaTemplate =
+    R"(-- A script: the table this file returns. Each entity whose Script component lists it gets an instance,
+-- `self`, with `self.entity`; values set on `self` are that instance's own. See docs/wiki/Scripting.md.
+local Script = {
+    speed = 1, -- a default every instance starts with
+}
+
+-- Once, when Play starts.
+function Script:onStart()
+end
+
+-- Every fixed step (1/60 s by default), before the physics: gameplay and forces.
+function Script:onFixedUpdate(dt)
+end
+
+-- Every frame: what follows the frame rate (cameras, effects).
+function Script:onUpdate(dt)
+end
+
+-- When Play stops, or the entity is destroyed.
+function Script:onDestroy()
+end
+
+return Script
+)";
 
 /// @brief An asset ID as text, "" for none.
 QString idText(AssetId id)
@@ -334,6 +363,40 @@ void AssetCommands::registerCommands()
                 return Unexpected<Error>{file.error()};
             }
             return create(parameters.value(u"path").toString(), Assets::newMaterialInstance(*parent));
+        });
+
+    add({.name = u"script.create"_s,
+         .description = u"Creates a Lua script (.lua) from a template with every lifecycle function (onStart, "
+                        u"onFixedUpdate, onUpdate, onDestroy) and a .meta. Put its ID in an entity's Script component "
+                        u"(component.set Script scripts) to run it on Play. Returns its asset ID."_s,
+         .parameters = objectSchema({{.name = u"path"_s,
+                                      .schema = propertySchema(u"string"_s, u"Relative to the project folder, ending "
+                                                                            u"in .lua."_s),
+                                      .required = true}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            const QString path = parameters.value(u"path").toString();
+            Result<std::string> source = m_deps.document.virtualPath(path, {Scripting::c_luaExtension.data()});
+            if (!source)
+            {
+                return Unexpected<Error>{source.error()};
+            }
+            if (m_deps.assets.files().exists(*source))
+            {
+                return fail(ErrorCode::AlreadyExists, std::format("'{}' exists already", path.toStdString()));
+            }
+            if (Result<void> written = m_deps.assets.files().writeText(*source, c_luaTemplate); !written)
+            {
+                return Unexpected<Error>{written.error()};
+            }
+            Result<AssetId> id = m_deps.assets.importSource(*source);
+            if (!id)
+            {
+                return Unexpected<Error>{id.error()};
+            }
+            ++m_revision;
+            MEOW2_LOG_INFO(m_deps.log, "Created {}", *source);
+            return CommandOutcome{.result = QJsonObject{{u"id"_s, idText(*id)}, {u"path"_s, path}}};
         });
 
     add({.name = u"material.get"_s,

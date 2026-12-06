@@ -12,12 +12,31 @@
 #include <Meow2/Scene/Camera.h>
 
 #include <format>
+#include <optional>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <span>
 
 namespace Meow2::Editor
 {
 using namespace Qt::StringLiterals;
+
+namespace
+{
+/// @brief How often a playing scene's script files are checked for changes, in seconds.
+constexpr double c_scriptReloadSeconds = 0.5;
+
+/// @brief Strings as a JSON array.
+QJsonArray jsonStrings(std::span<const std::string> strings)
+{
+    QJsonArray array;
+    for (const std::string& string : strings)
+    {
+        array.append(QString::fromStdString(string));
+    }
+    return array;
+}
+} // namespace
 
 PlayMode::PlayMode(const PlayModeDeps& deps)
     : m_deps(deps)
@@ -122,11 +141,37 @@ Result<void> PlayMode::start()
             m_warnings.push_back(std::format("2D physics: {}", world2D.error().message));
         }
     }
+    // Scripts last, so their onStart sees the bodies; a script that can't load is a warning, not a refusal to play.
+    m_scripts = std::make_unique<Scripting::ScriptScene>(Scripting::ScriptSceneDeps{
+        .scene = m_deps.world.scene(),
+        .transforms = m_deps.world.hierarchy(),
+        .components = m_deps.world.components(),
+        .log = m_deps.log,
+        .sourceOf = [this](AssetId script) -> Result<Scripting::ScriptSource>
+        {
+            Assets::AssetManager& assets = m_deps.world.assets();
+            const std::optional<Assets::AssetRecord> record = assets.find(script);
+            if (!record)
+            {
+                return fail(ErrorCode::NotFound, std::format("no script asset {}", script.uuid()));
+            }
+            Result<std::string> text = assets.files().readText(record->sourcePath);
+            if (!text)
+            {
+                return Unexpected<Error>{text.error()};
+            }
+            return Scripting::ScriptSource{.path = record->sourcePath, .text = std::move(*text)};
+        },
+        .input = m_deps.input});
+    std::vector<std::string> scriptWarnings = m_scripts->build();
+    m_warnings.insert(m_warnings.end(), scriptWarnings.begin(), scriptWarnings.end());
+    m_sinceReload = 0.0;
     m_seconds = 0.0;
     m_paused = false;
     m_deps.history.setPaused(true);
     m_deps.world.setPlaying(true);
-    MEOW2_LOG_INFO(m_deps.log, "Play: {} bodies, {} 2D bodies", m_physicsScene->bodyCount(), bodies2D());
+    MEOW2_LOG_INFO(m_deps.log, "Play: {} bodies, {} 2D bodies, {} script instances", m_physicsScene->bodyCount(),
+                   bodies2D(), m_scripts->instanceCount());
     return {};
 }
 
@@ -136,6 +181,8 @@ Result<void> PlayMode::stop()
     {
         return fail(ErrorCode::InvalidArgument, "not playing");
     }
+    // The scripts' onDestroy runs on the played scene, before anything goes.
+    m_scripts.reset();
     // The bodies point into the scene that's about to be replaced: they go first.
     m_physicsScene2D.reset();
     m_physicsWorld2D.reset();
@@ -177,6 +224,7 @@ void PlayMode::fixedUpdate(float seconds)
         {
             feedPlayerInput();
         }
+        m_scripts->fixedUpdate(seconds); // gameplay before the physics step, as Unity's FixedUpdate
         m_physicsScene->step(seconds);
         if (m_physicsScene2D)
         {
@@ -189,6 +237,22 @@ void PlayMode::fixedUpdate(float seconds)
     if (m_deps.input != nullptr)
     {
         m_deps.input->endFixedStep();
+    }
+}
+
+void PlayMode::update(float seconds)
+{
+    if (!playing() || m_paused)
+    {
+        return;
+    }
+    m_scripts->update(seconds);
+    // Hot reload: reading every script file twice a second is cheap next to a frame, and needs no file watcher.
+    m_sinceReload += static_cast<double>(seconds);
+    if (m_sinceReload >= c_scriptReloadSeconds)
+    {
+        m_sinceReload = 0.0;
+        static_cast<void>(m_scripts->reloadChanged()); // what went wrong is logged, and listed by play.state
     }
 }
 
@@ -251,7 +315,8 @@ void PlayMode::registerCommands()
     EditorCommandRegistry& commands = m_deps.commands;
     [[maybe_unused]] const Result<void> started = commands.add(
         {.name = u"play.start"_s,
-         .description = u"Plays the scene: its RigidBody and Collider components simulate until play.stop, which "
+         .description = u"Plays the scene: its RigidBody and Collider components simulate and its Script components "
+                        u"run until play.stop, which "
                         u"puts the scene back as it was. Undo and the scene file commands are off meanwhile."_s,
          .isEnabled =
              [this]
@@ -317,7 +382,8 @@ void PlayMode::registerCommands()
     [[maybe_unused]] const Result<void> state = commands.add(
         {.name = u"play.state"_s,
          .description =
-             u"Whether the scene is playing and paused, for how many seconds, how many physics bodies it has, and "
+             u"Whether the scene is playing and paused, for how many seconds, how many physics bodies and script "
+             u"instances it has (and how many stopped after an error), the scripts' errors with file and line, and "
              u"what couldn't be simulated."_s,
          .kind = CommandKind::Query},
         [this](const QJsonObject&) -> Result<CommandOutcome>
@@ -334,6 +400,9 @@ void PlayMode::registerCommands()
                                 {u"seconds"_s, m_seconds},
                                 {u"bodies"_s, playing() ? static_cast<qint64>(m_physicsScene->bodyCount()) : qint64{0}},
                                 {u"bodies2D"_s, static_cast<qint64>(bodies2D())},
+                                {u"scripts"_s, static_cast<qint64>(m_scripts ? m_scripts->instanceCount() : 0)},
+                                {u"scriptsStopped"_s, static_cast<qint64>(m_scripts ? m_scripts->stoppedCount() : 0)},
+                                {u"scriptErrors"_s, m_scripts ? jsonStrings(m_scripts->errors()) : QJsonArray{}},
                                 {u"warnings"_s, warnings}}};
         });
 }

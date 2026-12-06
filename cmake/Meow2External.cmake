@@ -412,3 +412,34 @@ if(MEOW2_PHYSICS2D_BACKEND STREQUAL "Box2D")
         target_link_libraries(meow2_box2d PUBLIC m)
     endif()
 endif()
+
+# ---- Scripting languages (techstack.md §3, M10) ---------------------------------------------------------------------
+# Every language compiled in runs side by side, picked per script by its file's extension (owner decision 2026-12-05:
+# the editor has them all; an exported game turns off the ones it doesn't use). Lua is the first.
+option(MEOW2_SCRIPTING_LUA "Lua scripts (.lua): Lua 5.4 through sol2" ON)
+message(STATUS "Scripting: Lua ${MEOW2_SCRIPTING_LUA}")
+
+# ---- Lua 5.4 and sol2 (the Lua scripting runtime) -------------------------------------------------------------------
+# Lua's own repository has no CMake project, so its library sources are listed here (not lua.c, the standalone
+# interpreter, nor ltests.c, its internal test hooks). They're compiled as C++: Lua then raises errors as C++
+# exceptions instead of longjmp, so an error in a script unwinds our C++ frames (sol2's and ours) with their
+# destructors, instead of jumping over them. sol2 is header-only and sees the same Lua (SOL_USING_CXX_LUA). Both
+# are outside the engine's warnings; only src/Scripting/Lua/ includes them.
+if(MEOW2_SCRIPTING_LUA)
+    set(meow2LuaDir "${PROJECT_SOURCE_DIR}/external/lua")
+    if(NOT EXISTS "${meow2LuaDir}/lapi.c")
+        message(FATAL_ERROR "Lua is missing (${meow2LuaDir} is empty).\n"
+                            "Fetch the submodules with:\n  git submodule update --init --recursive")
+    endif()
+    meow2_require_submodule(sol2 "${PROJECT_SOURCE_DIR}/external/sol2")
+    file(GLOB meow2LuaSources CONFIGURE_DEPENDS "${meow2LuaDir}/l*.c")
+    list(FILTER meow2LuaSources EXCLUDE REGEX "/(lua|luac|ltests)\.c$")
+    set_source_files_properties(${meow2LuaSources} PROPERTIES LANGUAGE CXX)
+    add_library(meow2_lua STATIC ${meow2LuaSources})
+    target_include_directories(meow2_lua SYSTEM PUBLIC "${meow2LuaDir}" "${PROJECT_SOURCE_DIR}/external/sol2/include")
+    target_compile_definitions(meow2_lua PUBLIC SOL_USING_CXX_LUA=1 SOL_ALL_SAFETIES_ON=1)
+    if(UNIX)
+        target_compile_definitions(meow2_lua PRIVATE LUA_USE_POSIX)
+    endif()
+    set_target_properties(meow2_lua PROPERTIES LINKER_LANGUAGE CXX FOLDER "External")
+endif()

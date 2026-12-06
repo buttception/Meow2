@@ -243,6 +243,13 @@ meow2_add_test_suite(
     MODULE    Physics2D
     SOURCES   Physics2D/PhysicsScene2DTests.cpp Physics2D/PhysicsWorld2DTests.cpp)
 
+# Scripting: the shared core, and the contract every language must pass (Lua; .NET later).
+meow2_add_test_suite(
+    TARGET    Meow2EngineScriptingTests
+    MODULE    Scripting
+    SOURCES   Scripting/ScriptingTests.cpp)
+target_compile_definitions(Meow2EngineScriptingTests PRIVATE MEOW2_SCRIPTING_LUA=$<BOOL:${MEOW2_SCRIPTING_LUA}>)
+
 # Scene (entities and components on EnTT).
 meow2_add_test_suite(
     TARGET    Meow2EngineSceneTests

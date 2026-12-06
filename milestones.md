@@ -320,14 +320,15 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 
 **Released as `v0.10.0`** once PR #275 is merged and tagged (with the owner's go-ahead). Not in M9: Live2D-style animation (moved to M14, owner decision 2026-12-05) and the 2D performance items above, which wait until a game needs them.
 
-## M10 — Scripting ⬜
+## M10 — Scripting 🟨
 **Goal:** gameplay code outside the engine: scripts that drive entities and physics, edited and reloaded from the editor (owner request 2026-11-09).
 **Depends on:** M7, M8
 
-- **⚠ OPEN:** the language and runtime (e.g. Lua, C#, AngelScript, or C++ hot-reloaded libraries)
-- Script components on entities; access to the scene, input, events and physics
-- Hot reload; errors with file and line in the console
-- Editor: attach, edit and reload scripts; MCP commands for them
+Owner decisions 2026-12-05: **Lua and .NET**, both built into the editor and picked per script by its file extension (as Godot does), one picked at build time for exported games; one shared `Scripting` module (the Script component, the lifecycle, one API description every language binds) with shared contract tests; Lua first. Lua 5.4 and sol2 approved as submodules; the .NET SDK needs approval when its PR starts.
+
+- ✅ **PR 1 Scripting core and Lua** — #276 / PR #277: the `Script` component, `ScriptScene` (lifecycle, errors with file and line, hot reload keeping state), the language-neutral API (`entity`, `scene`, `input`, `time`, `log`), Lua 5.4 through sol2 in a sandbox under `MemTag::Scripting`; the editor's Play runs scripts, `script.create`, scripts in the Assets dock
+- **PR 2 Physics, events and properties:** forces, queries and contact events from scripts, script properties in the Inspector (values the instance starts with), `require` between scripts
+- **PR 3 .NET and close:** C# scripts on .NET (hosted through `hostfxr`, needs the SDK approved) behind the same API and contract tests, picked by `.cs`; closing PR bumps the version to **0.11.0**
 
 ## M11 — Audio ⬜
 **Goal:** sound in games: music, effects and 3D sound sources on entities, played from scripts and placed in the editor (owner decision 2026-11-14: after scripting, before export).
@@ -428,3 +429,4 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 - 2026-12-04 — 2D joints and a 2D character controller (#270 / PR #271).
 - 2026-12-04 — 2D performance, measured first: per-camera sprite culling and tilemaps in chunks built only on change (#272 / PR #273); the rest of the list stays for later.
 - 2026-12-05 — M9 done (0.10.0): parallax layers (#274 / PR #275); Live2D-style animation moved to M14 (owner decision).
+- 2026-12-05 — M10 planned (owner decisions): Lua and .NET side by side, picked per script by extension, one shared API; PR 1 Scripting core and Lua (#276 / PR #277).
