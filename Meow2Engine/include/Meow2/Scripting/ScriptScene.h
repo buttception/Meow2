@@ -9,6 +9,7 @@
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
+#include <Meow2/Scripting/ScriptApi.h>
 #include <Meow2/Scripting/ScriptComponents.h>
 
 #include <cstddef>
@@ -53,6 +54,30 @@ struct ScriptSource
 /// @brief Reads a script asset's source; the app says how (the editor through its AssetManager).
 using SourceOfScript = std::function<Result<ScriptSource>(AssetId script)>;
 
+/// @brief Reads a file `require` names, by its virtual path (`project/Assets/Scripts/Util.lua`); the app decides what
+///        scripts may read (the editor: only its project).
+using ReadScriptFile = std::function<Result<std::string>(std::string_view path)>;
+
+/// @brief One of a script's properties: a top-level value of the table it returns. Plain data.
+struct ScriptProperty
+{
+    std::string name;  ///< Its name.
+    ScriptValue value; ///< Its default: a bool, whole number, number, text or list of numbers.
+};
+
+/// @brief Lists a script's properties, for the Inspector: runs it in a throwaway sandbox (no API, no scene) and reads
+///        the table it returns.
+///
+/// Properties are the table's values that are flags, numbers, texts or lists of numbers, by name; functions, other
+/// tables and names starting with `_` (private by convention) aren't. A top level that runs too long (an endless
+/// loop) is stopped.
+/// @param source   The script.
+/// @param readFile Reads what it `require`s; unset: require fails.
+/// @return The properties sorted by name, or why the script doesn't load (with file and line), or Unsupported for a
+///         language this build doesn't have.
+[[nodiscard]] Result<std::vector<ScriptProperty>> describeScript(const ScriptSource& source,
+                                                                 const ReadScriptFile& readFile);
+
 /// @brief What a ScriptScene works on. Plain data (references); everything must outlive it.
 struct ScriptSceneDeps
 {
@@ -62,6 +87,8 @@ struct ScriptSceneDeps
     Log::Logger& log;                           ///< Receives script errors and `log.*`.
     SourceOfScript sourceOf;                    ///< Reads scripts.
     const Input::InputSystem* input = nullptr;  ///< What `input.*` reads; null: nothing is ever down.
+    ScriptPhysics physics{};                    ///< What scripts' physics functions use; events come from it.
+    ReadScriptFile readFile{};                  ///< Reads files scripts `require`; unset: require fails.
 };
 
 /// @brief Runs a scene's scripts: one instance of each script per entity whose Script lists it.
@@ -76,6 +103,12 @@ struct ScriptSceneDeps
 /// - **Hot reload:** reloadChanged() reads every script again and runs the changed ones again: their instances keep
 ///   their state and use the new functions; stopped ones start again, and ones that couldn't be made before are made
 ///   (and get `onStart`).
+/// - **Properties:** a new instance starts with its Script's `properties` over the script's defaults; a name no
+///   listed script has, or a value that doesn't read as the default's kind, is reported and the default kept.
+/// - **require** reads other files through ScriptSceneDeps::readFile, relative to the requiring file; each runs once
+///   per build(). reloadChanged() reloads every script when a required file changed.
+/// - **Physics:** with ScriptSceneDeps::physics, scripts push bodies and query the worlds, and
+///   dispatchPhysicsEvents() calls their contact and sensor callbacks.
 /// - **Entities** destroyed while playing lose their instances (after `onDestroy`). Script components added while
 ///   playing don't make instances.
 /// - The API scripts call is scriptApi(), the same in every language.
@@ -102,6 +135,12 @@ public:
     /// @brief One fixed step: `onFixedUpdate(seconds)` of every running instance.
     /// @param seconds The step, > 0.
     void fixedUpdate(float seconds);
+
+    /// @brief Calls the contact and sensor callbacks of the last physics step(s), 3D then 2D, on both entities of each
+    ///        event, in the worlds' order: `onCollisionEnter(other, point, normal)` (the normal points from this
+    ///        entity towards the other), `onCollisionExit(other)`, `onTriggerEnter(other)`, `onTriggerExit(other)`.
+    ///        `other` is nil when that entity is gone. Call it after the steps, before the next fixedUpdate().
+    void dispatchPhysicsEvents();
 
     /// @brief One frame: `onUpdate(seconds)` of every running instance.
     /// @param seconds The frame's time.

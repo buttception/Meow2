@@ -42,19 +42,20 @@ using FieldTable = std::map<std::string, FieldValue, std::less<>>;
 /// @brief What kind of value a field holds; decides how the inspector edits it and how files store it.
 enum class FieldType : std::uint8_t
 {
-    Bool,      ///< `bool`.
-    Int,       ///< `std::int32_t` or `std::uint32_t`.
-    Float,     ///< `float`.
-    String,    ///< `std::string` (UTF-8).
-    Vec3,      ///< `Math::Vec3`: three numbers.
-    Quat,      ///< `Math::Quat`: four numbers, x y z w.
-    Color,     ///< `Math::Color`: four numbers, linear r g b a.
-    Asset,     ///< `AssetId`: the ID as text.
-    AssetList, ///< `std::vector<AssetId>`: the IDs as a list of text, "" for an empty entry (material slots).
-    Entity,    ///< `entt::entity` in the scene: saved as the entity's EntityId.
-    Enum,      ///< An enum with EnumNames: saved as the value's name.
-    IntList,   ///< `std::vector<std::int32_t>`: a list of whole numbers (a tilemap's tiles).
-    FloatList, ///< `std::vector<float>`: a list of numbers (a polygon's points, x then y).
+    Bool,       ///< `bool`.
+    Int,        ///< `std::int32_t` or `std::uint32_t`.
+    Float,      ///< `float`.
+    String,     ///< `std::string` (UTF-8).
+    Vec3,       ///< `Math::Vec3`: three numbers.
+    Quat,       ///< `Math::Quat`: four numbers, x y z w.
+    Color,      ///< `Math::Color`: four numbers, linear r g b a.
+    Asset,      ///< `AssetId`: the ID as text.
+    AssetList,  ///< `std::vector<AssetId>`: the IDs as a list of text, "" for an empty entry (material slots).
+    Entity,     ///< `entt::entity` in the scene: saved as the entity's EntityId.
+    Enum,       ///< An enum with EnumNames: saved as the value's name.
+    IntList,    ///< `std::vector<std::int32_t>`: a list of whole numbers (a tilemap's tiles).
+    FloatList,  ///< `std::vector<float>`: a list of numbers (a polygon's points, x then y).
+    StringList, ///< `std::vector<std::string>`: a list of texts (a Script's property values, `name=value`).
 };
 
 /// @brief The names of an enum's values, for files and the inspector: specialise it with a
@@ -451,6 +452,31 @@ struct FieldTraits<std::vector<float>>
         }
         member = std::move(out);
         return {};
+    }
+};
+
+template <>
+struct FieldTraits<std::vector<std::string>>
+{
+    static constexpr FieldType c_type = FieldType::StringList;
+    static FieldValue get(const std::vector<std::string>& member, const Scene&)
+    {
+        return member;
+    }
+    static Result<void> set(std::vector<std::string>& member, const FieldValue& value, const Scene&)
+    {
+        if (const auto* texts = std::get_if<std::vector<std::string>>(&value))
+        {
+            member = *texts;
+            return {};
+        }
+        // An empty list read from a file has no element to tell its kind by.
+        if (const auto* numbers = std::get_if<std::vector<double>>(&value); numbers != nullptr && numbers->empty())
+        {
+            member.clear();
+            return {};
+        }
+        return fail(ErrorCode::InvalidArgument, "expected a list of texts");
     }
 };
 

@@ -162,7 +162,17 @@ Result<void> PlayMode::start()
             }
             return Scripting::ScriptSource{.path = record->sourcePath, .text = std::move(*text)};
         },
-        .input = m_deps.input});
+        .input = m_deps.input,
+        .physics = Scripting::ScriptPhysics{.scene = m_physicsScene.get(),
+                                            .world = m_physicsWorld.get(),
+                                            .scene2D = m_physicsScene2D.get(),
+                                            .world2D = m_physicsWorld2D.get()},
+        // Scripts come from the project, and a required path never leaves its requiring file's mount (LuaRuntime),
+        // so everything read here is the project's.
+        .readFile = [this](std::string_view path) -> Result<std::string>
+        {
+            return m_deps.world.assets().files().readText(path);
+        }});
     std::vector<std::string> scriptWarnings = m_scripts->build();
     m_warnings.insert(m_warnings.end(), scriptWarnings.begin(), scriptWarnings.end());
     m_sinceReload = 0.0;
@@ -230,6 +240,7 @@ void PlayMode::fixedUpdate(float seconds)
         {
             m_physicsScene2D->step(seconds);
         }
+        m_scripts->dispatchPhysicsEvents(); // the contacts of this step, before the next one replaces them
         m_seconds += static_cast<double>(seconds);
         // No markChanged(): the docks would rebuild every step. The viewports gather transforms every frame anyway.
     }

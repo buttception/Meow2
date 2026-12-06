@@ -25,6 +25,18 @@ namespace Meow2::Scene
 class TransformHierarchy;
 } // namespace Meow2::Scene
 
+namespace Meow2::Physics
+{
+class PhysicsScene;
+class PhysicsWorld;
+} // namespace Meow2::Physics
+
+namespace Meow2::Physics2D
+{
+class PhysicsScene2D;
+class PhysicsWorld2D;
+} // namespace Meow2::Physics2D
+
 namespace Meow2::Scripting
 {
 /// @brief An entity as scripts see it: the scene's runtime handle, checked on every use (it may have been destroyed).
@@ -37,29 +49,59 @@ struct ScriptEntity
     friend bool operator==(const ScriptEntity&, const ScriptEntity&) = default;
 };
 
+struct ScriptField;
+
+/// @brief Named values, e.g. where a ray hit (`{entity, point, normal, distance}`): a table in Lua. Plain data.
+struct ScriptRecord
+{
+    std::vector<ScriptField> fields; ///< In the order they were added; names are unique.
+
+    /// @brief Records are equal when their fields are, in order.
+    friend bool operator==(const ScriptRecord&, const ScriptRecord&) = default;
+};
+
 /// @brief A value passed between a script and the engine, in any language: nothing, a flag, a whole number, a
-///        number, text, a list of numbers (a vector, a colour), a list of texts (asset IDs) or an entity.
+///        number, text, a list of numbers (a vector, a colour), a list of texts (asset IDs), an entity, a list of
+///        entities or a record.
 ///
-/// It's the scene files' FieldValue plus nothing and entities, so component fields pass through unchanged.
+/// The first ones are the scene files' FieldValue, so component fields pass through unchanged.
 using ScriptValue = std::variant<std::monostate, bool, std::int64_t, double, std::string, std::vector<double>,
-                                 std::vector<std::string>, ScriptEntity>;
+                                 std::vector<std::string>, ScriptEntity, std::vector<ScriptEntity>, ScriptRecord>;
+
+/// @brief One named value of a ScriptRecord. Plain data.
+struct ScriptField
+{
+    std::string name;  ///< Its name (camelCase).
+    ScriptValue value; ///< Its value.
+
+    /// @brief Fields are equal when their names and values are.
+    friend bool operator==(const ScriptField&, const ScriptField&) = default;
+};
+
+/// @brief A record's field by name.
+/// @param record The record.
+/// @param name   The field's name.
+/// @return Its value, or null.
+[[nodiscard]] const ScriptValue* findField(const ScriptRecord& record, std::string_view name);
 
 /// @brief What a parameter or result of an API function holds.
 enum class ValueKind : std::uint8_t
 {
-    Nil,     ///< Nothing (a function without a result).
-    Bool,    ///< True or false.
-    Int,     ///< A whole number (a number without a fraction is accepted).
-    Number,  ///< A number (a whole number is accepted).
-    String,  ///< Text.
-    Numbers, ///< A list of numbers.
-    Strings, ///< A list of texts.
-    Entity,  ///< An entity.
-    Any,     ///< Any value (component fields); for results, possibly nothing.
+    Nil,      ///< Nothing (a function without a result).
+    Bool,     ///< True or false.
+    Int,      ///< A whole number (a number without a fraction is accepted).
+    Number,   ///< A number (a whole number is accepted).
+    String,   ///< Text.
+    Numbers,  ///< A list of numbers.
+    Strings,  ///< A list of texts.
+    Entity,   ///< An entity.
+    Entities, ///< A list of entities.
+    Record,   ///< Named values (ScriptRecord).
+    Any,      ///< Any value (component fields); for results, possibly nothing.
 };
 
 /// @brief A kind's name, for error messages and generated bindings: "nil", "bool", "int", "number", "string",
-///        "numbers", "strings", "entity", "any".
+///        "numbers", "strings", "entity", "entities", "record", "any".
 /// @param kind The kind.
 /// @return Its name.
 [[nodiscard]] std::string_view valueKindName(ValueKind kind);
@@ -72,12 +114,24 @@ enum class ScriptPhase : std::uint8_t
     FixedUpdate, ///< `onFixedUpdate(dt)`, every fixed step.
     Update,      ///< `onUpdate(dt)`, every frame.
     Destroy,     ///< `onDestroy`, once at the end.
+    Physics,     ///< A contact or sensor callback after a physics step (it reads input as a fixed step does).
 };
 
-/// @brief The function a phase calls in a script: "onStart", "onFixedUpdate", "onUpdate", "onDestroy".
+/// @brief The function a phase calls in a script: "onStart", "onFixedUpdate", "onUpdate", "onDestroy"; "" for
+///        ScriptPhase::Physics, whose callbacks are named by the event.
 /// @param phase The phase.
 /// @return The function's name.
 [[nodiscard]] std::string_view scriptPhaseFunction(ScriptPhase phase);
+
+/// @brief The physics scripts reach: the 3D and 2D scenes (entity → body) and their worlds (forces, queries). Any may
+///        be null (no physics of that kind): queries then find nothing and body functions fail. Plain data.
+struct ScriptPhysics
+{
+    Physics::PhysicsScene* scene = nullptr;       ///< 3D bodies by entity.
+    Physics::PhysicsWorld* world = nullptr;       ///< The 3D world (with `scene`).
+    Physics2D::PhysicsScene2D* scene2D = nullptr; ///< 2D bodies by entity.
+    Physics2D::PhysicsWorld2D* world2D = nullptr; ///< The 2D world (with `scene2D`).
+};
 
 /// @brief What API functions work on: the scene, its transforms and components, input, time and the log. Set by
 ///        ScriptScene before each call into a script. Plain data (references).
@@ -92,6 +146,7 @@ struct ApiContext
     float delta = 0.0F;                         ///< This step's seconds (fixed or frame).
     double seconds = 0.0;                       ///< Seconds played so far.
     std::string_view script{};                  ///< The running script's path, for log lines.
+    ScriptPhysics physics{};                    ///< What `physics.*` and the body functions use.
 };
 
 /// @brief One parameter of an API function. Plain data.
@@ -99,6 +154,7 @@ struct ApiParam
 {
     std::string_view name;           ///< Its name (camelCase), for generated bindings and errors.
     ValueKind kind = ValueKind::Any; ///< What it takes.
+    bool optional = false;           ///< May be left out (only trailing ones): it's nil then.
 };
 
 /// @brief Calls an API function with arguments already checked against its parameters (callApi()).
@@ -111,7 +167,7 @@ using ApiCall = Result<ScriptValue> (*)(ApiContext& context, std::span<const Scr
 /// a function added here reaches every language without touching its bindings.
 struct ApiFunction
 {
-    std::string_view module;           ///< "entity", "scene", "input", "time" or "log".
+    std::string_view module;           ///< "entity", "scene", "input", "time", "log", "physics" or "physics2d".
     std::string_view name;             ///< Its name (camelCase).
     std::string_view description;      ///< What it does, for documentation and generated bindings.
     std::vector<ApiParam> params;      ///< What it takes, in order.
@@ -137,4 +193,22 @@ struct ApiFunction
 /// @return Its result, or why it failed (`module.name: ...`), for the language to raise as a script error.
 [[nodiscard]] Result<ScriptValue> callApi(const ApiFunction& function, ApiContext& context,
                                           std::span<const ScriptValue> arguments);
+
+/// @brief Reads a script property's value as saved in a Script component (`speed=5`'s `5`), as the kind of the
+///        script's default value: `true`/`false`; a whole number; a number; text as it is; numbers separated by
+///        commas or spaces (`1, 0, 0`).
+/// @param text The saved text.
+/// @param kind The default's kind: Bool, Int, Number, String or Numbers.
+/// @return The value, or InvalidArgument when the text isn't one of that kind (or the kind can't be saved).
+[[nodiscard]] Result<ScriptValue> parsePropertyValue(std::string_view text, ValueKind kind);
+
+/// @brief Writes a property value as parsePropertyValue() reads it: numbers as short as they round-trip.
+/// @param value A bool, whole number, number, text or list of numbers.
+/// @return The text; "" for other kinds.
+[[nodiscard]] std::string formatPropertyValue(const ScriptValue& value);
+
+/// @brief The kind of a value, as API functions and errors name them.
+/// @param value The value.
+/// @return Its kind (never Any).
+[[nodiscard]] ValueKind kindOf(const ScriptValue& value);
 } // namespace Meow2::Scripting

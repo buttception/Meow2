@@ -146,6 +146,8 @@ QString fieldTypeName(Scene::FieldType type)
             return u"intList"_s;
         case Scene::FieldType::FloatList:
             return u"floatList"_s;
+        case Scene::FieldType::StringList:
+            return u"stringList"_s;
     }
     return u"?"_s;
 }
@@ -241,17 +243,21 @@ Result<Scene::FieldValue> fromJson(const QJsonValue& json, Scene::FieldType type
             return Scene::FieldValue{std::move(numbers)};
         }
         case FieldType::AssetList:
+        case FieldType::StringList:
         {
+            const char* expected = type == FieldType::AssetList
+                                       ? "expected an array of asset IDs (\"\" for an empty slot)"
+                                       : "expected an array of texts";
             if (!json.isArray())
             {
-                return fail(ErrorCode::InvalidArgument, "expected an array of asset IDs (\"\" for an empty slot)");
+                return fail(ErrorCode::InvalidArgument, expected);
             }
             std::vector<std::string> texts;
             for (const QJsonValue& element : json.toArray())
             {
                 if (!element.isString())
                 {
-                    return fail(ErrorCode::InvalidArgument, "expected an array of asset IDs (\"\" for an empty slot)");
+                    return fail(ErrorCode::InvalidArgument, expected);
                 }
                 texts.push_back(element.toString().toStdString());
             }

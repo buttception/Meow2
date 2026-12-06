@@ -8,6 +8,14 @@
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
+#include <Meow2/Physics/PhysicsComponents.h>
+#include <Meow2/Physics/PhysicsLibrary.h>
+#include <Meow2/Physics/PhysicsScene.h>
+#include <Meow2/Physics/PhysicsWorld.h>
+#include <Meow2/Physics2D/PhysicsComponents2D.h>
+#include <Meow2/Physics2D/PhysicsLibrary2D.h>
+#include <Meow2/Physics2D/PhysicsScene2D.h>
+#include <Meow2/Physics2D/PhysicsWorld2D.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Scene.h>
@@ -19,6 +27,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <format>
 #include <map>
 #include <memory>
 #include <memory_resource>
@@ -42,8 +51,12 @@ protected:
     {
         Scene::registerSceneComponents(m_components);
         registerScriptComponents(m_components);
+        registerMore();
         m_components.registerAll(m_scene);
     }
+
+    /// @brief Registers further components before the pools are made (the physics tests').
+    virtual void registerMore() {}
 
     /// @brief Adds a script to the in-memory "project".
     AssetId addScript(std::string path, std::string text)
@@ -68,20 +81,31 @@ protected:
     /// @brief The ScriptScene over this fixture's scene and sources.
     std::unique_ptr<ScriptScene> scripts()
     {
-        return std::make_unique<ScriptScene>(ScriptSceneDeps{.scene = m_scene,
-                                                             .transforms = m_transforms,
-                                                             .components = m_components,
-                                                             .log = m_log,
-                                                             .sourceOf = [this](AssetId id) -> Result<ScriptSource>
-                                                             {
-                                                                 const auto found = m_sources.find(id);
-                                                                 if (found == m_sources.end())
-                                                                 {
-                                                                     return fail(ErrorCode::NotFound, "no such script");
-                                                                 }
-                                                                 return found->second;
-                                                             },
-                                                             .input = &m_input});
+        return std::make_unique<ScriptScene>(
+            ScriptSceneDeps{.scene = m_scene,
+                            .transforms = m_transforms,
+                            .components = m_components,
+                            .log = m_log,
+                            .sourceOf = [this](AssetId id) -> Result<ScriptSource>
+                            {
+                                const auto found = m_sources.find(id);
+                                if (found == m_sources.end())
+                                {
+                                    return fail(ErrorCode::NotFound, "no such script");
+                                }
+                                return found->second;
+                            },
+                            .input = &m_input,
+                            .physics = m_physics,
+                            .readFile = [this](std::string_view path) -> Result<std::string>
+                            {
+                                const auto found = m_files.find(std::string{path});
+                                if (found == m_files.end())
+                                {
+                                    return fail(ErrorCode::NotFound, std::format("{} doesn't exist", path));
+                                }
+                                return found->second;
+                            }});
     }
 
     /// @brief Whether any error contains a text.
@@ -107,6 +131,8 @@ protected:
     Events::EventBus m_events{*std::pmr::new_delete_resource()};
     Input::InputSystem m_input{m_events};
     std::map<AssetId, ScriptSource> m_sources;
+    std::map<std::string, std::string> m_files; ///< What `require` reads, by path.
+    ScriptPhysics m_physics{};                  ///< The physics scripts see (set by the physics tests).
 };
 
 /// @brief The contract in Lua: skipped in a build without it.
@@ -129,7 +155,7 @@ protected:
 TEST(ScriptApi, EveryFunctionDescribed)
 {
     std::set<std::pair<std::string_view, std::string_view>> names;
-    const std::set<std::string_view> modules{"entity", "scene", "input", "time", "log"};
+    const std::set<std::string_view> modules{"entity", "scene", "input", "time", "log", "physics", "physics2d"};
     ASSERT_FALSE(scriptApi().empty());
     for (const ApiFunction& function : scriptApi())
     {
@@ -139,9 +165,12 @@ TEST(ScriptApi, EveryFunctionDescribed)
         EXPECT_NE(function.call, nullptr) << function.name;
         EXPECT_TRUE(names.emplace(function.module, function.name).second)
             << function.module << "." << function.name << " twice";
+        bool optional = false; // only trailing parameters may be optional
         for (const ApiParam& param : function.params)
         {
             EXPECT_FALSE(param.name.empty()) << function.name;
+            EXPECT_TRUE(param.optional || !optional) << function.name << ": a required parameter after an optional one";
+            optional = optional || param.optional;
         }
         if (function.module == "entity")
         {
@@ -443,7 +472,7 @@ TEST_F(LuaScriptTest, Sandboxed)
 {
     const AssetId probe = addScript("Scripts/Probe.lua", R"(
 local missing = {}
-for _, name in ipairs({ "io", "os", "package", "debug", "load", "dofile", "loadfile", "require" }) do
+for _, name in ipairs({ "io", "os", "package", "debug", "load", "dofile", "loadfile" }) do
     if _G[name] ~= nil then missing[#missing + 1] = name end
 end
 assert(#missing == 0, "reachable: " .. table.concat(missing, ","))
@@ -488,4 +517,513 @@ return Big
     EXPECT_GT(Memory::globalTracker().stats(Memory::MemTag::Scripting).currentBytes, before + 10'000);
     scene.reset();
     EXPECT_EQ(Memory::globalTracker().stats(Memory::MemTag::Scripting).currentBytes, before);
+}
+
+namespace
+{
+/// @brief The Lua contract with physics: a 3D and a 2D world and their scenes, built by startPhysics() once the test
+///        made its entities. Skipped in a build without physics.
+class LuaPhysicsTest : public LuaScriptTest
+{
+protected:
+    void SetUp() override
+    {
+        LuaScriptTest::SetUp();
+        if (IsSkipped())
+        {
+            return;
+        }
+        if (!Physics::physicsAvailable())
+        {
+            GTEST_SKIP() << "this build has no physics";
+        }
+        m_library = std::make_unique<Physics::PhysicsLibrary>(m_log);
+        Result<std::unique_ptr<Physics::PhysicsWorld>> world =
+            Physics::PhysicsWorld::create({.library = *m_library, .jobs = m_jobs, .log = m_log}, {});
+        ASSERT_TRUE(world) << world.error().message;
+        m_world = std::move(*world);
+        if (Physics2D::physicsAvailable())
+        {
+            m_library2D = std::make_unique<Physics2D::PhysicsLibrary2D>(m_log);
+            Result<std::unique_ptr<Physics2D::PhysicsWorld2D>> world2D =
+                Physics2D::PhysicsWorld2D::create({.library = *m_library2D, .jobs = m_jobs, .log = m_log}, {});
+            ASSERT_TRUE(world2D) << world2D.error().message;
+            m_world2D = std::move(*world2D);
+        }
+    }
+
+    void TearDown() override
+    {
+        m_bodies2D.reset(); // bodies before their worlds
+        m_bodies.reset();
+        m_world2D.reset();
+        m_world.reset();
+    }
+
+    void registerMore() override
+    {
+        Physics::registerPhysicsComponents(m_components);
+        Physics2D::registerPhysics2DComponents(m_components);
+    }
+
+    /// @brief Makes the bodies of the entities made so far and hands the worlds to scripts().
+    void startPhysics()
+    {
+        m_bodies = std::make_unique<Physics::PhysicsScene>(Physics::PhysicsSceneDeps{.scene = m_scene,
+                                                                                     .transforms = m_transforms,
+                                                                                     .world = *m_world,
+                                                                                     .meshes = m_meshes,
+                                                                                     .meshOf = {},
+                                                                                     .log = m_log});
+        EXPECT_TRUE(m_bodies->build().empty());
+        if (m_world2D)
+        {
+            m_bodies2D = std::make_unique<Physics2D::PhysicsScene2D>(Physics2D::PhysicsScene2DDeps{
+                .scene = m_scene, .transforms = m_transforms, .world = *m_world2D, .log = m_log});
+            EXPECT_TRUE(m_bodies2D->build().empty());
+        }
+        m_physics = ScriptPhysics{
+            .scene = m_bodies.get(), .world = m_world.get(), .scene2D = m_bodies2D.get(), .world2D = m_world2D.get()};
+    }
+
+    /// @brief Plays `steps` fixed steps as the editor does: scripts, the physics steps, then the events.
+    void play(ScriptScene& scripts, int steps)
+    {
+        for (int i = 0; i < steps; ++i)
+        {
+            scripts.fixedUpdate(c_step);
+            m_bodies->step(c_step);
+            if (m_bodies2D)
+            {
+                m_bodies2D->step(c_step);
+            }
+            scripts.dispatchPhysicsEvents();
+            scripts.update(c_step);
+        }
+    }
+
+    /// @brief An entity with a transform at a position.
+    entt::entity makeAt(std::string_view name, Math::Vec3 position, std::vector<AssetId> scripts = {})
+    {
+        const entt::entity entity = make(name, std::move(scripts));
+        m_transforms.setLocal(entity, {.position = position, .rotation = {}, .scale = {1.0F, 1.0F, 1.0F}});
+        m_transforms.update();
+        return entity;
+    }
+
+    /// @brief An entity's name.
+    std::string nameOf(entt::entity entity)
+    {
+        return m_scene.registry().get<Scene::NameComponent>(entity).name;
+    }
+
+    std::unique_ptr<Physics::PhysicsLibrary> m_library;
+    std::unique_ptr<Physics2D::PhysicsLibrary2D> m_library2D;
+    Physics::CollisionMeshes m_meshes;
+    std::unique_ptr<Physics::PhysicsWorld> m_world;
+    std::unique_ptr<Physics2D::PhysicsWorld2D> m_world2D;
+    std::unique_ptr<Physics::PhysicsScene> m_bodies;
+    std::unique_ptr<Physics2D::PhysicsScene2D> m_bodies2D;
+};
+} // namespace
+
+// #278 T1: trailing parameters may be left out (or nil); the count error says the range.
+TEST_F(ScriptTest, OptionalParameters)
+{
+    const entt::entity entity = make("Box");
+    ApiContext context{.scene = m_scene,
+                       .transforms = m_transforms,
+                       .components = m_components,
+                       .log = m_log,
+                       .input = nullptr,
+                       .phase = ScriptPhase::Update,
+                       .delta = 0.0F,
+                       .seconds = 0.0,
+                       .script = {},
+                       .physics = {}};
+    const ApiFunction* raycast = findApi("physics", "raycast");
+    ASSERT_NE(raycast, nullptr);
+    const std::vector<double> origin{0.0, 0.0, 0.0};
+    const std::vector<double> forward{0.0, 0.0, 1.0};
+    const std::vector<ScriptValue> three{origin, forward, 10.0};
+    const Result<ScriptValue> withoutIgnore = callApi(*raycast, context, three);
+    ASSERT_TRUE(withoutIgnore) << withoutIgnore.error().message;
+    EXPECT_TRUE(std::holds_alternative<std::monostate>(*withoutIgnore)) << "no world: nothing is hit";
+    const std::vector<ScriptValue> nilIgnore{origin, forward, 10.0, ScriptValue{}};
+    EXPECT_TRUE(callApi(*raycast, context, nilIgnore));
+
+    const std::vector<ScriptValue> two{origin, forward};
+    const Result<ScriptValue> few = callApi(*raycast, context, two);
+    ASSERT_FALSE(few);
+    EXPECT_NE(few.error().message.find("takes 3 to 4 arguments, not 2"), std::string::npos) << few.error().message;
+
+    // addForce's z may be left out: the count is accepted, and it fails only because the entity has no body.
+    const std::vector<ScriptValue> planar{ScriptEntity{entity}, 1.0, 2.0};
+    const Result<ScriptValue> force = callApi(*findApi("entity", "addForce"), context, planar);
+    ASSERT_FALSE(force);
+    EXPECT_NE(force.error().message.find("no physics body"), std::string::npos) << force.error().message;
+}
+
+// #278 T2: property text reads as the default's kind (or is refused), and values print back the same way.
+TEST_F(ScriptTest, PropertyValuesByKind)
+{
+    EXPECT_EQ(*parsePropertyValue("true", ValueKind::Bool), ScriptValue{true});
+    EXPECT_EQ(*parsePropertyValue(" false ", ValueKind::Bool), ScriptValue{false});
+    EXPECT_FALSE(parsePropertyValue("yes", ValueKind::Bool));
+    EXPECT_EQ(*parsePropertyValue(" 42 ", ValueKind::Int), ScriptValue{std::int64_t{42}});
+    EXPECT_FALSE(parsePropertyValue("4.5", ValueKind::Int));
+    EXPECT_EQ(*parsePropertyValue("-2.5", ValueKind::Number), ScriptValue{-2.5});
+    EXPECT_FALSE(parsePropertyValue("fast", ValueKind::Number));
+    EXPECT_EQ(*parsePropertyValue(" hi there", ValueKind::String), ScriptValue{std::string{" hi there"}});
+    EXPECT_EQ(*parsePropertyValue("1, 2 3", ValueKind::Numbers), (ScriptValue{std::vector<double>{1.0, 2.0, 3.0}}));
+    EXPECT_FALSE(parsePropertyValue("1, x", ValueKind::Numbers));
+    EXPECT_FALSE(parsePropertyValue("1", ValueKind::Entity));
+
+    EXPECT_EQ(formatPropertyValue(ScriptValue{true}), "true");
+    EXPECT_EQ(formatPropertyValue(ScriptValue{std::int64_t{-7}}), "-7");
+    EXPECT_EQ(formatPropertyValue(ScriptValue{0.1}), "0.1");
+    EXPECT_EQ(formatPropertyValue(ScriptValue{std::vector<double>{1.0, 2.5}}), "1, 2.5");
+    EXPECT_EQ(kindOf(*parsePropertyValue(formatPropertyValue(ScriptValue{0.1}), ValueKind::Number)), ValueKind::Number);
+
+    const std::optional<PropertyOverride> property = splitProperty(" speed =5=6");
+    ASSERT_TRUE(property);
+    EXPECT_EQ(property->name, "speed");
+    EXPECT_EQ(property->value, "5=6");
+    EXPECT_FALSE(splitProperty("speed"));
+    EXPECT_FALSE(splitProperty(" =5"));
+}
+
+// #278 T3: Script version 2 saves the property overrides; a version 1 file reads with none, and a file written for
+//          version 1 leaves them out.
+TEST_F(ScriptTest, ScriptComponentMigrates)
+{
+    const AssetId script = m_ids.next<IdKind::Asset>();
+    const entt::entity entity = make("Hero", {script});
+    m_scene.registry().get<Script>(entity).properties = {"speed=5", "label=a b"};
+    const Result<std::string> current = Assets::writeScene(m_scene, m_components);
+    ASSERT_TRUE(current) << current.error().message;
+    EXPECT_NE(current->find("Script = 2"), std::string::npos) << *current;
+    EXPECT_NE(current->find("properties = ["), std::string::npos) << *current;
+
+    const Result<std::string> old = Assets::writeScene(m_scene, m_components, {.componentVersions = {{"Script", 1}}});
+    ASSERT_TRUE(old) << old.error().message;
+    EXPECT_NE(old->find("Script = 1"), std::string::npos) << *old;
+    EXPECT_EQ(old->find("properties"), std::string::npos) << *old;
+
+    for (const std::string* text : {&*current, &*old})
+    {
+        Scene::Scene copy{m_ids, *std::pmr::new_delete_resource(), m_jobs.threadCount()};
+        Scene::TransformHierarchy copyTransforms{copy, m_jobs};
+        m_components.registerAll(copy);
+        const Result<Assets::SceneReadReport> read = Assets::readScene(*text, copy, copyTransforms, m_components);
+        ASSERT_TRUE(read) << read.error().message;
+        const std::optional<entt::entity> found = copy.find(m_scene.idOf(entity));
+        ASSERT_TRUE(found);
+        const Script& loaded = copy.registry().get<Script>(*found);
+        EXPECT_EQ(loaded.scripts, (std::vector<AssetId>{script}));
+        EXPECT_EQ(loaded.properties,
+                  (text == &*current ? std::vector<std::string>{"speed=5", "label=a b"} : std::vector<std::string>{}));
+    }
+}
+
+// #278 T4: an entity's property overrides start its instance (as the default's kind; a whole-number default takes a
+//          fraction too); others keep the defaults; bad text and unknown names are reported and change nothing.
+TEST_F(LuaScriptTest, PropertiesOverrideDefaults)
+{
+    const AssetId mover = addScript("Scripts/Mover.lua", R"(
+local Mover = { speed = 2, label = "a", enabled = true, offset = { 1, 2, 3 } }
+function Mover:onStart()
+    self.entity:setName(string.format("%s|%s|%s|%s|%s", tostring(self.speed), self.label, tostring(self.enabled),
+        tostring(self.offset[3]), math.type(self.speed)))
+end
+return Mover
+)");
+    const entt::entity tuned = make("Tuned", {mover});
+    m_scene.registry().get<Script>(tuned).properties = {"speed=5.5", "label=hello", "enabled=false", "offset=4 5 6"};
+    const entt::entity plain = make("Plain", {mover});
+    const entt::entity wrong = make("Wrong", {mover});
+    m_scene.registry().get<Script>(wrong).properties = {"speed=fast", "missing=1", "nonsense"};
+
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    EXPECT_EQ(report.size(), 3U);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(tuned).name, "5.5|hello|false|6.0|float");
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(plain).name, "2|a|true|3|integer");
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(wrong).name, "2|a|true|3|integer");
+    EXPECT_TRUE(anyError(*scene, "Scripts/Mover.lua: property speed: 'fast' isn't a number"));
+    EXPECT_TRUE(anyError(*scene, "none of its scripts has a property missing"));
+    EXPECT_TRUE(anyError(*scene, "\"nonsense\" isn't name=value"));
+}
+
+// #278 T5: describeScript() lists a script's properties (sorted, with what it requires; not functions, tables by
+//          name or private names), and refuses a script that doesn't load or whose top level never ends.
+TEST_F(LuaScriptTest, DescribesProperties)
+{
+    m_files["Scripts/util.lua"] = "return { scale = 4 }";
+    const ReadScriptFile read = [this](std::string_view path) -> Result<std::string>
+    {
+        const auto found = m_files.find(std::string{path});
+        return found != m_files.end() ? Result<std::string>{found->second}
+                                      : Result<std::string>{fail(ErrorCode::NotFound, "missing")};
+    };
+    const Result<std::vector<ScriptProperty>> properties = describeScript({.path = "Scripts/S.lua", .text = R"(
+local util = require("util")
+local S = { speed = 2.5, count = 3, name = "x", on = true, path = { 1, 2 }, _hidden = 1, nested = { a = 1 },
+            empty = {}, scale = util.scale }
+function S:onUpdate() end
+return S
+)"},
+                                                                          read);
+    ASSERT_TRUE(properties) << properties.error().message;
+    std::vector<std::string> names;
+    for (const ScriptProperty& property : *properties)
+    {
+        names.push_back(property.name);
+    }
+    EXPECT_EQ(names, (std::vector<std::string>{"count", "name", "on", "path", "scale", "speed"}));
+    EXPECT_EQ((*properties)[0].value, ScriptValue{std::int64_t{3}});
+    EXPECT_EQ((*properties)[3].value, (ScriptValue{std::vector<double>{1.0, 2.0}}));
+    EXPECT_EQ((*properties)[4].value, ScriptValue{std::int64_t{4}});
+    EXPECT_EQ((*properties)[5].value, ScriptValue{2.5});
+
+    const Result<std::vector<ScriptProperty>> endless =
+        describeScript({.path = "Scripts/Loop.lua", .text = "while true do end\nreturn {}"}, read);
+    ASSERT_FALSE(endless);
+    EXPECT_NE(endless.error().message.find("endless loop"), std::string::npos) << endless.error().message;
+
+    const Result<std::vector<ScriptProperty>> broken =
+        describeScript({.path = "Scripts/Bad.lua", .text = "return {\n  speed = \n"}, read);
+    ASSERT_FALSE(broken);
+    EXPECT_NE(broken.error().message.find("Scripts/Bad.lua:"), std::string::npos) << broken.error().message;
+
+    EXPECT_FALSE(describeScript({.path = "Scripts/Thing.py", .text = ""}, read));
+}
+
+// #278 T6: require runs a file once (relative to the requiring file, `.lua` optional) and hands every script the same
+//          value; going above the mount, a missing file and a cycle are errors with the requiring line.
+TEST_F(LuaScriptTest, RequiresModules)
+{
+    m_files["Scripts/lib/math2.lua"] = R"(
+local calls = 0
+return { add = function(a, b) calls = calls + 1 return a + b end, calls = function() return calls end }
+)";
+    m_files["Scripts/shared.lua"] = "return { tag = 'shared' }";
+    m_files["Scripts/lib/uses.lua"] = "return require('../shared').tag";
+    const AssetId main = addScript("Scripts/Main.lua", R"(
+local m = require("lib/math2")
+local again = require("./lib/math2.lua")
+local tag = require("lib/uses")
+local Main = {}
+function Main:onStart()
+    assert(m == again, "a module runs once")
+    self.entity:setName(tag .. ":" .. m.add(1, 2) .. ":" .. m.calls())
+end
+return Main
+)");
+    const entt::entity a = make("A", {main});
+    const entt::entity b = make("B", {main});
+    m_files["Scripts/a.lua"] = "return require('b')";
+    m_files["Scripts/b.lua"] = "return require('a')";
+    const AssetId outside = addScript("Scripts/Outside.lua", "\nreturn require('../../secret')");
+    const AssetId missing = addScript("Scripts/Missing.lua", "\n\nreturn require('nope')");
+    const AssetId cycle = addScript("Scripts/Cycle.lua", "return require('a')");
+    make("C", {outside, missing, cycle});
+
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    EXPECT_EQ(report.size(), 3U);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(a).name, "shared:3:1");
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(b).name, "shared:3:2");
+    EXPECT_TRUE(anyError(*scene, "Scripts/Outside.lua:2: require \"../../secret\": goes above its mount"));
+    EXPECT_TRUE(anyError(*scene, "Scripts/Missing.lua:3: require \"nope\": Scripts/nope.lua doesn't exist"));
+    EXPECT_TRUE(anyError(*scene, "requires itself"));
+}
+
+// #278 T7: editing a required file reloads the scripts that use it: they see its new value and keep their state.
+TEST_F(LuaScriptTest, HotReloadsRequiredModule)
+{
+    m_files["Scripts/settings.lua"] = "return { value = 1 }";
+    const AssetId script = addScript("Scripts/User.lua", R"(
+local settings = require("settings")
+local User = {}
+function User:onUpdate()
+    self.ticks = (self.ticks or 0) + 1
+    self.entity:setName("v" .. settings.value .. "#" .. self.ticks)
+end
+return User
+)");
+    const entt::entity entity = make("User", {script});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    ASSERT_TRUE(scene->build().empty());
+    scene->update(c_step);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "v1#1");
+    EXPECT_TRUE(scene->reloadChanged().empty());
+    scene->update(c_step);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "v1#2");
+
+    m_files["Scripts/settings.lua"] = "return { value = 2 }";
+    EXPECT_TRUE(scene->reloadChanged().empty());
+    scene->update(c_step);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "v2#3");
+
+    m_files.erase("Scripts/settings.lua"); // gone: the script can't load again, and runs on as it was
+    EXPECT_EQ(scene->reloadChanged().size(), 1U);
+    scene->update(c_step);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "v2#4");
+}
+
+// #278 T8: scripts push bodies with forces and impulses, set and read velocities; a body function on an entity
+//          without a body stops that instance with a clear error.
+TEST_F(LuaPhysicsTest, ForcesAndVelocity)
+{
+    const AssetId pusher = addScript("Scripts/Pusher.lua", R"(
+local Pusher = {}
+function Pusher:onStart()
+    self.entity:setVelocity(1, 0, 0)
+    self.entity:addImpulse(0, 2)
+end
+function Pusher:onFixedUpdate() self.entity:addForce(0, 0, 10) end
+function Pusher:onUpdate()
+    local v = self.entity:velocity()
+    self.entity:setName(string.format("%.1f,%.1f,%.1f", v[1], v[2], v[3]))
+end
+return Pusher
+)");
+    const AssetId bodiless = addScript("Scripts/Bodiless.lua", "return { onStart = function(self) "
+                                                               "self.entity:addForce(1, 0, 0) end }");
+    const entt::entity ball = makeAt("Ball", {0.0F, 10.0F, 0.0F}, {pusher});
+    m_scene.registry().emplace<Physics::RigidBody>(
+        ball, Physics::RigidBody{.mass = 1.0F, .linearDamping = 0.0F, .gravityScale = 0.0F});
+    m_scene.registry().emplace<Physics::Collider>(ball, Physics::Collider{.shape = Physics::ColliderShape::Sphere});
+    makeAt("Ghost", {}, {bodiless});
+    startPhysics();
+
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_EQ(report.size(), 1U);
+    EXPECT_NE(report[0].find("no physics body"), std::string::npos) << report[0];
+    play(*scene, 60);
+    // 1 m/s along x kept, 2 N·s on 1 kg upwards, 10 N for 1 s along z.
+    const Math::Vec3 velocity = m_world->linearVelocity(*m_bodies->bodyOf(ball));
+    EXPECT_NEAR(velocity.x, 1.0F, 0.05F);
+    EXPECT_NEAR(velocity.y, 2.0F, 0.05F);
+    EXPECT_NEAR(velocity.z, 10.0F, 0.3F);
+    EXPECT_EQ(nameOf(ball), std::format("{:.1f},{:.1f},{:.1f}", velocity.x, velocity.y, velocity.z));
+}
+
+// #278 T9: physics.raycast finds the first body (with point, normal and distance; `ignore` skips one; nothing hit is
+//          nil) and physics.overlapSphere the entities around a point.
+TEST_F(LuaPhysicsTest, QueriesFindEntities)
+{
+    const AssetId eye = addScript("Scripts/Eye.lua", R"(
+local Eye = {}
+function Eye:onUpdate()
+    local wall = scene.find("Wall")
+    local hit = physics.raycast({ 0, 1, 0 }, { 0, 0, 1 }, 100)
+    local ignored = physics.raycast({ 0, 1, 0 }, { 0, 0, 1 }, 100, wall)
+    local miss = physics.raycast({ 0, 1, 0 }, { 0, 0, -1 }, 100)
+    local near = physics.overlapSphere({ 0, 1, 5 }, 1)
+    self.entity:setName(string.format("%s|%.2f|%.2f|%.2f|%s|%s|%d|%s", hit.entity:name(), hit.distance,
+        hit.point[3], hit.normal[3], tostring(ignored), tostring(miss), #near, near[1]:name()))
+end
+return Eye
+)");
+    const entt::entity wall = makeAt("Wall", {0.0F, 1.0F, 5.0F});
+    m_scene.registry().emplace<Physics::Collider>(wall, Physics::Collider{.size = {2.0F, 2.0F, 1.0F}});
+    const entt::entity viewer = makeAt("Eye", {}, {eye});
+    startPhysics();
+    std::unique_ptr<ScriptScene> scene = scripts();
+    ASSERT_TRUE(scene->build().empty());
+    play(*scene, 1);
+    EXPECT_EQ(nameOf(viewer), "Wall|4.50|4.50|-1.00|nil|nil|1|Wall") << scene->errors().size();
+    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+}
+
+// #278 T10: contact and sensor events reach both entities' scripts: a ball falls through a sensor (enter, then exit)
+//           onto a floor; each side's normal points from itself towards the other.
+TEST_F(LuaPhysicsTest, CollisionAndTriggerEvents)
+{
+    const AssetId listener = addScript("Scripts/Listener.lua", R"(
+-- Notes by entity name in a table all instances share (names stay as they are, so `other:name()` reads true).
+seen = seen or {}
+local Listener = {}
+local function note(self, text)
+    local name = self.entity:name()
+    seen[name] = (seen[name] or "") .. text .. ";"
+end
+local report -- found once: its name changes
+function Listener:onUpdate()
+    report = report or scene.find("Report")
+    if self.entity:name() == "Floor" then
+        report:setName((seen.Ball or "") .. "|" .. (seen.Floor or "") .. "|" .. (seen.Zone or ""))
+    end
+end
+function Listener:onCollisionEnter(other, point, normal)
+    note(self, string.format("enter:%s:%.0f:%d", other:name(), normal[2], #point))
+end
+function Listener:onCollisionExit(other) note(self, "exit:" .. other:name()) end
+function Listener:onTriggerEnter(other) note(self, "in:" .. other:name()) end
+function Listener:onTriggerExit(other) note(self, "out:" .. other:name()) end
+return Listener
+)");
+    const entt::entity floor = makeAt("Floor", {0.0F, -0.5F, 0.0F}, {listener});
+    m_scene.registry().emplace<Physics::Collider>(floor, Physics::Collider{.size = {20.0F, 1.0F, 20.0F}});
+    const entt::entity zone = makeAt("Zone", {0.0F, 1.5F, 0.0F}, {listener});
+    m_scene.registry().emplace<Physics::Collider>(zone, Physics::Collider{.size = {4.0F, 0.5F, 4.0F}, .sensor = true});
+    const entt::entity ball = makeAt("Ball", {0.0F, 3.0F, 0.0F}, {listener});
+    m_scene.registry().emplace<Physics::RigidBody>(ball);
+    const entt::entity reportEntity = make("Report");
+    m_scene.registry().emplace<Physics::Collider>(ball, Physics::Collider{.shape = Physics::ColliderShape::Sphere});
+    startPhysics();
+    std::unique_ptr<ScriptScene> scene = scripts();
+    ASSERT_TRUE(scene->build().empty());
+    play(*scene, 120);
+    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    const std::string report = nameOf(reportEntity);
+    const std::string seen = report.substr(0, report.find('|'));
+    const std::size_t in = seen.find("in:Zone;");
+    const std::size_t out = seen.find("out:Zone;");
+    const std::size_t landed = seen.find("enter:Floor:-1:3;");
+    ASSERT_NE(in, std::string::npos) << seen;
+    ASSERT_NE(out, std::string::npos) << seen;
+    ASSERT_NE(landed, std::string::npos) << seen;
+    EXPECT_LT(in, out);
+    EXPECT_LT(out, landed);
+    EXPECT_NE(report.find("|enter:Ball:1:3;"), std::string::npos) << report;
+    EXPECT_NE(report.find("|in:Ball;out:Ball;"), std::string::npos) << report;
+}
+
+// #278 T11: the same in 2D: an impulse without z, contacts with two-number points and normals, physics2d queries.
+TEST_F(LuaPhysicsTest, Physics2D)
+{
+    if (!m_world2D)
+    {
+        GTEST_SKIP() << "this build has no 2D physics";
+    }
+    const AssetId roller = addScript("Scripts/Roller.lua", R"(
+local Roller = { seen = "" }
+function Roller:onStart() self.entity:addImpulse(1, 0) end
+function Roller:onCollisionEnter(other, point, normal)
+    self.seen = string.format("%s:%d:%.0f", other:name(), #normal, normal[2])
+end
+function Roller:onUpdate()
+    local below = physics2d.raycast({ 0, 10 }, { 0, -1 }, 20, self.entity)
+    local around = physics2d.overlapCircle({ 0, -0.5 }, 0.2)
+    self.entity:setName(string.format("%s|%s|%d", self.seen, below and below.entity:name() or "nil", #around))
+end
+return Roller
+)");
+    const entt::entity ground = makeAt("Ground", {0.0F, -0.5F, 0.0F});
+    m_scene.registry().emplace<Physics2D::Collider2D>(ground, Physics2D::Collider2D{.width = 40.0F});
+    const entt::entity ball = makeAt("Ball", {0.0F, 1.0F, 0.0F}, {roller});
+    m_scene.registry().emplace<Physics2D::RigidBody2D>(ball);
+    m_scene.registry().emplace<Physics2D::Collider2D>(
+        ball, Physics2D::Collider2D{.shape = Physics2D::ColliderShape2D::Circle});
+    startPhysics();
+    std::unique_ptr<ScriptScene> scene = scripts();
+    ASSERT_TRUE(scene->build().empty());
+    play(*scene, 90);
+    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(nameOf(ball), "Ground:2:-1|Ground|1");
+    EXPECT_GT(position(ball).x, 0.3F) << "the impulse rolled it along x";
 }
