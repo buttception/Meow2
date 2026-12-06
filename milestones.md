@@ -330,15 +330,21 @@ Owner decisions 2026-12-05: **Lua and .NET**, both built into the editor and pic
 - ✅ **PR 2 Physics, events and properties** — #278 / PR #279: forces, impulses and velocities, ray and overlap queries and contact and sensor callbacks from scripts (3D and 2D); script properties (the script's plain values) overridden per entity as `name=value` text in the Script component (version 2), edited in the Inspector, listed by `script.describe`; `require` between scripts, relative to the requiring file, reloaded when a required file changes
 - ✅ **PR 3 .NET and close** — #280 / PR #281: C# scripts on .NET 10 (hosted through `hostfxr`, compiled in-process by Roslyn into collectible load contexts; SDK and Roslyn owner-approved 2026-12-06) behind the same API and contract tests, picked by `.cs`, side by side with Lua; `script.create` writes C# templates; closing PR bumps the version to **0.11.0**
 
-## M11 — Audio ⬜
+## M11 — Audio ✅
 **Goal:** sound in games: music, effects and 3D sound sources on entities, played from scripts and placed in the editor (owner decision 2026-11-14: after scripting, before export).
 **Depends on:** M1 (jobs, memory), M2 (scene), M4 (assets), M7, M10
 
-- **⚠ OPEN:** the library, selected at build time behind an engine `AudioSystem` (techstack §3); miniaudio considered (one file, public domain or MIT-0, decoding, mixing and 3D on Windows, Linux and Android); SDL3 audio, OpenAL Soft, FMOD and Wwise the alternatives
-- Sound assets: imported and cooked through the asset core, with an `AssetId` and a `.meta` (streamed music, decoded effects)
-- Components: `AudioSource` and `AudioListener` (usually on the camera); 3D position from the world transform, attenuation, Doppler later
-- Mixing on its own thread or job, never in the frame; buses (music, effects, UI) with volume in the config; memory under `MemTag::Audio`
-- Script and event access (play, stop, fade); editor: place sources, preview sounds, as commands over MCP
+Owner decisions 2026-12-06: **miniaudio** (submodule, approved), one PR closing the milestone.
+
+- ✅ **PR 1 Audio and close** — #282 / PR #283
+  - `AudioSystem` on miniaudio 0.11.26 (`MEOW2_AUDIO_BACKEND=Miniaudio|None`): sounds, voices with fades, buses (master, music, effects, ui), 3D placement from a listener, mixed on miniaudio's thread; device, silent and manual (test) outputs; memory under `MemTag::Audio`
+  - Sound assets (`.wav`, `.mp3`, `.flac`, `.ogg`) with an `AssetId` and a `.meta` setting: decoded once or streamed (auto above 1 MiB); `SoundBank` loads them on first use
+  - `AudioSource` and `AudioListener` components (scene files, Inspector, MCP); `AudioScene` plays them while the game runs, following moving sources
+  - Scripts (Lua and C#): an entity's `playSound`, `stopSound`, `setSoundVolume`; `audio.play` with options as a record (Lua tables, C# `new Record { … }`), voices and bus volumes; an entity destroyed in one physics callback reaches the next as nil
+  - Editor: Play plays sound, Pause pauses it; bus volumes in Settings; sounds in the Assets dock (double-click previews), the Inspector lists sounds by path; `sound.info`, `sound.setSettings`, `sound.preview`, `sound.stopPreview`, `audio.state` over MCP
+  - Closing PR bumps the version to **0.12.0**
+
+**Released as `v0.12.0`** once PR #283 is merged and tagged (with the owner's go-ahead). Not in M11: Doppler, reverb and other effects, sound in `Meow2Player` (with export, M13).
 
 ## M12 — Game UI ⬜
 **Goal:** the built-in UI used by exported games.
@@ -432,3 +438,4 @@ Owner decisions 2026-12-05: **Lua and .NET**, both built into the editor and pic
 - 2026-12-05 — M10 planned (owner decisions): Lua and .NET side by side, picked per script by extension, one shared API; PR 1 Scripting core and Lua (#276 / PR #277).
 - 2026-12-06 — M10 PR 2 done: physics, properties and `require` from scripts (#278 / PR #279).
 - 2026-12-06 — M10 done (0.11.0): C# scripts on .NET (#280 / PR #281).
+- 2026-12-06 — M11 done (0.12.0): sound on miniaudio, sound assets, sources, scripts and the editor (#282 / PR #283).

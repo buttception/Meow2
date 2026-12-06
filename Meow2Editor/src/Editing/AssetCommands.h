@@ -9,6 +9,7 @@
 #include <Meow2/Assets/Material/MaterialFile.h>
 #include <Meow2/Assets/Texture/CookedTexture.h>
 #include <Meow2/Assets/Texture/TextureSettings.h>
+#include <Meow2/Audio/AudioTypes.h>
 #include <Meow2/Core/Log/Logger.h>
 
 #include <cstdint>
@@ -21,6 +22,12 @@ namespace Meow2::Assets
 {
 class AssetManager;
 } // namespace Meow2::Assets
+
+namespace Meow2::Audio
+{
+class AudioSystem;
+class SoundBank;
+} // namespace Meow2::Audio
 
 namespace Meow2::Jobs
 {
@@ -47,10 +54,13 @@ struct AssetCommandsDeps
     Jobs::JobSystem& jobs;           ///< Cooks textures for texture.image.
     Log::Logger& log;                ///< What happened.
     Scripting::DotNetLibrary* dotnet =
-        nullptr; ///< Compiles C# scripts for script.describe; null: they report an error.
+        nullptr;                         ///< Compiles C# scripts for script.describe; null: they report an error.
+    Audio::AudioSystem* audio = nullptr; ///< Plays sound.preview; null: the sound commands that play refuse.
+    Audio::SoundBank* sounds = nullptr;  ///< The sound assets, loaded once (shared with Play); null as with audio.
 };
 
-/// @brief Material and texture commands (owner request 2026-11-28: Unreal-style materials and a texture viewer).
+/// @brief Material, texture and sound commands (owner request 2026-11-28: Unreal-style materials and a texture
+///        viewer; sounds with M11).
 ///
 /// Materials and textures are referred to by their asset ID or their path in the project (`Assets/Bricks.m2material`);
 /// a path without a `.meta` gets one. Edits are written to disk at once, and every edit can be undone (the undo writes
@@ -69,6 +79,10 @@ struct AssetCommandsDeps
 /// | `texture.setSettings` | action | Changes import settings (kind, compression, mipmaps); the texture is cooked again
 /// | | `texture.image` | query | A mip level as a PNG, with chosen channels (the viewer's picture, an agent's look) |
 /// | `mesh.slots` | query | A mesh's material slots, for MeshRenderer::materials |
+/// | `sound.info` | query | Length, channels, rate, loading setting, whether it streams |
+/// | `sound.setSettings` | action | Changes how it loads (auto, decode, stream); undoable |
+/// | `sound.preview`, `sound.stopPreview` | query | Plays it once on the UI bus to listen to, or stops that |
+/// | `audio.state` | query | The sound system: library, output, voices, bus volumes |
 /// @par Thread safety
 /// Not thread-safe; the GUI thread, like every command.
 class AssetCommands
@@ -109,10 +123,13 @@ private:
     /// @brief The project-relative path of an asset's source file.
     [[nodiscard]] QString projectPathOf(AssetId asset) const;
     void registerCommands();
+    /// @brief Registers `sound.*` and `audio.state` (SoundCommands.cpp).
+    void registerSoundCommands();
 
     AssetCommandsDeps m_deps;
     std::vector<QString> m_names;                                  ///< The commands it registered.
     std::unordered_map<AssetId, Assets::CookedTexture> m_previews; ///< previewTexture().
     std::uint64_t m_revision = 0;                                  ///< revision().
+    Audio::VoiceId m_preview{};                                    ///< What sound.preview plays.
 };
 } // namespace Meow2::Editor

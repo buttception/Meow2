@@ -759,3 +759,59 @@ return Lander
     ok(m_commands, u"play.stop");
     EXPECT_EQ(m_world.scene().registry().get<Meow2::Scene::NameComponent>(entityOf(m_world, made.box)).name, "Box");
 }
+
+// #282 T14: Play starts the scene's AudioSources marked play-on-start (a voice in play.state and audio.state), Pause
+//           pauses the sound, and Stop stops every voice.
+TEST_F(PlayModeTest, PlaysAudio)
+{
+    if (!m_audio)
+    {
+        GTEST_SKIP() << "built without sound (MEOW2_AUDIO_BACKEND=None)";
+    }
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Editor::PlayMode play{{.commands = m_commands,
+                                  .history = m_history,
+                                  .world = m_world,
+                                  .jobs = m_jobs,
+                                  .physics = &physics,
+                                  .log = m_log,
+                                  .audio = m_audio.get(),
+                                  .sounds = m_sounds.get()}};
+    Meow2::Editor::AssetCommands assets{{.commands = m_commands,
+                                         .document = *m_document,
+                                         .assets = m_assets,
+                                         .world = m_world,
+                                         .jobs = m_jobs,
+                                         .log = m_log,
+                                         .audio = m_audio.get(),
+                                         .sounds = m_sounds.get()}};
+    std::filesystem::create_directories(m_project / "Assets");
+    Meow2::Tests::writeTestWav(m_project / "Assets" / "Hum.wav", 48000);
+    const QString sound = ok(m_commands, u"sound.info", {{u"sound"_s, u"Assets/Hum.wav"_s}}).value(u"id").toString();
+    ASSERT_FALSE(sound.isEmpty());
+    const QString speaker = ok(m_commands, u"entity.create", {{u"name"_s, u"Speaker"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, speaker}, {u"component"_s, u"AudioSource"_s}});
+    setField(m_commands, speaker, u"AudioSource"_s, u"sound"_s, sound);
+    setField(m_commands, speaker, u"AudioSource"_s, u"loop"_s, true);
+
+    const Meow2::Result<QJsonValue> started = m_commands.execute(u"play.start");
+    if (!started && started.error().code == Meow2::ErrorCode::Unsupported)
+    {
+        GTEST_SKIP() << "built without physics (MEOW2_PHYSICS_BACKEND=None)";
+    }
+    ASSERT_TRUE(started) << started.error().message;
+    play.fixedUpdate(1.0F / 60.0F);
+    play.update(1.0F / 60.0F);
+    EXPECT_EQ(ok(m_commands, u"play.state").value(u"voices").toInt(), 1) << "the speaker plays on start";
+    EXPECT_EQ(ok(m_commands, u"audio.state").value(u"voices").toInt(), 1);
+
+    ok(m_commands, u"play.pause");
+    EXPECT_TRUE(ok(m_commands, u"audio.state").value(u"paused").toBool()) << "Pause pauses the sound too";
+    ok(m_commands, u"play.resume");
+    EXPECT_FALSE(ok(m_commands, u"audio.state").value(u"paused").toBool());
+
+    ok(m_commands, u"play.stop");
+    m_audio->update(); // stopped voices are reclaimed at the next update, as the editor's loop does every frame
+    EXPECT_EQ(ok(m_commands, u"audio.state").value(u"voices").toInt(), 0) << "Stop silences the scene";
+    EXPECT_FALSE(ok(m_commands, u"audio.state").value(u"paused").toBool());
+}

@@ -23,6 +23,9 @@
 #include "WindowPlacement.h"
 
 #include <Meow2/Assets/AssetManager.h>
+#include <Meow2/Audio/AudioComponents.h>
+#include <Meow2/Audio/AudioSystem.h>
+#include <Meow2/Audio/SoundBank.h>
 #include <Meow2/Core/Config/Config.h>
 #include <Meow2/Core/CpuFeatures.h>
 #include <Meow2/Core/Crash/CrashHandler.h>
@@ -209,14 +212,15 @@ int main(int argc, char** argv)
         MEOW2_LOG_WARN(appLog, "No cooked shaders: {}", cooked.error());
     }
     Meow2::Assets::AssetManager assets{files, ids, engineLog};
-    // What scene files save and load in the editor: the engine's, the renderer's, the physics and the script
-    // components.
+    // What scene files save and load in the editor: the engine's, the renderer's, the physics, the script and the
+    // audio components.
     Meow2::Scene::ComponentRegistry components;
     Meow2::Scene::registerSceneComponents(components);
     Meow2::Renderer::registerRenderComponents(components);
     Meow2::Physics::registerPhysicsComponents(components);
     Meow2::Physics2D::registerPhysics2DComponents(components);
     Meow2::Scripting::registerScriptComponents(components);
+    Meow2::Audio::registerAudioComponents(components);
     // The physics library's process-wide state (techstack.md §14), for Play; it outlives the window, whose Play uses
     // it.
     Meow2::Physics::PhysicsLibrary physics{engineLog};
@@ -224,6 +228,52 @@ int main(int argc, char** argv)
     // The .NET runtime for C# scripts (techstack.md §3), started at the first one; like physics, it outlives the window
     // and the asset commands, which use it. A runtime once loaded stays for the process (.NET can't be unloaded).
     Meow2::Scripting::DotNetLibrary dotnet{engineLog, Meow2::Scripting::DotNetLibrary::defaultFolder()};
+    // Sound (techstack.md §3, M11): the default playback device, or a silent output (mixed and thrown away) when
+    // headless, on the offscreen platform or with audio.output = "silent". A build without sound has none, and the
+    // sound commands say so. It outlives Play and the asset commands, which play through it; the bank is the sound
+    // assets they share.
+    std::unique_ptr<Meow2::Audio::AudioSystem> audio;
+    std::unique_ptr<Meow2::Audio::SoundBank> sounds;
+    if (Meow2::Audio::audioAvailable())
+    {
+        const bool silent = arguments->headless || QGuiApplication::platformName() == u"offscreen" ||
+                            config.getString("audio.output", "device") == "silent";
+        Meow2::Result<std::unique_ptr<Meow2::Audio::AudioSystem>> made = Meow2::Audio::AudioSystem::create(
+            engineLog, {.output = silent ? Meow2::Audio::AudioOutput::Silent : Meow2::Audio::AudioOutput::Device});
+        if (made)
+        {
+            audio = std::move(*made);
+            sounds = std::make_unique<Meow2::Audio::SoundBank>(*audio, assets, engineLog);
+        }
+        else
+        {
+            MEOW2_LOG_WARN(appLog, "No sound: {}", made.error());
+        }
+    }
+    // The bus volumes are settings (percent), applied at start and whenever one changes.
+    const auto applyVolumes = [&settings, &audio]
+    {
+        if (!audio)
+        {
+            return;
+        }
+        for (const auto& [key, bus] : {std::pair{Meow2::Editor::c_masterVolumeKey, Meow2::Audio::Bus::Master},
+                                       std::pair{Meow2::Editor::c_musicVolumeKey, Meow2::Audio::Bus::Music},
+                                       std::pair{Meow2::Editor::c_effectsVolumeKey, Meow2::Audio::Bus::Effects},
+                                       std::pair{Meow2::Editor::c_uiVolumeKey, Meow2::Audio::Bus::Ui}})
+        {
+            audio->setBusVolume(bus, static_cast<float>(settings.intValue(QString::fromLatin1(key))) / 100.0F);
+        }
+    };
+    applyVolumes();
+    settings.setOnChanged(
+        [applyVolumes](const QString& key)
+        {
+            if (key.startsWith(u"audio."))
+            {
+                applyVolumes();
+            }
+        });
     Meow2::Editor::EditorWorld world{
         {.ids = ids, .jobs = jobs, .components = components, .assets = assets, .log = engineLog}};
     std::unique_ptr<Meow2::Editor::EditorRenderer> renderer;
@@ -268,7 +318,9 @@ int main(int argc, char** argv)
                                                 .world = world,
                                                 .jobs = jobs,
                                                 .log = appLog,
-                                                .dotnet = &dotnet}};
+                                                .dotnet = &dotnet,
+                                                .audio = audio.get(),
+                                                .sounds = sounds.get()}};
 
     Meow2::Editor::EditorMainWindow window{{.commands = commands,
                                             .settings = settings,
@@ -283,6 +335,8 @@ int main(int argc, char** argv)
                                             .physics = &physics,
                                             .physics2D = &physics2D,
                                             .dotnet = &dotnet,
+                                            .audio = audio.get(),
+                                            .sounds = sounds.get(),
                                             .assets = &assetCommands,
                                             .tilePainter = &tilePainter}};
     if (!arguments->headless)
@@ -349,10 +403,14 @@ int main(int argc, char** argv)
                                {.fixedUpdate = [&window](double seconds)
                                 { window.playMode().fixedUpdate(static_cast<float>(seconds)); }, // Play's physics
                                 .update =
-                                    [&window](double seconds)
+                                    [&window, &audio](double seconds)
                                 {
                                     window.playMode().update(static_cast<float>(seconds)); // Play's scripts
-                                    MEOW2_PROFILE_MEMORY(Meow2::Memory::globalTracker());  // memory plots in Tracy
+                                    if (audio)
+                                    {
+                                        audio->update(); // forgets finished voices (previews too)
+                                    }
+                                    MEOW2_PROFILE_MEMORY(Meow2::Memory::globalTracker()); // memory plots in Tracy
                                 }}};
     // Frame pacing. Qt's default (coarse) timers run on the Windows timer tick of ~15.6 ms, so a 16 ms timer fired
     // every 15 or 31 ms: uneven frames, at most 60 a second whatever the display. Now a frame that drew a viewport is
@@ -391,7 +449,8 @@ int main(int argc, char** argv)
     {
         MEOW2_LOG_WARN(appLog, "Settings not saved: {}", saved.error());
     }
-    mcpServer.stop(); // no request may run a command while the rest goes away
+    mcpServer.stop();          // no request may run a command while the rest goes away
+    settings.setOnChanged({}); // the audio system goes before the settings
     commands.remove(u"mcp.copySetup"_s);
     MEOW2_LOG_INFO(appLog, "Meow2Editor exiting");
     return exitCode;

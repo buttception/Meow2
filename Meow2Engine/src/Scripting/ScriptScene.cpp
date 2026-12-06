@@ -118,6 +118,7 @@ struct ScriptScene::Impl
                   .input = deps.input}
     {
         context.physics = deps.physics;
+        context.audio = deps.audio;
     }
 
     /// @brief Logs a problem and adds it to a report.
@@ -388,6 +389,10 @@ struct ScriptScene::Impl
     }
 
     /// @brief Calls a callback on every running instance of an entity.
+    ///
+    /// An earlier callback may have destroyed an entity the arguments name (a pickup that removes itself when
+    /// touched), so they're checked again before each call: a destroyed one reaches the script as nil (C#'s
+    /// Entity.None), never as a handle every use of which fails.
     void notify(const std::unordered_map<entt::entity, std::vector<std::size_t>>& byEntity, entt::entity entity,
                 std::string_view function, std::span<const ScriptValue> arguments)
     {
@@ -400,13 +405,24 @@ struct ScriptScene::Impl
         {
             return;
         }
+        std::vector<ScriptValue> checked;
         for (const std::size_t i : found->second)
         {
             Instance& instance = instances[i];
-            if (instance.handle != 0 && !instance.stopped && !instance.gone && deps.scene.contains(instance.entity))
+            if (instance.handle == 0 || instance.stopped || instance.gone || !deps.scene.contains(instance.entity))
             {
-                callEvent(instance, function, arguments);
+                continue;
             }
+            checked.assign(arguments.begin(), arguments.end());
+            for (ScriptValue& argument : checked)
+            {
+                const auto* other = std::get_if<ScriptEntity>(&argument);
+                if (other != nullptr && !deps.scene.contains(other->entity))
+                {
+                    argument = ScriptValue{};
+                }
+            }
+            callEvent(instance, function, checked);
         }
     }
 
@@ -608,9 +624,10 @@ void ScriptScene::dispatchPhysicsEvents()
         return;
     }
     const auto byEntity = impl.instancesByEntity();
+    // A body whose entity is gone reaches the script as nil (notify() checks again before each call).
     const auto entityValue = [](entt::entity entity)
     {
-        return ScriptValue{ScriptEntity{entity}};
+        return entity == entt::null ? ScriptValue{} : ScriptValue{ScriptEntity{entity}};
     };
     impl.context.seconds = impl.seconds;
     // Both entities hear about each event; the normal is flipped for B, so it always points away from the listener.

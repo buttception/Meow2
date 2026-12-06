@@ -39,6 +39,8 @@ std::string_view memTagName(MemTag tag)
             return "Scene";
         case MemTag::Scripting:
             return "Scripting";
+        case MemTag::Audio:
+            return "Audio";
         case MemTag::Count:
             break;
     }

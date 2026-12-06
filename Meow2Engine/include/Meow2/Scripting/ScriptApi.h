@@ -37,6 +37,12 @@ class PhysicsScene2D;
 class PhysicsWorld2D;
 } // namespace Meow2::Physics2D
 
+namespace Meow2::Audio
+{
+class AudioScene;
+class AudioSystem;
+} // namespace Meow2::Audio
+
 namespace Meow2::Scripting
 {
 /// @brief An entity as scripts see it: the scene's runtime handle, checked on every use (it may have been destroyed).
@@ -133,6 +139,15 @@ struct ScriptPhysics
     Physics2D::PhysicsWorld2D* world2D = nullptr; ///< The 2D world (with `scene2D`).
 };
 
+/// @brief The sound scripts reach: the scene's AudioSources and one-shots (AudioScene), and the voices and buses
+///        (AudioSystem). Either may be null (no sound: a build without it): sound functions then do nothing, play
+///        returns voice 0 and isPlaying false, so a game runs the same without a sound card. Plain data.
+struct ScriptAudio
+{
+    Audio::AudioScene* scene = nullptr;   ///< `entity:playSound()` and `audio.play()`.
+    Audio::AudioSystem* system = nullptr; ///< Voices by id and bus volumes.
+};
+
 /// @brief What API functions work on: the scene, its transforms and components, input, time and the log. Set by
 ///        ScriptScene before each call into a script. Plain data (references).
 struct ApiContext
@@ -147,6 +162,7 @@ struct ApiContext
     double seconds = 0.0;                       ///< Seconds played so far.
     std::string_view script{};                  ///< The running script's path, for log lines.
     ScriptPhysics physics{};                    ///< What `physics.*` and the body functions use.
+    ScriptAudio audio{};                        ///< What `audio.*` and the sound functions use.
 };
 
 /// @brief One parameter of an API function. Plain data.
@@ -167,10 +183,10 @@ using ApiCall = Result<ScriptValue> (*)(ApiContext& context, std::span<const Scr
 /// a function added here reaches every language without touching its bindings.
 struct ApiFunction
 {
-    std::string_view module;           ///< "entity", "scene", "input", "time", "log", "physics" or "physics2d".
-    std::string_view name;             ///< Its name (camelCase).
-    std::string_view description;      ///< What it does, for documentation and generated bindings.
-    std::vector<ApiParam> params;      ///< What it takes, in order.
+    std::string_view module;      ///< "entity", "scene", "input", "time", "log", "physics", "physics2d" or "audio".
+    std::string_view name;        ///< Its name (camelCase).
+    std::string_view description; ///< What it does, for documentation and generated bindings.
+    std::vector<ApiParam> params; ///< What it takes, in order.
     ValueKind result = ValueKind::Nil; ///< What it returns.
     ApiCall call = nullptr;            ///< The code.
 };

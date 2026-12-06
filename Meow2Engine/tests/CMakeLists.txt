@@ -209,6 +209,12 @@ add_test(NAME Assets.ShaderAsset.LoadsFromAFolderWithoutDxc
         -P "${PROJECT_SOURCE_DIR}/cmake/RunWithoutDxc.cmake")
 set_tests_properties(Assets.ShaderAsset.LoadsFromAFolderWithoutDxc PROPERTIES LABELS "integration")
 
+# Audio: AudioSystem on its Manual output, sound settings, the components and AudioScene; skipped without sound.
+meow2_add_test_suite(
+    TARGET    Meow2EngineAudioTests
+    MODULE    Audio
+    SOURCES   Audio/AudioTests.cpp)
+
 # Math (DirectXMath types and helpers).
 meow2_add_test_suite(
     TARGET    Meow2EngineMathTests

@@ -7,13 +7,17 @@
 #include "Panels/FittingScrollArea.h"
 #include "Panels/NumberScrub.h"
 
+#include <Meow2/Assets/Material/MaterialFile.h>
+#include <Meow2/Assets/Sound/SoundSettings.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
 #include <Meow2/Scripting/ScriptComponents.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <memory>
@@ -53,6 +57,32 @@ constexpr double c_numberStep = 0.02; ///< Floats and vectors (metres, mostly).
 constexpr double c_angleStep = 0.5;   ///< Rotations, in degrees.
 constexpr double c_intStep = 0.1;     ///< Whole numbers: one every 10 pixels.
 constexpr double c_colorStep = 0.005; ///< Colour channels (0..1, HDR above).
+
+/// @brief The kind of asset a source file is, as FieldDesc::assetKind names them ("texture", "sound", ...); "" for
+///        others (models are listed by their meshes).
+QString assetKindOf(const std::string& path)
+{
+    std::string extension = std::filesystem::path{path}.extension().string();
+    std::ranges::transform(extension, extension.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (Assets::isSoundExtension(extension))
+    {
+        return u"sound"_s;
+    }
+    if (extension == ".png" || extension == ".jpg" || extension == ".jpeg")
+    {
+        return u"texture"_s;
+    }
+    if (extension == ".lua" || extension == ".cs")
+    {
+        return u"script"_s;
+    }
+    if (extension == Assets::c_materialExtension)
+    {
+        return u"material"_s;
+    }
+    return {};
+}
 
 /// @brief Whether two rotations are the same (q and −q are).
 bool sameRotation(const Math::Quat& a, const Math::Quat& b)
@@ -581,12 +611,27 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
         box->setObjectName(objectName);
         box->addItem(u"(none)"_s, QString{});
         std::vector<std::pair<QString, QString>> choices; // name, ID text
-        if (type == u"asset"_s)
+        const QString assetKind = field.value(u"assetKind").toString();
+        if (type == u"asset"_s && (assetKind.isEmpty() || assetKind == u"mesh"_s))
         {
             for (const auto& [mesh, name] : m_world.meshNames())
             {
                 choices.emplace_back(QString::fromStdString(name), QString::fromStdString(mesh.uuid().toString()));
             }
+        }
+        else if (type == u"asset"_s)
+        {
+            // The project's files of that kind (sounds, textures, scripts, materials), named by their path.
+            for (const Assets::AssetRecord& record : m_world.assets().records())
+            {
+                if (assetKindOf(record.sourcePath) == assetKind)
+                {
+                    const std::string& path = record.sourcePath;
+                    choices.emplace_back(QString::fromStdString(path.substr(path.find('/') + 1)), // the mount goes
+                                         QString::fromStdString(record.id.uuid().toString()));
+                }
+            }
+            std::ranges::sort(choices);
         }
         else
         {

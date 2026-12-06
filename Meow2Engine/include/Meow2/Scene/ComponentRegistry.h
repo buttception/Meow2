@@ -98,6 +98,9 @@ struct FieldDesc
     FieldValue (*get)(const void* component, const Scene& scene) = nullptr;
     /// @brief Writes the field into a component; fails when the value has the wrong shape or names no entity.
     Result<void> (*set)(void* component, const FieldValue& value, const Scene& scene) = nullptr;
+    /// @brief FieldType::Asset and AssetList: what kind of asset it names (`"mesh"`, `"material"`, `"texture"`,
+    ///        `"sound"`, `"script"`), so pickers list only those; empty when any asset will do (withAssetKind()).
+    std::string assetKind{};
 };
 
 /// @brief A step between two versions of a component's fields, as stored in files.
@@ -523,7 +526,12 @@ template <class C, class Access>
     static_cast<void>(access);
     using Member = std::remove_cvref_t<decltype(Access{}(std::declval<C&>()))>;
     using Traits = Detail::FieldTraits<Member>;
-    FieldDesc desc{.name = std::move(name), .type = Traits::c_type, .enumNames = {}, .get = nullptr, .set = nullptr};
+    FieldDesc desc{.name = std::move(name),
+                   .type = Traits::c_type,
+                   .enumNames = {},
+                   .get = nullptr,
+                   .set = nullptr,
+                   .assetKind = {}};
     if constexpr (NamedEnum<Member>)
     {
         for (const std::string_view value : EnumNames<Member>::c_names)
@@ -541,6 +549,16 @@ template <class C, class Access>
     {
         return Traits::set(Access{}(*static_cast<C*>(component)), value, scene);
     };
+    return desc;
+}
+
+/// @brief Says what kind of asset an asset field names (FieldDesc::assetKind), for pickers.
+/// @param desc The field (field<C>()), of type FieldType::Asset or AssetList.
+/// @param kind `"mesh"`, `"material"`, `"texture"`, `"sound"` or `"script"`.
+/// @return The field with its kind.
+[[nodiscard]] inline FieldDesc withAssetKind(FieldDesc desc, std::string kind)
+{
+    desc.assetKind = std::move(kind);
     return desc;
 }
 

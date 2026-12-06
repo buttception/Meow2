@@ -307,6 +307,13 @@ public:
         return m_deps.assets;
     }
 
+    /// @brief The asset manager, read-only (the Inspector lists assets by kind).
+    /// @return It.
+    [[nodiscard]] const Assets::AssetManager& assets() const
+    {
+        return m_deps.assets;
+    }
+
     /// @brief The triangles of the scene's meshes, for mesh Colliders (kept whenever a model loads or reloads).
     /// @return Them.
     /// @brief The material assets on the GPU (MeshRenderer::materials overrides): made by update() for the GPU scene it

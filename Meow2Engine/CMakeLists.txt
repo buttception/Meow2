@@ -106,10 +106,16 @@ target_sources(Meow2Engine
             include/Meow2/Assets/Shader/ShaderCooker.h
             include/Meow2/Assets/Shader/ShaderHotReload.h
             include/Meow2/Assets/Shader/ShaderMeta.h
+            include/Meow2/Assets/Sound/SoundSettings.h
             include/Meow2/Assets/Texture/CookedTexture.h
             include/Meow2/Assets/Texture/Image.h
             include/Meow2/Assets/Texture/TextureCache.h
             include/Meow2/Assets/Texture/TextureSettings.h
+            include/Meow2/Audio/AudioComponents.h
+            include/Meow2/Audio/AudioScene.h
+            include/Meow2/Audio/AudioSystem.h
+            include/Meow2/Audio/AudioTypes.h
+            include/Meow2/Audio/SoundBank.h
             include/Meow2/Core/Assert.h
             include/Meow2/Core/Config/Config.h
             include/Meow2/Core/Crash/CrashHandler.h
@@ -332,6 +338,21 @@ else()
     target_sources(Meow2Engine PRIVATE src/Physics2D/None/Physics2DNone.cpp)
 endif()
 
+
+# Audio (M11, techstack.md §3): the shared parts are always built; the library MEOW2_AUDIO_BACKEND picks
+# (cmake/Meow2External.cmake) behind Meow2/Audio.
+target_sources(Meow2Engine PRIVATE
+    src/Assets/Sound/SoundSettings.cpp
+    src/Audio/AudioComponents.cpp
+    src/Audio/AudioScene.cpp
+    src/Audio/AudioTypes.cpp
+    src/Audio/SoundBank.cpp)
+if(MEOW2_AUDIO_BACKEND STREQUAL "Miniaudio")
+    target_sources(Meow2Engine PRIVATE src/Audio/Miniaudio/AudioSystemMiniaudio.cpp)
+    target_link_libraries(Meow2Engine PRIVATE meow2_miniaudio)
+else()
+    target_sources(Meow2Engine PRIVATE src/Audio/None/AudioNone.cpp)
+endif()
 # Scripting (M10): the shared core is always built; each language under its option (cmake/Meow2External.cmake),
 # all of them side by side, picked per script by file extension.
 target_sources(Meow2Engine PRIVATE

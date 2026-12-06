@@ -26,10 +26,10 @@ void registerScriptComponents(Scene::ComponentRegistry& registry)
 {
     using Scene::component;
     using Scene::field;
-    Scene::ComponentDesc script =
-        component<Script>("Script", 2,
-                          {field<Script>("scripts", [](Script& c) -> auto& { return c.scripts; }),
-                           field<Script>("properties", [](Script& c) -> auto& { return c.properties; })});
+    Scene::ComponentDesc script = component<Script>(
+        "Script", 2,
+        {Scene::withAssetKind(field<Script>("scripts", [](Script& c) -> auto& { return c.scripts; }), "script"),
+         field<Script>("properties", [](Script& c) -> auto& { return c.properties; })});
     // Version 2 added the property values. An older build runs the scripts with their defaults.
     script.migrations.push_back(
         {.from = 1,

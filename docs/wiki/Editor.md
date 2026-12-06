@@ -111,6 +111,7 @@ Edit → Settings…: one field per editor setting. A change runs `settings.set`
 | `jobs.threadCount` | 0 (one per hardware thread) | 0–256 | restart |
 | `loop.fixedStepHz` | 60 | 1–1000 | restart |
 | `loop.maxFixedSteps` | 8 | 1–64 | restart |
+| `audio.masterVolume`, `audio.musicVolume`, `audio.effectsVolume`, `audio.uiVolume` | 100 | 0–100 (%) | applies at once: the bus volumes ([Audio](Audio.md)) |
 
 ## Project and scenes
 
@@ -369,13 +370,14 @@ The Play button (Ctrl+P) runs the scene's physics in the editor; pressed again (
 - **Pause** (Ctrl+Shift+P, the button beside Play) stops the physics stepping; the scene stays as it is, still playing, to look around and inspect. Press it again to resume; Stop works from a pause too, and the next Play starts unpaused.
 - **Stop** destroys the bodies and the world, then reads the text back into a fresh scene (`EditorWorld::restore()`): the same entity IDs, so the selection and the docks keep pointing at the same things, and the GPU scene just sees changed transforms.
 - **Characters walk** while playing: a `CharacterController` with `playerInput` on walks with W, A, S, D, relative to where the main camera looks (flattened onto the ground), and jumps with Space, from the game viewport's keyboard input (`PlayMode::feedPlayerInput()`). In a 2D scene a `CharacterController2D` with `playerInput` walks with A and D (or the left and right arrows) and jumps with Space ([2D scenes](Scenes2D.md#joints-and-characters)). A key pressed before Play doesn't count at its start.
+- **Sound** plays while playing: every `AudioSource` with `playOnStart` starts at Play, scripts play more ([Audio](Audio.md)), Pause pauses all of it and Stop stops it. The headless editor (and `audio.output = "silent"`) plays without a device.
 - **Colliders are drawn** in the editor viewport as green lines for the selected entities and everything under them (only for the selection, as in Unity, so a scene full of colliders stays readable): a box's edges, a sphere's three circles, a capsule's rings, lines and caps, a mesh collider's bounding box and a height field's box, all sized by the entity's world scale as physics sizes them; a character's capsule standing on its origin; and in yellow, a joint's anchor (a cross), its axis for hinges and sliders, and a line to the entity it's connected to (`Editing/ColliderLines`).
 
 | Command | Kind | Parameters | What it does |
 |---|---|---|---|
 | `play.start` | action | — | Starts playing; returns `bodies` and `warnings` (what couldn't be simulated). Refused while playing, or in a build without physics. |
 | `play.stop` | action | — | Stops and restores the scene. |
-| `play.state` | query | — | `playing`, `seconds` played, `bodies`, `warnings`. |
+| `play.state` | query | — | `playing`, `seconds` played, `bodies`, `warnings`, `voices` playing. |
 
 ## Materials and textures
 
@@ -456,6 +458,7 @@ The `Editor.*` tests run on Qt's **offscreen** platform, so they need no desktop
 - `EditorGpu.EditorRendererTest.DebugViewOnlyInEditorViewport`: a debug view changes the editor viewport and not one pixel of the game view; Position, Overdraw and Triangles draw with the validation layer quiet; back to shaded, the same image. `GridAndWireframeDraw`: the grid adds lines; wireframe only is edges on black, overlay edges over the scene. `FrozenCullingKeepsFrustum`: from outside, the frozen frustum's lines show, and go when culling is unfrozen.
 - The MCP server, headless mode and screenshots: see [MCP → Tests](Mcp.md#tests). `Editor.CaptureCommandsTest.WithoutGpu` also checks `capture.image {after}` waiting and `viewport.screenshot` failing without a GPU.
 - `Editor.PlayModeTest.PauseHoldsTheScene`: nothing moves while paused and paused time isn't counted; resume moves again; Stop from a pause restores, and the next Play starts unpaused. `ToolbarButtons`: Play and Pause are icons, Pause is enabled only while playing, Play shows Stop while playing. `Editor.HierarchyDockTest.FoldArrowsAndFoldsKept`: a row with children has an arrow, one without has none; a folded row stays folded after a change elsewhere. `Editor.PlayModeTest.PlayStepsAndStopRestores`: Play builds a body per RigidBody and static collider, two seconds of steps land a box on a floor, undo and file saving are off meanwhile, Stop puts the box back where it was with the same IDs, and the edit before Play is still the one undo reverts. `RefusedWithoutPhysics`: no physics library, no Play. `PhysicsComponentsThroughCommands`: RigidBody and Collider are added and set through the commands (shapes by name), and `component.list` offers both. `ColliderLinesForTheSelection`: nothing selected draws nothing; a box collider is its twelve edges, sized by the entity; selecting a parent draws its children's colliders too. `PlayerInputMovesTheCharacter`: in Play, W walks a `playerInput` character along the main camera's forward (level, though the camera looks down) and Space jumps it, a Space pressed before Play doesn't, and a character without `playerInput` stays put. `JointAndCharacterLines`: a character's capsule stands on its origin, as tall as the component says; a hinge joint draws a cross, its axis and a line to the connected floor.
+- `Editor.PlayModeTest.PlaysAudio`: Play starts a play-on-start AudioSource (a voice in `play.state` and `audio.state`), Pause pauses the sound, Stop leaves no voice. `Editor.AssetCommands.SoundCommands`: `sound.info` (length, channels, rate, file size), `sound.setSettings` written to the `.meta` and undone, `sound.preview` and `sound.stopPreview`, the Audio icon. `Editor.InspectorDockTest.AssetPickersByKind`: an AudioSource's sound field lists the project's sounds by path, not meshes or scripts, and picking one sets its ID.
 - `Smoke.Editor.Runs` and `Smoke.Editor.OpensWindow`: the app runs 3 frames offscreen and exits 0.
 
 ## Not yet

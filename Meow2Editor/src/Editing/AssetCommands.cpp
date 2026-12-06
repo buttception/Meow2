@@ -241,6 +241,7 @@ AssetCommands::AssetCommands(const AssetCommandsDeps& deps)
     : m_deps(deps)
 {
     registerCommands();
+    registerSoundCommands();
 }
 
 AssetCommands::~AssetCommands()

@@ -93,6 +93,7 @@ struct ScriptSceneDeps
     SourceOfScript sourceOf;                    ///< Reads scripts.
     const Input::InputSystem* input = nullptr;  ///< What `input.*` reads; null: nothing is ever down.
     ScriptPhysics physics{};                    ///< What scripts' physics functions use; events come from it.
+    ScriptAudio audio{};                        ///< What scripts' sound functions use; none: they do nothing.
     ReadScriptFile readFile{};                  ///< Reads files scripts `require`; unset: require fails.
     DotNetLibrary* dotnet = nullptr;            ///< Runs C# scripts (started at the first one); null: they fail.
 };

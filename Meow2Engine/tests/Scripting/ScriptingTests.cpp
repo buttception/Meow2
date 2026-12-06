@@ -2,12 +2,18 @@
 /// @brief Tests for scripting: the language-neutral API table and the Script component, and the contract every
 ///        language passes (Lua and C#, the same scenarios). Language tests skip in a build without it.
 
+#include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Assets/SceneFile.h>
+#include <Meow2/Audio/AudioComponents.h>
+#include <Meow2/Audio/AudioScene.h>
+#include <Meow2/Audio/AudioSystem.h>
+#include <Meow2/Audio/SoundBank.h>
 #include <Meow2/Core/Events/EventBus.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
+#include <Meow2/Core/Platform.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics/PhysicsScene.h>
@@ -16,6 +22,7 @@
 #include <Meow2/Physics2D/PhysicsLibrary2D.h>
 #include <Meow2/Physics2D/PhysicsScene2D.h>
 #include <Meow2/Physics2D/PhysicsWorld2D.h>
+#include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Scene.h>
@@ -27,6 +34,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <filesystem>
 #include <format>
 #include <map>
 #include <memory>
@@ -117,6 +126,7 @@ protected:
                             },
                             .input = &m_input,
                             .physics = m_physics,
+                            .audio = m_scriptAudio,
                             .readFile = [this](std::string_view path) -> Result<std::string>
                             {
                                 const auto found = m_files.find(std::string{path});
@@ -154,6 +164,7 @@ protected:
     std::map<AssetId, ScriptSource> m_sources;
     std::map<std::string, std::string> m_files; ///< What `require` reads, by path.
     ScriptPhysics m_physics{};                  ///< The physics scripts see (set by the physics tests).
+    ScriptAudio m_scriptAudio{};                ///< The sound scripts hear (set by the audio tests).
     std::unique_ptr<DotNetLibrary> m_dotnet;    ///< C# fixtures' runtime (started by the first C# script).
 };
 
@@ -183,7 +194,8 @@ protected:
 TEST(ScriptApi, EveryFunctionDescribed)
 {
     std::set<std::pair<std::string_view, std::string_view>> names;
-    const std::set<std::string_view> modules{"entity", "scene", "input", "time", "log", "physics", "physics2d"};
+    const std::set<std::string_view> modules{"entity", "scene",   "input",     "time",
+                                             "log",    "physics", "physics2d", "audio"};
     ASSERT_FALSE(scriptApi().empty());
     for (const ApiFunction& function : scriptApi())
     {
@@ -1591,4 +1603,272 @@ public class Eye : Script
     play(*scene, 1);
     EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
     EXPECT_EQ(nameOf(viewer), "Wall|4.50|-1.00|True|1");
+}
+
+// #282 T13: a callback that destroys the entity another callback is about to be told about: the later listener gets
+//           nil (an earlier version handed it a dead entity, every use of which failed).
+TEST_F(LuaPhysicsTest, DestroyedInCallbackIsNil)
+{
+    const AssetId killer = addScript("Scripts/Killer.lua", R"(
+local Killer = {}
+function Killer:onCollisionEnter(other) if other then other:destroy() end end
+return Killer
+)");
+    const AssetId witness = addScript("Scripts/Witness.lua", R"(
+local Witness = {}
+function Witness:onCollisionEnter(other) scene.find("Report"):setName(tostring(other)) end
+return Witness
+)");
+    const entt::entity floor = makeAt("Floor", {0.0F, -0.5F, 0.0F}, {killer, witness});
+    m_scene.registry().emplace<Physics::Collider>(floor, Physics::Collider{.size = {20.0F, 1.0F, 20.0F}});
+    const entt::entity ball = makeAt("Ball", {0.0F, 1.0F, 0.0F});
+    m_scene.registry().emplace<Physics::RigidBody>(ball);
+    m_scene.registry().emplace<Physics::Collider>(ball, Physics::Collider{.shape = Physics::ColliderShape::Sphere});
+    const entt::entity report = make("Report");
+    startPhysics();
+    std::unique_ptr<ScriptScene> scene = scripts();
+    ASSERT_TRUE(scene->build().empty());
+    play(*scene, 90);
+    EXPECT_FALSE(m_scene.contains(ball));
+    EXPECT_EQ(nameOf(report), "nil");
+    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+}
+
+// #282 T13: the same in C#: the later listener gets Entity.None.
+TEST_F(CSharpPhysicsTest, DestroyedInCallbackIsNone)
+{
+    const AssetId killer =
+        addScript("Scripts/Killer.cs",
+                  "public class Killer : Script { public void OnCollisionEnter(Entity other) { if (!other.IsNone) "
+                  "other.Destroy(); } }");
+    const AssetId witness =
+        addScript("Scripts/Witness.cs", "public class Witness : Script { public void OnCollisionEnter(Entity other) => "
+                                        "Scene.Find(\"Report\").SetName(other.IsNone ? \"None\" : \"alive\"); }");
+    const entt::entity floor = makeAt("Floor", {0.0F, -0.5F, 0.0F}, {killer, witness});
+    m_scene.registry().emplace<Physics::Collider>(floor, Physics::Collider{.size = {20.0F, 1.0F, 20.0F}});
+    const entt::entity ball = makeAt("Ball", {0.0F, 1.0F, 0.0F});
+    m_scene.registry().emplace<Physics::RigidBody>(ball);
+    m_scene.registry().emplace<Physics::Collider>(ball, Physics::Collider{.shape = Physics::ColliderShape::Sphere});
+    const entt::entity report = make("Report");
+    startPhysics();
+    std::unique_ptr<ScriptScene> scene = scripts();
+    ASSERT_TRUE(scene->build().empty());
+    play(*scene, 90);
+    EXPECT_FALSE(m_scene.contains(ball));
+    EXPECT_EQ(nameOf(report), "None");
+    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+}
+
+namespace
+{
+/// @brief A mono 16-bit WAV file of `frames` frames at 48 kHz, every sample `value` (-1..1).
+std::vector<std::byte> constantWav(std::uint32_t frames, float value)
+{
+    constexpr std::uint32_t c_rate = 48000;
+    std::vector<std::byte> bytes;
+    const auto put = [&bytes](std::uint32_t number, int size)
+    {
+        for (int i = 0; i < size; ++i)
+        {
+            bytes.push_back(static_cast<std::byte>((number >> (8 * i)) & 0xFFU));
+        }
+    };
+    const auto tag = [&bytes](std::string_view text)
+    {
+        for (const char c : text)
+        {
+            bytes.push_back(static_cast<std::byte>(c));
+        }
+    };
+    const std::uint32_t dataBytes = frames * 2;
+    tag("RIFF");
+    put(36 + dataBytes, 4);
+    tag("WAVEfmt ");
+    put(16, 4);
+    put(1, 2); // PCM
+    put(1, 2); // mono
+    put(c_rate, 4);
+    put(c_rate * 2, 4);
+    put(2, 2);
+    put(16, 2);
+    tag("data");
+    put(dataBytes, 4);
+    const auto sample =
+        static_cast<std::uint32_t>(static_cast<std::uint16_t>(static_cast<std::int16_t>(value * 32767.0F)));
+    for (std::uint32_t frame = 0; frame < frames; ++frame)
+    {
+        put(sample, 2);
+    }
+    return bytes;
+}
+
+/// @brief Scripts with sound: an AudioSystem on its Manual output (no device, nothing mixes unless asked), the sound
+///        assets in a temporary folder, and an AudioScene handed to scripts(). Skipped in a build without sound.
+class AudioScriptTest : public ScriptTest
+{
+protected:
+    void SetUp() override
+    {
+        ScriptTest::SetUp();
+        if (IsSkipped())
+        {
+            return;
+        }
+        if (!Audio::audioAvailable())
+        {
+            GTEST_SKIP() << "this build has no sound (MEOW2_AUDIO_BACKEND=None)";
+        }
+        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
+        m_directory = std::filesystem::temp_directory_path() /
+                      std::format("meow2-scriptaudio-{}-{}-{}", c_configName, info->test_suite_name(), info->name());
+        std::error_code ignored;
+        std::filesystem::remove_all(m_directory, ignored);
+        std::filesystem::create_directories(m_directory);
+        ASSERT_TRUE(m_files.mountDirectory("assets", m_directory, FileSystem::MountAccess::ReadWrite));
+        Result<std::unique_ptr<Audio::AudioSystem>> audio =
+            Audio::AudioSystem::create(m_log, {.output = Audio::AudioOutput::Manual});
+        ASSERT_TRUE(audio) << audio.error().message;
+        m_audio = std::move(*audio);
+        m_sounds = std::make_unique<Audio::SoundBank>(*m_audio, m_assets, m_log);
+        m_audioScene = std::make_unique<Audio::AudioScene>(
+            Audio::AudioSceneDeps{.scene = m_scene, .audio = *m_audio, .sounds = *m_sounds, .log = m_log});
+        m_scriptAudio = ScriptAudio{.scene = m_audioScene.get(), .system = m_audio.get()};
+    }
+
+    void TearDown() override
+    {
+        m_audioScene.reset(); // its voices, then the sounds, then the system
+        m_sounds.reset();
+        m_audio.reset();
+        if (!m_directory.empty())
+        {
+            std::error_code ignored;
+            std::filesystem::remove_all(m_directory, ignored);
+        }
+    }
+
+    void registerMore() override
+    {
+        Audio::registerAudioComponents(m_components);
+    }
+
+    /// @brief A one-second sound asset, and an entity named "Speaker" with an AudioSource playing it (not on start).
+    std::pair<AssetId, entt::entity> speaker(AssetId script)
+    {
+        EXPECT_TRUE(m_files.writeFile("assets/Beep.wav", constantWav(48000, 0.25F)));
+        const Result<AssetId> sound = m_assets.importSource("assets/Beep.wav");
+        EXPECT_TRUE(sound) << (sound ? "" : sound.error().message);
+        const entt::entity entity = make("Speaker", {script});
+        m_scene.registry().emplace<Audio::AudioSource>(
+            entity, Audio::AudioSource{.sound = sound.value_or(AssetId{}), .playOnStart = false, .spatial = false});
+        return {sound.value_or(AssetId{}), entity};
+    }
+
+    std::filesystem::path m_directory;
+    FileSystem::FileSystem m_files{m_log};
+    Assets::AssetManager m_assets{m_files, m_ids, m_log};
+    std::unique_ptr<Audio::AudioSystem> m_audio;
+    std::unique_ptr<Audio::SoundBank> m_sounds;
+    std::unique_ptr<Audio::AudioScene> m_audioScene;
+};
+
+/// @brief The sound contract in Lua.
+class LuaAudioTest : public AudioScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::Lua;
+    }
+};
+
+/// @brief The sound contract in C#.
+class CSharpAudioTest : public AudioScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::CSharp;
+    }
+};
+} // namespace
+
+// #282 T12: a script plays its entity's AudioSource and a one-shot with options, sets a bus's volume, is refused an
+//           unknown option, then stops both.
+TEST_F(LuaAudioTest, ScriptsPlaySounds)
+{
+    const AssetId script = addScript("Scripts/Speaker.lua", "");
+    const auto [sound, entity] = speaker(script);
+    m_sources[script].text = std::format(R"(
+local Speaker = {{}}
+function Speaker:onStart()
+    self.voice = self.entity:playSound()
+    self.shot = audio.play("{0}", {{ bus = "ui", volume = 0.5, loop = true, at = self.entity }})
+    audio.setBusVolume("music", 0.25)
+    local bad = pcall(audio.play, "{0}", {{ bogus = 1 }})
+    local notId = pcall(audio.play, "nonsense")
+    self.entity:setName(string.format("%s|%s|%s|%.2f|%s|%s", tostring(self.voice > 0), tostring(audio.isPlaying(self.shot)),
+        tostring(self.entity:isPlayingSound()), audio.busVolume("music"), tostring(bad), tostring(notId)))
+end
+function Speaker:onUpdate()
+    if self.stopped then return end
+    self.stopped = true
+    self.entity:stopSound()
+    audio.stop(self.shot)
+end
+return Speaker
+)",
+                                         sound.uuid().toString());
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    scene->update(c_step);
+    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "true|true|true|0.25|false|false");
+    EXPECT_FLOAT_EQ(m_audio->busVolume(Audio::Bus::Music), 0.25F);
+    m_audioScene->update();
+    EXPECT_FALSE(m_audioScene->isPlaying(entity));
+    EXPECT_EQ(m_audio->stats().voices, 0U);
+}
+
+// #282 T12: the same in C#, options as a Record built with a collection initializer; a refused call throws.
+TEST_F(CSharpAudioTest, ScriptsPlaySounds)
+{
+    const AssetId script = addScript("Scripts/Speaker.cs", "");
+    const auto [sound, entity] = speaker(script);
+    m_sources[script].text = std::format(R"(
+public class Speaker : Script
+{{
+    long voice, shot;
+    bool stopped;
+    public void OnStart()
+    {{
+        voice = Entity.PlaySound();
+        shot = Audio.Play("{0}", new Record {{ {{ "bus", "ui" }}, {{ "volume", 0.5 }}, {{ "loop", true }}, {{ "at", Entity }} }});
+        Audio.SetBusVolume("music", 0.25);
+        bool bad = false;
+        try {{ Audio.Play("{0}", new Record {{ {{ "bogus", 1 }} }}); }} catch (ScriptException) {{ bad = true; }}
+        Entity.SetName(FormattableString.Invariant(
+            $"{{voice > 0}}|{{Audio.IsPlaying(shot)}}|{{Entity.IsPlayingSound()}}|{{Audio.BusVolume("music"):0.00}}|{{bad}}"));
+    }}
+    public void OnUpdate()
+    {{
+        if (stopped) return;
+        stopped = true;
+        Entity.StopSound();
+        Audio.Stop(shot);
+    }}
+}}
+)",
+                                         sound.uuid().toString());
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    scene->update(c_step);
+    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "True|True|True|0.25|True");
+    EXPECT_FLOAT_EQ(m_audio->busVolume(Audio::Bus::Music), 0.25F);
+    m_audioScene->update();
+    EXPECT_FALSE(m_audioScene->isPlaying(entity));
+    EXPECT_EQ(m_audio->stats().voices, 0U);
 }

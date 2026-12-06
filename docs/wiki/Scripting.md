@@ -124,7 +124,23 @@ function Pickup:onTriggerEnter(other) other:destroy() end  -- a sensor Collider
   `physics2d.raycast` and `physics2d.overlapCircle` are the 2D ones (`{x, y}`). Sensors aren't hit.
 - **Events** after each fixed step's physics, to the scripts of both entities: `onCollisionEnter(other, point, normal)`,
   `onCollisionExit(other)`, `onTriggerEnter(other)` and `onTriggerExit(other)` (both the sensor and the body hear it).
-  `other` is nil when that entity is gone. 3D events come first, then 2D, each in the world's order.
+  `other` is nil when that entity is gone, also when an earlier callback of the same step destroyed it (C#:
+  `Entity.None`). 3D events come first, then 2D, each in the world's order.
+
+## Sound
+
+Scripts play their entity's `AudioSource` and one-shot sounds, and set the buses' volumes ([Audio](Audio.md)):
+
+```lua
+function Speaker:onStart()
+    self.entity:playSound(0.5)                                   -- its AudioSource, fading in over half a second
+    audio.play(self.click, { bus = "ui", volume = 0.5 })         -- a sound asset by ID, with options
+    audio.setBusVolume("music", 0.25)
+end
+```
+
+Options are a **record**: a Lua table with names (`{ bus = "ui" }`), in C# `new Record { { "bus", "ui" } }`. An unknown
+option is an error, which `pcall` (Lua) or `catch (ScriptException)` (C#) can catch.
 
 ## The API
 
@@ -133,13 +149,14 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 
 | Module | Functions |
 |---|---|
-| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()` |
+| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])` |
 | `scene` | `find(name)`, `findById(id)`, `create(name)` |
 | `input` | `isDown(key)`, `wasPressed(key)`, `wasReleased(key)` |
 | `time` | `delta()`, `seconds()` |
 | `log` | `info(text)`, `warn(text)`, `error(text)`; `print` writes to the log too |
 | `physics` | `raycast(origin, direction, distance[, ignore])`, `overlapSphere(center, radius)` |
 | `physics2d` | `raycast(origin, direction, distance[, ignore])`, `overlapCircle(center, radius)` |
+| `audio` | `play(sound[, options])`, `stop(voice[, fade])`, `setVolume(voice, volume[, fade])`, `isPlaying(voice)`, `setBusVolume(bus, volume)`, `busVolume(bus)` |
 | (global) | `require(path)` |
 
 - **Components by name:** `get` and `set` reach any registered component's fields through the
@@ -188,10 +205,11 @@ public class Spinner : Script
 ```
 
 - **The API** is the [same table](#the-api), generated into C# when the runtime starts: a static class per module
-  (`Scene`, `Input`, `Time`, `Log`, `Physics`, `Physics2D`) and the `entity` module's functions as methods of `Entity`
+  (`Scene`, `Input`, `Time`, `Log`, `Physics`, `Physics2D`, `Audio`) and the `entity` module's functions as methods of `Entity`
   (`Entity.SetPosition(...)`, `other.Name()`), all in PascalCase. Numbers are `double` (whole numbers `long`), lists of
   numbers `double[]`, entities `Entity` (`Entity.None` for none, `IsNone` to check; `Valid()` says whether it still
-  exists), components' records `Record`.
+  exists), records (components' values, options) `Record`, made with a collection initializer:
+  `new Record { { "volume", 0.5 } }`.
   An API error is a `Meow2.ScriptException`, which stops the instance like any exception, with the script's line.
 - **Properties** are public, non-readonly fields of `bool`, whole and real numbers, `string`, numeric arrays and
   `System.Numerics` vectors (`Vector2`, `Vector3`, `Vector4`), with their initialisers as defaults. `script.describe`
@@ -276,7 +294,8 @@ classes; a debugger attached to C# scripts; sandboxing C# (if a game takes scrip
 the language contract every language passes (lifecycle order, moving and making entities, input, syntax and runtime
 errors with file and line, hot reload keeping state, the sandbox, unknown languages, memory tags, properties, `require`
 and its hot reload, describing a script), skipped in a build without the language; `LuaPhysicsTest` adds forces,
-queries and contact and sensor events in 3D and 2D (skipped without physics). `CSharpScriptTest` and
+queries and contact and sensor events in 3D and 2D (skipped without physics), and an entity destroyed in one callback
+reaching the next as nil; `LuaAudioTest` and `CSharpAudioTest` play sounds from scripts (skipped without sound). `CSharpScriptTest` and
 `CSharpPhysicsTest` run the same contract on C# (skipped without `MEOW2_SCRIPTING_DOTNET`), plus every API function
 bound in C#, C# and Lua side by side, and a C# script without a `DotNetLibrary`. The editor's `PlayModeTest.RunsScripts`,
 `PlayModeTest.ScriptsHearCollisions`, `AssetCommands.CreatesScript`, `AssetCommands.CreatesCSharpScript`, `AssetCommands.DescribesScript` and

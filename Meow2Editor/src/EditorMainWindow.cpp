@@ -249,7 +249,9 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                                                          .log = deps.log,
                                                          .input = &deps.input,
                                                          .physics2D = deps.physics2D,
-                                                         .dotnet = deps.dotnet});
+                                                         .dotnet = deps.dotnet,
+                                                         .audio = deps.audio,
+                                                         .sounds = deps.sounds});
     connect(
         &m_gameDock->renderScaleBox(), &QComboBox::activated, this, [this](int index)
         { run(u"viewport.setRenderScale"_s, {{u"percent"_s, m_gameDock->renderScaleBox().itemData(index).toInt()}}); });
@@ -951,6 +953,11 @@ void EditorMainWindow::activateAsset(const QString& nativePath)
     {
         // Scripts are edited in the user's own text editor; Play reloads them when they're saved.
         QDesktopServices::openUrl(QUrl::fromLocalFile(nativePath));
+    }
+    else if (const QString suffix = QFileInfo{path}.suffix().toLower();
+             suffix == u"wav"_s || suffix == u"mp3"_s || suffix == u"flac"_s || suffix == u"ogg"_s)
+    {
+        tryRun(u"sound.preview"_s, {{u"sound"_s, path}}); // sounds: heard once (no window of their own yet)
     }
     else
     {

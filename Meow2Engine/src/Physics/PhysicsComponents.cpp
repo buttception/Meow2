@@ -19,17 +19,18 @@ void registerPhysicsComponents(Scene::ComponentRegistry& registry)
          field<RigidBody>("continuous", [](RigidBody& c) -> auto& { return c.continuous; }),
          field<RigidBody>("allowSleep", [](RigidBody& c) -> auto& { return c.allowSleep; })}));
 
-    Scene::ComponentDesc collider =
-        component<Collider>("Collider", 2,
-                            {field<Collider>("shape", [](Collider& c) -> auto& { return c.shape; }),
-                             field<Collider>("center", [](Collider& c) -> auto& { return c.center; }),
-                             field<Collider>("size", [](Collider& c) -> auto& { return c.size; }),
-                             field<Collider>("radius", [](Collider& c) -> auto& { return c.radius; }),
-                             field<Collider>("height", [](Collider& c) -> auto& { return c.height; }),
-                             field<Collider>("friction", [](Collider& c) -> auto& { return c.friction; }),
-                             field<Collider>("restitution", [](Collider& c) -> auto& { return c.restitution; }),
-                             field<Collider>("sensor", [](Collider& c) -> auto& { return c.sensor; }),
-                             field<Collider>("heightMap", [](Collider& c) -> auto& { return c.heightMap; })});
+    Scene::ComponentDesc collider = component<Collider>(
+        "Collider", 2,
+        {field<Collider>("shape", [](Collider& c) -> auto& { return c.shape; }),
+         field<Collider>("center", [](Collider& c) -> auto& { return c.center; }),
+         field<Collider>("size", [](Collider& c) -> auto& { return c.size; }),
+         field<Collider>("radius", [](Collider& c) -> auto& { return c.radius; }),
+         field<Collider>("height", [](Collider& c) -> auto& { return c.height; }),
+         field<Collider>("friction", [](Collider& c) -> auto& { return c.friction; }),
+         field<Collider>("restitution", [](Collider& c) -> auto& { return c.restitution; }),
+         field<Collider>("sensor", [](Collider& c) -> auto& { return c.sensor; }),
+         Scene::withAssetKind(field<Collider>("heightMap", [](Collider& c) -> auto& { return c.heightMap; }),
+                              "texture")});
     // Version 2 added height fields (`heightMap`, shape `heightField`). An older build sees a box of the same size.
     collider.migrations.push_back({.from = 1,
                                    .up = [](Scene::FieldTable& table) { table.emplace("heightMap", std::string{}); },
