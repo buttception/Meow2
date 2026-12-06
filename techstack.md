@@ -81,7 +81,7 @@ Engine code is grouped by **subsystem**, then **module**, then (in `src/` only) 
 | `Physics` | files directly in `Physics/` | one per library (`Box3D`, `Jolt`, `PhysX`; §14) |
 | `Physics2D` | files directly in `Physics2D/` | one per library (`Box2D`; §14) |
 | `Scripting` | files directly in `Scripting/` (the Script component, `ScriptScene`, the API) | one per language (`Lua`, `DotNet`) |
-| `Audio` | files directly in `Audio/` (planned, M11) | one per library |
+| `Audio` | files directly in `Audio/` (`AudioSystem`, `SoundBank`, `AudioScene`, the components) | one per library (`Miniaudio`, `None`) |
 | `GameUi` | files directly in `GameUi/` | — |
 | `Packaging` | files directly in `Packaging/` | — |
 
@@ -115,6 +115,7 @@ Examples:
 | `MEOW2_PHYSICS2D_BACKEND` | `Box2D` | The 2D physics library (§14): `Box2D`, or `None` to build the engine without 2D physics (`PhysicsWorld2D::create()` then fails with `Unsupported`); independent of the 3D one |
 | `MEOW2_SCRIPTING_LUA` | ON | Lua scripts (§3, M10); off, `.lua` scripts are reported and skipped. The editor builds every language; a game picks the ones it uses |
 | `MEOW2_SCRIPTING_DOTNET` | ON (OFF with a sanitizer) | C# scripts on .NET (§3, M10); needs the .NET 10 SDK to build (without it a warning and OFF, an error in CI); off, `.cs` scripts are reported and skipped. The CLR doesn't run under ASan or TSan |
+| `MEOW2_AUDIO_BACKEND` | `Miniaudio` | The audio library (§3, M11): `Miniaudio`, or `None` to build the engine without sound (`AudioSystem::create()` then fails with `Unsupported`) |
 | `MEOW2_SIMD` | `AVX2` | x64 instruction set for the whole build: `AVX2` (+ FMA3, F16C) or `SSE4.2`; every app checks the CPU at startup (§10) |
 | `MEOW2_SHADER_TOOLS` | ON | Downloads the pinned DXC (`MEOW2_DXC_DIR` uses an unpacked release instead); off, shaders can't be compiled, only loaded |
 | `MEOW2_MSVC_MP` | OFF | MSVC `/MP` for Visual Studio solutions (owner request 2026-11-14); no effect with Ninja, which compiles files in parallel itself |
@@ -159,7 +160,7 @@ ctest --preset windows-msvc-debug -L unit
 | Scripting | `Script` component, `ScriptScene`, `scriptApi()` (one API description every language binds) | **Lua 5.4** through **sol2** (M10); **C#** on **.NET 10**, hosted through `hostfxr`, compiled in-process by **Roslyn** into collectible load contexts (M10) | languages chosen at build time (`MEOW2_SCRIPTING_<LANG>`), several side by side, picked per script by file extension (owner decision 2026-12-05); Lua sandboxed under `MemTag::Scripting`; C# trusted like game code (not sandboxed), its GC heap untagged |
 | GameUI | `UiContext`, widgets | in-house, drawn via Renderer | Used by `Meow2Player` |
 | Packaging | `GamePackager` | in-house | Editor export |
-| Audio | `AudioSystem`, `AudioSource`, `AudioListener` | **⚠ OPEN** (M11): miniaudio considered | selected at build time; mixing off the main thread, `MemTag::Audio` |
+| Audio | `AudioSystem`, `SoundBank`, `AudioScene`, `AudioSource`, `AudioListener` | **miniaudio** 0.11.26 (M11) | selected at build time (`MEOW2_AUDIO_BACKEND`, or `None`); mixed on miniaudio's thread, voices changed from the main thread; sounds decoded or streamed (`.meta`); buses master, music, effects, ui; `MemTag::Audio` |
 
 **Interface policy — build-time selection everywhere, except the graphics API**
 
@@ -198,6 +199,7 @@ Upgrading one is its own `chore/` PR. **Adding any submodule requires owner perm
 | cpp-httplib v0.66.0 | the editor's MCP server: HTTP on 127.0.0.1 (§20) | MIT | submodule (owner-approved 2026-11-14); one header, its own INTERFACE target (`httplib::httplib`, with threads and `ws2_32` on Windows), no TLS or compression. Only included by `Meow2Editor/src/Mcp/McpHttpServer.cpp` and the editor's tests. Chosen over Qt's `QHttpServer`, which is GPL or commercial |
 | Lua v5.4.9 | the first scripting language (M10) | MIT | submodule (owner-approved 2026-12-05); built from its sources as its own library (`meow2_lua`) outside the engine's warnings, **compiled as C++**, so a Lua error is a C++ exception that unwinds destructors instead of a `longjmp`; its state allocates under `MemTag::Scripting`. Only included under `src/Scripting/Lua/` |
 | sol2 v3.5.0 | C++ binding for Lua: tables and functions held safely | MIT | submodule (owner-approved 2026-12-05); header-only, on `meow2_lua`'s include path, `SOL_USING_CXX_LUA` and all safety checks on. Only included under `src/Scripting/Lua/` |
+| miniaudio 0.11.26 | sound (M11): decoding (WAV, MP3, FLAC; OGG Vorbis through its `extras/stb_vorbis.c`), mixing, 3D, the playback device | public domain or MIT-0 | submodule (owner-approved 2026-12-06); one C file of ours (`src/Audio/Miniaudio/MiniaudioLibrary.c`) builds it with stb_vorbis as its own library (`meow2_miniaudio`) outside the engine's warnings, without its resource manager or encoders; device backends loaded at run time; its memory under `MemTag::Audio` through its allocation callbacks. Only included under `src/Audio/Miniaudio/` |
 | GoogleTest v1.17.0 | unit tests (gmock off) | BSD-3 | submodule |
 | tl::expected v1.3.1 | `Result<T>` until C++23 `std::expected` (only the `std::expected`-compatible API is used) | CC0 | submodule; header-only, own INTERFACE target (its CMakeLists pulls in CTest/Catch2). **Public-header exception:** included by `Meow2/Core/Result.h` |
 | EnTT v3.16.0 | ECS for `Scene` (§25) | MIT | submodule; header-only, own INTERFACE target (`EnTT::EnTT`, linked PUBLIC). **Public-header exception:** `Meow2/Scene/Scene.h` exposes the registry and views. The registry allocates through `Memory::ResourceAllocator` (EnTT doesn't build with `std::pmr::polymorphic_allocator`) |
@@ -806,3 +808,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-12-05 — §2/§3/§4: a `Scripting` subsystem (M10, owner decisions): Lua v5.4.9 (compiled as C++) and sol2 v3.5.0 added (owner-approved), `MEOW2_SCRIPTING_LUA`; languages chosen at build time and picked per script by extension, .NET planned behind the same API; `MemTag::Scripting`.
 - 2026-12-06 — §3: scripts reach the physics through `ScriptSceneDeps::physics` (events dispatched after the steps); script properties are per-entity `name=value` text in the Script component, parsed as the default's kind; Lua's `require` replaced by ours (relative paths inside the requiring file's mount, read through the app); a `stringList` field type (#278).
 - 2026-12-06 — §2/§3/§4: C# scripts on .NET 10 (M10 PR 3, owner-approved): `hostfxr` hosting, Roslyn 5.12.0 in-process into collectible `AssemblyLoadContext`s, `MEOW2_SCRIPTING_DOTNET` (off with sanitizers); C# isn't sandboxed and its GC heap isn't tagged. M10 done (0.11.0).
+- 2026-12-06 — §2/§3/§4: sound on miniaudio 0.11.26 (M11, owner-approved): `AudioSystem` (buses, 3D, Device/Silent/Manual outputs), `SoundBank`, `AudioScene`, the `AudioSource` and `AudioListener` components, sounds decoded or streamed per their `.meta`, `MEOW2_AUDIO_BACKEND=Miniaudio|None`; scripts play sounds. M11 done (0.12.0).

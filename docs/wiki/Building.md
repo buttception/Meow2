@@ -21,6 +21,7 @@ Build output goes to `<build dir>/bin` (executables) and `<build dir>/lib` (libr
 
 | Option | Default | Effect |
 |---|---|---|
+| `MEOW2_AUDIO_BACKEND` | `Miniaudio` | Sound ([Audio](Audio.md)): `Miniaudio`, or `None` for an engine without sound |
 | `MEOW2_BUILD_EDITOR` | ON | Build `Meow2Editor` |
 | `MEOW2_BUILD_PLAYER` | ON | Build `Meow2Player` |
 | `MEOW2_BUILD_RENDERER` | ON | Build `Meow2Renderer` |

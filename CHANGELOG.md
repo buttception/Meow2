@@ -8,6 +8,18 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-06
+
+M11, audio: music, effects and 3D sounds on entities, played when the game starts or from scripts, heard in the editor's Play.
+
+### Added
+- Sound, on miniaudio: give an entity an `AudioSource` (a sound, its bus, volume, pitch, loop, whether it starts with the game, and for 3D sounds the distances it fades over) and it plays when the game starts; 3D sources are placed where their entity is and followed as it moves, heard from an `AudioListener` (or the main camera). Sounds mix into the master, music, effects and ui buses, whose volumes are in the editor's Settings. `.wav`, `.mp3`, `.flac` and `.ogg` files are sound assets: small ones are decoded once, large ones (music) streamed as they play, changeable per sound (`sound.setSettings`). (#283)
+- Scripts play sound: `self.entity:playSound()`, `stopSound`, `setSoundVolume` with fades, and `audio.play(sound, { bus = "ui", volume = 0.5, at = entity })` for one-shots, plus bus volumes for a game's sound settings; the same in C# (`Entity.PlaySound()`, `Audio.Play(sound, new Record { { "volume", 0.5 } })`). (#283)
+- The editor plays sound in Play and pauses it with Pause; double-clicking a sound in the Assets dock plays it, and the Inspector's sound field lists the project's sounds by path. Agents get `sound.info`, `sound.setSettings`, `sound.preview`, `sound.stopPreview` and `audio.state` over MCP. (#283)
+
+### Fixed
+- A script's physics callback no longer gets an entity that an earlier callback of the same step destroyed: it gets nil (C#: `Entity.None`), as for any entity that's gone. (#283)
+
 ## [0.11.0] — 2026-12-06
 
 M10, scripting: gameplay scripts in Lua and C#, side by side, with physics, events and properties, run and reloaded by the editor's Play.
