@@ -1090,8 +1090,13 @@ std::vector<VoiceInfo> AudioSystem::voices() const
             continue;
         }
         const ma_sound* sound = voice.playing.get();
-        float cursor = 0.0F;
-        static_cast<void>(ma_sound_get_cursor_in_seconds(sound, &cursor));
+        // In frames, divided by the mixing rate here: ma_sound_get_cursor_in_seconds() divides by the data source's
+        // rate, and an ma_audio_buffer_ref (decoded sounds) reports 0 until miniaudio 0.12, which gives infinity.
+        // Decoded and streamed sounds both run at the mixing rate.
+        ma_uint64 frames = 0;
+        static_cast<void>(ma_sound_get_cursor_in_pcm_frames(sound, &frames));
+        const double cursor =
+            static_cast<double>(frames) / static_cast<double>(ma_engine_get_sample_rate(impl.engine.get()));
         const float dx = voice.position.x - impl.listener.x;
         const float dy = voice.position.y - impl.listener.y;
         const float dz = voice.planar ? 0.0F : voice.position.z - impl.listener.z;
@@ -1106,7 +1111,7 @@ std::vector<VoiceInfo> AudioSystem::voices() const
                                  .stopping = voice.stopping,
                                  .position = voice.position,
                                  .distance = voice.spatial ? std::sqrt(dx * dx + dy * dy + dz * dz) : 0.0F,
-                                 .seconds = static_cast<double>(cursor),
+                                 .seconds = cursor,
                                  .lengthSeconds = voice.sound->info.seconds});
     }
     std::ranges::sort(list, {}, [](const VoiceInfo& info) { return info.id.value; });

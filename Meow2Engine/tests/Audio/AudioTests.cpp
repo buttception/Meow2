@@ -749,7 +749,7 @@ TEST_F(AudioSystemTest, VoicesListed)
     EXPECT_TRUE(voices[0].loop);
     EXPECT_FALSE(voices[0].spatial);
     EXPECT_NEAR(voices[0].lengthSeconds, 1.0, 1e-3);
-    EXPECT_GT(voices[0].seconds, 0.0);
+    EXPECT_NEAR(voices[0].seconds, 480.0 / c_rate, 1e-3); // a finite time: 480 frames mixed
     EXPECT_EQ(voices[1].id, *placed);
     EXPECT_EQ(voices[1].bus, Bus::Voice);
     EXPECT_FLOAT_EQ(voices[1].pitch, 1.5F);
