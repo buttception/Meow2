@@ -351,6 +351,16 @@ if(MEOW2_SCRIPTING_LUA)
     endif()
 endif()
 target_compile_definitions(Meow2Engine PRIVATE MEOW2_SCRIPTING_LUA=$<BOOL:${MEOW2_SCRIPTING_LUA}>)
+# C# (cmake/Meow2DotNet.cmake): hostfxr is loaded at runtime, so these build without the .NET SDK; with the option
+# off, DotNetLibrary::start() fails with Unsupported. The managed host (Managed/) is built by meow2_scripting_dotnet.
+target_sources(Meow2Engine PRIVATE
+    src/Scripting/DotNet/DotNetHost.cpp
+    src/Scripting/DotNet/DotNetHost.h
+    src/Scripting/DotNet/DotNetRuntime.cpp
+    src/Scripting/DotNet/DotNetRuntime.h
+    src/Scripting/DotNet/DotNetValues.cpp
+    src/Scripting/DotNet/DotNetValues.h)
+target_compile_definitions(Meow2Engine PRIVATE MEOW2_SCRIPTING_DOTNET=$<BOOL:${MEOW2_SCRIPTING_DOTNET}>)
 
 # Meow2Shared.hlsli, the structs shared with HLSL, is included by Meow2/Graphics/Shader/BindlessLayout.h.
 target_include_directories(Meow2Engine PUBLIC "${PROJECT_SOURCE_DIR}/shaders")

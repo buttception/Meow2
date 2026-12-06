@@ -1,5 +1,6 @@
 /// @file
-/// @brief Windows implementation of Meow2::executablePath() and Meow2::systemFontDirectory().
+/// @brief Windows implementation of Meow2::executablePath(), Meow2::systemFontDirectory() and
+///        Meow2::environmentVariable().
 
 #include "Meow2/Core/Process.h"
 
@@ -47,5 +48,23 @@ std::filesystem::path systemFontDirectory()
     }
     buffer.resize(length);
     return std::filesystem::path{buffer} / L"Fonts";
+}
+
+std::optional<std::filesystem::path::string_type> environmentVariable(std::string_view name)
+{
+    const std::wstring wideName(name.begin(), name.end()); // ASCII names only
+    const DWORD size = GetEnvironmentVariableW(wideName.c_str(), nullptr, 0);
+    if (size == 0)
+    {
+        return std::nullopt; // not set (or empty, which counts as not set)
+    }
+    std::wstring value(size, L'\0');
+    const DWORD length = GetEnvironmentVariableW(wideName.c_str(), value.data(), size);
+    if (length == 0 || length >= size)
+    {
+        return std::nullopt; // changed between the two calls
+    }
+    value.resize(length);
+    return value;
 }
 } // namespace Meow2

@@ -320,7 +320,7 @@ Owner decisions 2026-11-26: Jolt first, behind an interface a later library (Box
 
 **Released as `v0.10.0`** once PR #275 is merged and tagged (with the owner's go-ahead). Not in M9: Live2D-style animation (moved to M14, owner decision 2026-12-05) and the 2D performance items above, which wait until a game needs them.
 
-## M10 — Scripting 🟨
+## M10 — Scripting ✅
 **Goal:** gameplay code outside the engine: scripts that drive entities and physics, edited and reloaded from the editor (owner request 2026-11-09).
 **Depends on:** M7, M8
 
@@ -328,7 +328,7 @@ Owner decisions 2026-12-05: **Lua and .NET**, both built into the editor and pic
 
 - ✅ **PR 1 Scripting core and Lua** — #276 / PR #277: the `Script` component, `ScriptScene` (lifecycle, errors with file and line, hot reload keeping state), the language-neutral API (`entity`, `scene`, `input`, `time`, `log`), Lua 5.4 through sol2 in a sandbox under `MemTag::Scripting`; the editor's Play runs scripts, `script.create`, scripts in the Assets dock
 - ✅ **PR 2 Physics, events and properties** — #278 / PR #279: forces, impulses and velocities, ray and overlap queries and contact and sensor callbacks from scripts (3D and 2D); script properties (the script's plain values) overridden per entity as `name=value` text in the Script component (version 2), edited in the Inspector, listed by `script.describe`; `require` between scripts, relative to the requiring file, reloaded when a required file changes
-- **PR 3 .NET and close:** C# scripts on .NET (hosted through `hostfxr`, needs the SDK approved) behind the same API and contract tests, picked by `.cs`; closing PR bumps the version to **0.11.0**
+- ✅ **PR 3 .NET and close** — #280 / PR #281: C# scripts on .NET 10 (hosted through `hostfxr`, compiled in-process by Roslyn into collectible load contexts; SDK and Roslyn owner-approved 2026-12-06) behind the same API and contract tests, picked by `.cs`, side by side with Lua; `script.create` writes C# templates; closing PR bumps the version to **0.11.0**
 
 ## M11 — Audio ⬜
 **Goal:** sound in games: music, effects and 3D sound sources on entities, played from scripts and placed in the editor (owner decision 2026-11-14: after scripting, before export).
@@ -431,3 +431,4 @@ Owner decisions 2026-12-05: **Lua and .NET**, both built into the editor and pic
 - 2026-12-05 — M9 done (0.10.0): parallax layers (#274 / PR #275); Live2D-style animation moved to M14 (owner decision).
 - 2026-12-05 — M10 planned (owner decisions): Lua and .NET side by side, picked per script by extension, one shared API; PR 1 Scripting core and Lua (#276 / PR #277).
 - 2026-12-06 — M10 PR 2 done: physics, properties and `require` from scripts (#278 / PR #279).
+- 2026-12-06 — M10 done (0.11.0): C# scripts on .NET (#280 / PR #281).

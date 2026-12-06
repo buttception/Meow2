@@ -8,6 +8,7 @@
 #include "Panels/MaterialEditorDock.h"
 #include "Panels/TextureViewerDock.h"
 
+#include <Meow2/Scripting/DotNetLibrary.h>
 #include <Meow2/Scripting/ScriptScene.h>
 
 #include <filesystem>
@@ -67,12 +68,15 @@ protected:
     }
 
     int m_mipFetches = 0; ///< mipPicture()'s calls.
+    /// The .NET runtime for C# scripts (script.describe), started at the first one.
+    Meow2::Scripting::DotNetLibrary m_dotnet{m_log, Meow2::Scripting::DotNetLibrary::defaultFolder()};
     Meow2::Editor::AssetCommands m_assetCommands{{.commands = m_commands,
                                                   .document = *m_document,
                                                   .assets = m_assets,
                                                   .world = m_world,
                                                   .jobs = m_jobs,
-                                                  .log = m_log}};
+                                                  .log = m_log,
+                                                  .dotnet = &m_dotnet}};
 };
 using TextureViewer = AssetEditorTest;
 using MaterialEditor = AssetEditorTest;
@@ -421,4 +425,33 @@ TEST_F(AssetCommands, DescribesScript)
     EXPECT_TRUE(broken.value(u"error").toString().contains(u"Turret.lua:3:"_s))
         << broken.value(u"error").toString().toStdString();
     EXPECT_FALSE(m_commands.execute(u"script.describe", {{u"script"_s, u"Assets/Scripts/Nope.lua"_s}}));
+}
+
+// #280 T14: script.create writes a C# template for a .cs path (a class named after the file, made a valid name), and
+//           script.describe compiles it and lists its public fields; the Assets dock lists C# scripts.
+TEST_F(AssetCommands, CreatesCSharpScript)
+{
+    const QString id = ok(u"script.create", {{u"path"_s, u"Assets/Scripts/2-Fast.cs"_s}}).value(u"id").toString();
+    EXPECT_FALSE(id.isEmpty());
+    const std::filesystem::path file = m_project / "Assets" / "Scripts" / "2-Fast.cs";
+    ASSERT_TRUE(std::filesystem::exists(file));
+    EXPECT_TRUE(std::filesystem::exists(m_project / "Assets" / "Scripts" / "2-Fast.cs.meta")) << "it has an ID";
+    std::ifstream in(file, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    for (const char* part :
+         {"public class _2_Fast : Script", "OnStart()", "OnFixedUpdate(float dt)", "OnUpdate(float dt)", "OnDestroy()"})
+    {
+        EXPECT_NE(text.find(part), std::string::npos) << part;
+    }
+    EXPECT_EQ(Meow2::Editor::assetIconName(QFileInfo(QString::fromStdWString(file.wstring()))), u"Script"_s);
+    if (!Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::CSharp))
+    {
+        GTEST_SKIP() << "built without C# (MEOW2_SCRIPTING_DOTNET)";
+    }
+    const QJsonObject described = ok(u"script.describe", {{u"script"_s, id}});
+    EXPECT_FALSE(described.contains(u"error")) << described.value(u"error").toString().toStdString();
+    const QJsonArray properties = described.value(u"properties").toArray();
+    ASSERT_EQ(properties.size(), 1) << "the template compiles, with its one property";
+    EXPECT_EQ(properties[0].toObject().value(u"name").toString(), u"Speed"_s);
+    EXPECT_EQ(properties[0].toObject().value(u"default").toString(), u"1"_s);
 }

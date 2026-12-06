@@ -38,6 +38,8 @@ struct PlayModeDeps
     Input::InputSystem* input = nullptr;
     Physics2D::PhysicsLibrary2D* physics2D =
         nullptr; ///< 2D physics (RigidBody2D, Collider2D, Joint2D, CharacterController2D); null: they don't move.
+    Scripting::DotNetLibrary* dotnet =
+        nullptr; ///< Runs C# scripts (started at the first Play with one); null: they fail.
 };
 
 /// @brief Play and Stop (owner decision 2026-11-27: Stop restores the scene, like Unity and Unreal).

@@ -170,9 +170,8 @@ Result<void> PlayMode::start()
         // Scripts come from the project, and a required path never leaves its requiring file's mount (LuaRuntime),
         // so everything read here is the project's.
         .readFile = [this](std::string_view path) -> Result<std::string>
-        {
-            return m_deps.world.assets().files().readText(path);
-        }});
+        { return m_deps.world.assets().files().readText(path); },
+        .dotnet = m_deps.dotnet});
     std::vector<std::string> scriptWarnings = m_scripts->build();
     m_warnings.insert(m_warnings.end(), scriptWarnings.begin(), scriptWarnings.end());
     m_sinceReload = 0.0;

@@ -45,7 +45,7 @@ QString assetIconName(const QFileInfo& file)
     {
         return u"Material"_s;
     }
-    if (suffix == u"lua"_s)
+    if (suffix == u"lua"_s || suffix == u"cs"_s)
     {
         return u"Script"_s;
     }
@@ -105,7 +105,7 @@ AssetsDock::AssetsDock(QWidget* parent)
     // The project's scenes, models, textures and scripts (Scenes/, Assets/); not the .meta sidecars or the project
     // file.
     m_model->setNameFilters({u"*.m2scene"_s, u"*.m2material"_s, u"*.gltf"_s, u"*.glb"_s, u"*.png"_s, u"*.jpg"_s,
-                             u"*.jpeg"_s, u"*.hlsl"_s, u"*.lua"_s});
+                             u"*.jpeg"_s, u"*.hlsl"_s, u"*.lua"_s, u"*.cs"_s});
     m_model->setNameFilterDisables(false); // hide what doesn't match, rather than greying it out
     m_tree->setModel(m_model);
     m_tree->setObjectName(u"AssetsTree"_s);

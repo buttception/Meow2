@@ -80,7 +80,7 @@ Engine code is grouped by **subsystem**, then **module**, then (in `src/` only) 
 | `Assets` | files directly in `Assets/` (asset core), `Shader`, `Texture`, `Material`, `Gltf` | — |
 | `Physics` | files directly in `Physics/` | one per library (`Box3D`, `Jolt`, `PhysX`; §14) |
 | `Physics2D` | files directly in `Physics2D/` | one per library (`Box2D`; §14) |
-| `Scripting` | files directly in `Scripting/` (the Script component, `ScriptScene`, the API) | one per language (`Lua`; `DotNet` planned) |
+| `Scripting` | files directly in `Scripting/` (the Script component, `ScriptScene`, the API) | one per language (`Lua`, `DotNet`) |
 | `Audio` | files directly in `Audio/` (planned, M11) | one per library |
 | `GameUi` | files directly in `GameUi/` | — |
 | `Packaging` | files directly in `Packaging/` | — |
@@ -114,6 +114,7 @@ Examples:
 | `MEOW2_PHYSICS_BACKEND` | `Jolt` | The physics library (§14): `Jolt`, or `None` to build the engine without physics (`PhysicsWorld::create()` then fails with `Unsupported`) |
 | `MEOW2_PHYSICS2D_BACKEND` | `Box2D` | The 2D physics library (§14): `Box2D`, or `None` to build the engine without 2D physics (`PhysicsWorld2D::create()` then fails with `Unsupported`); independent of the 3D one |
 | `MEOW2_SCRIPTING_LUA` | ON | Lua scripts (§3, M10); off, `.lua` scripts are reported and skipped. The editor builds every language; a game picks the ones it uses |
+| `MEOW2_SCRIPTING_DOTNET` | ON (OFF with a sanitizer) | C# scripts on .NET (§3, M10); needs the .NET 10 SDK to build (without it a warning and OFF, an error in CI); off, `.cs` scripts are reported and skipped. The CLR doesn't run under ASan or TSan |
 | `MEOW2_SIMD` | `AVX2` | x64 instruction set for the whole build: `AVX2` (+ FMA3, F16C) or `SSE4.2`; every app checks the CPU at startup (§10) |
 | `MEOW2_SHADER_TOOLS` | ON | Downloads the pinned DXC (`MEOW2_DXC_DIR` uses an unpacked release instead); off, shaders can't be compiled, only loaded |
 | `MEOW2_MSVC_MP` | OFF | MSVC `/MP` for Visual Studio solutions (owner request 2026-11-14); no effect with Ninja, which compiles files in parallel itself |
@@ -155,7 +156,7 @@ ctest --preset windows-msvc-debug -L unit
 | Assets | `AssetManager`, `importGltf`, `decodeImage` | asset core and shader assets (M4, §13a); glTF **2.0** importer, `.gltf` and `.glb`, through **cgltf**; PNG/JPEG through **stb_image**; textures cooked to BC7/BC5 `.m2texture` through **DirectXTex** | §13, §13a |
 | Physics | `PhysicsLibrary`, `PhysicsWorld` (bodies, shapes, layers, queries, contact and sensor events) | **Jolt** (M8); Box3D possible later | selected at build time, or `None` (§14); 2D through Box2D in its own module (M9) |
 | Physics2D | `PhysicsLibrary2D`, `PhysicsWorld2D` (bodies, shapes incl. chains, layers, one-way platforms, queries, contact and sensor events) | **Box2D** v3.2 (M9) | selected at build time, or `None` (§14) |
-| Scripting | `Script` component, `ScriptScene`, `scriptApi()` (one API description every language binds) | **Lua 5.4** through **sol2** (M10); **.NET** planned | languages chosen at build time (`MEOW2_SCRIPTING_<LANG>`), several side by side, picked per script by file extension (owner decision 2026-12-05); sandboxed, `MemTag::Scripting` |
+| Scripting | `Script` component, `ScriptScene`, `scriptApi()` (one API description every language binds) | **Lua 5.4** through **sol2** (M10); **C#** on **.NET 10**, hosted through `hostfxr`, compiled in-process by **Roslyn** into collectible load contexts (M10) | languages chosen at build time (`MEOW2_SCRIPTING_<LANG>`), several side by side, picked per script by file extension (owner decision 2026-12-05); Lua sandboxed under `MemTag::Scripting`; C# trusted like game code (not sandboxed), its GC heap untagged |
 | GameUI | `UiContext`, widgets | in-house, drawn via Renderer | Used by `Meow2Player` |
 | Packaging | `GamePackager` | in-house | Editor export |
 | Audio | `AudioSystem`, `AudioSource`, `AudioListener` | **⚠ OPEN** (M11): miniaudio considered | selected at build time; mixing off the main thread, `MemTag::Audio` |
@@ -211,6 +212,8 @@ Upgrading one is its own `chore/` PR. **Adding any submodule requires owner perm
 | DirectX 12 Agility SDK 1.620.1 | the D3D12 runtime (`D3D12Core.dll`) shipped next to each app: SM 6.6 and enhanced barriers on Windows 10 too, the same runtime on every PC (owner decision 2026-11-07) | Microsoft (redistributable: `D3D12Core.dll`, `d3d12SDKLayers.dll`) | not a submodule: `cmake/Meow2Agility.cmake` downloads the pinned NuGet package at configure time and checks its SHA-256, like DXC. `meow2_use_agility(<exe>)` adds the exports Windows looks for and copies the runtime into `D3D12/` next to the exe. The release zip ships `D3D12Core.dll` and its licence |
 | Vulkan SDK | validation layers, tools | — | LunarG installer (dev machines only) |
 | DXC v1.9.2609 | shader compiler (§12) | NCSA/MIT (`dxcompiler`); Microsoft licence (`dxil`) | not a submodule: `cmake/Meow2Dxc.cmake` downloads the pinned release at configure time into the build folder and checks its SHA-256. Development only for now: not in the release zip, because the release's licence refers to a distributables list it doesn't contain. `Meow2Player` never ships it |
+| .NET 10 SDK and runtime | C# scripts (M10): the SDK builds the managed host, the runtime runs it | MIT | installer (`winget install Microsoft.DotNet.SDK.10`, owner-approved 2026-12-06), `actions/setup-dotnet` in Linux CI; found at run time through `hostfxr` (`DOTNET_ROOT`, `PATH`, the standard folders). Not shipped: players install the .NET 10 Runtime to run C# scripts. Not in the sanitizer presets |
+| Roslyn (Microsoft.CodeAnalysis.CSharp 5.12.0) | compiles C# scripts at run time, in-process | MIT | NuGet package (owner-approved 2026-12-06), restored by `dotnet build` of `src/Scripting/DotNet/Managed/` into the build folder and copied into `dotnet/` next to the exes and into the release zip. Only referenced by the managed host |
 | Doxygen ≥ 1.9.8 | API documentation (`docs` target, §16.1) | GPL-2.0 (tool only, not linked) | `winget install DimitriVanHeesch.Doxygen` (Windows), `apt install doxygen` (Linux CI). Optional locally: the `docs` target and test are skipped if it's missing; required in CI |
 
 Clone with: `git clone --recurse-submodules`. glTF sample assets are **not** submodules — they are fetched on demand (§13).
@@ -802,3 +805,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-12-05 — §11: parallax layers (`Parallax2D`) moved per camera in the sprite culling step, drawn as placed in the editor's view; M9 done (0.10.0).
 - 2026-12-05 — §2/§3/§4: a `Scripting` subsystem (M10, owner decisions): Lua v5.4.9 (compiled as C++) and sol2 v3.5.0 added (owner-approved), `MEOW2_SCRIPTING_LUA`; languages chosen at build time and picked per script by extension, .NET planned behind the same API; `MemTag::Scripting`.
 - 2026-12-06 — §3: scripts reach the physics through `ScriptSceneDeps::physics` (events dispatched after the steps); script properties are per-entity `name=value` text in the Script component, parsed as the default's kind; Lua's `require` replaced by ours (relative paths inside the requiring file's mount, read through the app); a `stringList` field type (#278).
+- 2026-12-06 — §2/§3/§4: C# scripts on .NET 10 (M10 PR 3, owner-approved): `hostfxr` hosting, Roslyn 5.12.0 in-process into collectible `AssemblyLoadContext`s, `MEOW2_SCRIPTING_DOTNET` (off with sanitizers); C# isn't sandboxed and its GC heap isn't tagged. M10 done (0.11.0).

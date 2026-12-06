@@ -7,6 +7,7 @@
 #if MEOW2_SCRIPTING_LUA
 #include "Scripting/Lua/LuaRuntime.h"
 #endif
+#include "Scripting/DotNet/DotNetRuntime.h"
 
 #include <Meow2/Physics/PhysicsWorld.h>
 #include <Meow2/Physics2D/PhysicsWorld2D.h>
@@ -48,6 +49,8 @@ std::string_view languageName(ScriptLanguage language)
     {
         case ScriptLanguage::Lua:
             return "Lua";
+        case ScriptLanguage::CSharp:
+            return "C#";
     }
     return "?";
 }
@@ -83,6 +86,10 @@ std::optional<ScriptLanguage> scriptLanguageOf(std::string_view path)
     {
         return ScriptLanguage::Lua;
     }
+    if (hasExtension(path, c_csExtension))
+    {
+        return ScriptLanguage::CSharp;
+    }
     return std::nullopt;
 }
 
@@ -92,6 +99,8 @@ bool scriptLanguageAvailable(ScriptLanguage language)
     {
         case ScriptLanguage::Lua:
             return MEOW2_SCRIPTING_LUA != 0;
+        case ScriptLanguage::CSharp:
+            return MEOW2_SCRIPTING_DOTNET != 0;
     }
     return false;
 }
@@ -129,6 +138,25 @@ struct ScriptScene::Impl
         errors.push_back(std::move(line));
     }
 
+    /// @brief Makes the C# runtime at the first C# script of a run (so scenes without C# never start .NET).
+    Result<void> startDotNet(std::string_view path)
+    {
+        if (dotnet != nullptr)
+        {
+            return {};
+        }
+        if (deps.dotnet == nullptr)
+        {
+            return fail(ErrorCode::Unsupported, std::format("{}: this app runs no C# scripts", path));
+        }
+        if (Result<void> started = deps.dotnet->start(); !started)
+        {
+            return fail(started.error().code, std::format("{}: {}", path, started.error().message));
+        }
+        dotnet = std::make_unique<DotNetRuntime>(context, *deps.dotnet);
+        return {};
+    }
+
     /// @brief Loads a script's text into its language's runtime.
     Result<void> loadScript(AssetId id, ScriptFile& record)
     {
@@ -142,6 +170,12 @@ struct ScriptScene::Impl
 #else
                 break;
 #endif
+            case ScriptLanguage::CSharp:
+                if (Result<void> started = startDotNet(record.path); !started)
+                {
+                    return started;
+                }
+                return dotnet->load(id, record.path, record.text);
         }
         return fail(ErrorCode::Unsupported,
                     std::format("{}: this build has no {}", record.path, languageName(*record.language)));
@@ -162,6 +196,15 @@ struct ScriptScene::Impl
                 handle = lua->instantiate(instance.script, instance.entity);
 #endif
                 break;
+            case ScriptLanguage::CSharp:
+                handle = dotnet->instantiate(instance.script, instance.entity);
+                if (!handle)
+                {
+                    // A constructor (or a field initialiser) threw: say so, as an error in onStart would be.
+                    MEOW2_LOG_ERROR(deps.log, "{}", handle.error().message);
+                    remember(handle.error().message);
+                }
+                break;
         }
         instance.handle = handle ? *handle : 0;
         return instance.handle != 0;
@@ -179,6 +222,9 @@ struct ScriptScene::Impl
 #if MEOW2_SCRIPTING_LUA
                 result = lua->call(instance.handle, phase);
 #endif
+                break;
+            case ScriptLanguage::CSharp:
+                result = dotnet->call(instance.handle, phase);
                 break;
         }
         if (!result)
@@ -204,6 +250,9 @@ struct ScriptScene::Impl
 #if MEOW2_SCRIPTING_LUA
                 result = lua->call(instance.handle, function, arguments);
 #endif
+                break;
+            case ScriptLanguage::CSharp:
+                result = dotnet->call(instance.handle, function, arguments);
                 break;
         }
         if (!result)
@@ -231,6 +280,8 @@ struct ScriptScene::Impl
 #else
                 break;
 #endif
+            case ScriptLanguage::CSharp:
+                return dotnet->moduleValue(instance.script, name);
         }
         return std::nullopt;
     }
@@ -275,6 +326,9 @@ struct ScriptScene::Impl
 #if MEOW2_SCRIPTING_LUA
                     lua->setField(instance.handle, property->name, *value);
 #endif
+                    break;
+                case ScriptLanguage::CSharp:
+                    dotnet->setField(instance.handle, property->name, *value);
                     break;
             }
         }
@@ -382,6 +436,9 @@ struct ScriptScene::Impl
                 lua->release(instance.handle);
 #endif
                 break;
+            case ScriptLanguage::CSharp:
+                dotnet->release(instance.handle);
+                break;
         }
         instance.handle = 0;
     }
@@ -422,6 +479,7 @@ struct ScriptScene::Impl
 #if MEOW2_SCRIPTING_LUA
     std::unique_ptr<LuaRuntime> lua; ///< Before the instances that point into it go (they're plain handles).
 #endif
+    std::unique_ptr<DotNetRuntime> dotnet; ///< Made at a run's first C# script (startDotNet()).
     std::map<AssetId, ScriptFile> scripts; ///< By ID: reports list scripts in a stable order.
     std::vector<Instance> instances;       ///< In EntityId order, then list order.
     double seconds = 0.0;                  ///< Played since build().
@@ -449,6 +507,7 @@ std::vector<std::string> ScriptScene::build()
     impl.lua =
         std::make_unique<LuaRuntime>(impl.context, impl.deps.readFile); // a fresh state: nothing left from the last run
 #endif
+    impl.dotnet.reset(); // a fresh session too, made again at the first C# script
     std::vector<std::string> report;
 
     // The entities in EntityId order (transient ones after, by handle), so every run calls them in the same order.
@@ -623,7 +682,8 @@ void ScriptScene::dispatchPhysicsEvents()
     }
 }
 
-Result<std::vector<ScriptProperty>> describeScript(const ScriptSource& source, const ReadScriptFile& readFile)
+Result<std::vector<ScriptProperty>> describeScript(const ScriptSource& source, const ReadScriptFile& readFile,
+                                                   DotNetLibrary* dotnet)
 {
     const std::optional<ScriptLanguage> language = scriptLanguageOf(source.path);
     if (!language)
@@ -639,6 +699,12 @@ Result<std::vector<ScriptProperty>> describeScript(const ScriptSource& source, c
 #else
             break;
 #endif
+        case ScriptLanguage::CSharp:
+            if (dotnet == nullptr)
+            {
+                return fail(ErrorCode::Unsupported, std::format("{}: this app runs no C# scripts", source.path));
+            }
+            return DotNetRuntime::describe(*dotnet, source.path, source.text);
     }
     static_cast<void>(readFile);
     return fail(ErrorCode::Unsupported, std::format("{}: this build has no {}", source.path, languageName(*language)));

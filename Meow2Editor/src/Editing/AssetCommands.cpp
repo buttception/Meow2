@@ -21,6 +21,7 @@
 #include <format>
 #include <memory>
 #include <QBuffer>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -61,6 +62,55 @@ end
 
 return Script
 )";
+
+/// @brief What script.create writes for a `.cs` path: a class named after the file, with every lifecycle method. `{0}`
+///        is the class name.
+constexpr std::string_view c_csTemplate =
+    R"(using Meow2;
+
+// A script: the class deriving from Script, named after its file. Each entity whose Script component lists it gets an
+// instance, with `Entity`; its public fields are properties, overridable per entity. See docs/wiki/Scripting.md.
+public class {0} : Script
+{{
+    public float Speed = 1; // a default every instance starts with
+
+    // Once, when Play starts.
+    public void OnStart()
+    {{
+    }}
+
+    // Every fixed step (1/60 s by default), before the physics: gameplay and forces.
+    public void OnFixedUpdate(float dt)
+    {{
+    }}
+
+    // Every frame: what follows the frame rate (cameras, effects).
+    public void OnUpdate(float dt)
+    {{
+    }}
+
+    // When Play stops, or the entity is destroyed.
+    public void OnDestroy()
+    {{
+    }}
+}}
+)";
+
+/// @brief A file name's stem as a C# class name: letters, digits and `_` kept, anything else `_`, and `_` in front of
+///        a leading digit (the managed host looks for the class named after the file first).
+std::string csClassName(const QString& path)
+{
+    std::string name;
+    for (const QChar c : QFileInfo(path).completeBaseName())
+    {
+        name += (c.isLetterOrNumber() && c.unicode() < 128) || c == u'_' ? static_cast<char>(c.unicode()) : '_';
+    }
+    if (name.empty() || (name[0] >= '0' && name[0] <= '9'))
+    {
+        name.insert(name.begin(), '_');
+    }
+    return name;
+}
 
 /// @brief An asset ID as text, "" for none.
 QString idText(AssetId id)
@@ -367,17 +417,20 @@ void AssetCommands::registerCommands()
         });
 
     add({.name = u"script.create"_s,
-         .description = u"Creates a Lua script (.lua) from a template with every lifecycle function (onStart, "
-                        u"onFixedUpdate, onUpdate, onDestroy) and a .meta. Put its ID in an entity's Script component "
-                        u"(component.set Script scripts) to run it on Play. Returns its asset ID."_s,
+         .description =
+             u"Creates a script from a template with every lifecycle function and a .meta: Lua for a .lua "
+             u"path (onStart, onFixedUpdate, onUpdate, onDestroy), C# for a .cs path (a class named after "
+             u"the file, with OnStart, OnFixedUpdate, OnUpdate, OnDestroy). Put its ID in an entity's Script component "
+             u"(component.set Script scripts) to run it on Play. Returns its asset ID."_s,
          .parameters = objectSchema({{.name = u"path"_s,
                                       .schema = propertySchema(u"string"_s, u"Relative to the project folder, ending "
-                                                                            u"in .lua."_s),
+                                                                            u"in .lua or .cs."_s),
                                       .required = true}})},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
             const QString path = parameters.value(u"path").toString();
-            Result<std::string> source = m_deps.document.virtualPath(path, {Scripting::c_luaExtension.data()});
+            Result<std::string> source =
+                m_deps.document.virtualPath(path, {Scripting::c_luaExtension.data(), Scripting::c_csExtension.data()});
             if (!source)
             {
                 return Unexpected<Error>{source.error()};
@@ -386,7 +439,13 @@ void AssetCommands::registerCommands()
             {
                 return fail(ErrorCode::AlreadyExists, std::format("'{}' exists already", path.toStdString()));
             }
-            if (Result<void> written = m_deps.assets.files().writeText(*source, c_luaTemplate); !written)
+            std::string text{c_luaTemplate};
+            if (Scripting::scriptLanguageOf(*source) == Scripting::ScriptLanguage::CSharp)
+            {
+                const std::string className = csClassName(path);
+                text = std::vformat(c_csTemplate, std::make_format_args(className));
+            }
+            if (Result<void> written = m_deps.assets.files().writeText(*source, text); !written)
             {
                 return Unexpected<Error>{written.error()};
             }
@@ -401,16 +460,19 @@ void AssetCommands::registerCommands()
         });
 
     add({.name = u"script.describe"_s,
-         .description = u"A script's properties: the flags, numbers, texts and lists of numbers its table holds (names "
-                        u"starting with _ are private), with their kinds and defaults as text. An entity's Script "
-                        u"component overrides them with \"name=value\" entries in its properties list (component.set "
-                        u"Script properties). When the script doesn't load, `error` says why (with file and line)."_s,
+         .description =
+             u"A script's properties: the flags, numbers, texts and lists of numbers its table holds (Lua) or "
+             u"its public fields of those kinds and vectors (C#); names starting with _ are private, with their kinds "
+             u"and defaults as text. An entity's Script "
+             u"component overrides them with \"name=value\" entries in its properties list (component.set "
+             u"Script properties). When the script doesn't load, `error` says why (with file and line)."_s,
          .kind = CommandKind::Query,
          .parameters =
              objectSchema({{.name = u"script"_s, .schema = assetParameter(u"The script."_s), .required = true}})},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
-            Result<AssetId> id = assetOf(parameters.value(u"script").toString(), {Scripting::c_luaExtension.data()});
+            Result<AssetId> id = assetOf(parameters.value(u"script").toString(),
+                                         {Scripting::c_luaExtension.data(), Scripting::c_csExtension.data()});
             if (!id)
             {
                 return Unexpected<Error>{id.error()};
@@ -425,7 +487,8 @@ void AssetCommands::registerCommands()
             Result<std::vector<Scripting::ScriptProperty>> properties = Scripting::describeScript(
                 {.path = record->sourcePath, .text = std::move(*text)},
                 // A required path never leaves the requiring file's mount (the project's).
-                [this](std::string_view path) -> Result<std::string> { return m_deps.assets.files().readText(path); });
+                [this](std::string_view path) -> Result<std::string> { return m_deps.assets.files().readText(path); },
+                m_deps.dotnet);
             QJsonArray list;
             if (properties)
             {

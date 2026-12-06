@@ -46,7 +46,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Sprites (`SpriteRenderer`, `SpriteAnimation`, `SpritePass`: atlases, sprite sheets, 9-slice, sorting) | [Sprites](Sprites.md) | 🟨 M9 |
 | Tilemaps (`Tilemap`: tile grids drawn as sprites, tilemap colliders, `tilemap.*` commands) | [Tilemaps](Tilemaps.md) | 🟨 M9 |
 | 2D scenes (`mode = "2d"`, the 2D editor view and gizmo, `RigidBody2D` and `Collider2D` in Play, test scenes) | [Scenes2D](Scenes2D.md) | 🟨 M9 |
-| Scripting (`Script` component, Lua 5.4, one API for every language, hot reload, Play runs scripts) | [Scripting](Scripting.md) | 🟨 M10 |
+| Scripting (`Script` component, Lua 5.4 and C# on .NET side by side, one API for every language, hot reload, Play runs scripts) | [Scripting](Scripting.md) | ✅ M10 |
 | Window (SDL3, settings in the config) | [Window](Window.md) | ✅ M2 |
 | Editor (Qt main window, viewports, commands and undo, scenes, editing docks, gizmos, debug tools, frame capture) | [Editor](Editor.md) | ✅ M7 |
 | MCP server: the editor driven by AI agents, headless mode, screenshots | [Mcp](Mcp.md) | ✅ M7 |
