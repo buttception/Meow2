@@ -17,6 +17,9 @@
 #include "QtTestApplication.h"
 #include "Viewports/EditorWorld.h"
 
+#include <Meow2/Audio/AudioComponents.h>
+#include <Meow2/Audio/AudioSystem.h>
+#include <Meow2/Audio/SoundBank.h>
 #include <Meow2/Core/Config/Config.h>
 #include <Meow2/Core/Events/EventBus.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
@@ -34,13 +37,47 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <memory>
 #include <system_error>
 
 namespace Meow2::Tests
 {
+/// @brief Writes a mono 16-bit 48 kHz WAV file of `frames` samples at a constant level (0..1), for the sound tests.
+inline void writeTestWav(const std::filesystem::path& path, std::uint32_t frames, float level = 0.25F)
+{
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    const auto put = [&out](std::uint32_t number, int size)
+    {
+        for (int i = 0; i < size; ++i)
+        {
+            out.put(static_cast<char>((number >> (8 * i)) & 0xFFU));
+        }
+    };
+    constexpr std::uint32_t c_rate = 48000;
+    const std::uint32_t dataBytes = frames * 2;
+    out << "RIFF";
+    put(36 + dataBytes, 4);
+    out << "WAVEfmt ";
+    put(16, 4);
+    put(1, 2); // PCM
+    put(1, 2); // mono
+    put(c_rate, 4);
+    put(c_rate * 2, 4);
+    put(2, 2);
+    put(16, 2);
+    out << "data";
+    put(dataBytes, 4);
+    const auto sample = static_cast<std::uint32_t>(static_cast<std::int16_t>(level * 32767.0F)) & 0xFFFFU;
+    for (std::uint32_t i = 0; i < frames; ++i)
+    {
+        put(sample, 2);
+    }
+}
+
 /// @brief The editor's composition root in miniature, for tests (QApplication on the offscreen platform included).
 class EditorTest : public QtTest
 {
@@ -78,6 +115,8 @@ protected:
                 .document = *m_document,
                 .editor = m_sceneEditor,
                 .renderer = nullptr,
+                .audio = m_audio.get(),
+                .sounds = m_sounds.get(),
                 .tilePainter = &m_tilePainter};
     }
 
@@ -106,6 +145,22 @@ protected:
     UuidGenerator m_ids;
     FileSystem::FileSystem m_files{m_log};
     Assets::AssetManager m_assets{m_files, m_ids, m_log};
+    /// @brief Sound with Manual output (nothing reaches a device; mixed only when a test asks); null in a build without
+    ///        sound (MEOW2_AUDIO_BACKEND=None).
+    std::unique_ptr<Audio::AudioSystem> m_audio = [this]() -> std::unique_ptr<Audio::AudioSystem>
+    {
+        if (!Audio::audioAvailable())
+        {
+            return nullptr;
+        }
+        Result<std::unique_ptr<Audio::AudioSystem>> made =
+            Audio::AudioSystem::create(m_log, {.output = Audio::AudioOutput::Manual});
+        EXPECT_TRUE(made) << made.error().message;
+        return made ? std::move(*made) : nullptr;
+    }();
+    /// @brief The sound assets, as the editor shares them between the sound commands and Play; null without sound.
+    std::unique_ptr<Audio::SoundBank> m_sounds =
+        m_audio ? std::make_unique<Audio::SoundBank>(*m_audio, m_assets, m_log) : nullptr;
     /// @brief The engine's, the renderer's, the physics and the script components, as the editor registers them.
     Scene::ComponentRegistry m_components = []
     {
@@ -115,6 +170,7 @@ protected:
         Physics::registerPhysicsComponents(registry);
         Physics2D::registerPhysics2DComponents(registry);
         Scripting::registerScriptComponents(registry);
+        Audio::registerAudioComponents(registry);
         return registry;
     }();
     /// @brief Without a GPU: entities and cameras only.

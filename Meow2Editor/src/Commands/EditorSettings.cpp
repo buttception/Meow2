@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <utility>
 
 namespace Meow2::Editor
 {
@@ -17,6 +18,18 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
+/// @brief A bus volume in percent (techstack §3 Audio): applied at once through the change hook.
+SettingInfo volumeSetting(const char* key, QString label, QString description)
+{
+    return {.key = QString::fromLatin1(key),
+            .label = std::move(label),
+            .description = std::move(description),
+            .type = SettingType::Integer,
+            .defaultValue = 100,
+            .minimum = 0,
+            .maximum = 100};
+}
+
 /// @brief The editor's preferences, in the order the settings window shows them.
 std::vector<SettingInfo> editorSettingList()
 {
@@ -86,6 +99,11 @@ std::vector<SettingInfo> editorSettingList()
          .minimum = 1,
          .maximum = Time::c_maxMaxFixedSteps,
          .needsRestart = true},
+        volumeSetting(c_masterVolumeKey, u"Master volume (%)"_s, u"Everything the editor plays."_s),
+        volumeSetting(c_musicVolumeKey, u"Music volume (%)"_s, u"AudioSources on the music bus."_s),
+        volumeSetting(c_effectsVolumeKey, u"Effects volume (%)"_s,
+                      u"AudioSources on the effects bus (3D sounds, by default)."_s),
+        volumeSetting(c_uiVolumeKey, u"UI volume (%)"_s, u"The UI bus: interface sounds and sound previews."_s),
     };
 }
 } // namespace
@@ -157,6 +175,10 @@ Result<void> EditorSettings::set(const QString& key, const QJsonValue& value)
                         std::format("{} takes a whole number from {} to {}", keyText, info->minimum, info->maximum));
         }
         m_config.setInt(keyText, static_cast<std::int64_t>(number));
+    }
+    if (m_onChanged)
+    {
+        m_onChanged(key);
     }
     return m_config.save();
 }

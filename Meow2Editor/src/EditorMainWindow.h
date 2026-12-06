@@ -9,6 +9,8 @@
 #include "Viewports/EditorWorld.h"
 #include "ViewportWidget.h"
 
+#include <Meow2/Audio/AudioSystem.h>
+#include <Meow2/Audio/SoundBank.h>
 #include <Meow2/Core/Log/ConsoleBuffer.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
@@ -79,6 +81,8 @@ struct EditorMainWindowDeps
     Physics::PhysicsLibrary* physics = nullptr;       ///< For Play; null: Play is refused (tests without physics).
     Physics2D::PhysicsLibrary2D* physics2D = nullptr; ///< For Play's 2D bodies; null: they don't move.
     Scripting::DotNetLibrary* dotnet = nullptr;       ///< For Play and script.describe: C# scripts; null: they fail.
+    Audio::AudioSystem* audio = nullptr;              ///< For Play: the scene's sound; null: Play is silent.
+    Audio::SoundBank* sounds = nullptr;               ///< For Play: the sound assets; null as with audio.
     AssetCommands* assets =
         nullptr; ///< Material and texture commands, for the asset windows; null: they never refresh.
     /// The Tile palette's painter: the Tile palette dock and painting in the editor viewport; null: neither.

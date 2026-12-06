@@ -567,3 +567,55 @@ TEST_F(InspectorDockTest, ScriptProperties)
     EXPECT_TRUE(m_history.undo());
     EXPECT_EQ(properties(), (std::vector<std::string>{"speed=5.5", "running=true"})) << "edits are undoable";
 }
+
+// #282 T16: an asset field lists the project's assets of its kind by path: an AudioSource's sound offers the sounds,
+//           not the meshes or the scripts, and picking one sets the field to its ID.
+TEST_F(InspectorDockTest, AssetPickersByKind)
+{
+    ASSERT_TRUE(m_world.buildDefaultScene(nullptr));
+    m_world.update(nullptr);
+    Meow2::Editor::AssetCommands assets{{.commands = m_commands,
+                                         .document = *m_document,
+                                         .assets = m_assets,
+                                         .world = m_world,
+                                         .jobs = m_jobs,
+                                         .log = m_log,
+                                         .audio = m_audio.get(),
+                                         .sounds = m_sounds.get()}};
+    std::filesystem::create_directories(m_project / "Assets" / "Sounds");
+    Meow2::Tests::writeTestWav(m_project / "Assets" / "Sounds" / "Step.wav", 4800);
+    Meow2::Tests::writeTestWav(m_project / "Assets" / "Sounds" / "Hum.wav", 4800);
+    const auto idOf = [this](const QString& path)
+    {
+        return m_commands.execute(u"sound.info", {{u"sound"_s, path}}).value().toObject().value(u"id").toString();
+    };
+    const QString step = idOf(u"Assets/Sounds/Step.wav"_s);
+    ASSERT_FALSE(step.isEmpty());
+    ASSERT_FALSE(idOf(u"Assets/Sounds/Hum.wav"_s).isEmpty());
+    ASSERT_TRUE(m_commands.execute(u"script.create", {{u"path"_s, u"Assets/Noise.lua"_s}}));
+
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    const QString speaker = create(m_commands, u"Speaker"_s);
+    ASSERT_TRUE(m_commands.execute(u"component.add", {{u"id"_s, speaker}, {u"component"_s, u"AudioSource"_s}}));
+    ASSERT_TRUE(m_commands.execute(u"selection.set", {{u"ids"_s, QJsonArray{speaker}}}));
+    window.tick();
+
+    auto* sound = window.inspectorDock().findChild<QComboBox*>(u"AudioSource.sound"_s);
+    ASSERT_NE(sound, nullptr) << "a drop-down, not a text box";
+    EXPECT_EQ(sound->currentText(), u"(none)"_s);
+    ASSERT_EQ(sound->count(), 3) << "(none) and the two sounds";
+    EXPECT_EQ(sound->itemText(1), u"Assets/Sounds/Hum.wav"_s) << "sorted by path";
+    EXPECT_EQ(sound->itemText(2), u"Assets/Sounds/Step.wav"_s);
+    EXPECT_EQ(sound->findText(u"Test scene: ground"_s), -1) << "not the meshes";
+    EXPECT_EQ(sound->findText(u"Assets/Noise.lua"_s), -1) << "not the scripts";
+
+    sound->setCurrentIndex(2);
+    emit sound->activated(2);
+    const Meow2::Result<Meow2::Uuid> uuid = Meow2::Uuid::parse(speaker.toStdString());
+    ASSERT_TRUE(uuid);
+    const entt::entity entity = m_world.scene().find(Meow2::EntityId{*uuid}).value_or(entt::entity{entt::null});
+    ASSERT_TRUE(entity != entt::null);
+    EXPECT_EQ(QString::fromStdString(
+                  m_world.scene().registry().get<Meow2::Audio::AudioSource>(entity).sound.uuid().toString()),
+              step);
+}

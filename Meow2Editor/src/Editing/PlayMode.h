@@ -7,6 +7,9 @@
 #include "Commands/UndoStack.h"
 #include "Viewports/EditorWorld.h"
 
+#include <Meow2/Audio/AudioScene.h>
+#include <Meow2/Audio/AudioSystem.h>
+#include <Meow2/Audio/SoundBank.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
@@ -39,7 +42,9 @@ struct PlayModeDeps
     Physics2D::PhysicsLibrary2D* physics2D =
         nullptr; ///< 2D physics (RigidBody2D, Collider2D, Joint2D, CharacterController2D); null: they don't move.
     Scripting::DotNetLibrary* dotnet =
-        nullptr; ///< Runs C# scripts (started at the first Play with one); null: they fail.
+        nullptr;                         ///< Runs C# scripts (started at the first Play with one); null: they fail.
+    Audio::AudioSystem* audio = nullptr; ///< Plays the scene's AudioSources and scripts' sounds; null: silence.
+    Audio::SoundBank* sounds = nullptr;  ///< The sound assets (shared with the asset commands); null as with audio.
 };
 
 /// @brief Play and Stop (owner decision 2026-11-27: Stop restores the scene, like Unity and Unreal).
@@ -54,6 +59,9 @@ struct PlayModeDeps
 ///   then `onFixedUpdate` before each physics step and `onUpdate` every frame (update()); a changed script file is
 ///   reloaded while playing, keeping its instances' state; `onDestroy` at Stop. Their errors are logged with file and
 ///   line and listed by `play.state`.
+/// - **Sound** (M11): an AudioScene plays the AudioSources marked `playOnStart` when Play starts (sound files are
+///   read again, so edits are heard), follows their entities and the listener every frame, and is what scripts'
+///   sound functions use; Pause pauses every voice, and Stop silences them.
 /// - **Pause** (`play.pause`, `play.resume`, Ctrl+Shift+P): the physics stops stepping and the scene stays as it is,
 ///   still playing, so it can be looked at and inspected; Stop still restores it.
 /// - **Stop** (`play.stop`): the physics goes, and the scene is read back from the snapshot, with the same entity IDs,
@@ -129,6 +137,7 @@ private:
     std::unique_ptr<Physics::PhysicsScene> m_physicsScene;       ///< While playing; goes before the world.
     std::unique_ptr<Physics2D::PhysicsWorld2D> m_physicsWorld2D; ///< While playing, with 2D physics.
     std::unique_ptr<Physics2D::PhysicsScene2D> m_physicsScene2D; ///< While playing; goes before its world.
+    std::unique_ptr<Audio::AudioScene> m_audioScene;             ///< While playing, with sound; goes after scripts.
     std::unique_ptr<Scripting::ScriptScene> m_scripts;           ///< While playing; goes before the physics.
     std::vector<std::string> m_warnings;                         ///< From the last build.
     double m_seconds = 0.0;                                      ///< Played so far.

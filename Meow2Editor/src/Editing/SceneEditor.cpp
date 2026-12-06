@@ -1150,6 +1150,10 @@ void SceneEditor::registerCommands()
         for (const Scene::FieldDesc& field : desc.fields)
         {
             QJsonObject entry{{u"name"_s, QString::fromStdString(field.name)}, {u"type"_s, fieldTypeName(field.type)}};
+            if (!field.assetKind.empty())
+            {
+                entry.insert(u"assetKind"_s, QString::fromStdString(field.assetKind)); // mesh, material, texture, ...
+            }
             if (!field.enumNames.empty())
             {
                 QJsonArray values;
@@ -1166,8 +1170,10 @@ void SceneEditor::registerCommands()
                            {u"fields"_s, fields}};
     };
     add({.name = u"component.list"_s,
-         .description = u"Every component the editor knows: its fields with their types (and an enum's values); and "
-                        u"the scene settings (settings), changed with scene.setSetting."_s,
+         .description =
+             u"Every component the editor knows: its fields with their types (and an enum's values; an asset "
+             u"field's assetKind: mesh, material, texture, script or sound); and "
+             u"the scene settings (settings), changed with scene.setSetting."_s,
          .kind = CommandKind::Query},
         [this, describe](const QJsonObject&) -> Result<CommandOutcome>
         {

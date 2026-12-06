@@ -141,6 +141,14 @@ Result<void> PlayMode::start()
             m_warnings.push_back(std::format("2D physics: {}", world2D.error().message));
         }
     }
+    // Sound before the scripts, which use it; the files are read again, so edits since the last Play are heard.
+    if (m_deps.audio != nullptr && m_deps.sounds != nullptr)
+    {
+        m_deps.sounds->clear();
+        m_audioScene = std::make_unique<Audio::AudioScene>(Audio::AudioSceneDeps{
+            .scene = m_deps.world.scene(), .audio = *m_deps.audio, .sounds = *m_deps.sounds, .log = m_deps.log});
+        m_audioScene->start();
+    }
     // Scripts last, so their onStart sees the bodies; a script that can't load is a warning, not a refusal to play.
     m_scripts = std::make_unique<Scripting::ScriptScene>(Scripting::ScriptSceneDeps{
         .scene = m_deps.world.scene(),
@@ -167,6 +175,7 @@ Result<void> PlayMode::start()
                                             .world = m_physicsWorld.get(),
                                             .scene2D = m_physicsScene2D.get(),
                                             .world2D = m_physicsWorld2D.get()},
+        .audio = Scripting::ScriptAudio{.scene = m_audioScene.get(), .system = m_deps.audio},
         // Scripts come from the project, and a required path never leaves its requiring file's mount (LuaRuntime),
         // so everything read here is the project's.
         .readFile = [this](std::string_view path) -> Result<std::string>
@@ -192,6 +201,11 @@ Result<void> PlayMode::stop()
     }
     // The scripts' onDestroy runs on the played scene, before anything goes.
     m_scripts.reset();
+    m_audioScene.reset(); // its voices stop (after the scripts, whose onDestroy may still play one)
+    if (m_deps.audio != nullptr)
+    {
+        m_deps.audio->setPaused(false);
+    }
     // The bodies point into the scene that's about to be replaced: they go first.
     m_physicsScene2D.reset();
     m_physicsWorld2D.reset();
@@ -220,6 +234,10 @@ Result<void> PlayMode::setPaused(bool paused)
     if (m_paused != paused)
     {
         m_paused = paused;
+        if (m_deps.audio != nullptr)
+        {
+            m_deps.audio->setPaused(paused);
+        }
         MEOW2_LOG_INFO(m_deps.log, "Play: {} at {:.1f} s", paused ? "paused" : "resumed", m_seconds);
     }
     return {};
@@ -257,6 +275,10 @@ void PlayMode::update(float seconds)
         return;
     }
     m_scripts->update(seconds);
+    if (m_audioScene)
+    {
+        m_audioScene->update(); // after the scripts: sources and the listener where this frame left them
+    }
     // Hot reload: reading every script file twice a second is cheap next to a frame, and needs no file watcher.
     m_sinceReload += static_cast<double>(seconds);
     if (m_sinceReload >= c_scriptReloadSeconds)
@@ -404,16 +426,17 @@ void PlayMode::registerCommands()
                 warnings.append(QString::fromStdString(warning));
             }
             return CommandOutcome{
-                .result =
-                    QJsonObject{{u"playing"_s, playing()},
-                                {u"paused"_s, paused()},
-                                {u"seconds"_s, m_seconds},
-                                {u"bodies"_s, playing() ? static_cast<qint64>(m_physicsScene->bodyCount()) : qint64{0}},
-                                {u"bodies2D"_s, static_cast<qint64>(bodies2D())},
-                                {u"scripts"_s, static_cast<qint64>(m_scripts ? m_scripts->instanceCount() : 0)},
-                                {u"scriptsStopped"_s, static_cast<qint64>(m_scripts ? m_scripts->stoppedCount() : 0)},
-                                {u"scriptErrors"_s, m_scripts ? jsonStrings(m_scripts->errors()) : QJsonArray{}},
-                                {u"warnings"_s, warnings}}};
+                .result = QJsonObject{
+                    {u"playing"_s, playing()},
+                    {u"paused"_s, paused()},
+                    {u"seconds"_s, m_seconds},
+                    {u"bodies"_s, playing() ? static_cast<qint64>(m_physicsScene->bodyCount()) : qint64{0}},
+                    {u"bodies2D"_s, static_cast<qint64>(bodies2D())},
+                    {u"scripts"_s, static_cast<qint64>(m_scripts ? m_scripts->instanceCount() : 0)},
+                    {u"scriptsStopped"_s, static_cast<qint64>(m_scripts ? m_scripts->stoppedCount() : 0)},
+                    {u"scriptErrors"_s, m_scripts ? jsonStrings(m_scripts->errors()) : QJsonArray{}},
+                    {u"voices"_s, static_cast<qint64>(m_deps.audio != nullptr ? m_deps.audio->stats().voices : 0)},
+                    {u"warnings"_s, warnings}}};
         });
 }
 } // namespace Meow2::Editor

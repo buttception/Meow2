@@ -7,6 +7,7 @@
 #include <Meow2/Core/Result.h>
 
 #include <cstdint>
+#include <functional>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QString>
@@ -93,11 +94,29 @@ public:
     /// @return The object.
     [[nodiscard]] QJsonObject toJson(const SettingInfo& info) const;
 
+    /// @brief Sets what to call after a setting changes (the audio volumes apply at once). One hook; a later call
+    ///        replaces it.
+    /// @param onChanged Called with the changed key after the value is stored; empty: nothing is called.
+    void setOnChanged(std::function<void(const QString&)> onChanged)
+    {
+        m_onChanged = std::move(onChanged);
+    }
+
 private:
     Config::Config& m_config;
     std::vector<SettingInfo> m_settings;
+    std::function<void(const QString&)> m_onChanged; ///< setOnChanged().
 };
 
 /// @brief `editor.undoLimit`: how many steps the undo history keeps.
 inline constexpr const char* c_undoLimitKey = "editor.undoLimit";
+
+/// @brief `audio.masterVolume`: the master bus, in percent.
+inline constexpr const char* c_masterVolumeKey = "audio.masterVolume";
+/// @brief `audio.musicVolume`: the music bus, in percent.
+inline constexpr const char* c_musicVolumeKey = "audio.musicVolume";
+/// @brief `audio.effectsVolume`: the effects bus, in percent.
+inline constexpr const char* c_effectsVolumeKey = "audio.effectsVolume";
+/// @brief `audio.uiVolume`: the UI bus, in percent.
+inline constexpr const char* c_uiVolumeKey = "audio.uiVolume";
 } // namespace Meow2::Editor

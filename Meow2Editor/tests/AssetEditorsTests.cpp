@@ -76,7 +76,9 @@ protected:
                                                   .world = m_world,
                                                   .jobs = m_jobs,
                                                   .log = m_log,
-                                                  .dotnet = &m_dotnet}};
+                                                  .dotnet = &m_dotnet,
+                                                  .audio = m_audio.get(),
+                                                  .sounds = m_sounds.get()}};
 };
 using TextureViewer = AssetEditorTest;
 using MaterialEditor = AssetEditorTest;
@@ -454,4 +456,66 @@ TEST_F(AssetCommands, CreatesCSharpScript)
     ASSERT_EQ(properties.size(), 1) << "the template compiles, with its one property";
     EXPECT_EQ(properties[0].toObject().value(u"name").toString(), u"Speed"_s);
     EXPECT_EQ(properties[0].toObject().value(u"default").toString(), u"1"_s);
+}
+
+// #282 T15: sound.info reads a sound's length and settings, sound.setSettings writes its .meta (undoable), and
+//           sound.preview plays it on the UI bus until sound.stopPreview; the Assets dock shows sounds with their icon.
+TEST_F(AssetCommands, SoundCommands)
+{
+    const std::filesystem::path file = m_project / "Assets" / "Hum.wav";
+    Meow2::Tests::writeTestWav(file, 24000); // half a second
+    EXPECT_EQ(Meow2::Editor::assetIconName(QFileInfo(QString::fromStdWString(file.wstring()))), u"Audio"_s);
+
+    const QJsonObject info = ok(u"sound.info", {{u"sound"_s, u"Assets/Hum.wav"_s}});
+    EXPECT_EQ(info.value(u"path").toString(), u"Assets/Hum.wav"_s);
+    EXPECT_EQ(info.value(u"loading").toString(), u"auto"_s);
+    EXPECT_EQ(info.value(u"bytes").toInt(), 44 + 24000 * 2);
+    const QString id = info.value(u"id").toString();
+    EXPECT_FALSE(id.isEmpty());
+    EXPECT_TRUE(std::filesystem::exists(m_project / "Assets" / "Hum.wav.meta")) << "it has an ID";
+    if (m_audio)
+    {
+        EXPECT_NEAR(info.value(u"seconds").toDouble(), 0.5, 1e-3);
+        EXPECT_EQ(info.value(u"channels").toInt(), 1);
+        EXPECT_EQ(info.value(u"sampleRate").toInt(), 48000);
+        EXPECT_FALSE(info.value(u"streamed").toBool()) << "small sounds are decoded";
+    }
+
+    const auto metaText = [this]
+    {
+        std::ifstream in(m_project / "Assets" / "Hum.wav.meta", std::ios::binary);
+        return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    };
+    ok(u"sound.setSettings", {{u"sound"_s, id}, {u"loading"_s, u"stream"_s}});
+    EXPECT_NE(metaText().find("stream"), std::string::npos) << metaText();
+    EXPECT_EQ(ok(u"sound.info", {{u"sound"_s, id}}).value(u"loading").toString(), u"stream"_s);
+    if (m_audio)
+    {
+        EXPECT_TRUE(ok(u"sound.info", {{u"sound"_s, id}}).value(u"streamed").toBool()) << "loaded again, streamed";
+    }
+    ok(u"edit.undo");
+    EXPECT_EQ(ok(u"sound.info", {{u"sound"_s, id}}).value(u"loading").toString(), u"auto"_s);
+    EXPECT_FALSE(m_commands.execute(u"sound.setSettings", {{u"sound"_s, id}, {u"loading"_s, u"later"_s}}));
+    EXPECT_FALSE(m_commands.execute(u"sound.info", {{u"sound"_s, u"Assets/Missing.wav"_s}}));
+
+    if (!m_audio)
+    {
+        EXPECT_FALSE(m_commands.execute(u"sound.preview", {{u"sound"_s, id}})) << "no sound in this build";
+        return;
+    }
+    const QJsonObject preview = ok(u"sound.preview", {{u"sound"_s, id}, {u"volume"_s, 0.5}});
+    EXPECT_NEAR(preview.value(u"seconds").toDouble(), 0.5, 1e-3);
+    QJsonObject state = ok(u"audio.state");
+    EXPECT_EQ(state.value(u"output").toString(), u"manual"_s);
+    EXPECT_TRUE(state.value(u"previewing").toBool());
+    EXPECT_EQ(state.value(u"voices").toInt(), 1);
+    ok(u"sound.preview", {{u"sound"_s, id}});
+    m_audio->update();
+    EXPECT_EQ(ok(u"audio.state").value(u"voices").toInt(), 1) << "a new preview stops the previous one";
+    ok(u"sound.stopPreview");
+    m_audio->update();
+    state = ok(u"audio.state");
+    EXPECT_FALSE(state.value(u"previewing").toBool());
+    EXPECT_EQ(state.value(u"voices").toInt(), 0);
+    EXPECT_DOUBLE_EQ(state.value(u"buses").toObject().value(u"music").toDouble(), 1.0);
 }
