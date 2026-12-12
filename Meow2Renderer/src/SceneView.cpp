@@ -193,6 +193,50 @@ std::vector<Renderer::SpriteQuad> SceneView::gatherSprites(double seconds, const
     return sprites;
 }
 
+std::vector<GameUi::UiQuad> SceneView::gatherUi(std::uint32_t width, std::uint32_t height)
+{
+    std::vector<GameUi::UiQuad> quads;
+    if (m_materials == nullptr || width == 0 || height == 0)
+    {
+        return quads; // the material library is made by gather(), when the scene was loaded
+    }
+    GameUi::layoutUi(*m_world, static_cast<float>(width), static_cast<float>(height), m_uiElements);
+    if (m_uiElements.empty())
+    {
+        return quads;
+    }
+    if (m_fonts == nullptr)
+    {
+        m_fonts = std::make_unique<Renderer::FontLibrary>(
+            Renderer::FontLibraryDeps{.gpu = *m_gpu, .assets = m_deps.assets, .log = m_deps.log});
+        if (!m_deps.uiFont.empty())
+        {
+            if (Result<void> set = m_fonts->setDefaultFont(m_deps.uiFont, "Barlow Semi Condensed"); !set)
+            {
+                MEOW2_LOG_WARN(m_deps.log, "UI default font: {}", set.error());
+            }
+        }
+    }
+    const auto textures = [this](AssetId texture) -> std::optional<GameUi::UiTexture>
+    {
+        if (m_failedSpriteTextures.contains(texture))
+        {
+            return std::nullopt;
+        }
+        Result<std::uint32_t> index = m_materials->requireTexture(texture);
+        if (!index)
+        {
+            m_failedSpriteTextures.insert(texture);
+            MEOW2_LOG_WARN(m_deps.log, "UI texture {} can't be loaded: {}", texture.uuid().toString(), index.error());
+            return std::nullopt;
+        }
+        const std::array<std::uint32_t, 2> size = m_gpu->textureSize(*index);
+        return GameUi::UiTexture{.heapIndex = m_gpu->textureHeapIndex(*index), .width = size[0], .height = size[1]};
+    };
+    GameUi::buildUiQuads(*m_world, m_uiElements, textures, m_fonts->lookup(), quads);
+    return quads;
+}
+
 void SceneView::finishLoading()
 {
     m_hierarchy->update();

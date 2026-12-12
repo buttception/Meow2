@@ -14,6 +14,7 @@
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics/PhysicsScene.h>
@@ -1908,4 +1909,100 @@ return Mixer
     EXPECT_TRUE(mix.lowPass);
     m_audio->update();
     EXPECT_NEAR(m_audio->busLevel(Audio::Bus::Music), 0.0F, 1e-4F);
+}
+
+namespace
+{
+/// @brief Scripts that change UI text, in one language each.
+class UiScriptTest : public ScriptTest
+{
+protected:
+    void registerMore() override
+    {
+        GameUi::registerUiComponents(m_components);
+    }
+
+    /// @brief A label with a UiText, and a plain entity.
+    void makeEntities(AssetId script)
+    {
+        m_label = make("Label", {script});
+        m_scene.registry().emplace<GameUi::UiText>(m_label, GameUi::UiText{.text = "Score: 0"});
+        m_plain = make("Plain", {script});
+    }
+
+    entt::entity m_label = entt::null; ///< Has a UiText.
+    entt::entity m_plain = entt::null; ///< Hasn't.
+};
+
+/// @brief In Lua.
+class LuaUi : public UiScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::Lua;
+    }
+};
+
+/// @brief In C#.
+class CSharpUi : public UiScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::CSharp;
+    }
+};
+} // namespace
+
+// #286 T11: entity:setText changes a UiText and entity:text reads it back; on an entity without one both are errors
+//           that stop that instance only.
+TEST_F(LuaUi, SetText)
+{
+    const AssetId counter = addScript("Scripts/Counter.lua", R"(
+local Counter = {}
+function Counter:onUpdate()
+    self.count = (self.count or 0) + 1
+    self.entity:setText("Score: " .. self.count .. "\nBest: 9")
+    self.read = self.entity:text()
+    self.entity:setName(self.read)
+end
+return Counter
+)");
+    makeEntities(counter);
+    std::unique_ptr<ScriptScene> scene = scripts();
+    ASSERT_TRUE(scene->build().empty());
+    scene->update(c_step);
+    scene->update(c_step);
+    EXPECT_EQ(m_scene.registry().get<GameUi::UiText>(m_label).text, "Score: 2\nBest: 9");
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(m_label).name, "Score: 2\nBest: 9") << "read back";
+    EXPECT_EQ(scene->stoppedCount(), 1U) << "the plain entity's instance";
+    ASSERT_EQ(scene->errors().size(), 1U);
+    EXPECT_NE(scene->errors()[0].find("no UiText"), std::string::npos) << scene->errors()[0];
+}
+
+// #286 T11 in C#: the same through Entity.SetText and Entity.Text.
+TEST_F(CSharpUi, SetText)
+{
+    const AssetId counter = addScript("Scripts/Counter.cs", R"(
+public class Counter : Script
+{
+    int count;
+    public void OnUpdate(float dt)
+    {
+        count++;
+        Entity.SetText("Score: " + count);
+        Entity.SetName(Entity.Text());
+    }
+}
+)");
+    makeEntities(counter);
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    scene->update(c_step);
+    scene->update(c_step);
+    EXPECT_EQ(m_scene.registry().get<GameUi::UiText>(m_label).text, "Score: 2");
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(m_label).name, "Score: 2");
+    EXPECT_EQ(scene->stoppedCount(), 1U);
 }

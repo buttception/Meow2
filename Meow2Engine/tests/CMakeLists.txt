@@ -137,8 +137,8 @@ set(meow2RhiGpuTestSources
     Graphics/Renderer/FrameCaptureTests.cpp
     Graphics/Renderer/FrameResourcesTests.cpp Graphics/Renderer/GpuSceneTests.cpp
     Graphics/Renderer/RenderDeviceTests.cpp Graphics/Renderer/SkyAtmosphereTests.cpp
-    Graphics/Renderer/SpritePassTests.cpp Graphics/Renderer/ToneMapPassTests.cpp Graphics/Rhi/RhiDrawTests.cpp
-    Graphics/Rhi/RhiGpuTests.cpp)
+    Graphics/Renderer/SpritePassTests.cpp Graphics/Renderer/ToneMapPassTests.cpp Graphics/Renderer/UiPassTests.cpp
+    Graphics/Rhi/RhiDrawTests.cpp Graphics/Rhi/RhiGpuTests.cpp)
 if(MEOW2_RHI_VULKAN AND MEOW2_GPU_TESTS AND MEOW2_SHADER_TOOLS)
     meow2_add_test_suite(
         TARGET    Meow2EngineRhiGpuTests
@@ -190,6 +190,7 @@ meow2_add_test_suite(
     SOURCES
         Assets/AssetManagerTests.cpp
         Assets/CookedTextureTests.cpp
+        Assets/FontTests.cpp
         Assets/GltfImporterTests.cpp
         Assets/ImageTests.cpp
         Assets/MaterialFileTests.cpp
@@ -199,6 +200,8 @@ meow2_add_test_suite(
         Assets/TextureSettingsTests.cpp
         Assets/TestFiles.h)
 target_include_directories(Meow2EngineAssetsTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/Meow2Engine/src")
+target_compile_definitions(Meow2EngineAssetsTests PRIVATE
+    MEOW2_TEST_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/BarlowSemiCondensed/BarlowSemiCondensed-Regular.ttf")
 
 # Cooked shaders load with no DXC anywhere near the executable.
 add_test(NAME Assets.ShaderAsset.LoadsFromAFolderWithoutDxc
@@ -208,6 +211,18 @@ add_test(NAME Assets.ShaderAsset.LoadsFromAFolderWithoutDxc
         "-DMEOW2_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/no-dxc"
         -P "${PROJECT_SOURCE_DIR}/cmake/RunWithoutDxc.cmake")
 set_tests_properties(Assets.ShaderAsset.LoadsFromAFolderWithoutDxc PROPERTIES LABELS "integration")
+
+# Game UI: layout, text, quads and the components in scene files (no GPU).
+meow2_add_test_suite(
+    TARGET    Meow2EngineGameUiTests
+    MODULE    GameUi
+    SOURCES
+        GameUi/UiComponentsTests.cpp
+        GameUi/UiDrawTests.cpp
+        GameUi/UiLayoutTests.cpp
+        GameUi/UiTestScene.h
+        GameUi/UiTextTests.cpp)
+target_include_directories(Meow2EngineGameUiTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Audio: AudioSystem on its Manual output, sound settings, the components and AudioScene; skipped without sound.
 meow2_add_test_suite(

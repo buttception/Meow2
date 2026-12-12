@@ -9,6 +9,7 @@ configure_file(src/Core/Version.h.in "${meow2GeneratedDir}/Meow2/Core/Version.h"
 target_sources(Meow2Engine
     PRIVATE
         src/Assets/AssetManager.cpp
+        src/Assets/Font/Font.cpp
         src/Assets/Gltf/GltfAnimation.cpp
         src/Assets/Gltf/GltfImporter.cpp
         src/Assets/LibraryMemory.h
@@ -50,7 +51,12 @@ target_sources(Meow2Engine
         src/Core/Time/FrameTimes.cpp
         src/Core/Time/GameLoop.cpp
         src/Core/Time/GameLoopConfig.cpp
+        src/GameUi/UiComponents.cpp
+        src/GameUi/UiDraw.cpp
+        src/GameUi/UiLayout.cpp
+        src/GameUi/UiTextLayout.cpp
         src/Core/Version.cpp
+        src/Graphics/Renderer/FontLibrary.cpp
         src/Graphics/Renderer/FrameCapture.cpp
         src/Graphics/Renderer/FrameFlow.cpp
         src/Graphics/Renderer/FramePacket.cpp
@@ -72,6 +78,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/SpritePass.cpp
         src/Graphics/Renderer/Sprites.cpp
         src/Graphics/Renderer/ToneMapPass.cpp
+        src/Graphics/Renderer/UiPass.cpp
         src/Graphics/Rhi/RenderDocCapture.cpp
         src/Graphics/Rhi/RhiDevice.cpp
         src/Math/CameraRig.cpp
@@ -99,6 +106,7 @@ target_sources(Meow2Engine
             "${meow2GeneratedDir}"
         FILES
             include/Meow2/Assets/AssetManager.h
+            include/Meow2/Assets/Font/Font.h
             include/Meow2/Assets/Gltf/GltfImporter.h
             include/Meow2/Assets/Material/MaterialFile.h
             include/Meow2/Assets/SceneFile.h
@@ -149,6 +157,11 @@ target_sources(Meow2Engine
             include/Meow2/Core/Time/FrameTimes.h
             include/Meow2/Core/Time/GameLoop.h
             include/Meow2/Core/Time/GameLoopConfig.h
+            include/Meow2/GameUi/UiComponents.h
+            include/Meow2/GameUi/UiDraw.h
+            include/Meow2/GameUi/UiLayout.h
+            include/Meow2/GameUi/UiTextLayout.h
+            include/Meow2/Graphics/Renderer/FontLibrary.h
             include/Meow2/Graphics/Renderer/FrameCapture.h
             include/Meow2/Graphics/Renderer/FrameFlow.h
             include/Meow2/Graphics/Renderer/FramePacket.h
@@ -169,6 +182,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/SpritePass.h
             include/Meow2/Graphics/Renderer/Sprites.h
             include/Meow2/Graphics/Renderer/ToneMapPass.h
+            include/Meow2/Graphics/Renderer/UiPass.h
             include/Meow2/Graphics/Rhi/IRhiCommandList.h
             include/Meow2/Graphics/Rhi/IRhiDevice.h
             include/Meow2/Graphics/Rhi/IRhiSwapchain.h

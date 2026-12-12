@@ -31,8 +31,10 @@
 #include <Meow2/Core/Time/GameLoop.h>
 #include <Meow2/Core/Time/GameLoopConfig.h>
 #include <Meow2/Core/Version.h>
+#include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Graphics/Renderer/DebugLines.h>
 #include <Meow2/Graphics/Renderer/DepthPositionView.h>
+#include <Meow2/Graphics/Renderer/FontLibrary.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/InfiniteGrid.h>
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
@@ -41,6 +43,7 @@
 #include <Meow2/Graphics/Renderer/SkyAtmosphere.h>
 #include <Meow2/Graphics/Renderer/SpritePass.h>
 #include <Meow2/Graphics/Renderer/ToneMapPass.h>
+#include <Meow2/Graphics/Renderer/UiPass.h>
 #include <Meow2/Graphics/Rhi/IRhiDevice.h>
 #include <Meow2/Graphics/Rhi/RenderDocCapture.h>
 #include <Meow2/Math/Camera.h>
@@ -232,6 +235,7 @@ int main(int argc, char** argv)
     Meow2::Scene::ComponentRegistry components;
     Meow2::Scene::registerSceneComponents(components);
     Meow2::Renderer::registerRenderComponents(components);
+    Meow2::GameUi::registerUiComponents(components);
     const std::filesystem::path appFolder = Meow2::executablePath().parent_path();
     std::error_code folderError;
     std::filesystem::create_directories(appFolder / "cache", folderError);
@@ -310,6 +314,7 @@ int main(int argc, char** argv)
     std::unique_ptr<Meow2::Renderer::InfiniteGrid> grid;              // the ground grid (renderer.grid)
     std::unique_ptr<Meow2::Renderer::DebugLines> debugLines;          // the frozen camera's frustum
     std::unique_ptr<Meow2::Renderer::SpritePass> spritePass;          // the scene's sprites
+    std::unique_ptr<Meow2::Renderer::UiPass> uiPass;                  // the scene's game UI, after the tone map
     std::unique_ptr<Meow2::Renderer::DepthPositionView> positionView; // the Position debug view's texture
     std::unique_ptr<Meow2::RendererApp::FrameScreenshot> screenshot;  // PrintScreen: the window's pixels to a PNG
     // The starting sun: renderer.sunElevation and renderer.sunDirection, in degrees (the Stats window's sliders).
@@ -438,6 +443,8 @@ int main(int argc, char** argv)
             spritePass = std::make_unique<Meow2::Renderer::SpritePass>(
                 *renderDevice, *pipelines, assetId("01a1b5e2-3c20-8000-80a4-7b19d2e6c061"), c_sceneFormat,
                 Meow2::Rhi::RhiFormat::D32Float, appLog);
+            uiPass = std::make_unique<Meow2::Renderer::UiPass>(*renderDevice, *pipelines,
+                                                               assetId("01a24c62-5a10-8000-80a8-ab5e98d7d172"), appLog);
             positionView = std::make_unique<Meow2::Renderer::DepthPositionView>(
                 *renderDevice, *pipelines, assetId("01a1b5e2-3c1d-8000-80a4-7b19d2e6c05e"), appLog);
             screenshot = std::make_unique<Meow2::RendererApp::FrameScreenshot>(*renderDevice, appLog);
@@ -480,7 +487,8 @@ int main(int argc, char** argv)
                                               .sky = sky.get(),
                                               .textures = {.compress = compressTextures,
                                                            .cache = files.isMounted("cache") ? &textureCache : nullptr,
-                                                           .jobs = &jobs}});
+                                                           .jobs = &jobs},
+                                              .uiFont = uiFonts.text});
         const auto cubeCount = static_cast<std::uint32_t>(
             std::clamp<std::int64_t>(config.getInt("renderer.instances", 100'000), 1, 1'000'000));
         Meow2::Result<std::unique_ptr<Meow2::RendererApp::SceneView>> opened =
@@ -637,15 +645,15 @@ int main(int argc, char** argv)
         depthTexture = *depth;
         return true;
     };
-    const auto renderFrame = [&renderDevice, &swapchain, &window, &appLog, &view, &viewDeps, &ui, &sky, &sun, &jobs,
-                              &depthTexture, &sceneColor, &toneMap, &renderDebug, &inspector, &grid, &debugLines,
-                              &spritePass, &positionView, &screenshot, &logDirectory, &makeDepth, &renderDoc, &clock,
-                              &pendingSwap, &pendingScene, &sceneError, &sceneStatus, &scenesWindow, &consoleWindow,
-                              &settingsWindow, &config, &orbit, &fly, &cameraState, &startCamera, &cameraScene,
-                              &posedAnimation, &input, &frameTimes, &showUi, &sampleRoot, &switchScene, captureFrame,
-                              captureAtFrame, swapAtFrame, switchSceneAtFrame, screenshotAtFrame, screenshotPath,
-                              cubeCount = static_cast<std::uint32_t>(
-                                  std::clamp<std::int64_t>(config.getInt("renderer.instances", 100'000), 1, 1'000'000))]
+    const auto renderFrame =
+        [&renderDevice, &swapchain, &window, &appLog, &view, &viewDeps, &ui, &sky, &sun, &jobs, &depthTexture,
+         &sceneColor, &toneMap, &renderDebug, &inspector, &grid, &debugLines, &spritePass, &uiPass, &positionView,
+         &screenshot, &logDirectory, &makeDepth, &renderDoc, &clock, &pendingSwap, &pendingScene, &sceneError,
+         &sceneStatus, &scenesWindow, &consoleWindow, &settingsWindow, &config, &orbit, &fly, &cameraState,
+         &startCamera, &cameraScene, &posedAnimation, &input, &frameTimes, &showUi, &sampleRoot, &switchScene,
+         captureFrame, captureAtFrame, swapAtFrame, switchSceneAtFrame, screenshotAtFrame, screenshotPath,
+         cubeCount = static_cast<std::uint32_t>(
+             std::clamp<std::int64_t>(config.getInt("renderer.instances", 100'000), 1, 1'000'000))]
     {
         if (captureAtFrame > 0 && inspector && static_cast<std::int64_t>(clock.frameCount()) == captureAtFrame)
         {
@@ -1055,6 +1063,14 @@ int main(int argc, char** argv)
                     toneMap)
                 {
                     toneMap->addPass(graph, hdr, sceneColor, *swapchain, device);
+                }
+                // The game UI over the finished image, in the swapchain's pixels (no exposure or tone curve).
+                if (uiPass)
+                {
+                    uiPass->beginFrame(device.frameSlot());
+                    const std::vector<Meow2::GameUi::UiQuad> quads =
+                        view->gatherUi(swapchain->width(), swapchain->height());
+                    uiPass->addPass(graph, device.frameSlot(), quads, *swapchain);
                 }
             }
             else

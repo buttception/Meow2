@@ -5,6 +5,7 @@
 
 #include "Commands/CommandSchema.h"
 
+#include <Meow2/Assets/Font/Font.h>
 #include <Meow2/Assets/Material/MaterialFile.h>
 #include <Meow2/Assets/SceneFile.h>
 #include <Meow2/Assets/Sound/SoundSettings.h>
@@ -459,8 +460,8 @@ void SceneDocument::registerCommands()
 
     add({.name = u"asset.list"_s,
          .description =
-             u"The project's scene files (.m2scene), models (.gltf, .glb), materials (.m2material) and textures "
-             u"(.png, .jpg) and sounds (.wav, .mp3, .flac, .ogg), relative to the project."_s,
+             u"The project's scene files (.m2scene), models (.gltf, .glb), materials (.m2material), textures "
+             u"(.png, .jpg), sounds (.wav, .mp3, .flac, .ogg) and fonts (.ttf, .otf), relative to the project."_s,
          .kind = CommandKind::Query},
         [this](const QJsonObject&) -> Result<CommandOutcome>
         {
@@ -469,6 +470,7 @@ void SceneDocument::registerCommands()
             QStringList materials;
             QStringList textures;
             QStringList sounds;
+            QStringList fonts;
             std::error_code error;
             for (auto entry = std::filesystem::recursive_directory_iterator{m_projectFolder, error};
                  !error && entry != std::filesystem::recursive_directory_iterator{}; entry.increment(error))
@@ -498,17 +500,23 @@ void SceneDocument::registerCommands()
                 {
                     sounds.push_back(projectPath(entry->path()));
                 }
+                else if (Assets::isFontExtension(extension))
+                {
+                    fonts.push_back(projectPath(entry->path()));
+                }
             }
             scenes.sort();
             models.sort();
             materials.sort();
             textures.sort();
             sounds.sort();
+            fonts.sort();
             return CommandOutcome{.result = QJsonObject{{u"scenes"_s, QJsonArray::fromStringList(scenes)},
                                                         {u"models"_s, QJsonArray::fromStringList(models)},
                                                         {u"materials"_s, QJsonArray::fromStringList(materials)},
                                                         {u"textures"_s, QJsonArray::fromStringList(textures)},
-                                                        {u"sounds"_s, QJsonArray::fromStringList(sounds)}}};
+                                                        {u"sounds"_s, QJsonArray::fromStringList(sounds)},
+                                                        {u"fonts"_s, QJsonArray::fromStringList(fonts)}}};
         });
 
     add({.name = u"asset.importModel"_s,

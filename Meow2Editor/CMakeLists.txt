@@ -56,6 +56,7 @@ add_library(Meow2EditorCore STATIC
     src/Editing/ColliderLines.h
     src/Editing/EntityIcons.cpp
     src/Editing/EntityIcons.h
+    src/Editing/FontCommands.cpp
     src/Editing/Gizmo.cpp
     src/Editing/Gizmo.h
     src/Editing/MaterialPreview.cpp
@@ -71,6 +72,7 @@ add_library(Meow2EditorCore STATIC
     src/Editing/TilePainter.h
     src/Editing/TilemapCommands.cpp
     src/Editing/TilemapCommands.h
+    src/Editing/UiCommands.cpp
     src/EditorMainWindow.cpp
     src/EditorMainWindow.h
     src/EditorTheme.cpp

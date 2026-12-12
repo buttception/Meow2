@@ -118,6 +118,8 @@ private:
     /// @brief Removes a component; the transform takes the hierarchy's state with it.
     void removeComponent(const Scene::ComponentDesc& desc, entt::entity entity);
     void registerCommands();
+    /// @brief Registers the game UI's commands (`ui.create`, `ui.layout`; UiCommands.cpp).
+    void registerUiCommands();
 
     SceneEditorDeps m_deps;
     std::vector<EntityId> m_selection;   ///< selection.set's IDs.
