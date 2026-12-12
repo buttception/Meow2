@@ -131,6 +131,12 @@ private:
     /// @brief Registers the game UI's commands (`ui.create`, `ui.layout`, `ui.setRect`, `ui.anchorPreset`;
     /// UiCommands.cpp).
     void registerUiCommands();
+    /// @brief Gives a new UI element a widget and its parts (ui.create): a button with a label, a toggle with a box,
+    ///        checkmark and label, a slider with a background, fill and handle, a progress bar with a background and
+    ///        fill.
+    /// @param element The element, already under its parent, with nothing on it yet.
+    /// @param kind    button, toggle, slider or progressBar.
+    void makeWidget(entt::entity element, const QString& kind);
 
     SceneEditorDeps m_deps;
     std::vector<EntityId> m_selection;                    ///< selection.set's IDs.

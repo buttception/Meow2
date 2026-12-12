@@ -323,7 +323,7 @@ return Counter
     EXPECT_NEAR(scene->seconds(), 3.0 * static_cast<double>(c_step), 1e-9);
     scene->shutdown();
     EXPECT_EQ(scene->instanceCount(), 0U);
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
 }
 
 // #276 T4: a script moves its entity through setPosition() and through the generic get/set of LocalTransform, and
@@ -349,7 +349,7 @@ return Mover
     EXPECT_FLOAT_EQ(m_scene.registry().get<Scene::LocalTransform>(box).value.scale.y, 3.0F);
     m_transforms.update();
     EXPECT_FLOAT_EQ(m_scene.registry().get<Scene::WorldTransform>(box).matrix._41, 2.0F);
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
 }
 
 // #276 T5: input.isDown() sees held keys, wasPressed() the frame's presses in onUpdate and the latched ones in
@@ -997,7 +997,7 @@ return Eye
     ASSERT_TRUE(scene->build().empty());
     play(*scene, 1);
     EXPECT_EQ(nameOf(viewer), "Wall|4.50|4.50|-1.00|nil|nil|1|Wall") << scene->errors().size();
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
 }
 
 // #278 T10: contact and sensor events reach both entities' scripts: a ball falls through a sensor (enter, then exit)
@@ -1039,7 +1039,7 @@ return Listener
     std::unique_ptr<ScriptScene> scene = scripts();
     ASSERT_TRUE(scene->build().empty());
     play(*scene, 120);
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
     const std::string report = nameOf(reportEntity);
     const std::string seen = report.substr(0, report.find('|'));
     const std::size_t in = seen.find("in:Zone;");
@@ -1084,7 +1084,7 @@ return Roller
     std::unique_ptr<ScriptScene> scene = scripts();
     ASSERT_TRUE(scene->build().empty());
     play(*scene, 90);
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
     EXPECT_EQ(nameOf(ball), "Ground:2:-1|Ground|1");
     EXPECT_GT(position(ball).x, 0.3F) << "the impulse rolled it along x";
 }
@@ -1130,7 +1130,7 @@ public class Counter : Script
     EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(b).name, "start,fixed,fixed,update,fixed,update#3");
     scene->shutdown();
     EXPECT_EQ(scene->instanceCount(), 0U);
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
 }
 
 // #280 T2: SetPosition and the generic Get/Set of LocalTransform move the entity; the hierarchy follows.
@@ -1159,7 +1159,7 @@ public class Mover : Script
     EXPECT_FLOAT_EQ(m_scene.registry().get<Scene::LocalTransform>(box).value.scale.y, 3.0F);
     m_transforms.update();
     EXPECT_FLOAT_EQ(m_scene.registry().get<Scene::WorldTransform>(box).matrix._41, 2.0F);
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
 }
 
 // #280 T3: Input reads held keys and presses per phase; an unknown key is an error with path and line.
@@ -1602,7 +1602,7 @@ public class Eye : Script
     const std::vector<std::string> report = scene->build();
     ASSERT_TRUE(report.empty()) << report.front();
     play(*scene, 1);
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
     EXPECT_EQ(nameOf(viewer), "Wall|4.50|-1.00|True|1");
 }
 
@@ -1632,7 +1632,7 @@ return Witness
     play(*scene, 90);
     EXPECT_FALSE(m_scene.contains(ball));
     EXPECT_EQ(nameOf(report), "nil");
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
 }
 
 // #282 T13: the same in C#: the later listener gets Entity.None.
@@ -1657,7 +1657,7 @@ TEST_F(CSharpPhysicsTest, DestroyedInCallbackIsNone)
     play(*scene, 90);
     EXPECT_FALSE(m_scene.contains(ball));
     EXPECT_EQ(nameOf(report), "None");
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
 }
 
 namespace
@@ -1824,7 +1824,7 @@ return Speaker
     const std::vector<std::string> report = scene->build();
     ASSERT_TRUE(report.empty()) << report.front();
     scene->update(c_step);
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
     EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "true|true|true|0.25|false|false");
     EXPECT_FLOAT_EQ(m_audio->busVolume(Audio::Bus::Music), 0.25F);
     m_audioScene->update();
@@ -1866,7 +1866,7 @@ public class Speaker : Script
     const std::vector<std::string> report = scene->build();
     ASSERT_TRUE(report.empty()) << report.front();
     scene->update(c_step);
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
     EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "True|True|True|0.25|True");
     EXPECT_FLOAT_EQ(m_audio->busVolume(Audio::Bus::Music), 0.25F);
     m_audioScene->update();
@@ -1901,7 +1901,7 @@ return Mixer
     const std::vector<std::string> report = scene->build();
     ASSERT_TRUE(report.empty()) << report.front();
     scene->update(c_step);
-    EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+    EXPECT_EQ(scene->errors().size(), 0U);
     EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name,
               "voice|0.5|true|800|false|1.0|false|false|false");
     const Audio::BusMix mix = m_audio->busMix(Audio::Bus::Music);
@@ -2005,4 +2005,97 @@ public class Counter : Script
     EXPECT_EQ(m_scene.registry().get<GameUi::UiText>(m_label).text, "Score: 2");
     EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(m_label).name, "Score: 2");
     EXPECT_EQ(scene->stoppedCount(), 1U);
+}
+
+namespace
+{
+/// @brief A button, a slider and a progress bar with one script each, and the widgets' events to send them.
+struct UiWidgetEntities
+{
+    entt::entity button = entt::null; ///< Has a UiButton.
+    entt::entity slider = entt::null; ///< Has a UiSlider, 0..10.
+    entt::entity bar = entt::null;    ///< Has a UiProgressBar.
+};
+} // namespace
+
+// #288 T14: a click calls the button's onClick, a value change the slider's onValueChanged(value); scripts read and
+//           set widget values (clamped, without calling onValueChanged back) and turn widgets off.
+TEST_F(LuaUi, WidgetEvents)
+{
+    const AssetId script = addScript("Scripts/Widget.lua", R"(
+local Widget = {}
+function Widget:onClick()
+    self.entity:setName("clicked")
+    self.entity:setInteractable(false)
+end
+function Widget:onValueChanged(value)
+    self.entity:setName("value " .. value)
+    local bar = scene.find("Bar")
+    bar:setUiValue(value / 5)
+    self.entity:setUiValue(value + 1)
+end
+return Widget
+)");
+    UiWidgetEntities ui;
+    ui.button = make("Button", {script});
+    m_scene.registry().emplace<GameUi::UiButton>(ui.button);
+    ui.slider = make("Slider", {script});
+    m_scene.registry().emplace<GameUi::UiSlider>(ui.slider, GameUi::UiSlider{.maxValue = 10.0F});
+    ui.bar = make("Bar", {});
+    m_scene.registry().emplace<GameUi::UiProgressBar>(ui.bar);
+    std::unique_ptr<ScriptScene> scene = scripts();
+    ASSERT_TRUE(scene->build().empty());
+    const std::array<GameUi::UiEvent, 2> events{
+        GameUi::UiEvent{.kind = GameUi::UiEventKind::Click, .entity = ui.button},
+        GameUi::UiEvent{.kind = GameUi::UiEventKind::ValueChanged, .entity = ui.slider, .value = 4.0}};
+    scene->dispatchUiEvents(events);
+    EXPECT_EQ(scene->errors().size(), 0U);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(ui.button).name, "clicked");
+    EXPECT_FALSE(m_scene.registry().get<GameUi::UiButton>(ui.button).interactable);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(ui.slider).name, "value 4.0");
+    EXPECT_EQ(m_scene.registry().get<GameUi::UiSlider>(ui.slider).value, 5.0F);
+    EXPECT_EQ(m_scene.registry().get<GameUi::UiProgressBar>(ui.bar).value, 0.8F);
+}
+
+// #288 T14 in C#: OnClick and OnValueChanged(double), Entity.UiValue, SetUiValue and SetInteractable; a widget call on
+//           an entity without a widget is an error.
+TEST_F(CSharpUi, WidgetEvents)
+{
+    const AssetId script = addScript("Scripts/Widget.cs", R"(
+public class Widget : Script
+{
+    public void OnClick()
+    {
+        Entity.SetName("clicked");
+        Entity.SetInteractable(false);
+    }
+    public void OnValueChanged(double value)
+    {
+        Entity.SetUiValue(20);
+        Entity.SetName("value " + value + " now " + Entity.UiValue());
+        Entity.SetUiValue(value);
+    }
+}
+)");
+    UiWidgetEntities ui;
+    ui.button = make("Button", {script});
+    m_scene.registry().emplace<GameUi::UiButton>(ui.button);
+    ui.slider = make("Slider", {script});
+    m_scene.registry().emplace<GameUi::UiSlider>(ui.slider, GameUi::UiSlider{.maxValue = 10.0F});
+    ui.bar = make("Bar", {script});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    const std::array<GameUi::UiEvent, 3> events{
+        GameUi::UiEvent{.kind = GameUi::UiEventKind::Click, .entity = ui.button},
+        GameUi::UiEvent{.kind = GameUi::UiEventKind::ValueChanged, .entity = ui.slider, .value = 3.0},
+        GameUi::UiEvent{.kind = GameUi::UiEventKind::Click, .entity = ui.bar}}; // not a widget: SetInteractable fails
+    scene->dispatchUiEvents(events);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(ui.button).name, "clicked");
+    EXPECT_FALSE(m_scene.registry().get<GameUi::UiButton>(ui.button).interactable);
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(ui.slider).name, "value 3 now 10") << "clamped to 10";
+    EXPECT_EQ(m_scene.registry().get<GameUi::UiSlider>(ui.slider).value, 3.0F);
+    EXPECT_EQ(scene->stoppedCount(), 1U) << "the bar's instance";
+    ASSERT_EQ(scene->errors().size(), 1U);
+    EXPECT_NE(scene->errors()[0].find("no UiButton"), std::string::npos) << scene->errors()[0];
 }

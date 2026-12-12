@@ -6,6 +6,7 @@
 #include <Meow2/Assets/Gltf/GltfImporter.h>
 #include <Meow2/Assets/SceneFile.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
+#include <Meow2/GameUi/UiWidgets.h>
 #include <Meow2/Math/Transform.h>
 
 #include <algorithm>
@@ -200,6 +201,7 @@ std::vector<GameUi::UiQuad> SceneView::gatherUi(std::uint32_t width, std::uint32
     {
         return quads; // the material library is made by gather(), when the scene was loaded
     }
+    GameUi::applyUiWidgets(*m_world); // fills, handles and checkmarks follow the saved values
     GameUi::layoutUi(*m_world, static_cast<float>(width), static_cast<float>(height), m_uiElements);
     if (m_uiElements.empty())
     {

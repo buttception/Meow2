@@ -222,7 +222,8 @@ meow2_add_test_suite(
         GameUi/UiLayoutTests.cpp
         GameUi/UiRectEditTests.cpp
         GameUi/UiTestScene.h
-        GameUi/UiTextTests.cpp)
+        GameUi/UiTextTests.cpp
+        GameUi/UiWidgetsTests.cpp)
 target_include_directories(Meow2EngineGameUiTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Audio: AudioSystem on its Manual output, sound settings, the components and AudioScene; skipped without sound.

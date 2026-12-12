@@ -587,7 +587,7 @@ TEST_F(UiCommands, CreateAndLayout)
     const QString outside = ok(m_commands, u"entity.create", {{u"name"_s, u"World"_s}}).value(u"id").toString();
     EXPECT_FALSE(m_commands.execute(u"ui.create", {{u"kind"_s, u"image"_s}, {u"parent"_s, outside}}))
         << "not under a canvas";
-    EXPECT_FALSE(m_commands.execute(u"ui.create", {{u"kind"_s, u"button"_s}})) << "not a kind (yet)";
+    EXPECT_FALSE(m_commands.execute(u"ui.create", {{u"kind"_s, u"dropdown"_s}})) << "not a kind (yet)";
     EXPECT_FALSE(m_commands.execute(u"ui.layout", {{u"width"_s, 0}}));
 
     ok(m_commands, u"edit.undo"); // the World entity
@@ -691,4 +691,58 @@ TEST_F(UiCommands, AnchorPreset)
     EXPECT_FALSE(m_commands.execute(
         u"ui.anchorPreset", {{u"id"_s, made.value(u"canvas").toString()}, {u"x"_s, u"left"_s}, {u"y"_s, u"top"_s}}))
         << "a canvas has no anchors";
+}
+
+// #288 T15: ui.create makes a button, toggle, slider and progress bar with their parts wired to the widget; undo
+//           removes the widget and its parts; ui.press is refused outside Play.
+TEST_F(UiCommands, CreateWidgets)
+{
+    using namespace Meow2::GameUi;
+    const auto& registry = m_world.scene().registry();
+    const auto named = [this, &registry](entt::entity entity)
+    {
+        return registry.valid(entity) ? registry.get<Meow2::Scene::NameComponent>(entity).name : std::string{};
+    };
+    const std::size_t before = registry.view<Meow2::Scene::NameComponent>().size();
+
+    const QString buttonId = ok(m_commands, u"ui.create", {{u"kind"_s, u"button"_s}}).value(u"id").toString();
+    const entt::entity button = entityOf(m_world, buttonId);
+    EXPECT_TRUE(registry.all_of<UiButton>(button));
+    EXPECT_TRUE(registry.all_of<UiColorTint>(button));
+    EXPECT_EQ(named(button), "Button");
+    EXPECT_FALSE(m_commands.execute(u"ui.press", {{u"id"_s, buttonId}})) << "only while playing";
+
+    const entt::entity toggle =
+        entityOf(m_world, ok(m_commands, u"ui.create", {{u"kind"_s, u"toggle"_s}}).value(u"id").toString());
+    const UiToggle& toggleData = registry.get<UiToggle>(toggle);
+    EXPECT_EQ(named(toggleData.checkmark), "Checkmark");
+    EXPECT_FALSE(registry.get<UiRect>(toggleData.checkmark).visible) << "off at first";
+    EXPECT_EQ(named(registry.get<UiColorTint>(toggle).target), "Background");
+
+    const entt::entity slider =
+        entityOf(m_world, ok(m_commands, u"ui.create", {{u"kind"_s, u"slider"_s}}).value(u"id").toString());
+    const UiSlider& sliderData = registry.get<UiSlider>(slider);
+    EXPECT_EQ(named(sliderData.fill), "Fill");
+    EXPECT_EQ(named(sliderData.handle), "Handle");
+    EXPECT_FLOAT_EQ(sliderData.value, 0.5F);
+
+    const QString barId =
+        ok(m_commands, u"ui.create", {{u"kind"_s, u"progressBar"_s}, {u"name"_s, u"Health"_s}}).value(u"id").toString();
+    const entt::entity bar = entityOf(m_world, barId);
+    EXPECT_EQ(named(bar), "Health");
+    EXPECT_EQ(named(registry.get<UiProgressBar>(bar).fill), "Fill");
+
+    // The fills follow the values once laid out: half the slider's width.
+    ok(m_commands, u"component.setField",
+       {{u"id"_s, barId}, {u"component"_s, u"UiProgressBar"_s}, {u"field"_s, u"value"_s}, {u"value"_s, 0.25}});
+    ok(m_commands, u"ui.layout", {});
+    static_cast<void>(m_world.buildUi(1920, 1080));
+    EXPECT_FLOAT_EQ(registry.get<UiRect>(registry.get<UiProgressBar>(bar).fill).anchorMaxX, 0.25F);
+
+    ok(m_commands, u"edit.undo"); // the value
+    ok(m_commands, u"edit.undo"); // the progress bar and its parts
+    EXPECT_FALSE(registry.valid(bar));
+    EXPECT_FALSE(m_commands.execute(u"ui.create", {{u"kind"_s, u"dropdown"_s}}));
+    // A canvas, then 2 + 4 + 4 entities for the button, toggle and slider.
+    EXPECT_EQ(registry.view<Meow2::Scene::NameComponent>().size(), before + 1 + 2 + 4 + 4);
 }

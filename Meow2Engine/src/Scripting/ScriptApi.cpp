@@ -5,6 +5,7 @@
 #include <Meow2/Audio/AudioScene.h>
 #include <Meow2/Audio/AudioSystem.h>
 #include <Meow2/GameUi/UiComponents.h>
+#include <Meow2/GameUi/UiWidgets.h>
 #include <Meow2/Physics/PhysicsScene.h>
 #include <Meow2/Physics/PhysicsWorld.h>
 #include <Meow2/Physics2D/PhysicsScene2D.h>
@@ -1258,6 +1259,53 @@ Result<ScriptValue> entitySetText(ApiContext& context, Arguments arguments)
     return ScriptValue{};
 }
 
+Result<ScriptValue> entityUiValue(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const std::optional<double> value = GameUi::widgetValue(context.scene, entity);
+    if (!value)
+    {
+        return fail(ErrorCode::InvalidArgument, "the entity has no UiSlider, UiToggle or UiProgressBar");
+    }
+    return *value;
+}
+
+Result<ScriptValue> entitySetUiValue(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    // Set from code, so no onValueChanged: a script reacting to its own change would loop (as Unity's
+    // SetValueWithoutNotify).
+    if (!GameUi::setWidgetValue(context.scene, entity, std::get<double>(arguments[1])))
+    {
+        return fail(ErrorCode::InvalidArgument, "the entity has no UiSlider, UiToggle or UiProgressBar");
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entitySetInteractable(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    auto& registry = context.scene.registry();
+    const bool on = std::get<bool>(arguments[1]);
+    if (auto* button = registry.try_get<GameUi::UiButton>(entity))
+    {
+        button->interactable = on;
+    }
+    else if (auto* toggle = registry.try_get<GameUi::UiToggle>(entity))
+    {
+        toggle->interactable = on;
+    }
+    else if (auto* slider = registry.try_get<GameUi::UiSlider>(entity))
+    {
+        slider->interactable = on;
+    }
+    else
+    {
+        return fail(ErrorCode::InvalidArgument, "the entity has no UiButton, UiToggle or UiSlider");
+    }
+    return ScriptValue{};
+}
+
 Result<ScriptValue> entitySetSoundVolume(ApiContext& context, Arguments arguments)
 {
     MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
@@ -1632,6 +1680,25 @@ std::span<const ApiFunction> scriptApi()
          {c_self, {"text", String}},
          Nil,
          entitySetText},
+        {"entity",
+         "uiValue",
+         "Its UI widget's value: a UiSlider's, a UiToggle's 1 or 0, a UiProgressBar's 0..1 (an error without one).",
+         {c_self},
+         Number,
+         entityUiValue},
+        {"entity",
+         "setUiValue",
+         "Sets its UI widget's value (clamped to its range; a toggle is on when non-zero) without calling "
+         "onValueChanged.",
+         {c_self, {"value", Number}},
+         Nil,
+         entitySetUiValue},
+        {"entity",
+         "setInteractable",
+         "Turns its UiButton, UiToggle or UiSlider on or off; off, it ignores the pointer and focus.",
+         {c_self, {"interactable", Bool}},
+         Nil,
+         entitySetInteractable},
         {"entity",
          "setVelocity",
          "Sets its body's velocity in m/s.",

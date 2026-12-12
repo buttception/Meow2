@@ -749,8 +749,10 @@ void EditorMainWindow::createMenusAndToolbar()
     edit->addAction(createEntity);
     // Game UI: elements go under the scene's first canvas, which is made when there's none (ui.create).
     QMenu* createUi = edit->addMenu(u"Create UI"_s);
-    for (const auto& [label, kind] : {std::pair{u"Canvas"_s, u"canvas"_s}, std::pair{u"Image"_s, u"image"_s},
-                                      std::pair{u"Text"_s, u"text"_s}, std::pair{u"Rect"_s, u"rect"_s}})
+    for (const auto& [label, kind] :
+         {std::pair{u"Canvas"_s, u"canvas"_s}, std::pair{u"Image"_s, u"image"_s}, std::pair{u"Text"_s, u"text"_s},
+          std::pair{u"Rect"_s, u"rect"_s}, std::pair{u"Button"_s, u"button"_s}, std::pair{u"Toggle"_s, u"toggle"_s},
+          std::pair{u"Slider"_s, u"slider"_s}, std::pair{u"Progress bar"_s, u"progressBar"_s}})
     {
         createUi->addAction(addCommandAction(label, u"ui.create"_s, {{u"kind"_s, kind}}));
     }

@@ -2,7 +2,8 @@
 
 /// @file
 /// @brief The game UI components (Unity's uGUI model): a UiCanvas at the root, UiRect on every element (anchors,
-///        pivot, size), UiImage and UiText to draw, UiLayoutGroup and UiLayoutElement to arrange children.
+///        pivot, size), UiImage and UiText to draw, UiLayoutGroup and UiLayoutElement to arrange children, and the
+///        widgets: UiButton, UiToggle, UiSlider, UiProgressBar, tinted by UiColorTint.
 
 #include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Math/Color.h>
@@ -72,6 +73,15 @@ enum class UiAlignment : std::uint8_t
     BottomLeft,   ///< Bottom left.
     BottomCenter, ///< Bottom, centred across.
     BottomRight,  ///< Bottom right.
+};
+
+/// @brief Which way a slider's or progress bar's value grows.
+enum class UiDirection : std::uint8_t
+{
+    LeftToRight, ///< The minimum at the left.
+    RightToLeft, ///< The minimum at the right.
+    BottomToTop, ///< The minimum at the bottom.
+    TopToBottom, ///< The minimum at the top.
 };
 
 /// @brief The root of a UI: its children with a UiRect are laid out over the whole screen and drawn on top of the
@@ -184,6 +194,60 @@ struct UiLayoutElement
     bool ignoreLayout = false;    ///< Placed by its own UiRect, as if not in the group.
 };
 
+/// @brief A button: a click (a press and release on it, or submit while it has focus) calls `onClick()` in its
+///        entity's scripts. A component: plain data.
+struct UiButton
+{
+    bool interactable = true; ///< Off, it ignores the pointer and focus and is drawn with its tint's disabled colour.
+};
+
+/// @brief An on/off switch: a click flips `isOn`, shows or hides the checkmark and calls `onValueChanged(value)`
+///        (1 or 0) in its scripts. A component: plain data.
+struct UiToggle
+{
+    bool isOn = false;                   ///< Whether it's on.
+    bool interactable = true;            ///< Off, it ignores the pointer and focus.
+    entt::entity checkmark = entt::null; ///< Shown (UiRect::visible) while on; none: nothing to show.
+};
+
+/// @brief A slider: dragging along it, or left and right (up and down) while it has focus, sets `value` and calls
+///        `onValueChanged(value)` in its scripts. A component: plain data.
+///
+/// The fill's anchors are set to cover the slider from the minimum end to the value, and the handle's anchors to
+/// the value's point (applyUiWidgets()), as Unity's Slider drives them.
+struct UiSlider
+{
+    float value = 0.0F;                               ///< In minValue..maxValue.
+    float minValue = 0.0F;                            ///< The lowest value.
+    float maxValue = 1.0F;                            ///< The highest value; > minValue.
+    bool wholeNumbers = false;                        ///< Values are whole numbers.
+    UiDirection direction = UiDirection::LeftToRight; ///< Which way the value grows.
+    entt::entity fill = entt::null;                   ///< Stretched from the minimum end to the value; none: no fill.
+    entt::entity handle = entt::null;                 ///< Anchored at the value; none: no handle.
+    bool interactable = true;                         ///< Off, it ignores the pointer and focus.
+};
+
+/// @brief A bar that shows a value, 0..1 (health, loading): its fill covers that much of it. Not interactive. A
+///        component: plain data.
+struct UiProgressBar
+{
+    float value = 0.0F;                               ///< 0..1.
+    UiDirection direction = UiDirection::LeftToRight; ///< Which way it fills.
+    entt::entity fill = entt::null;                   ///< Stretched over the filled part; none: nothing to show.
+};
+
+/// @brief Tints an image by its widget's state, multiplied with the image's own colour (Unity's Color Tint
+///        transition). Goes on the widget (a UiButton, UiToggle or UiSlider). A component: plain data.
+struct UiColorTint
+{
+    entt::entity target = entt::null;           ///< The element whose UiImage is tinted; none: the widget's own.
+    Math::Color normal{1.0F, 1.0F, 1.0F, 1.0F}; ///< Nothing happening.
+    Math::Color highlighted{0.96F, 0.96F, 0.96F, 1.0F}; ///< The pointer over it.
+    Math::Color pressed{0.78F, 0.78F, 0.78F, 1.0F};     ///< Held down.
+    Math::Color selected{0.96F, 0.96F, 0.96F, 1.0F};    ///< It has the focus (keyboard and gamepad).
+    Math::Color disabled{0.78F, 0.78F, 0.78F, 0.5F};    ///< Not interactable.
+};
+
 /// @brief Registers the UI components with a component registry, for scene files, the inspector and MCP.
 /// @param registry The registry.
 void registerUiComponents(Scene::ComponentRegistry& registry);
@@ -235,6 +299,15 @@ struct Meow2::Scene::EnumNames<Meow2::GameUi::UiLayoutKind>
 {
     /// @brief By value.
     static constexpr std::array<std::string_view, 3> c_names{"horizontal", "vertical", "grid"};
+};
+
+/// @brief Names of GameUi::UiDirection's values.
+template <>
+struct Meow2::Scene::EnumNames<Meow2::GameUi::UiDirection>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 4> c_names{"leftToRight", "rightToLeft", "bottomToTop",
+                                                             "topToBottom"};
 };
 
 /// @brief Names of GameUi::UiAlignment's values.

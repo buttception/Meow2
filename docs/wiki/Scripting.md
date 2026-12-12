@@ -126,6 +126,8 @@ function Pickup:onTriggerEnter(other) other:destroy() end  -- a sensor Collider
   `onCollisionExit(other)`, `onTriggerEnter(other)` and `onTriggerExit(other)` (both the sensor and the body hear it).
   `other` is nil when that entity is gone, also when an earlier callback of the same step destroyed it (C#:
   `Entity.None`). 3D events come first, then 2D, each in the world's order.
+- **Game UI events** before `onUpdate`, to the widget's scripts: `onClick()` for a button, `onValueChanged(value)` for
+  a toggle (1 or 0) or a slider ([GameUi](GameUi.md#widgets-and-input)).
 
 ## Sound
 
@@ -151,7 +153,7 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 
 | Module | Functions |
 |---|---|
-| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)` ([GameUi](GameUi.md)) |
+| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)` ([GameUi](GameUi.md)) |
 | `scene` | `find(name)`, `findById(id)`, `create(name)` |
 | `input` | `isDown(key)`, `wasPressed(key)`, `wasReleased(key)` |
 | `time` | `delta()`, `seconds()` |

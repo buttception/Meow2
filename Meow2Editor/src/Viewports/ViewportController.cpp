@@ -283,6 +283,51 @@ std::pair<float, float> ViewportController::cursorPixels() const
     return {at.x * ratio, at.y * ratio};
 }
 
+GameUi::UiPointerInput ViewportController::gameUiPointer(std::uint32_t width, std::uint32_t height) const
+{
+    using Input::MouseButton;
+    if (m_deps.inputSource.activeViewport() != &m_deps.gameViewport)
+    {
+        return {};
+    }
+    const Input::InputSystem& input = m_deps.input;
+    const auto ratio = static_cast<float>(m_deps.gameViewport.devicePixelRatioF());
+    const Input::Vec2 at = input.mousePosition();
+    const float x = at.x * ratio;
+    const float y = at.y * ratio;
+    return {.inside = x >= 0.0F && y >= 0.0F && x < static_cast<float>(width) && y < static_cast<float>(height),
+            .x = x,
+            .y = y,
+            .down = input.isDown(MouseButton::Left),
+            .pressed = input.wasPressed(MouseButton::Left),
+            .released = input.wasReleased(MouseButton::Left)};
+}
+
+GameUi::UiNavigationInput ViewportController::gameUiNavigation() const
+{
+    using Input::GamepadButton;
+    using Input::Key;
+    if (m_deps.inputSource.activeViewport() != &m_deps.gameViewport)
+    {
+        return {};
+    }
+    const Input::InputSystem& input = m_deps.input;
+    bool left = input.wasPressed(Key::Left);
+    bool right = input.wasPressed(Key::Right);
+    bool up = input.wasPressed(Key::Up);
+    bool down = input.wasPressed(Key::Down);
+    bool submit = input.wasPressed(Key::Return) || input.wasPressed(Key::KeypadEnter);
+    for (const Input::GamepadId pad : input.connectedGamepads())
+    {
+        left = left || input.wasPressed(pad, GamepadButton::DpadLeft);
+        right = right || input.wasPressed(pad, GamepadButton::DpadRight);
+        up = up || input.wasPressed(pad, GamepadButton::DpadUp);
+        down = down || input.wasPressed(pad, GamepadButton::DpadDown);
+        submit = submit || input.wasPressed(pad, GamepadButton::South);
+    }
+    return {.moveX = (right ? 1 : 0) - (left ? 1 : 0), .moveY = (up ? 1 : 0) - (down ? 1 : 0), .submit = submit};
+}
+
 std::optional<entt::entity> ViewportController::gizmoTarget() const
 {
     const std::vector<EntityId> selection = m_deps.sceneEditor.selection();
@@ -939,6 +984,11 @@ void ViewportController::tick(float deltaSeconds)
         }
         // The game UI in the game viewport's pixels; the selected elements framed while editing (not in Play).
         const auto [width, height] = sizeOf(m_deps.gameViewport);
+        if (m_deps.world.playing())
+        {
+            // On the layout the last frame drew, so what's clicked is what was seen.
+            m_deps.world.interactUi(gameUiPointer(width, height), gameUiNavigation());
+        }
         renderer->setUi(
             *m_gameViewport,
             m_deps.world.buildUi(width, height, m_deps.world.playing() ? std::span<const EntityId>{} : selection));

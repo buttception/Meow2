@@ -20,6 +20,7 @@
 
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/GameUi/UiLayout.h>
+#include <Meow2/GameUi/UiWidgets.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 
 #include <cstdint>
@@ -255,6 +256,15 @@ private:
     /// @brief The cursor in the editor viewport's pixels.
     /// @return x and y.
     [[nodiscard]] std::pair<float, float> cursorPixels() const;
+    /// @brief The pointer over the game viewport for its game UI: the left button while the game viewport has focus.
+    /// @param width  The game viewport's width in pixels.
+    /// @param height Its height.
+    /// @return The pointer; not inside without focus.
+    [[nodiscard]] GameUi::UiPointerInput gameUiPointer(std::uint32_t width, std::uint32_t height) const;
+    /// @brief The game UI's navigation while the game viewport has focus: the arrows and the D-pad move, Enter and the
+    ///        gamepad's South button submit.
+    /// @return This frame's moves and submit; none without focus.
+    [[nodiscard]] GameUi::UiNavigationInput gameUiNavigation() const;
 
     ViewportControllerDeps m_deps;
     DebugTools m_debugTools;     ///< The debug.* and stats.frame commands; applied to the renderer each frame.

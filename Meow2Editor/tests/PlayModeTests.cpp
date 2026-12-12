@@ -815,3 +815,88 @@ TEST_F(PlayModeTest, PlaysAudio)
     EXPECT_EQ(ok(m_commands, u"audio.state").value(u"voices").toInt(), 0) << "Stop silences the scene";
     EXPECT_FALSE(ok(m_commands, u"audio.state").value(u"paused").toBool());
 }
+
+// #288 T16: in Play, ui.press and a click in the game view's UI reach the button's script (onClick), a toggle's
+//           value its onValueChanged; paused, clicks are dropped; ui.press is refused after Stop.
+TEST_F(PlayModeTest, UiPressReachesScripts)
+{
+    if (!Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::Lua))
+    {
+        GTEST_SKIP() << "built without Lua (MEOW2_SCRIPTING_LUA)";
+    }
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Editor::PlayMode play{{.commands = m_commands,
+                                  .history = m_history,
+                                  .world = m_world,
+                                  .jobs = m_jobs,
+                                  .physics = &physics,
+                                  .log = m_log,
+                                  .input = &m_input,
+                                  .physics2D = nullptr}};
+    Meow2::Editor::AssetCommands assets{{.commands = m_commands,
+                                         .document = *m_document,
+                                         .assets = m_assets,
+                                         .world = m_world,
+                                         .jobs = m_jobs,
+                                         .log = m_log}};
+    std::filesystem::create_directories(m_project / "Assets");
+    const QString script =
+        ok(m_commands, u"script.create", {{u"path"_s, u"Assets/Counter.lua"_s}}).value(u"id").toString();
+    {
+        std::ofstream file(m_project / "Assets" / "Counter.lua", std::ios::binary | std::ios::trunc);
+        file << R"(
+local Counter = {}
+function Counter:onStart() self.clicks = 0 end
+function Counter:onClick()
+    self.clicks = self.clicks + 1
+    self.entity:setName("clicks " .. self.clicks)
+end
+function Counter:onValueChanged(value) self.entity:setName("value " .. value) end
+return Counter
+)";
+    }
+    const QString button = ok(m_commands, u"ui.create", {{u"kind"_s, u"button"_s}}).value(u"id").toString();
+    const QString toggle = ok(m_commands, u"ui.create", {{u"kind"_s, u"toggle"_s}}).value(u"id").toString();
+    for (const QString& id : {button, toggle})
+    {
+        ok(m_commands, u"component.add", {{u"id"_s, id}, {u"component"_s, u"Script"_s}});
+        setField(m_commands, id, u"Script"_s, u"scripts"_s, QJsonArray{script});
+    }
+    setField(m_commands, toggle, u"UiRect"_s, u"y"_s, 200.0); // out of the button's way
+
+    const Meow2::Result<QJsonValue> started = m_commands.execute(u"play.start");
+    if (!started && started.error().code == Meow2::ErrorCode::Unsupported)
+    {
+        GTEST_SKIP() << "built without physics (MEOW2_PHYSICS_BACKEND=None)";
+    }
+    ASSERT_TRUE(started) << started.error().message;
+    const auto name = [this](const QString& id)
+    {
+        return m_world.scene().registry().get<Meow2::Scene::NameComponent>(entityOf(m_world, id)).name;
+    };
+
+    ok(m_commands, u"ui.press", {{u"id"_s, button}});
+    play.update(1.0F / 60.0F);
+    EXPECT_EQ(name(button), "clicks 1");
+    const QJsonObject pressed = ok(m_commands, u"ui.press", {{u"id"_s, toggle}});
+    EXPECT_EQ(pressed.value(u"value").toDouble(), 1.0);
+    play.update(1.0F / 60.0F);
+    EXPECT_EQ(name(toggle), "value 1.0");
+
+    // A click in the game view: the button sits at the middle of a 1920 × 1080 view.
+    static_cast<void>(m_world.buildUi(1920, 1080));
+    m_world.interactUi({.inside = true, .x = 960.0F, .y = 540.0F, .down = true, .pressed = true}, {});
+    m_world.interactUi({.inside = true, .x = 960.0F, .y = 540.0F, .released = true}, {});
+    play.update(1.0F / 60.0F);
+    EXPECT_EQ(name(button), "clicks 2");
+
+    ok(m_commands, u"play.pause");
+    ok(m_commands, u"ui.press", {{u"id"_s, button}});
+    play.update(1.0F / 60.0F);
+    ok(m_commands, u"play.resume");
+    play.update(1.0F / 60.0F);
+    EXPECT_EQ(name(button), "clicks 2") << "the paused click was dropped";
+
+    ok(m_commands, u"play.stop");
+    EXPECT_FALSE(m_commands.execute(u"ui.press", {{u"id"_s, button}}));
+}

@@ -358,8 +358,8 @@ Owner decisions 2026-12-06: **miniaudio** (submodule, approved); planned as one 
 
 Owner decisions 2026-12-12: text through **stb_truetype** as signed distance fields; UI made of **entities with UI components** (uGUI-style), so it lives in scenes, the Inspector, scripts and MCP; **anchors and layout groups**; every common widget. Planned as three PRs.
 
-- 🟨 **PR 1 Canvas, layout, images and text** — #286: `UiCanvas` (scaled from a reference resolution), `UiRect` (anchors, pivot), `UiImage` (9-slice), `UiText` (SDF fonts from `.ttf`/`.otf` assets, outline, shadow, wrapping), `UiLayoutGroup` and `UiLayoutElement`; `UiPass` after the tone map with clip rectangles; drawn by the editor's game viewport and Meow2Renderer; `ui.create`, `ui.layout`, `font.info`; scripts set text
-- **PR 2 Input and widgets**: focus and navigation (mouse, keyboard, gamepad), button, toggle, slider, progress bar, script events
+- ✅ **PR 1 Canvas, layout, images and text** — #286 / PR #287: `UiCanvas` (scaled from a reference resolution), `UiRect` (anchors, pivot), `UiImage` (9-slice), `UiText` (SDF fonts from `.ttf`/`.otf` assets, outline, shadow, wrapping), `UiLayoutGroup` and `UiLayoutElement`; `UiPass` after the tone map with clip rectangles; drawn by the editor's game viewport and Meow2Renderer; `ui.create`, `ui.layout`, `font.info`; scripts set text
+- ✅ **PR 2 Canvas editing, input and widgets** — #288 / PR #289: Unity-style canvas editing in the editor viewport (the UI view, the Rect tool, anchor presets; owner request 2026-12-12); focus and navigation (mouse, keyboard, gamepad), button, toggle, slider, progress bar, colour tints, script events
 - **PR 3 Text input, scrolling and close**: a text input field, scroll views with clipping, drop-downs; closing PR bumps the version to **0.13.0**
 
 ## M13 — Export ⬜
@@ -451,3 +451,4 @@ Owner decisions 2026-12-12: text through **stb_truetype** as signed distance fie
 - 2026-12-06 — M11 done (0.12.0): sound on miniaudio, sound assets, sources, scripts and the editor (#282 / PR #283).
 - 2026-12-06 — Owner request: M11 continues with PR 2 (#284 / PR #285: bus fades, ducking and effects, sound groups and variation, 2D sound, the Audio dock), which closes it instead; `v0.12.0` is tagged on its merge.
 - 2026-12-12 — M12 planned as three PRs (owner decisions: SDF text through stb_truetype, UI entities and components, anchors and layout groups, all common widgets); PR 1 canvas, layout, images and text (#286).
+- 2026-12-12 — M12 PR 2 gains Unity-style canvas editing (owner request): the UI view, the Rect tool and anchor presets, with the widgets (#288 / PR #289).

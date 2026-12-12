@@ -1,6 +1,6 @@
 # Game UI
 
-The built-in UI that games draw over the scene: health bars, scores, menus. It's made of entities with UI components, like the rest of a scene, so it's saved in the `.m2scene`, edited in the Inspector, driven by scripts and built by agents over MCP. This is M12's first part (#286): canvases, layout, images and text. Buttons, toggles, sliders, input focus (PR 2) and text fields, scroll views and drop-downs (PR 3) come next.
+The built-in UI that games draw over the scene: health bars, scores, menus. It's made of entities with UI components, like the rest of a scene, so it's saved in the `.m2scene`, edited in the Inspector, driven by scripts and built by agents over MCP. M12's first part (#286) made canvases, layout, images and text; the second (#288) adds the widgets (buttons, toggles, sliders, progress bars), input and focus, and Unity-style editing of the canvas in the editor viewport. Text fields, scroll views and drop-downs (PR 3) come next.
 
 ## Quick start
 
@@ -17,6 +17,17 @@ end
 
 In C#: `Entity.SetText("Score: " + points)`, `Entity.Text()`.
 
+A button that counts its clicks: **Edit → Create UI → Button**, add a `Script` to it, and in the script:
+
+```lua
+function Counter:onClick()
+    self.clicks = (self.clicks or 0) + 1
+    self.entity:setName("clicked " .. self.clicks)
+end
+```
+
+Press **Play**, click the button in the game view (or tab to it with the arrows and press Enter).
+
 ## Components
 
 | Component | What it is |
@@ -27,6 +38,11 @@ In C#: `Entity.SetText("Score: " + points)`, `Entity.Text()`.
 | `UiText` | Text in a font (none: the engine's default font, Barlow Semi Condensed): size in canvas units, colour, alignment across and up/down, wrapping, line spacing, overflow (clip or not), outline, drop shadow. `\n` breaks a line. |
 | `UiLayoutGroup` | Places its children in a row, a column or a grid: padding, spacing, child alignment, whether children fill the cross direction; grids have a cell size and a column count (0: as many as fit). |
 | `UiLayoutElement` | How a child of a group is sized: preferred width and height, and a share of the spare space (flexible width and height); or `ignoreLayout`, to be placed by its own `UiRect`. |
+| `UiButton` | Clicked by a press and release on it (or Enter / the gamepad's A while it has the focus): its scripts' `onClick()`. `interactable` off, it ignores the pointer and focus. |
+| `UiToggle` | On or off (`isOn`); a click flips it and calls `onValueChanged(1 or 0)`. Its `checkmark` element is shown while it's on. |
+| `UiSlider` | A value in `minValue..maxValue` (optionally `wholeNumbers`) set by dragging along it or by left/right (up/down) while focused; `onValueChanged(value)`. Its `fill` is stretched from the minimum end to the value and its `handle` anchored at the value, along `direction`. |
+| `UiProgressBar` | Shows a value 0..1 with its `fill` (health, loading); not interactive. |
+| `UiColorTint` | Multiplies an image's colour (its `target`'s, or the widget's own) by the widget's state: normal, highlighted (pointer over it), pressed, selected (focused), disabled. |
 
 An element is an entity with a `UiRect` under a canvas (directly or through other elements). Hierarchy order is drawing order: a parent draws under its children, a later sibling over an earlier one.
 
@@ -55,7 +71,17 @@ Scene ──layoutUi(screen size)──► UiElement list ──buildUiQuads(tex
 2. **Quads** (`GameUi::buildUiQuads`, CPU): images become one quad (nine for 9-slice), text becomes one quad per glyph, its shadow's first. Each quad keeps the element's entity (for picking) and its clip rectangle. Textures and fonts are looked up through callbacks the app provides, so `GameUi` knows nothing about the GPU.
 3. **Drawing** (`Renderer::UiPass`, GPU): the quads go into a per-frame upload buffer (96 bytes each) and are drawn in one instanced draw, six vertices per quad, alpha-blended, no depth, straight onto the swapchain **after the tone map**, so UI colours are exactly what was asked for and the scene's exposure doesn't touch them. The pixel shader discards pixels outside a quad's clip rectangle: clipping costs no extra draws or scissor changes. Pipelines are made per target format, buffers per frame slot, and both are rebuilt after a Vulkan ↔ D3D12 switch.
 
-`GameUi::elementAt(elements, x, y)` returns the topmost element under a point; input (PR 2) is built on it.
+`GameUi::elementAt(elements, x, y)` returns the topmost element under a point; input is built on it (below).
+
+### Widgets and input
+
+Widgets are components on elements, and their parts (a slider's fill and handle, a toggle's checkmark) are ordinary elements they point to, as in Unity's uGUI:
+
+1. **`applyUiWidgets(scene)`**, before layout: each slider's and progress bar's fill gets anchors from its minimum end to the value (across, its anchors stay), each handle both anchors at the value, each checkmark `visible` while its toggle is on. Only fields that differ are written. So a value set by a script, the Inspector or a drag shows in the same frame, in the editor as in the game.
+2. **`UiInteraction::update(scene, elements, pointer, navigation, events)`**, once a frame on the last layout: the widget under the pointer is hovered (an element counts as the nearest interactable widget at or above it, so a button's label is the button); a press focuses it (a press on nothing drops the focus); a button clicks and a toggle flips when released over the widget it was pressed on (dragging off cancels); a slider follows the pointer from the press to the release, even off it. Arrow keys and the D-pad move the focus to the nearest widget that way, by the centres of their rectangles, with sideways distance counting double so a widget straight ahead wins; on a focused slider, moves along it step it (a tenth of its range, or 1). Enter and the gamepad's South button submit. It returns `UiEvent`s (click or value changed), which `ScriptScene::dispatchUiEvents` turns into `onClick()` and `onValueChanged(value)`.
+3. **Tints**: `buildUiQuads` takes the interaction's states, so a `UiColorTint` colours its target by state as the quads are built.
+
+Widget values set from code (`setUiValue`) don't call `onValueChanged`: a script reacting to its own change would loop (Unity's `SetValueWithoutNotify`).
 
 Meow2Renderer draws the UI of an opened `.m2scene`; the editor draws it in the game viewport (and, when not playing, frames the selected elements in orange).
 
@@ -74,13 +100,27 @@ Text is drawn from a **signed distance field** (SDF) atlas: each texel stores ho
 
 ## Editor and MCP
 
-- **Edit → Create UI → Canvas / Image / Text / Rect** runs `ui.create`; one undo step removes what it made (a canvas made along with it too).
+- **Edit → Create UI → Canvas / Image / Text / Rect / Button / Toggle / Slider / Progress bar** runs `ui.create`; widgets come with their parts (a button with a label; a toggle with a box, checkmark and label; a slider with a background, fill and handle; a progress bar with a background and fill), already wired and tinted. One undo step removes what it made (a canvas made along with it too).
+- **In Play**, the game viewport's UI takes the mouse and keys while it has focus, and the widgets' events reach the scripts before their `onUpdate`. Paused, clicks are dropped.
+
+### Editing the canvas (UI view)
+
+Unity's way of laying out a UI, in the editor viewport:
+
+- **The UI view**: the toolbar's **UI** button (`viewport.setUiView`), or **F** on a selected UI element (`viewport.focus`), shows the game UI flat in the editor viewport instead of the scene: the screen as a page at the game view's size (1920 × 1080 without one), framed with a margin. The wheel zooms around the cursor; the middle or right button, or Alt + left, pans. A click selects the element under it (Ctrl adds to the selection); F on something that isn't UI goes back to the scene.
+- **The Rect tool** (`RectTool`), on the selected element: drag inside to move, an edge or corner to resize (Shift keeps the proportions at a corner, Alt resizes around the centre), the circle to move the pivot (the rectangle stays), the four triangles to move the anchors (they snap to the parent's edges and middle; anchors at one point move together, apart each moves alone). Ctrl snaps: moves to 10 units, anchors to 0.05, the pivot to 0.5. An element placed by a layout group has no handles. A drag previews through `ui.setRect {preview: true}` and records one undo step on release.
+- **Anchor presets**: the Inspector's `UiRect` card has Unity's anchor grid: left / center / right / stretch across, top / middle / bottom / stretch down. A click keeps the element where it is; with **Shift** it also sets the pivot, with **Alt** it also moves the element to the anchors (filling the parent along a stretched axis). It runs `ui.anchorPreset`.
+- The maths lives in the engine (`Meow2/GameUi/UiRectEdit.h`): `fitRect` solves the UiRect fields that put an element at a rectangle with its anchors and pivot, `applyAnchorPreset` changes anchors keeping the rectangle.
 - Fonts show in the Assets dock with their own icon, and the Inspector's font field lists the project's fonts.
 - MCP commands:
 
 | Command | What it does |
 |---|---|
-| `ui.create {kind, name?, parent?, text?}` | Makes a `canvas`, `image`, `text` or `rect` (an empty rectangle, for layout groups) under `parent` or the scene's first canvas, making a canvas when there's none. Returns `{id, canvas}`. |
+| `ui.create {kind, name?, parent?, text?}` | Makes a `canvas`, `image`, `text`, `rect` (an empty rectangle, for layout groups), `button`, `toggle`, `slider` or `progressBar` under `parent` or the scene's first canvas, making a canvas when there's none. Returns `{id, canvas}`. |
+| `ui.setRect {id, rect, preview?, from?}` | Sets some of an element's `UiRect` fields (`anchorMinX` … `height`, `order`) in one undo step; `preview` changes them without recording, and `from` gives the values undo goes back to (a drag). |
+| `ui.anchorPreset {id, x, y, pivot?, position?}` | Unity's anchor grid: `x` left, center, right or stretch; `y` top, middle, bottom or stretch. Keeps the element where it is unless `position`; `pivot` moves the pivot too. |
+| `ui.press {id}` | While playing: presses a button or toggle as a click would; its scripts hear it next frame. |
+| `viewport.setUiView {enabled}` | The editor viewport's UI view on or off; `viewport.info` says `uiView` and the page's size and zoom. |
 | `ui.layout {width?, height?}` | The UI laid out for a screen (1920 × 1080 by default): each visible element's id, name, canvas, `x`, `y`, `width`, `height` in pixels (y down), the canvas's scale and its depth, in drawing order. |
 | `font.info {font}` | A font by ID or project path: family, `sdfSize`, `spread`, atlas size, glyph and kerning-pair counts, line height. |
 
@@ -93,13 +133,20 @@ Fields are changed with `component.setField` (`UiRect`, `UiImage`, `UiText`, …
 | `entity:text()` / `Entity.Text()` | Its `UiText`'s text. |
 | `entity:setText(text)` / `Entity.SetText(text)` | Changes it; a newline breaks the line. |
 
-On an entity without a `UiText` both are errors that stop that script instance. Every other field (colour, size, visibility) goes through `entity:set("UiText", "color", {…})` and friends.
+| `onClick()` / `OnClick()` | Called on a button's scripts when it's clicked. |
+| `onValueChanged(value)` / `OnValueChanged(double value)` | Called on a toggle's (1 or 0) or a slider's scripts when its value changes. |
+| `entity:uiValue()` / `Entity.UiValue()` | A slider's value, a toggle's 1 or 0, a progress bar's 0..1. |
+| `entity:setUiValue(v)` / `Entity.SetUiValue(v)` | Sets it, clamped to its range (a toggle is on when non-zero), without calling `onValueChanged`. |
+| `entity:setInteractable(on)` / `Entity.SetInteractable(on)` | Turns a button, toggle or slider on or off. |
+
+On an entity without the component they need these are errors that stop that script instance. Every other field (colour, size, visibility) goes through `entity:set("UiText", "color", {…})` and friends.
 
 ## Limits (for now)
 
-- No input yet: buttons, toggles, sliders and focus come in PR 2, text fields, scroll views and drop-downs in PR 3.
+- Text fields, scroll views and drop-downs come in PR 3; no drag-and-drop or rich text.
+- Navigation is by position only (no explicit up/down/left/right links per widget), and there's no mouse wheel for sliders.
+- Elements can't be rotated or scaled.
 - The game viewport draws nothing without a main camera, so the UI needs one too.
-- Elements can't be picked or moved with gizmos in the viewport yet: select them in the Hierarchy.
 - Text is left to right, one font per text, no rich text.
 
 ## Tests
@@ -114,9 +161,16 @@ On an entity without a `UiText` both are errors that stop that script instance. 
 | `RhiGpu.UiPassTest.DrawsTextAndImage` (gpu) | Solid, blended, textured, text (inside, outside, outline) and clipped quads on the GPU |
 | `Scripting.LuaUi.SetText`, `Scripting.CSharpUi.SetText` | `setText` / `text` from both languages |
 | `Editor.UiCommands.CreateAndLayout`, `Editor.FontCommands.Info` | The commands, their errors and undo |
+| `GameUi.UiRectEdit.FitRectPlacesExactly`, `AnchorPresets`, `UnitsAndParents` | Fitting a rectangle, anchor presets, boxes ↔ units, parents |
+| `Editor.UiCommands.SetRect`, `AnchorPreset`, `CreateWidgets` | `ui.setRect` (previews, `from`), `ui.anchorPreset`, widgets made by `ui.create` |
+| `Editor.RectToolPage.FrameAndZoom`, `Editor.RectToolTest.HitTests`, `MoveAndResize`, `PivotAndAnchors` | The UI view's page and every Rect tool handle |
+| `Editor.InspectorDockTest.AnchorPresetsAndUiView` | The anchor grid in the Inspector, the UI button and focus entering and leaving the UI view |
+| `GameUi.UiInteraction.ButtonClick`, `ToggleAndSlider`, `Navigation`, `GameUi.UiWidgets.FillsAndTints` | Clicks, drags, focus and navigation, fills and tints |
+| `Scripting.LuaUi.WidgetEvents`, `Scripting.CSharpUi.WidgetEvents` | `onClick`, `onValueChanged` and the value functions in both languages |
+| `Editor.PlayModeTest.UiPressReachesScripts` | `ui.press` and a click in Play reach the scripts; paused clicks dropped |
 
 ## Further reading
 
 - Chris Green, *Improved Alpha-Tested Magnification for Vector Textures and Special Effects* (Valve, SIGGRAPH 2007): distance-field text.
 - [stb_truetype](https://github.com/nothings/stb/blob/master/stb_truetype.h): the rasteriser, including `stbtt_GetGlyphSDF`.
-- Unity's [RectTransform](https://docs.unity3d.com/Packages/com.unity.ugui@2.0/manual/class-RectTransform.html) and [Canvas Scaler](https://docs.unity3d.com/Packages/com.unity.ugui@2.0/manual/script-CanvasScaler.html), which these components follow.
+- Unity's [RectTransform](https://docs.unity3d.com/Packages/com.unity.ugui@2.0/manual/class-RectTransform.html) and [Canvas Scaler](https://docs.unity3d.com/Packages/com.unity.ugui@2.0/manual/script-CanvasScaler.html), which these components follow, and its [Selectable navigation](https://docs.unity3d.com/Packages/com.unity.ugui@2.0/manual/script-SelectableNavigation.html).

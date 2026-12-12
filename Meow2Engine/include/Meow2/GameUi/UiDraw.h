@@ -24,6 +24,8 @@
 
 namespace Meow2::GameUi
 {
+struct UiStates;
+
 /// @brief What a UiQuad draws.
 enum class UiQuadKind : std::uint32_t
 {
@@ -82,9 +84,11 @@ using UiFontLookup = std::function<std::optional<UiFont>(AssetId)>;
 /// @param elements From layoutUi().
 /// @param textures Finds images' textures.
 /// @param fonts    Finds texts' fonts.
+/// @param states   Where the pointer and focus are: each UiColorTint multiplies its target's image colour by its
+///                 state's colour (UiInteraction::states()); null: tints show their normal (or disabled) colour.
 /// @param[out] out Cleared, then filled. Quads whose clip leaves nothing are left out.
 void buildUiQuads(const Scene::Scene& scene, std::span<const UiElement> elements, const UiTextureLookup& textures,
-                  const UiFontLookup& fonts, std::vector<UiQuad>& out);
+                  const UiFontLookup& fonts, std::vector<UiQuad>& out, const UiStates* states = nullptr);
 
 /// @brief The topmost element under a screen point: the last drawn whose box (inside its clip) holds it.
 /// @param elements From layoutUi(), in drawing order.

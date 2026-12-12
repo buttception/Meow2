@@ -91,5 +91,40 @@ void registerUiComponents(Scene::ComponentRegistry& registry)
                                field<E>("flexibleWidth", [](E& c) -> auto& { return c.flexibleWidth; }),
                                field<E>("flexibleHeight", [](E& c) -> auto& { return c.flexibleHeight; }),
                                field<E>("ignoreLayout", [](E& c) -> auto& { return c.ignoreLayout; })}));
+
+    using B = UiButton;
+    registry.add(component<B>("UiButton", 1, {field<B>("interactable", [](B& c) -> auto& { return c.interactable; })}));
+
+    using O = UiToggle;
+    registry.add(component<O>("UiToggle", 1,
+                              {field<O>("isOn", [](O& c) -> auto& { return c.isOn; }),
+                               field<O>("interactable", [](O& c) -> auto& { return c.interactable; }),
+                               field<O>("checkmark", [](O& c) -> auto& { return c.checkmark; })}));
+
+    using S = UiSlider;
+    registry.add(component<S>("UiSlider", 1,
+                              {field<S>("value", [](S& c) -> auto& { return c.value; }),
+                               field<S>("minValue", [](S& c) -> auto& { return c.minValue; }),
+                               field<S>("maxValue", [](S& c) -> auto& { return c.maxValue; }),
+                               field<S>("wholeNumbers", [](S& c) -> auto& { return c.wholeNumbers; }),
+                               field<S>("direction", [](S& c) -> auto& { return c.direction; }),
+                               field<S>("fill", [](S& c) -> auto& { return c.fill; }),
+                               field<S>("handle", [](S& c) -> auto& { return c.handle; }),
+                               field<S>("interactable", [](S& c) -> auto& { return c.interactable; })}));
+
+    using P = UiProgressBar;
+    registry.add(component<P>("UiProgressBar", 1,
+                              {field<P>("value", [](P& c) -> auto& { return c.value; }),
+                               field<P>("direction", [](P& c) -> auto& { return c.direction; }),
+                               field<P>("fill", [](P& c) -> auto& { return c.fill; })}));
+
+    using N = UiColorTint;
+    registry.add(component<N>("UiColorTint", 1,
+                              {field<N>("target", [](N& c) -> auto& { return c.target; }),
+                               field<N>("normal", [](N& c) -> auto& { return c.normal; }),
+                               field<N>("highlighted", [](N& c) -> auto& { return c.highlighted; }),
+                               field<N>("pressed", [](N& c) -> auto& { return c.pressed; }),
+                               field<N>("selected", [](N& c) -> auto& { return c.selected; }),
+                               field<N>("disabled", [](N& c) -> auto& { return c.disabled; })}));
 }
 } // namespace Meow2::GameUi

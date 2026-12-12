@@ -1,5 +1,5 @@
 /// @file
-/// @brief SceneEditor's game UI commands (`ui.create`, `ui.setRect`, `ui.anchorPreset`, `ui.layout`; SceneEditor.h).
+/// @brief SceneEditor's game UI commands (`ui.create`, `ui.setRect`, `ui.anchorPreset`, `ui.press`, `ui.layout`;
 
 #include "Commands/CommandSchema.h"
 #include "Editing/SceneEditor.h"
@@ -8,6 +8,7 @@
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/GameUi/UiLayout.h>
 #include <Meow2/GameUi/UiRectEdit.h>
+#include <Meow2/GameUi/UiWidgets.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
 #include <array>
@@ -71,7 +72,8 @@ entt::entity anyCanvas(const Scene::Scene& scene)
 QJsonObject kindSchema()
 {
     QJsonObject schema = propertySchema(u"string"_s, u"What to make."_s);
-    schema.insert(u"enum", QJsonArray{u"canvas"_s, u"image"_s, u"text"_s, u"rect"_s});
+    schema.insert(u"enum", QJsonArray{u"canvas"_s, u"image"_s, u"text"_s, u"rect"_s, u"button"_s, u"toggle"_s,
+                                      u"slider"_s, u"progressBar"_s});
     return schema;
 }
 
@@ -132,6 +134,88 @@ Result<GameUi::UiRect> withRectFields(GameUi::UiRect rect, const QJsonObject& va
 }
 } // namespace
 
+void SceneEditor::makeWidget(entt::entity element, const QString& kind)
+{
+    using namespace GameUi;
+    Scene::Scene& scene = m_deps.world.scene();
+    Scene::Scene::Registry& registry = scene.registry();
+    // Linear colours: a dark panel, a lighter track, the theme's red for what's filled, near-white for handles.
+    constexpr Math::Color c_panel{.r = 0.03F, .g = 0.03F, .b = 0.03F, .a = 1.0F};
+    constexpr Math::Color c_track{.r = 0.1F, .g = 0.1F, .b = 0.1F, .a = 1.0F};
+    constexpr Math::Color c_accent{.r = 0.75F, .g = 0.02F, .b = 0.02F, .a = 1.0F};
+    constexpr Math::Color c_light{.r = 0.9F, .g = 0.9F, .b = 0.9F, .a = 1.0F};
+    // A rectangle that fills its parent.
+    constexpr UiRect c_fill{
+        .anchorMinX = 0.0F, .anchorMinY = 0.0F, .anchorMaxX = 1.0F, .anchorMaxY = 1.0F, .width = 0.0F, .height = 0.0F};
+    const auto part = [&](entt::entity parent, const char* name, const UiRect& rect)
+    {
+        const entt::entity entity = scene.create(name);
+        m_deps.world.hierarchy().add(entity, {}, parent);
+        registry.emplace<UiRect>(entity, rect);
+        return entity;
+    };
+    const auto label = [&](entt::entity parent, const UiRect& rect, const char* text, UiAlignX alignX)
+    {
+        const entt::entity entity = part(parent, "Label", rect);
+        registry.emplace<UiText>(entity,
+                                 UiText{.text = text, .size = 24.0F, .alignX = alignX, .alignY = UiAlignY::Middle});
+        return entity;
+    };
+    if (kind == u"button")
+    {
+        registry.emplace<UiRect>(element, UiRect{.width = 160.0F, .height = 40.0F});
+        registry.emplace<UiImage>(element, UiImage{.color = c_track});
+        registry.emplace<UiButton>(element);
+        registry.emplace<UiColorTint>(element);
+        label(element, c_fill, "Button", UiAlignX::Center);
+    }
+    else if (kind == u"toggle")
+    {
+        registry.emplace<UiRect>(element, UiRect{.width = 200.0F, .height = 40.0F});
+        UiToggle toggle;
+        // The box at the left, middle; the checkmark inside it; the label in the rest.
+        const entt::entity box = part(
+            element, "Background",
+            UiRect{.anchorMinX = 0.0F, .anchorMaxX = 0.0F, .pivotX = 0.0F, .x = 4.0F, .width = 32.0F, .height = 32.0F});
+        registry.emplace<UiImage>(box, UiImage{.color = c_light});
+        toggle.checkmark = part(box, "Checkmark", UiRect{.width = 20.0F, .height = 20.0F, .visible = false});
+        registry.emplace<UiImage>(toggle.checkmark, UiImage{.color = c_accent});
+        UiRect rest = c_fill;
+        rest.x = 22.0F;
+        rest.width = -44.0F;
+        label(element, rest, "Toggle", UiAlignX::Left);
+        registry.emplace<UiToggle>(element, toggle);
+        registry.emplace<UiColorTint>(element, UiColorTint{.target = box});
+    }
+    else if (kind == u"slider")
+    {
+        registry.emplace<UiRect>(element, UiRect{.width = 300.0F, .height = 20.0F});
+        UiSlider slider{.value = 0.5F};
+        registry.emplace<UiImage>(part(element, "Background", c_fill), UiImage{.color = c_track});
+        UiRect fill = c_fill;
+        fill.anchorMaxX = 0.5F;
+        slider.fill = part(element, "Fill", fill);
+        registry.emplace<UiImage>(slider.fill, UiImage{.color = c_accent});
+        // The handle stands 5 units above and below the track.
+        slider.handle =
+            part(element, "Handle", UiRect{.anchorMinY = 0.0F, .anchorMaxY = 1.0F, .width = 20.0F, .height = 10.0F});
+        registry.emplace<UiImage>(slider.handle, UiImage{.color = c_light});
+        registry.emplace<UiSlider>(element, slider);
+        registry.emplace<UiColorTint>(element, UiColorTint{.target = slider.handle});
+    }
+    else // progressBar
+    {
+        registry.emplace<UiRect>(element, UiRect{.width = 300.0F, .height = 20.0F});
+        UiProgressBar bar{.value = 0.5F};
+        registry.emplace<UiImage>(part(element, "Background", c_fill), UiImage{.color = c_panel});
+        UiRect fill = c_fill;
+        fill.anchorMaxX = 0.5F;
+        bar.fill = part(element, "Fill", fill);
+        registry.emplace<UiImage>(bar.fill, UiImage{.color = c_accent});
+        registry.emplace<UiProgressBar>(element, bar);
+    }
+}
+
 void SceneEditor::registerUiCommands()
 {
     const auto add = [this](CommandInfo info, CommandHandler handler)
@@ -146,7 +230,10 @@ void SceneEditor::registerUiCommands()
              u"Creates a game UI element: a canvas (the screen, scaled from a reference resolution), an image (a "
              u"texture or a solid colour), a text, or an empty rectangle (for layout groups). An element goes under "
              u"`parent`, or the scene's first canvas; a canvas is made first when there's none. Returns its ID and "
-             u"the canvas's. Change its fields with component.setField (UiRect, UiImage, UiText, ...)."_s,
+             u"the canvas's. Widgets come with their parts: a button with a label, a toggle with a box, a checkmark "
+             u"and a "
+             u"label, a slider with a background, a fill and a handle, a progress bar with a background and a fill. "
+             u"Change fields with component.setField (UiRect, UiImage, UiText, UiSlider, ...)."_s,
          .parameters = objectSchema(
              {{.name = u"kind"_s, .schema = kindSchema(), .required = true},
               {.name = u"name"_s, .schema = propertySchema(u"string"_s, u"Its name."_s), .required = false},
@@ -159,9 +246,10 @@ void SceneEditor::registerUiCommands()
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
             const QString kind = parameters.value(u"kind").toString();
-            if (kind != u"canvas" && kind != u"image" && kind != u"text" && kind != u"rect")
+            if (!kindSchema().value(u"enum").toArray().contains(kind))
             {
-                return fail(ErrorCode::InvalidArgument, "kind is canvas, image, text or rect");
+                return fail(ErrorCode::InvalidArgument,
+                            "kind is canvas, image, text, rect, button, toggle, slider or progressBar");
             }
             Scene::Scene& scene = m_deps.world.scene();
             Scene::Scene::Registry& registry = scene.registry();
@@ -211,10 +299,15 @@ void SceneEditor::registerUiCommands()
             entt::entity element = canvas;
             if (kind != u"canvas")
             {
-                const QString defaultName = kind == u"image" ? u"Image"_s : kind == u"text" ? u"Text"_s : u"Rect"_s;
+                QString defaultName = kind;
+                defaultName[0] = defaultName[0].toUpper();
                 element = scene.create(parameters.value(u"name").toString(defaultName).toStdString());
                 m_deps.world.hierarchy().add(element, {}, parent);
-                if (kind == u"text")
+                if (kind == u"button" || kind == u"toggle" || kind == u"slider" || kind == u"progressBar")
+                {
+                    makeWidget(element, kind);
+                }
+                else if (kind == u"text")
                 {
                     registry.emplace<GameUi::UiRect>(element, GameUi::UiRect{.width = 400.0F, .height = 80.0F});
                     registry.emplace<GameUi::UiText>(
@@ -246,6 +339,41 @@ void SceneEditor::registerUiCommands()
                                                        {
                                                            restore(*made);
                                                        }}};
+        });
+
+    add({.name = u"ui.press"_s,
+         .description = u"While playing: presses a game UI button or toggle as a click or Enter would (it takes the "
+                        u"focus); its scripts' onClick (a button) or onValueChanged (a toggle) run in the next frame. "
+                        u"Set a slider with component.setField instead."_s,
+         .parameters = objectSchema({{.name = u"id"_s,
+                                      .schema = propertySchema(u"string"_s, u"The button's or toggle's ID."_s),
+                                      .required = true}}),
+         .isEnabled =
+             [this]
+         {
+             return m_deps.world.playing();
+         }},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            if (!m_deps.world.playing())
+            {
+                return fail(ErrorCode::InvalidArgument, "not playing");
+            }
+            Result<entt::entity> entity = entityParameter(parameters, u"id"_s);
+            if (!entity)
+            {
+                return Unexpected<Error>{entity.error()};
+            }
+            if (!m_deps.world.pressUi(*entity))
+            {
+                return fail(ErrorCode::InvalidArgument, "not an interactable UiButton or UiToggle");
+            }
+            QJsonObject result{{u"pressed"_s, true}};
+            if (const std::optional<double> value = GameUi::widgetValue(m_deps.world.scene(), *entity))
+            {
+                result.insert(u"value"_s, *value);
+            }
+            return CommandOutcome{.result = result}; // the game's state: nothing to undo (Stop puts it back)
         });
 
     add({.name = u"ui.layout"_s,
