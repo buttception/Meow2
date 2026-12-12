@@ -4,6 +4,7 @@
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Assets/Font/Font.h>
 #include <Meow2/Core/Memory/MemTag.h>
+#include <Meow2/Core/Text/Utf8.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 
 #include <stb_truetype.h>
@@ -294,58 +295,7 @@ Result<void> writeFontSettings(const AssetManager& assets, AssetId id, const Fon
 
 char32_t nextCodepoint(std::string_view text, std::size_t& offset) noexcept
 {
-    const auto lead = static_cast<unsigned char>(text[offset]);
-    std::size_t length = 0;
-    char32_t codepoint = 0;
-    if (lead < 0x80)
-    {
-        ++offset;
-        return lead;
-    }
-    if ((lead & 0xE0U) == 0xC0U)
-    {
-        length = 2;
-        codepoint = lead & 0x1FU;
-    }
-    else if ((lead & 0xF0U) == 0xE0U)
-    {
-        length = 3;
-        codepoint = lead & 0x0FU;
-    }
-    else if ((lead & 0xF8U) == 0xF0U)
-    {
-        length = 4;
-        codepoint = lead & 0x07U;
-    }
-    else
-    {
-        ++offset; // a continuation byte or 0xF8..0xFF where a character should start
-        return c_replacement;
-    }
-    if (offset + length > text.size())
-    {
-        ++offset;
-        return c_replacement;
-    }
-    for (std::size_t i = 1; i < length; ++i)
-    {
-        const auto next = static_cast<unsigned char>(text[offset + i]);
-        if ((next & 0xC0U) != 0x80U)
-        {
-            ++offset;
-            return c_replacement;
-        }
-        codepoint = (codepoint << 6) | (next & 0x3FU);
-    }
-    // Overlong forms, surrogates and values past U+10FFFF aren't characters.
-    constexpr std::array<char32_t, 5> c_smallest{0, 0, 0x80, 0x800, 0x10000};
-    if (codepoint < c_smallest[length] || (codepoint >= 0xD800 && codepoint <= 0xDFFF) || codepoint > 0x10FFFF)
-    {
-        ++offset;
-        return c_replacement;
-    }
-    offset += length;
-    return codepoint;
+    return Text::decodeUtf8(text, offset);
 }
 
 const FontGlyph* findGlyph(const FontData& font, char32_t codepoint) noexcept

@@ -47,6 +47,8 @@ target_sources(Meow2Engine
         src/Core/Memory/TrackingAllocator.cpp
         src/Core/Profiling/Tracy/ProfileTracy.cpp
         src/Core/Time/FixedTimestep.cpp
+        src/Core/Text/Regex.cpp
+        src/Core/Text/Utf8.cpp
         src/Core/Time/FrameClock.cpp
         src/Core/Time/FrameTimes.cpp
         src/Core/Time/GameLoop.cpp
@@ -155,6 +157,8 @@ target_sources(Meow2Engine
             include/Meow2/Core/Result.h
             include/Meow2/Core/SharedLibrary.h
             include/Meow2/Core/Time/FixedTimestep.h
+            include/Meow2/Core/Text/Regex.h
+            include/Meow2/Core/Text/Utf8.h
             include/Meow2/Core/Time/FrameClock.h
             include/Meow2/Core/Time/FrameTimes.h
             include/Meow2/Core/Time/GameLoop.h
