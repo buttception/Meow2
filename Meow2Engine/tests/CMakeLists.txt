@@ -220,6 +220,7 @@ meow2_add_test_suite(
         GameUi/UiComponentsTests.cpp
         GameUi/UiDrawTests.cpp
         GameUi/UiLayoutTests.cpp
+        GameUi/UiRectEditTests.cpp
         GameUi/UiTestScene.h
         GameUi/UiTextTests.cpp)
 target_include_directories(Meow2EngineGameUiTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

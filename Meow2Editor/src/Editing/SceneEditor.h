@@ -66,6 +66,7 @@ struct EntitySnapshot
 ///   command); `preview` steps aren't recorded, and undo goes back to `from`.
 /// - `component.add {id, component}`, `component.remove {id, component}`: adds (with default values) or removes one.
 /// - `component.setField {id, component, field, value}`: sets one field.
+/// - `ui.create`, `ui.setRect`, `ui.anchorPreset` and the query `ui.layout`: the game UI (UiCommands.cpp).
 /// - `selection.set {ids}`: selects entities (not recorded in the history).
 /// - Queries: `selection.get`, `scene.hierarchy`, `entity.get`, `component.list`.
 ///
@@ -105,6 +106,15 @@ public:
     /// @param snapshots From snapshot(), parents before children.
     void restore(const std::vector<EntitySnapshot>& snapshots);
 
+    /// @brief The screen size the game UI is edited at: what `ui.anchorPreset` lays the UI out for, to find the
+    ///        element's parent. The editor viewport's UI view sets it to the size it shows (the game view's).
+    /// @param width  Pixels; > 0.
+    /// @param height Pixels; > 0.
+    void setUiScreenSize(float width, float height)
+    {
+        m_uiScreen = {width, height};
+    }
+
 private:
     [[nodiscard]] Result<entt::entity> entityParameter(const QJsonObject& parameters, const QString& key) const;
     [[nodiscard]] Result<const Scene::ComponentDesc*> componentParameter(const QJsonObject& parameters) const;
@@ -118,11 +128,13 @@ private:
     /// @brief Removes a component; the transform takes the hierarchy's state with it.
     void removeComponent(const Scene::ComponentDesc& desc, entt::entity entity);
     void registerCommands();
-    /// @brief Registers the game UI's commands (`ui.create`, `ui.layout`; UiCommands.cpp).
+    /// @brief Registers the game UI's commands (`ui.create`, `ui.layout`, `ui.setRect`, `ui.anchorPreset`;
+    /// UiCommands.cpp).
     void registerUiCommands();
 
     SceneEditorDeps m_deps;
-    std::vector<EntityId> m_selection;   ///< selection.set's IDs.
-    std::vector<QString> m_commandNames; ///< What it registered.
+    std::vector<EntityId> m_selection;                    ///< selection.set's IDs.
+    std::vector<QString> m_commandNames;                  ///< What it registered.
+    std::pair<float, float> m_uiScreen{1920.0F, 1080.0F}; ///< setUiScreenSize().
 };
 } // namespace Meow2::Editor

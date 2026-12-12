@@ -1,5 +1,5 @@
 /// @file
-/// @brief SceneEditor's game UI commands (`ui.create`, `ui.layout`; SceneEditor.h).
+/// @brief SceneEditor's game UI commands (`ui.create`, `ui.setRect`, `ui.anchorPreset`, `ui.layout`; SceneEditor.h).
 
 #include "Commands/CommandSchema.h"
 #include "Editing/SceneEditor.h"
@@ -7,11 +7,17 @@
 #include <Meow2/Core/Assert.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/GameUi/UiLayout.h>
+#include <Meow2/GameUi/UiRectEdit.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
+#include <array>
+#include <cmath>
+#include <format>
 #include <memory>
+#include <optional>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QStringList>
 #include <string>
 
 namespace Meow2::Editor
@@ -67,6 +73,62 @@ QJsonObject kindSchema()
     QJsonObject schema = propertySchema(u"string"_s, u"What to make."_s);
     schema.insert(u"enum", QJsonArray{u"canvas"_s, u"image"_s, u"text"_s, u"rect"_s});
     return schema;
+}
+
+/// @brief A string parameter with a fixed set of values.
+QJsonObject choiceSchema(const QString& description, const QStringList& values)
+{
+    QJsonObject schema = propertySchema(u"string"_s, description);
+    schema.insert(u"enum", QJsonArray::fromStringList(values));
+    return schema;
+}
+
+/// @brief A UiRect's number fields by name, for `ui.setRect`.
+float* rectField(GameUi::UiRect& rect, const QString& name)
+{
+    const std::array<std::pair<QStringView, float GameUi::UiRect::*>, 10> fields{{
+        {u"anchorMinX", &GameUi::UiRect::anchorMinX},
+        {u"anchorMinY", &GameUi::UiRect::anchorMinY},
+        {u"anchorMaxX", &GameUi::UiRect::anchorMaxX},
+        {u"anchorMaxY", &GameUi::UiRect::anchorMaxY},
+        {u"pivotX", &GameUi::UiRect::pivotX},
+        {u"pivotY", &GameUi::UiRect::pivotY},
+        {u"x", &GameUi::UiRect::x},
+        {u"y", &GameUi::UiRect::y},
+        {u"width", &GameUi::UiRect::width},
+        {u"height", &GameUi::UiRect::height},
+    }};
+    for (const auto& [fieldName, member] : fields)
+    {
+        if (fieldName == name)
+        {
+            return &(rect.*member);
+        }
+    }
+    return nullptr;
+}
+
+/// @brief `rect` with the number fields in `values` set; an unknown field or a value that isn't a finite number is
+///        an error naming `parameter`.
+Result<GameUi::UiRect> withRectFields(GameUi::UiRect rect, const QJsonObject& values, const QString& parameter)
+{
+    for (auto it = values.begin(); it != values.end(); ++it)
+    {
+        float* field = rectField(rect, it.key());
+        if (field == nullptr)
+        {
+            return fail(ErrorCode::InvalidArgument, std::format("{}: UiRect has no number field '{}'",
+                                                                parameter.toStdString(), it.key().toStdString()));
+        }
+        const double value = it.value().toDouble(std::nan(""));
+        if (!it.value().isDouble() || !std::isfinite(value))
+        {
+            return fail(ErrorCode::InvalidArgument,
+                        std::format("{}.{}: expected a number", parameter.toStdString(), it.key().toStdString()));
+        }
+        *field = static_cast<float>(value);
+    }
+    return rect;
 }
 } // namespace
 
@@ -224,6 +286,139 @@ void SceneEditor::registerUiCommands()
                                         {u"depth"_s, static_cast<qint64>(element.depth)}});
             }
             return CommandOutcome{.result = QJsonObject{{u"elements"_s, list}}, .undoStep = std::nullopt};
+        });
+
+    // Writes a whole UiRect to an element by ID (undo and redo find it again after it was deleted and restored).
+    const auto setRect = [this](EntityId id, const GameUi::UiRect& rect, bool announce)
+    {
+        const entt::entity entity = find(id);
+        if (entity == entt::null || !m_deps.world.scene().registry().all_of<GameUi::UiRect>(entity))
+        {
+            return;
+        }
+        m_deps.world.scene().registry().replace<GameUi::UiRect>(entity, rect);
+        if (announce)
+        {
+            m_deps.world.markChanged(); // the docks rebuild; not while dragging (see component.setField)
+        }
+    };
+    const auto rectStep =
+        [setRect](EntityId id, const GameUi::UiRect& before, const GameUi::UiRect& after, const QString& label)
+    {
+        return UndoStep{.label = label,
+                        .undo = [setRect, id, before] { setRect(id, before, true); },
+                        .redo =
+                            [setRect, id, after]
+                        {
+                            setRect(id, after, true);
+                        }};
+    };
+
+    add({.name = u"ui.setRect"_s,
+         .description =
+             u"Sets several fields of an element's UiRect at once, as one undo step (the Rect tool's command): any of "
+             u"anchorMinX, anchorMinY, anchorMaxX, anchorMaxY, pivotX, pivotY, x, y, width, height in `rect`. "
+             u"preview: apply without recording an undo step (while dragging). from: the fields undo goes back to "
+             u"(where a drag began); by default the ones before this call."_s,
+         .parameters = objectSchema(
+             {{.name = u"id"_s, .schema = propertySchema(u"string"_s, u"The element's ID."_s), .required = true},
+              {.name = u"rect"_s,
+               .schema = propertySchema(u"object"_s, u"The fields to set, by name."_s),
+               .required = true},
+              {.name = u"preview"_s, .schema = propertySchema(u"boolean"_s, u"Apply without an undo step."_s)},
+              {.name = u"from"_s, .schema = propertySchema(u"object"_s, u"What undo restores, shaped as rect."_s)}})},
+        [this, setRect, rectStep](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            Result<entt::entity> entity = entityParameter(parameters, u"id"_s);
+            if (!entity)
+            {
+                return Unexpected<Error>{entity.error()};
+            }
+            Scene::Scene& scene = m_deps.world.scene();
+            const auto* current = scene.registry().try_get<GameUi::UiRect>(*entity);
+            if (current == nullptr)
+            {
+                return fail(ErrorCode::NotFound, "the entity has no UiRect");
+            }
+            Result<GameUi::UiRect> after = withRectFields(*current, parameters.value(u"rect").toObject(), u"rect"_s);
+            if (!after)
+            {
+                return Unexpected<Error>{after.error()};
+            }
+            GameUi::UiRect before = *current;
+            if (parameters.contains(u"from"))
+            {
+                Result<GameUi::UiRect> from = withRectFields(*current, parameters.value(u"from").toObject(), u"from"_s);
+                if (!from)
+                {
+                    return Unexpected<Error>{from.error()};
+                }
+                before = *from;
+            }
+            const bool preview = parameters.value(u"preview").toBool();
+            setRect(scene.idOf(*entity), *after, !preview);
+            if (preview)
+            {
+                return CommandOutcome{};
+            }
+            return CommandOutcome{.result = {},
+                                  .undoStep = rectStep(scene.idOf(*entity), before, *after, u"Edit rect"_s)};
+        });
+
+    add({.name = u"ui.anchorPreset"_s,
+         .description =
+             u"Sets an element's anchors from a preset, as Unity's anchor grid: x left, center, right or stretch; y "
+             u"top, middle, bottom or stretch. The element stays where it is on screen, unless position is true: then "
+             u"it moves to the anchors (and fills the parent along a stretched axis). pivot true moves the pivot to "
+             u"the preset's point too. Laid out at the size the UI view shows (the game view's)."_s,
+         .parameters = objectSchema(
+             {{.name = u"id"_s, .schema = propertySchema(u"string"_s, u"The element's ID."_s), .required = true},
+              {.name = u"x"_s,
+               .schema = choiceSchema(u"The column."_s, {u"left"_s, u"center"_s, u"right"_s, u"stretch"_s}),
+               .required = true},
+              {.name = u"y"_s,
+               .schema = choiceSchema(u"The row."_s, {u"top"_s, u"middle"_s, u"bottom"_s, u"stretch"_s}),
+               .required = true},
+              {.name = u"pivot"_s, .schema = propertySchema(u"boolean"_s, u"Also move the pivot (Shift)."_s)},
+              {.name = u"position"_s,
+               .schema = propertySchema(u"boolean"_s, u"Also move the element to the anchors (Alt)."_s)}})},
+        [this, setRect, rectStep](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            Result<entt::entity> entity = entityParameter(parameters, u"id"_s);
+            if (!entity)
+            {
+                return Unexpected<Error>{entity.error()};
+            }
+            const std::optional<GameUi::UiAnchorX> column =
+                GameUi::anchorXFromName(parameters.value(u"x").toString().toStdString());
+            const std::optional<GameUi::UiAnchorY> row =
+                GameUi::anchorYFromName(parameters.value(u"y").toString().toStdString());
+            if (!column || !row)
+            {
+                return fail(ErrorCode::InvalidArgument,
+                            "x is left, center, right or stretch; y is top, middle, bottom or stretch");
+            }
+            Scene::Scene& scene = m_deps.world.scene();
+            const auto* current = scene.registry().try_get<GameUi::UiRect>(*entity);
+            if (current == nullptr || scene.registry().all_of<GameUi::UiCanvas>(*entity))
+            {
+                return fail(ErrorCode::InvalidArgument, "the entity isn't a UI element (a canvas has no anchors)");
+            }
+            std::vector<GameUi::UiElement> elements;
+            const auto [width, height] = m_uiScreen;
+            GameUi::layoutUi(scene, width, height, elements);
+            const std::optional<GameUi::UiParentInfo> parent = GameUi::uiParentOf(scene, elements, *entity, height);
+            if (!parent)
+            {
+                return fail(ErrorCode::InvalidArgument, "the element isn't laid out (hidden, or not under a canvas)");
+            }
+            const GameUi::UiRect before = *current;
+            const GameUi::UiRect after =
+                GameUi::applyAnchorPreset(before, *column, *row, parent->rect, parameters.value(u"pivot").toBool(),
+                                          parameters.value(u"position").toBool());
+            setRect(scene.idOf(*entity), after, true);
+            return CommandOutcome{.result = {},
+                                  .undoStep = rectStep(scene.idOf(*entity), before, after, u"Anchor preset"_s)};
         });
 }
 } // namespace Meow2::Editor

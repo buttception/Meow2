@@ -181,6 +181,13 @@ public:
     [[nodiscard]] std::vector<GameUi::UiQuad> buildUi(std::uint32_t width, std::uint32_t height,
                                                       std::span<const EntityId> selected = {});
 
+    /// @brief The UI as the last buildUi() laid it out, in its screen's pixels.
+    /// @return The elements; empty before a buildUi().
+    [[nodiscard]] std::span<const GameUi::UiElement> uiElements() const
+    {
+        return m_uiElements;
+    }
+
     /// @brief The entity a GPU instance slot was drawn for by the last update() (a pick names slots).
     /// @param slot The slot.
     /// @return The entity, or entt::null for a slot out of range; it may have been destroyed since (check it).

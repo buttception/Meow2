@@ -5,6 +5,7 @@
 #include "Editing/AssetCommands.h"
 #include "EditorTestRig.h"
 #include "EditorTheme.h"
+#include "Panels/AnchorPresetButton.h"
 #include "Panels/HierarchyDock.h"
 #include "Panels/InspectorDock.h"
 #include "Panels/NumberScrub.h"
@@ -19,6 +20,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCompleter>
@@ -49,6 +51,25 @@ QString create(Meow2::Editor::EditorCommandRegistry& commands, const QString& na
         .toObject()
         .value(u"id")
         .toString();
+}
+
+/// @brief Runs a command that must succeed and returns its result.
+QJsonObject ok(Meow2::Editor::EditorCommandRegistry& commands, QStringView name, const QJsonObject& parameters = {})
+{
+    const Meow2::Result<QJsonValue> ran = commands.execute(name, parameters);
+    EXPECT_TRUE(ran) << name.toString().toStdString() << ": " << (ran ? "" : ran.error().message);
+    return ran ? ran->toObject() : QJsonObject{};
+}
+
+/// @brief The entity with an ID.
+entt::entity entityOf(Meow2::Editor::EditorWorld& world, const QString& id)
+{
+    const Meow2::Result<Meow2::Uuid> uuid = Meow2::Uuid::parse(id.toStdString());
+    if (!uuid)
+    {
+        return entt::null;
+    }
+    return world.scene().find(Meow2::EntityId{*uuid}).value_or(entt::entity{entt::null});
 }
 
 QTreeWidgetItem* itemNamed(QTreeWidget& tree, const QString& name)
@@ -618,4 +639,56 @@ TEST_F(InspectorDockTest, AssetPickersByKind)
     EXPECT_EQ(QString::fromStdString(
                   m_world.scene().registry().get<Meow2::Audio::AudioSource>(entity).sound.uuid().toString()),
               step);
+}
+
+// #288 T9: a UI element's UiRect card has the anchor presets (a canvas's doesn't); choosing one in the grid runs
+//          ui.anchorPreset; the toolbar's UI button and viewport.focus on an element turn on the UI view.
+TEST_F(InspectorDockTest, AnchorPresetsAndUiView)
+{
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    const QJsonObject made = ok(m_commands, u"ui.create", {{u"kind"_s, u"image"_s}});
+    const QString id = made.value(u"id").toString();
+    ASSERT_TRUE(m_commands.execute(u"selection.set", {{u"ids"_s, QJsonArray{id}}}));
+    window.tick();
+    auto* presets = dynamic_cast<Meow2::Editor::AnchorPresetButton*>(
+        window.inspectorDock().findChild<QToolButton*>(u"AnchorPresets"_s));
+    ASSERT_NE(presets, nullptr);
+    EXPECT_TRUE(presets->toolTip().contains(u"center middle"_s)) << presets->toolTip().toStdString();
+    EXPECT_EQ(Meow2::Editor::AnchorPresetButton::columnOf(0.0F, 1.0F), u"stretch"_s);
+    EXPECT_EQ(Meow2::Editor::AnchorPresetButton::rowOf(1.0F, 1.0F), u"top"_s);
+    EXPECT_TRUE(Meow2::Editor::AnchorPresetButton::columnOf(0.2F, 0.2F).isEmpty()) << "custom";
+
+    presets->click();
+    ASSERT_NE(presets->popup(), nullptr);
+    auto* leftTop = presets->popup()->findChild<QToolButton*>(u"Anchor.left.top"_s);
+    ASSERT_NE(leftTop, nullptr);
+    leftTop->click();
+    const entt::entity image = entityOf(m_world, id);
+    EXPECT_FLOAT_EQ(m_world.scene().registry().get<Meow2::GameUi::UiRect>(image).anchorMinX, 0.0F);
+    EXPECT_FLOAT_EQ(m_world.scene().registry().get<Meow2::GameUi::UiRect>(image).anchorMinY, 1.0F);
+    window.tick();
+    presets = dynamic_cast<Meow2::Editor::AnchorPresetButton*>(
+        window.inspectorDock().findChild<QToolButton*>(u"AnchorPresets"_s));
+    ASSERT_NE(presets, nullptr);
+    EXPECT_TRUE(presets->toolTip().contains(u"left top"_s));
+
+    ASSERT_TRUE(m_commands.execute(u"selection.set", {{u"ids"_s, QJsonArray{made.value(u"canvas").toString()}}}));
+    window.tick();
+    EXPECT_EQ(dynamic_cast<Meow2::Editor::AnchorPresetButton*>(
+                  window.inspectorDock().findChild<QToolButton*>(u"AnchorPresets"_s)),
+              nullptr)
+        << "a canvas is the screen: no anchors";
+
+    auto* uiView = window.findChild<QAction*>(u"UiViewAction"_s);
+    ASSERT_NE(uiView, nullptr);
+    EXPECT_FALSE(ok(m_commands, u"viewport.info").value(u"uiView").toBool());
+    uiView->trigger();
+    EXPECT_TRUE(ok(m_commands, u"viewport.info").value(u"uiView").toBool());
+    const QString box = create(m_commands, u"Box"_s);
+    ok(m_commands, u"viewport.focus", {{u"id"_s, box}});
+    EXPECT_FALSE(ok(m_commands, u"viewport.info").value(u"uiView").toBool()) << "framing a 3D entity leaves it";
+    ok(m_commands, u"viewport.focus", {{u"id"_s, id}});
+    EXPECT_TRUE(ok(m_commands, u"viewport.info").value(u"uiView").toBool()) << "framing an element enters it";
+    window.tick();
+    EXPECT_TRUE(uiView->isChecked());
 }

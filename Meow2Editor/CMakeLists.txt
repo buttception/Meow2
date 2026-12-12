@@ -63,6 +63,8 @@ add_library(Meow2EditorCore STATIC
     src/Editing/MaterialPreview.h
     src/Editing/PlayMode.cpp
     src/Editing/PlayMode.h
+    src/Editing/RectTool.cpp
+    src/Editing/RectTool.h
     src/Editing/SceneEditor.cpp
     src/Editing/SceneEditor.h
     src/Editing/SoundCommands.cpp
@@ -83,6 +85,8 @@ add_library(Meow2EditorCore STATIC
     src/Mcp/McpHttpServer.h
     src/Mcp/McpProtocol.cpp
     src/Mcp/McpProtocol.h
+    src/Panels/AnchorPresetButton.cpp
+    src/Panels/AnchorPresetButton.h
     src/Panels/AssetsDock.cpp
     src/Panels/AssetsDock.h
     src/Panels/AudioDock.cpp

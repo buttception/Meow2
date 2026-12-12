@@ -599,3 +599,96 @@ TEST_F(UiCommands, CreateAndLayout)
     EXPECT_NE(entityOf(m_world, canvas), entt::entity{entt::null}) << "the same IDs again";
     EXPECT_EQ(ok(m_commands, u"ui.layout").value(u"elements").toArray().size(), 2);
 }
+
+namespace
+{
+/// @brief An element's rectangle from ui.layout at 1920 × 1080, by ID.
+QJsonObject laidOut(Meow2::Editor::EditorCommandRegistry& commands, const QString& id)
+{
+    const QJsonArray elements =
+        ok(commands, u"ui.layout", {{u"width"_s, 1920}, {u"height"_s, 1080}}).value(u"elements").toArray();
+    for (const QJsonValue element : elements)
+    {
+        if (element.toObject().value(u"id").toString() == id)
+        {
+            return element.toObject();
+        }
+    }
+    return {};
+}
+} // namespace
+
+// #288 T3: ui.setRect sets several UiRect fields as one undo step; a preview records nothing and the final call's
+//          `from` is what undo restores; an unknown field is refused.
+TEST_F(UiCommands, SetRect)
+{
+    const QString id = ok(m_commands, u"ui.create", {{u"kind"_s, u"image"_s}}).value(u"id").toString();
+    const entt::entity image = entityOf(m_world, id);
+    const auto rect = [this, image]
+    {
+        return m_world.scene().registry().get<Meow2::GameUi::UiRect>(image);
+    };
+    const Meow2::GameUi::UiRect start = rect();
+
+    ok(m_commands, u"ui.setRect", {{u"id"_s, id}, {u"rect"_s, QJsonObject{{u"x"_s, 10}, {u"width"_s, 300}}}});
+    EXPECT_FLOAT_EQ(rect().x, 10.0F);
+    EXPECT_FLOAT_EQ(rect().width, 300.0F);
+    EXPECT_FLOAT_EQ(rect().height, start.height) << "only the fields named";
+    ok(m_commands, u"edit.undo");
+    EXPECT_FLOAT_EQ(rect().x, start.x);
+    EXPECT_FLOAT_EQ(rect().width, start.width);
+
+    // A drag: previews, then one recorded step from where it began.
+    ok(m_commands, u"ui.setRect", {{u"id"_s, id}, {u"rect"_s, QJsonObject{{u"x"_s, 50}}}, {u"preview"_s, true}});
+    EXPECT_FLOAT_EQ(rect().x, 50.0F);
+    ok(m_commands, u"ui.setRect",
+       {{u"id"_s, id},
+        {u"rect"_s, QJsonObject{{u"x"_s, 60}}},
+        {u"from"_s, QJsonObject{{u"x"_s, static_cast<double>(start.x)}}}});
+    EXPECT_FLOAT_EQ(rect().x, 60.0F);
+    ok(m_commands, u"edit.undo");
+    EXPECT_FLOAT_EQ(rect().x, start.x) << "back to before the drag, not the last preview";
+
+    EXPECT_FALSE(m_commands.execute(u"ui.setRect", {{u"id"_s, id}, {u"rect"_s, QJsonObject{{u"left"_s, 1}}}}));
+    EXPECT_FALSE(m_commands.execute(u"ui.setRect", {{u"id"_s, id}, {u"rect"_s, QJsonObject{{u"x"_s, u"a"_s}}}}));
+}
+
+// #288 T4: ui.anchorPreset keeps the element where it is on screen, or with position moves it to the anchors and
+//          fills a stretched parent; pivot moves the pivot; canvases and bad names are refused; one undo step.
+TEST_F(UiCommands, AnchorPreset)
+{
+    const QJsonObject made = ok(m_commands, u"ui.create", {{u"kind"_s, u"image"_s}});
+    const QString id = made.value(u"id").toString();
+    const entt::entity image = entityOf(m_world, id);
+    const auto rect = [this, image]
+    {
+        return m_world.scene().registry().get<Meow2::GameUi::UiRect>(image);
+    };
+    ok(m_commands, u"ui.setRect", {{u"id"_s, id}, {u"rect"_s, QJsonObject{{u"x"_s, 120}, {u"y"_s, -40}}}});
+    const QJsonObject before = laidOut(m_commands, id);
+
+    ok(m_commands, u"ui.anchorPreset", {{u"id"_s, id}, {u"x"_s, u"left"_s}, {u"y"_s, u"top"_s}});
+    EXPECT_FLOAT_EQ(rect().anchorMinX, 0.0F);
+    EXPECT_FLOAT_EQ(rect().anchorMaxY, 1.0F);
+    const QJsonObject after = laidOut(m_commands, id);
+    EXPECT_NEAR(after.value(u"x").toDouble(), before.value(u"x").toDouble(), 1e-3) << "stays where it was";
+    EXPECT_NEAR(after.value(u"y").toDouble(), before.value(u"y").toDouble(), 1e-3);
+    EXPECT_NEAR(after.value(u"width").toDouble(), before.value(u"width").toDouble(), 1e-3);
+
+    ok(m_commands, u"ui.anchorPreset",
+       {{u"id"_s, id}, {u"x"_s, u"stretch"_s}, {u"y"_s, u"stretch"_s}, {u"pivot"_s, true}, {u"position"_s, true}});
+    EXPECT_FLOAT_EQ(rect().anchorMinX, 0.0F);
+    EXPECT_FLOAT_EQ(rect().anchorMaxX, 1.0F);
+    EXPECT_FLOAT_EQ(rect().pivotX, 0.5F);
+    const QJsonObject filled = laidOut(m_commands, id);
+    EXPECT_NEAR(filled.value(u"width").toDouble(), 1920.0, 1e-3) << "fills the canvas";
+    EXPECT_NEAR(filled.value(u"height").toDouble(), 1080.0, 1e-3);
+
+    ok(m_commands, u"edit.undo");
+    EXPECT_FLOAT_EQ(rect().anchorMaxX, 0.0F) << "one step back: the left-top preset";
+
+    EXPECT_FALSE(m_commands.execute(u"ui.anchorPreset", {{u"id"_s, id}, {u"x"_s, u"middle"_s}, {u"y"_s, u"top"_s}}));
+    EXPECT_FALSE(m_commands.execute(
+        u"ui.anchorPreset", {{u"id"_s, made.value(u"canvas").toString()}, {u"x"_s, u"left"_s}, {u"y"_s, u"top"_s}}))
+        << "a canvas has no anchors";
+}

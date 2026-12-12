@@ -21,6 +21,7 @@ meow2_add_test_suite(
         PlayModeTests.cpp
         QtInputSourceTests.cpp
         QtTestApplication.h
+        RectToolTests.cpp
         SceneDocumentTests.cpp
         SceneEditorTests.cpp
         SettingsDialogTests.cpp

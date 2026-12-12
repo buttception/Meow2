@@ -3,6 +3,7 @@
 
 #include "Panels/InspectorDock.h"
 
+#include "Panels/AnchorPresetButton.h"
 #include "Panels/FieldWidgets.h"
 #include "Panels/FittingScrollArea.h"
 #include "Panels/NumberScrub.h"
@@ -340,6 +341,26 @@ void InspectorDock::build()
             const QJsonObject description = field.toObject();
             const QString fieldName = description.value(u"name").toString();
             form->addRow(fieldName, fieldEditor(componentName, description, values.value(fieldName), body));
+        }
+        if (componentName == u"UiRect"_s && !present.contains(u"UiCanvas"_s))
+        {
+            // Unity's anchor presets above the numbers: a canvas has no anchors (it is the screen).
+            const auto number = [&values](QStringView field)
+            {
+                return static_cast<float>(values.value(field).toDouble());
+            };
+            auto* presets = new AnchorPresetButton(
+                number(u"anchorMinX"), number(u"anchorMinY"), number(u"anchorMaxX"), number(u"anchorMaxY"),
+                [this, id](const QString& column, const QString& row, bool pivot, bool position)
+                {
+                    run(u"ui.anchorPreset"_s, {{u"id"_s, id},
+                                               {u"x"_s, column},
+                                               {u"y"_s, row},
+                                               {u"pivot"_s, pivot},
+                                               {u"position"_s, position}});
+                },
+                body);
+            form->insertRow(0, u"Anchors"_s, presets);
         }
         body->setVisible(fold->isChecked());
         cardLayout->addWidget(body);

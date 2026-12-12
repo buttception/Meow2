@@ -8,6 +8,8 @@
 #include "Editing/ColliderLines.h"
 #include "Viewports/QtInputSource.h"
 
+#include <Meow2/GameUi/UiDraw.h>
+#include <Meow2/GameUi/UiRectEdit.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Scene/Camera.h>
 
@@ -41,6 +43,34 @@ bool canBeSeen(const QWidget& widget)
 {
     return widget.isVisible() && !widget.visibleRegion().isEmpty();
 }
+
+/// @brief A UiRect's settings as `ui.setRect`'s `rect` (and `from`).
+QJsonObject rectJson(const GameUi::UiRect& rect)
+{
+    return {{u"anchorMinX"_s, static_cast<double>(rect.anchorMinX)},
+            {u"anchorMinY"_s, static_cast<double>(rect.anchorMinY)},
+            {u"anchorMaxX"_s, static_cast<double>(rect.anchorMaxX)},
+            {u"anchorMaxY"_s, static_cast<double>(rect.anchorMaxY)},
+            {u"pivotX"_s, static_cast<double>(rect.pivotX)},
+            {u"pivotY"_s, static_cast<double>(rect.pivotY)},
+            {u"x"_s, static_cast<double>(rect.x)},
+            {u"y"_s, static_cast<double>(rect.y)},
+            {u"width"_s, static_cast<double>(rect.width)},
+            {u"height"_s, static_cast<double>(rect.height)}};
+}
+
+/// @brief Whether two UiRects have the same settings (within a hair, so float noise from fitting isn't a change).
+bool sameRect(const GameUi::UiRect& a, const GameUi::UiRect& b)
+{
+    constexpr float c_epsilon = 1e-4F;
+    const auto same = [](float p, float q)
+    {
+        return std::abs(p - q) <= c_epsilon;
+    };
+    return same(a.anchorMinX, b.anchorMinX) && same(a.anchorMinY, b.anchorMinY) && same(a.anchorMaxX, b.anchorMaxX) &&
+           same(a.anchorMaxY, b.anchorMaxY) && same(a.pivotX, b.pivotX) && same(a.pivotY, b.pivotY) && same(a.x, b.x) &&
+           same(a.y, b.y) && same(a.width, b.width) && same(a.height, b.height);
+}
 } // namespace
 
 ViewportController::ViewportController(const ViewportControllerDeps& deps)
@@ -60,9 +90,9 @@ ViewportController::ViewportController(const ViewportControllerDeps& deps)
 
 ViewportController::~ViewportController()
 {
-    for (const auto* name :
-         {u"viewport.focus", u"viewport.setCameraMode", u"viewport.setRenderScale", u"viewport.info",
-          u"viewport.setGizmo", u"viewport.viewFrom", u"viewport.screenshot", u"viewport.screenshotResult"})
+    for (const auto* name : {u"viewport.focus", u"viewport.setCameraMode", u"viewport.setRenderScale", u"viewport.info",
+                             u"viewport.setGizmo", u"viewport.viewFrom", u"viewport.screenshot",
+                             u"viewport.screenshotResult", u"viewport.set2DView", u"viewport.setUiView"})
     {
         m_deps.commands.remove(QStringView{name});
     }
@@ -473,6 +503,11 @@ void ViewportController::updateGizmoLines()
     {
         return;
     }
+    if (m_uiView)
+    {
+        m_deps.renderer->setOverlay(*m_editorViewport, {}); // the page covers the scene: no gizmo or icons over it
+        return;
+    }
     const std::optional<entt::entity> target =
         m_gizmo.dragged() != GizmoHandle::None ? m_deps.world.scene().find(m_dragEntity) : gizmoTarget();
     const std::optional<GizmoView> view = gizmoView();
@@ -533,6 +568,242 @@ void ViewportController::updateGizmoLines()
     m_deps.renderer->setOverlay(*m_editorViewport, std::move(overlay));
 }
 
+void ViewportController::setUiView(bool enabled)
+{
+    if (m_gizmo.dragged() != GizmoHandle::None)
+    {
+        finishGizmoDrag(); // a drag in progress keeps what it did, as one step
+    }
+    if (m_rectTool.dragged() != RectHandle::None)
+    {
+        finishRectDrag();
+    }
+    m_frameUi = enabled && !m_uiView; // entering: frame the page
+    m_uiView = enabled;
+    m_uiPress.reset();
+    m_rectHover = RectHandle::None;
+    if (!enabled && m_deps.renderer != nullptr && m_editorViewport)
+    {
+        m_deps.renderer->setUi(*m_editorViewport, {}); // back to the scene, without the page over it
+    }
+}
+
+std::optional<std::pair<entt::entity, RectTarget>> ViewportController::rectTarget() const
+{
+    const std::vector<EntityId> selection = m_deps.sceneEditor.selection();
+    if (selection.empty())
+    {
+        return std::nullopt;
+    }
+    const Scene::Scene& scene = m_deps.world.scene();
+    const std::optional<entt::entity> entity = scene.find(selection.back());
+    if (!entity || !scene.registry().all_of<GameUi::UiRect>(*entity))
+    {
+        return std::nullopt;
+    }
+    const std::optional<GameUi::UiParentInfo> parent =
+        GameUi::uiParentOf(scene, m_pageElements, *entity, m_page.pageHeight);
+    if (!parent)
+    {
+        return std::nullopt; // a canvas, or not laid out on the page (no canvas above it)
+    }
+    return std::pair{*entity, RectTarget{.rect = scene.registry().get<GameUi::UiRect>(*entity),
+                                         .parent = parent->rect,
+                                         .scale = parent->scale,
+                                         .placedByGroup = parent->placedByGroup}};
+}
+
+void ViewportController::finishRectDrag()
+{
+    const GameUi::UiRect from = m_rectTool.dragStart();
+    m_rectTool.endDrag();
+    const std::optional<GameUi::UiRect> last = std::exchange(m_rectLast, std::nullopt);
+    if (!last || sameRect(*last, from) || !m_deps.world.scene().find(m_rectEntity))
+    {
+        return; // nothing changed, or nothing left to change
+    }
+    const QJsonObject parameters{{u"id"_s, QString::fromStdString(m_rectEntity.uuid().toString())},
+                                 {u"rect"_s, rectJson(*last)},
+                                 {u"from"_s, rectJson(from)}};
+    if (const Result<QJsonValue> set = m_deps.commands.execute(u"ui.setRect", parameters); !set)
+    {
+        MEOW2_LOG_WARN(m_deps.log, "ui.setRect: {}", set.error());
+    }
+}
+
+void ViewportController::pickUi(float x, float y, bool toggle)
+{
+    const auto [pageX, pageY] = viewportToPage(m_page, x, y);
+    const entt::entity hit = GameUi::elementAt(m_pageElements, pageX, pageY);
+    if (hit != entt::null && m_deps.world.scene().registry().valid(hit))
+    {
+        selectClicked(hit, toggle);
+        return;
+    }
+    if (toggle)
+    {
+        return; // Ctrl + click on nothing keeps the selection
+    }
+    if (const Result<QJsonValue> set = m_deps.commands.execute(u"selection.set", {{u"ids"_s, QJsonArray{}}}); !set)
+    {
+        MEOW2_LOG_WARN(m_deps.log, "selection.set: {}", set.error());
+    }
+}
+
+void ViewportController::tickUiView(bool editorFocused)
+{
+    using Input::Key;
+    using Input::MouseButton;
+    const Input::InputSystem& input = m_deps.input;
+    // The page is the game's screen: the game viewport's size, or a common one when there's none to copy.
+    float pageWidth = 1920.0F;
+    float pageHeight = 1080.0F;
+    if (const auto [gameWidth, gameHeight] = sizeOf(m_deps.gameViewport);
+        gameWidth > 0 && gameHeight > 0 && shown(m_deps.gameViewport))
+    {
+        pageWidth = static_cast<float>(gameWidth);
+        pageHeight = static_cast<float>(gameHeight);
+    }
+    if (pageWidth != m_page.pageWidth || pageHeight != m_page.pageHeight)
+    {
+        m_page.pageWidth = pageWidth;
+        m_page.pageHeight = pageHeight;
+        m_frameUi = true;
+    }
+    m_deps.sceneEditor.setUiScreenSize(pageWidth, pageHeight); // ui.anchorPreset lays out on the same page
+    const auto [viewportWidth, viewportHeight] = sizeOf(m_deps.editorViewport);
+    if (m_frameUi && viewportWidth > 0 && viewportHeight > 0)
+    {
+        m_page = framePage(m_page, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight));
+        m_frameUi = false;
+    }
+    m_rectHover = RectHandle::None;
+    const auto [x, y] = cursorPixels();
+    const bool ctrl = input.isDown(Key::LeftCtrl) || input.isDown(Key::RightCtrl);
+    const bool alt = input.isDown(Key::LeftAlt) || input.isDown(Key::RightAlt);
+    const bool shift = input.isDown(Key::LeftShift) || input.isDown(Key::RightShift);
+
+    if (m_rectTool.dragged() != RectHandle::None)
+    {
+        if (!editorFocused || !input.isDown(MouseButton::Left) || !m_deps.world.scene().find(m_rectEntity))
+        {
+            // Released (or focus lost, or the element went away). A press inside that didn't move it is a click:
+            // it selects what's under the cursor, so an element inside the selected one can be picked.
+            const bool click = m_rectTool.dragged() == RectHandle::Move && !m_rectLast && m_uiPress &&
+                               input.wasReleased(MouseButton::Left);
+            finishRectDrag();
+            if (click)
+            {
+                pickUi(x, y, m_uiPressToggle);
+            }
+            m_uiPress.reset();
+            return;
+        }
+        const std::optional<GameUi::UiRect> rect =
+            m_rectTool.drag(m_page, x, y, {.snap = ctrl, .symmetric = alt, .keepAspect = shift});
+        constexpr float c_clickSlop = 4.0F; // logical pixels: less than that from the press is still a click
+        const Input::Vec2 at = input.mousePosition();
+        const bool moved = !m_uiPress || std::abs(at.x - m_uiPress->x) > c_clickSlop ||
+                           std::abs(at.y - m_uiPress->y) > c_clickSlop || m_rectLast.has_value();
+        if (rect && moved && (!m_rectLast || !sameRect(*rect, *m_rectLast)) && !sameRect(*rect, m_rectTool.dragStart()))
+        {
+            const QJsonObject parameters{{u"id"_s, QString::fromStdString(m_rectEntity.uuid().toString())},
+                                         {u"rect"_s, rectJson(*rect)},
+                                         {u"preview"_s, true}};
+            if (const Result<QJsonValue> set = m_deps.commands.execute(u"ui.setRect", parameters); !set)
+            {
+                MEOW2_LOG_WARN(m_deps.log, "ui.setRect: {}", set.error());
+            }
+            m_rectLast = rect;
+        }
+        return;
+    }
+    if (!editorFocused)
+    {
+        m_uiPress.reset();
+        return;
+    }
+    // Zoom about the cursor; pan with the middle or right button, or Alt and the left.
+    if (const float wheel = input.wheelDelta().y; wheel != 0.0F)
+    {
+        m_page = zoomPageAt(m_page, std::pow(1.15F, wheel), x, y);
+    }
+    if (input.isDown(MouseButton::Middle) || input.isDown(MouseButton::Right) ||
+        (alt && input.isDown(MouseButton::Left)))
+    {
+        const auto ratio = static_cast<float>(m_deps.editorViewport.devicePixelRatioF());
+        m_page.offsetX += input.mouseDelta().x * ratio;
+        m_page.offsetY += input.mouseDelta().y * ratio;
+    }
+    if (alt)
+    {
+        m_uiPress.reset();
+        return;
+    }
+    // The Rect tool on the selected element (not while the game runs: Play restores the scene at Stop).
+    if (const auto target = m_deps.world.playing() ? std::nullopt : rectTarget())
+    {
+        m_rectHover = RectTool::hitTest(m_page, target->second, x, y);
+        if (input.wasPressed(MouseButton::Left) && m_rectTool.beginDrag(m_page, target->second, m_rectHover, x, y))
+        {
+            m_rectEntity = m_deps.world.scene().idOf(target->first);
+            m_rectLast.reset();
+            m_uiPress = input.mousePosition();
+            m_uiPressToggle = ctrl;
+            return;
+        }
+    }
+    // Otherwise a click selects.
+    if (input.wasPressed(MouseButton::Left))
+    {
+        m_uiPress = input.mousePosition();
+        m_uiPressToggle = ctrl;
+    }
+    if (m_uiPress && input.wasReleased(MouseButton::Left))
+    {
+        const Input::Vec2 at = input.mousePosition();
+        const Input::Vec2 from = *std::exchange(m_uiPress, std::nullopt);
+        constexpr float c_clickSlop = 4.0F; // logical pixels
+        if (std::abs(at.x - from.x) <= c_clickSlop && std::abs(at.y - from.y) <= c_clickSlop)
+        {
+            pickUi(x, y, m_uiPressToggle);
+        }
+    }
+}
+
+std::vector<GameUi::UiQuad> ViewportController::uiViewQuads(std::uint32_t width, std::uint32_t height)
+{
+    constexpr Math::Color c_backdrop{.r = 0.035F, .g = 0.035F, .b = 0.04F, .a = 1.0F};
+    constexpr Math::Color c_pageColor{.r = 0.12F, .g = 0.12F, .b = 0.13F, .a = 1.0F};
+    const GameUi::UiBox viewport{
+        .x = 0.0F, .y = 0.0F, .width = static_cast<float>(width), .height = static_cast<float>(height)};
+    std::vector<GameUi::UiQuad> quads;
+    // An opaque backdrop: the UI view shows the page, not the scene behind it.
+    quads.push_back({.box = viewport, .color = c_backdrop, .kind = GameUi::UiQuadKind::Solid, .clip = viewport});
+    quads.push_back({.box = pageToViewport(m_page, {0.0F, 0.0F, m_page.pageWidth, m_page.pageHeight}),
+                     .color = c_pageColor,
+                     .kind = GameUi::UiQuadKind::Solid,
+                     .clip = viewport});
+    const bool playing = m_deps.world.playing();
+    const std::vector<EntityId> selection = playing ? std::vector<EntityId>{} : m_deps.sceneEditor.selection();
+    std::vector<GameUi::UiQuad> game = m_deps.world.buildUi(static_cast<std::uint32_t>(m_page.pageWidth),
+                                                            static_cast<std::uint32_t>(m_page.pageHeight), selection);
+    const std::span<const GameUi::UiElement> elements = m_deps.world.uiElements();
+    m_pageElements.assign(elements.begin(), elements.end());
+    quadsToViewport(m_page, game);
+    quads.insert(quads.end(), game.begin(), game.end());
+    if (!playing)
+    {
+        if (const auto target = rectTarget())
+        {
+            const RectHandle highlight = m_rectTool.dragged() != RectHandle::None ? m_rectTool.dragged() : m_rectHover;
+            std::vector<GameUi::UiQuad> shapes = RectTool::shapes(m_page, target->second, highlight, viewport);
+            quads.insert(quads.end(), shapes.begin(), shapes.end());
+        }
+    }
+    return quads;
+}
+
 void ViewportController::tick(float deltaSeconds)
 {
     // The editor camera moves only while its viewport has focus: input meant for the game view or a dock stays there.
@@ -563,7 +834,8 @@ void ViewportController::tick(float deltaSeconds)
     const auto [viewportWidth, viewportHeight] = sizeOf(m_deps.editorViewport);
     static_cast<void>(viewportWidth);
     m_camera.setViewportHeight(static_cast<float>(viewportHeight));
-    m_camera.update(editorFocused ? cameraInputFrom(m_deps.input) : Math::CameraInput{}, deltaSeconds);
+    // In the UI view the wheel and buttons are the page's: the camera stays where it was.
+    m_camera.update(editorFocused && !m_uiView ? cameraInputFrom(m_deps.input) : Math::CameraInput{}, deltaSeconds);
     // Painting a Tilemap first (a Tile palette tool is on and one is selected): a press on the map paints, and the
     // gizmo steps aside. A press off the map still selects. Alt is the camera's, as everywhere.
     TilePainter* const painter = m_deps.tilePainter;
@@ -573,7 +845,13 @@ void ViewportController::tick(float deltaSeconds)
     {
         painter->finishStroke(); // focus went elsewhere mid-stroke: keep what was painted
     }
-    if (painting && editorFocused && !alt && paint())
+    if (m_uiView)
+    {
+        // The UI view: the page, the Rect tool and clicks on the game UI; no gizmo, painting or GPU pick.
+        tickUiView(editorFocused);
+        m_press.reset();
+    }
+    else if (painting && editorFocused && !alt && paint())
     {
         m_press.reset();
     }
@@ -642,6 +920,11 @@ void ViewportController::tick(float deltaSeconds)
     {
         cameras.at(*m_editorViewport) = ViewportCamera{.transform = m_camera.transform(), .lens = m_camera.lens()};
     }
+    if (m_editorViewport && m_uiView)
+    {
+        const auto [width, height] = sizeOf(m_deps.editorViewport);
+        renderer->setUi(*m_editorViewport, uiViewQuads(width, height));
+    }
     if (prepare(m_gameViewport, m_deps.gameViewport))
     {
         renderer->setRenderScale(*m_gameViewport, static_cast<float>(renderScalePercent()) / 100.0F);
@@ -701,6 +984,19 @@ void ViewportController::registerCommands()
             {
                 target = selection.back();
             }
+            // A UI element is framed in the UI view (the page fitted to the viewport); anything else leaves it.
+            if (target)
+            {
+                const Scene::Scene& scene = m_deps.world.scene();
+                if (const std::optional<entt::entity> entity = scene.find(*target);
+                    entity && scene.registry().any_of<GameUi::UiRect, GameUi::UiCanvas>(*entity))
+                {
+                    setUiView(true);
+                    m_frameUi = true;
+                    return CommandOutcome{};
+                }
+            }
+            setUiView(false);
             Math::Sphere bounds = m_deps.world.bounds();
             if (target)
             {
@@ -834,6 +1130,20 @@ void ViewportController::registerCommands()
             return CommandOutcome{};
         });
 
+    [[maybe_unused]] const Result<void> setUi = commands.add(
+        {.name = u"viewport.setUiView"_s,
+         .description = u"The editor viewport's UI view (Unity's 2D view of a canvas): the game screen as a page with "
+                        u"the game UI on it, zoomed and panned, the selected element edited with the Rect tool. With "
+                        u"enabled false, back to the scene. viewport.focus on a UI element turns it on."_s,
+         .parameters = objectSchema({{.name = u"enabled"_s,
+                                      .schema = propertySchema(u"boolean"_s, u"True for the UI view."_s),
+                                      .required = true}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            setUiView(parameters.value(u"enabled").toBool());
+            return CommandOutcome{};
+        });
+
     [[maybe_unused]] const Result<void> info = commands.add(
         {.name = u"viewport.info"_s,
          .description =
@@ -867,6 +1177,10 @@ void ViewportController::registerCommands()
                                 static_cast<double>(camera.position.z)}},
                     {u"renderScale"_s, renderScalePercent()},
                     {u"view2D"_s, m_camera.is2D()},
+                    {u"uiView"_s, m_uiView},
+                    {u"page"_s, QJsonObject{{u"width"_s, static_cast<double>(m_page.pageWidth)},
+                                            {u"height"_s, static_cast<double>(m_page.pageHeight)},
+                                            {u"zoom"_s, static_cast<double>(m_page.zoom)}}},
                     {u"gizmo"_s,
                      QJsonObject{{u"mode"_s, QString::fromLatin1(gizmoModeName(m_gizmo.mode()))},
                                  {u"space"_s, m_gizmo.space() == GizmoSpace::Local ? u"local"_s : u"world"_s},

@@ -394,6 +394,7 @@ void EditorMainWindow::refreshActions()
     m_snapAction->setChecked(m_viewports->snapping());
     m_view2DAction->setEnabled(m_viewports->scene2D());
     m_view2DAction->setChecked(m_viewports->scene2D() && m_viewports->view2D());
+    m_uiViewAction->setChecked(m_viewports->uiView());
     // While the camera flies, W and E move it: the gizmo keys step aside so the viewport gets them.
     const bool flying = m_viewports->camera().flying();
     for (QAction* key : m_gizmoKeys)
@@ -719,6 +720,13 @@ void EditorMainWindow::createMenusAndToolbar()
                                u"to see and change how far back things are (2D scenes only)"_s);
     connect(m_view2DAction, &QAction::triggered, this,
             [this](bool twoD) { run(u"viewport.set2DView"_s, {{u"enabled"_s, twoD}}); });
+    m_uiViewAction = new QAction(u"UI"_s, this);
+    m_uiViewAction->setObjectName(u"UiViewAction"_s);
+    m_uiViewAction->setCheckable(true);
+    m_uiViewAction->setToolTip(u"UI view: the game screen with its UI, to move, resize and anchor elements with the "
+                               u"Rect tool. Wheel zooms, middle or right button pans."_s);
+    connect(m_uiViewAction, &QAction::triggered, this,
+            [this](bool on) { run(u"viewport.setUiView"_s, {{u"enabled"_s, on}}); });
 
     QMenu* file = menuBar()->addMenu(u"&File"_s);
     file->addAction(newAction);
@@ -760,6 +768,7 @@ void EditorMainWindow::createMenusAndToolbar()
     view->addAction(m_localAction);
     view->addAction(m_snapAction);
     view->addAction(m_view2DAction);
+    view->addAction(m_uiViewAction);
     view->addSeparator();
     // F9 anywhere in the window, as in Meow2Renderer: keeps the next frame (the Render graph dock shows it).
     QAction* captureFrame = addCommandAction(u"Capture frame"_s, u"capture.frame"_s);
@@ -800,6 +809,7 @@ void EditorMainWindow::createMenusAndToolbar()
     toolbar->addAction(m_snapAction);
     toolbar->addSeparator();
     toolbar->addAction(m_view2DAction);
+    toolbar->addAction(m_uiViewAction);
     toolbar->addSeparator();
     toolbar->addAction(m_playAction);
     toolbar->addAction(m_pauseAction);
