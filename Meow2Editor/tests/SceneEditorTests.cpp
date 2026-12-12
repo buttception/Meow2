@@ -699,7 +699,7 @@ TEST_F(UiCommands, CreateWidgets)
 {
     using namespace Meow2::GameUi;
     const auto& registry = m_world.scene().registry();
-    const auto named = [this, &registry](entt::entity entity)
+    const auto named = [&registry](entt::entity entity)
     {
         return registry.valid(entity) ? registry.get<Meow2::Scene::NameComponent>(entity).name : std::string{};
     };
