@@ -178,3 +178,31 @@ TEST_F(QtInputSourceTest, HeldKeyStaysDownThroughAutoRepeat)
     m_input.beginFrame();
     EXPECT_FALSE(m_input.isDown(Key::W)) << "the real release lets go";
 }
+
+// Owner report (#289): spam clicking a game UI button dropped every other click. Qt sends the second of two quick
+// presses as a double-click event, which wasn't forwarded, so its release was dropped too (the button wasn't down).
+TEST_F(QtInputSourceTest, DoubleClickCountsAsPress)
+{
+    using Meow2::Input::MouseButton;
+    m_viewport->setFocus();
+    ASSERT_TRUE(m_viewport->hasFocus());
+    const auto send = [this](QEvent::Type type)
+    {
+        const Qt::MouseButtons held = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+        QMouseEvent event{type, QPointF{5, 5}, QPointF{5, 5}, Qt::LeftButton, held, Qt::NoModifier};
+        QApplication::sendEvent(m_viewport, &event);
+    };
+    int presses = 0;
+    int releases = 0;
+    for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease, QEvent::MouseButtonDblClick,
+                                    QEvent::MouseButtonRelease})
+    {
+        send(type);
+        m_input.beginFrame();
+        presses += m_input.wasPressed(MouseButton::Left) ? 1 : 0;
+        releases += m_input.wasReleased(MouseButton::Left) ? 1 : 0;
+    }
+    EXPECT_EQ(presses, 2);
+    EXPECT_EQ(releases, 2);
+    EXPECT_FALSE(m_input.isDown(MouseButton::Left));
+}
