@@ -179,6 +179,10 @@ add_library(meow2_stb_image STATIC "${PROJECT_SOURCE_DIR}/Meow2Engine/src/Assets
     "${PROJECT_SOURCE_DIR}/Meow2Engine/src/Assets/Texture/StbImageWrite.cpp" # PNG writing too (golden images)
     "${PROJECT_SOURCE_DIR}/Meow2Engine/src/Assets/Font/StbTruetype.cpp") # and font rasterising (game UI, M12)
 target_include_directories(meow2_stb_image SYSTEM PUBLIC "${PROJECT_SOURCE_DIR}/external/stb")
+# Its allocation hooks (meow2StbMalloc, meow2StbFree) are defined in the engine (src/Assets/Texture/Image.cpp). A
+# program that cooks fonts but never decodes images wouldn't otherwise pull that file in: GNU ld reads static
+# libraries once, in order. Linking the engine after this library (link only: no flags or includes) resolves it.
+target_link_libraries(meow2_stb_image PRIVATE "$<LINK_ONLY:Meow2Engine>")
 set_target_properties(meow2_stb_image PROPERTIES FOLDER "External")
 
 # ---- meshoptimizer (mesh optimisation and meshlets; techstack.md §4, §11) ----------------------------
