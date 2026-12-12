@@ -272,3 +272,43 @@ TEST(UiWidgets, FillsAndTints)
     EXPECT_EQ(backgroundColor(&states).a, 0.5F);
     EXPECT_EQ(tintColor(tint, w.ui.scene, button, states).a, 0.5F);
 }
+
+// T13b: a click whose press and release land in one frame, and a submit, still show the pressed tint for
+//       fadeDuration seconds; then the widget goes back to hovered or selected.
+TEST(UiWidgets, ClickFlashesPressed)
+{
+    WidgetScene w;
+    auto& registry = w.ui.scene.registry();
+    const entt::entity button = w.button({.width = 100.0F, .height = 40.0F});
+    const UiColorTint tint{.pressed = {0.25F, 0.25F, 0.25F, 1.0F}, .fadeDuration = 0.1F};
+    registry.emplace<UiColorTint>(button, tint);
+    w.layout();
+    const auto frame = [&](const UiPointerInput& pointer, const UiNavigationInput& navigation, float seconds)
+    {
+        w.interaction.update(w.ui.scene, w.elements, pointer, navigation, w.events, seconds);
+        return tintColor(tint, w.ui.scene, button, w.interaction.states());
+    };
+
+    // Press and release within one frame: clicked, and drawn pressed although nothing is held any more.
+    Math::Color color =
+        frame({.inside = true, .x = 200.0F, .y = 200.0F, .pressed = true, .released = true}, {}, 1.0F / 60.0F);
+    ASSERT_EQ(w.events.size(), 1U);
+    EXPECT_EQ(color.r, 0.25F);
+    color = frame({.inside = true, .x = 200.0F, .y = 200.0F}, {}, 0.05F);
+    EXPECT_EQ(color.r, 0.25F) << "still within the 0.1 s";
+    color = frame({.inside = true, .x = 200.0F, .y = 200.0F}, {}, 0.06F);
+    EXPECT_EQ(color.r, tint.highlighted.r) << "flash over: hovered again";
+
+    // Enter on the focused button flashes it too.
+    color = frame({}, {.submit = true}, 1.0F / 60.0F);
+    EXPECT_EQ(w.events.size(), 2U);
+    EXPECT_EQ(color.r, 0.25F);
+    color = frame({}, {}, 0.2F);
+    EXPECT_EQ(color.r, tint.selected.r);
+
+    // No flash at all with a fade of 0.
+    registry.get<UiColorTint>(button).fadeDuration = 0.0F;
+    const UiColorTint instant = registry.get<UiColorTint>(button);
+    w.interaction.update(w.ui.scene, w.elements, {}, {.submit = true}, w.events, 1.0F / 60.0F);
+    EXPECT_EQ(tintColor(instant, w.ui.scene, button, w.interaction.states()).r, tint.selected.r);
+}

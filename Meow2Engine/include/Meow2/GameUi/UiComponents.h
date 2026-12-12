@@ -246,6 +246,7 @@ struct UiColorTint
     Math::Color pressed{0.78F, 0.78F, 0.78F, 1.0F};     ///< Held down.
     Math::Color selected{0.96F, 0.96F, 0.96F, 1.0F};    ///< It has the focus (keyboard and gamepad).
     Math::Color disabled{0.78F, 0.78F, 0.78F, 0.5F};    ///< Not interactable.
+    float fadeDuration = 0.1F; ///< Seconds a click (pointer, Enter, gamepad) keeps showing `pressed`, 0..1.
 };
 
 /// @brief Registers the UI components with a component registry, for scene files, the inspector and MCP.

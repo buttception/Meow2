@@ -252,7 +252,9 @@ Math::Color tintColor(const UiColorTint& tint, const Scene::Scene& scene, entt::
     {
         return tint.disabled;
     }
-    if (states.pressed == widget)
+    // Held, or clicked a moment ago: a click is usually a press and release within one frame, which would
+    // otherwise never be drawn pressed (Unity's Button does the same after a submit).
+    if (states.pressed == widget || (states.flashed == widget && states.flashSeconds > 0.0F))
     {
         return tint.pressed;
     }
@@ -268,8 +270,9 @@ Math::Color tintColor(const UiColorTint& tint, const Scene::Scene& scene, entt::
 }
 
 void UiInteraction::update(Scene::Scene& scene, std::span<const UiElement> elements, const UiPointerInput& pointer,
-                           const UiNavigationInput& navigation, std::vector<UiEvent>& events)
+                           const UiNavigationInput& navigation, std::vector<UiEvent>& events, float deltaSeconds)
 {
+    m_states.flashSeconds = std::max(0.0F, m_states.flashSeconds - deltaSeconds);
     // Widgets that went away, were hidden (not laid out) or turned off since the last frame let go of everything.
     const auto alive = [&](entt::entity entity)
     {
@@ -330,6 +333,9 @@ bool UiInteraction::press(Scene::Scene& scene, entt::entity widget, std::vector<
 void UiInteraction::activate(Scene::Scene& scene, entt::entity widget, std::vector<UiEvent>& events)
 {
     Scene::Scene::Registry& registry = scene.registry();
+    m_states.flashed = widget;
+    const UiColorTint* tint = registry.try_get<UiColorTint>(widget);
+    m_states.flashSeconds = tint != nullptr ? std::clamp(tint->fadeDuration, 0.0F, 1.0F) : 0.0F;
     if (registry.all_of<UiButton>(widget))
     {
         events.push_back({.kind = UiEventKind::Click, .entity = widget});

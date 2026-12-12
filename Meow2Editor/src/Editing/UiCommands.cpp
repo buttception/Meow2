@@ -143,7 +143,24 @@ void SceneEditor::makeWidget(entt::entity element, const QString& kind)
     constexpr Math::Color c_panel{.r = 0.03F, .g = 0.03F, .b = 0.03F, .a = 1.0F};
     constexpr Math::Color c_track{.r = 0.1F, .g = 0.1F, .b = 0.1F, .a = 1.0F};
     constexpr Math::Color c_accent{.r = 0.75F, .g = 0.02F, .b = 0.02F, .a = 1.0F};
-    constexpr Math::Color c_light{.r = 0.9F, .g = 0.9F, .b = 0.9F, .a = 1.0F};
+    constexpr Math::Color c_white{.r = 1.0F, .g = 1.0F, .b = 1.0F, .a = 1.0F};
+    const auto grey = [](float value, float alpha = 1.0F)
+    {
+        return Math::Color{.r = value, .g = value, .b = value, .a = alpha};
+    };
+    // As in Unity: the tinted image is white and the tint's colours are the look, so hover and press are clearly
+    // different colours. (A tint multiplies the image: on a dark image, Unity's near-white defaults change nothing
+    // that can be seen.)
+    const UiColorTint c_buttonTint{.normal = grey(0.06F),
+                                   .highlighted = grey(0.16F),
+                                   .pressed = c_accent,
+                                   .selected = grey(0.11F),
+                                   .disabled = grey(0.04F, 0.5F)};
+    const UiColorTint c_knobTint{.normal = grey(0.7F),
+                                 .highlighted = c_white,
+                                 .pressed = c_accent,
+                                 .selected = grey(0.85F),
+                                 .disabled = grey(0.3F, 0.5F)};
     // A rectangle that fills its parent.
     constexpr UiRect c_fill{
         .anchorMinX = 0.0F, .anchorMinY = 0.0F, .anchorMaxX = 1.0F, .anchorMaxY = 1.0F, .width = 0.0F, .height = 0.0F};
@@ -164,9 +181,9 @@ void SceneEditor::makeWidget(entt::entity element, const QString& kind)
     if (kind == u"button")
     {
         registry.emplace<UiRect>(element, UiRect{.width = 160.0F, .height = 40.0F});
-        registry.emplace<UiImage>(element, UiImage{.color = c_track});
+        registry.emplace<UiImage>(element, UiImage{.color = c_white});
         registry.emplace<UiButton>(element);
-        registry.emplace<UiColorTint>(element);
+        registry.emplace<UiColorTint>(element, c_buttonTint);
         label(element, c_fill, "Button", UiAlignX::Center);
     }
     else if (kind == u"toggle")
@@ -177,7 +194,7 @@ void SceneEditor::makeWidget(entt::entity element, const QString& kind)
         const entt::entity box = part(
             element, "Background",
             UiRect{.anchorMinX = 0.0F, .anchorMaxX = 0.0F, .pivotX = 0.0F, .x = 4.0F, .width = 32.0F, .height = 32.0F});
-        registry.emplace<UiImage>(box, UiImage{.color = c_light});
+        registry.emplace<UiImage>(box, UiImage{.color = c_white});
         toggle.checkmark = part(box, "Checkmark", UiRect{.width = 20.0F, .height = 20.0F, .visible = false});
         registry.emplace<UiImage>(toggle.checkmark, UiImage{.color = c_accent});
         UiRect rest = c_fill;
@@ -185,7 +202,9 @@ void SceneEditor::makeWidget(entt::entity element, const QString& kind)
         rest.width = -44.0F;
         label(element, rest, "Toggle", UiAlignX::Left);
         registry.emplace<UiToggle>(element, toggle);
-        registry.emplace<UiColorTint>(element, UiColorTint{.target = box});
+        UiColorTint boxTint = c_knobTint;
+        boxTint.target = box;
+        registry.emplace<UiColorTint>(element, boxTint);
     }
     else if (kind == u"slider")
     {
@@ -199,9 +218,11 @@ void SceneEditor::makeWidget(entt::entity element, const QString& kind)
         // The handle stands 5 units above and below the track.
         slider.handle =
             part(element, "Handle", UiRect{.anchorMinY = 0.0F, .anchorMaxY = 1.0F, .width = 20.0F, .height = 10.0F});
-        registry.emplace<UiImage>(slider.handle, UiImage{.color = c_light});
+        registry.emplace<UiImage>(slider.handle, UiImage{.color = c_white});
         registry.emplace<UiSlider>(element, slider);
-        registry.emplace<UiColorTint>(element, UiColorTint{.target = slider.handle});
+        UiColorTint handleTint = c_knobTint;
+        handleTint.target = slider.handle;
+        registry.emplace<UiColorTint>(element, handleTint);
     }
     else // progressBar
     {

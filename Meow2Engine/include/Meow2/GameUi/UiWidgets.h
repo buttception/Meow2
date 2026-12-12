@@ -23,6 +23,8 @@ struct UiStates
     entt::entity hovered = entt::null; ///< Under the pointer.
     entt::entity pressed = entt::null; ///< Held down by the pointer.
     entt::entity focused = entt::null; ///< Has the focus (keyboard and gamepad act on it).
+    entt::entity flashed = entt::null; ///< Just clicked: drawn pressed for a moment, so even a quick click shows.
+    float flashSeconds = 0.0F;         ///< How much longer `flashed` is drawn pressed, in seconds.
 };
 
 /// @brief The pointer this frame, in screen pixels (the same space as UiElement::box). Plain data.
@@ -116,8 +118,10 @@ public:
     /// @param pointer     The pointer.
     /// @param navigation  Keys and gamepad.
     /// @param[out] events What the widgets did, in order; appended to.
+    /// @param deltaSeconds The frame's length, in seconds: it runs down a click's pressed flash
+    /// (UiColorTint::fadeDuration).
     void update(Scene::Scene& scene, std::span<const UiElement> elements, const UiPointerInput& pointer,
-                const UiNavigationInput& navigation, std::vector<UiEvent>& events);
+                const UiNavigationInput& navigation, std::vector<UiEvent>& events, float deltaSeconds = 0.0F);
 
     /// @brief Activates a widget as a submit would: a button clicks, a toggle flips; it takes the focus.
     /// @param scene       The scene.
@@ -140,7 +144,7 @@ public:
     }
 
 private:
-    /// @brief Clicks a button or flips a toggle.
+    /// @brief Clicks a button or flips a toggle, and starts its pressed flash.
     void activate(Scene::Scene& scene, entt::entity widget, std::vector<UiEvent>& events);
     /// @brief Sets a slider from the pointer along its rectangle.
     void dragSlider(Scene::Scene& scene, std::span<const UiElement> elements, entt::entity slider, float x, float y,

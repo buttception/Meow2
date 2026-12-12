@@ -987,7 +987,7 @@ void ViewportController::tick(float deltaSeconds)
         if (m_deps.world.playing())
         {
             // On the layout the last frame drew, so what's clicked is what was seen.
-            m_deps.world.interactUi(gameUiPointer(width, height), gameUiNavigation());
+            m_deps.world.interactUi(gameUiPointer(width, height), gameUiNavigation(), deltaSeconds);
         }
         renderer->setUi(
             *m_gameViewport,

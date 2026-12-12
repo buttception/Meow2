@@ -42,7 +42,7 @@ Press **Play**, click the button in the game view (or tab to it with the arrows 
 | `UiToggle` | On or off (`isOn`); a click flips it and calls `onValueChanged(1 or 0)`. Its `checkmark` element is shown while it's on. |
 | `UiSlider` | A value in `minValue..maxValue` (optionally `wholeNumbers`) set by dragging along it or by left/right (up/down) while focused; `onValueChanged(value)`. Its `fill` is stretched from the minimum end to the value and its `handle` anchored at the value, along `direction`. |
 | `UiProgressBar` | Shows a value 0..1 with its `fill` (health, loading); not interactive. |
-| `UiColorTint` | Multiplies an image's colour (its `target`'s, or the widget's own) by the widget's state: normal, highlighted (pointer over it), pressed, selected (focused), disabled. |
+| `UiColorTint` | Multiplies an image's colour (its `target`'s, or the widget's own) by the widget's state: normal, highlighted (pointer over it), pressed, selected (focused), disabled. A click (pointer, Enter, gamepad, `ui.press`) shows `pressed` for `fadeDuration` seconds (0.1), so even a quick click is seen. Give the image a white colour and let the tint's colours be the look, as Unity does: a tint on a dark image barely changes it. |
 
 An element is an entity with a `UiRect` under a canvas (directly or through other elements). Hierarchy order is drawing order: a parent draws under its children, a later sibling over an earlier one.
 
@@ -79,7 +79,7 @@ Widgets are components on elements, and their parts (a slider's fill and handle,
 
 1. **`applyUiWidgets(scene)`**, before layout: each slider's and progress bar's fill gets anchors from its minimum end to the value (across, its anchors stay), each handle both anchors at the value, each checkmark `visible` while its toggle is on. Only fields that differ are written. So a value set by a script, the Inspector or a drag shows in the same frame, in the editor as in the game.
 2. **`UiInteraction::update(scene, elements, pointer, navigation, events)`**, once a frame on the last layout: the widget under the pointer is hovered (an element counts as the nearest interactable widget at or above it, so a button's label is the button); a press focuses it (a press on nothing drops the focus); a button clicks and a toggle flips when released over the widget it was pressed on (dragging off cancels); a slider follows the pointer from the press to the release, even off it. Arrow keys and the D-pad move the focus to the nearest widget that way, by the centres of their rectangles, with sideways distance counting double so a widget straight ahead wins; on a focused slider, moves along it step it (a tenth of its range, or 1). Enter and the gamepad's South button submit. It returns `UiEvent`s (click or value changed), which `ScriptScene::dispatchUiEvents` turns into `onClick()` and `onValueChanged(value)`.
-3. **Tints**: `buildUiQuads` takes the interaction's states, so a `UiColorTint` colours its target by state as the quads are built.
+3. **Tints**: `buildUiQuads` takes the interaction's states, so a `UiColorTint` colours its target by state as the quads are built. A press and release usually land in the same frame, so the pressed state alone would never be drawn; `activate` starts a *flash* (`UiStates::flashed`, run down by `update`'s frame time) that draws the widget pressed for its tint's `fadeDuration`.
 
 Widget values set from code (`setUiValue`) don't call `onValueChanged`: a script reacting to its own change would loop (Unity's `SetValueWithoutNotify`).
 
@@ -165,7 +165,7 @@ On an entity without the component they need these are errors that stop that scr
 | `Editor.UiCommands.SetRect`, `AnchorPreset`, `CreateWidgets` | `ui.setRect` (previews, `from`), `ui.anchorPreset`, widgets made by `ui.create` |
 | `Editor.RectToolPage.FrameAndZoom`, `Editor.RectToolTest.HitTests`, `MoveAndResize`, `PivotAndAnchors` | The UI view's page and every Rect tool handle |
 | `Editor.InspectorDockTest.AnchorPresetsAndUiView` | The anchor grid in the Inspector, the UI button and focus entering and leaving the UI view |
-| `GameUi.UiInteraction.ButtonClick`, `ToggleAndSlider`, `Navigation`, `GameUi.UiWidgets.FillsAndTints` | Clicks, drags, focus and navigation, fills and tints |
+| `GameUi.UiInteraction.ButtonClick`, `ToggleAndSlider`, `Navigation`, `GameUi.UiWidgets.FillsAndTints`, `ClickFlashesPressed` | Clicks, drags, focus and navigation, fills and tints, the pressed flash |
 | `Scripting.LuaUi.WidgetEvents`, `Scripting.CSharpUi.WidgetEvents` | `onClick`, `onValueChanged` and the value functions in both languages |
 | `Editor.PlayModeTest.UiPressReachesScripts` | `ui.press` and a click in Play reach the scripts; paused clicks dropped |
 

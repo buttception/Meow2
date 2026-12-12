@@ -125,6 +125,7 @@ void registerUiComponents(Scene::ComponentRegistry& registry)
                                field<N>("highlighted", [](N& c) -> auto& { return c.highlighted; }),
                                field<N>("pressed", [](N& c) -> auto& { return c.pressed; }),
                                field<N>("selected", [](N& c) -> auto& { return c.selected; }),
-                               field<N>("disabled", [](N& c) -> auto& { return c.disabled; })}));
+                               field<N>("disabled", [](N& c) -> auto& { return c.disabled; }),
+                               field<N>("fadeDuration", [](N& c) -> auto& { return c.fadeDuration; })}));
 }
 } // namespace Meow2::GameUi
