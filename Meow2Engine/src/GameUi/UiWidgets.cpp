@@ -371,7 +371,8 @@ void UiInteraction::dragSlider(Scene::Scene& scene, std::span<const UiElement> e
     if (setSlider(*data, data->minValue + (t * (data->maxValue - data->minValue))))
     {
         registry.patch<UiSlider>(slider);
-        events.push_back({.kind = UiEventKind::ValueChanged, .entity = slider, .value = data->value});
+        events.push_back(
+            {.kind = UiEventKind::ValueChanged, .entity = slider, .value = static_cast<double>(data->value)});
     }
 }
 
@@ -393,8 +394,9 @@ void UiInteraction::navigate(Scene::Scene& scene, std::span<const UiElement> ele
             if (setSlider(*slider, slider->value + (static_cast<float>(along) * step)))
             {
                 registry.patch<UiSlider>(m_states.focused);
-                events.push_back(
-                    {.kind = UiEventKind::ValueChanged, .entity = m_states.focused, .value = slider->value});
+                events.push_back({.kind = UiEventKind::ValueChanged,
+                                  .entity = m_states.focused,
+                                  .value = static_cast<double>(slider->value)});
             }
             return;
         }
