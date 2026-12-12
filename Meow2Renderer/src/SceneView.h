@@ -11,6 +11,9 @@
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/GameUi/UiDraw.h>
+#include <Meow2/GameUi/UiLayout.h>
+#include <Meow2/Graphics/Renderer/FontLibrary.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/MaterialLibrary.h>
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
@@ -28,6 +31,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -51,6 +55,9 @@ struct SceneViewDeps
     Rhi::RhiFormat colorFormat;                   ///< The swapchain's format.
     const Renderer::SkyAtmosphere* sky = nullptr; ///< Lights every view and is drawn behind it; null for none.
     Renderer::TextureCooking textures{};          ///< How models' textures are cooked (BC7/BC5, the cache).
+    /// @brief The game UI's default font file (Barlow Semi Condensed), for texts that name none; empty: those
+    ///        texts aren't drawn. Must outlive the view.
+    std::span<const std::byte> uiFont{};
 };
 
 /// @brief Where a Khronos sample lives in the fetched samples folder.
@@ -148,6 +155,13 @@ public:
     [[nodiscard]] std::vector<Renderer::SpriteQuad> gatherSprites(double seconds, const Math::Frustum& frustum,
                                                                   const Math::Vec3& camera);
 
+    /// @brief The scene's game UI laid out for a screen, as quads for UiPass; fonts and textures are loaded into the
+    ///        GPU scene the first time.
+    /// @param width  The screen's width in pixels.
+    /// @param height Its height in pixels.
+    /// @return The quads, in drawing order.
+    [[nodiscard]] std::vector<GameUi::UiQuad> gatherUi(std::uint32_t width, std::uint32_t height);
+
     /// @brief What the scene is called: the model's file name, or "Cube grid".
     /// @return The name.
     [[nodiscard]] const std::string& name() const
@@ -243,6 +257,8 @@ private:
     Renderer::RenderMeshes m_meshes;
     std::unique_ptr<Renderer::GpuScene> m_gpu;
     std::unique_ptr<Renderer::MaterialLibrary> m_materials; ///< Material overrides in m_gpu; made on first use.
+    std::unique_ptr<Renderer::FontLibrary> m_fonts;         ///< The UI's fonts in m_gpu; made on first use.
+    std::vector<GameUi::UiElement> m_uiElements;            ///< The last UI layout, reused.
     std::unordered_set<AssetId> m_failedSpriteTextures;     ///< Reported once each.
     Renderer::SpriteGatherer m_spriteGatherer;              ///< Builds tilemaps only when they change.
     Renderer::SpriteList m_sprites;                         ///< The last gather, reused.

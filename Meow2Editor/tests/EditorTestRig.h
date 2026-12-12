@@ -27,6 +27,7 @@
 #include <Meow2/Core/Log/ConsoleBuffer.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics2D/PhysicsComponents2D.h>
@@ -171,6 +172,7 @@ protected:
         Physics2D::registerPhysics2DComponents(registry);
         Scripting::registerScriptComponents(registry);
         Audio::registerAudioComponents(registry);
+        GameUi::registerUiComponents(registry);
         return registry;
     }();
     /// @brief Without a GPU: entities and cameras only.

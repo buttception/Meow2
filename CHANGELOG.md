@@ -8,6 +8,11 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+- Game UI: a UI drawn over the game, made of entities with UI components, so it is saved in scenes, edited in the Inspector and built by agents. A `UiCanvas` scales with the screen from a reference resolution; `UiRect` places elements with anchors and a pivot; `UiImage` draws a texture or a colour, optionally 9-sliced; `UiText` draws crisp text at any size from distance-field fonts, with alignment, wrapping, outlines and shadows; `UiLayoutGroup` arranges children in rows, columns or grids. Drawn by the editor's game viewport and Meow2Renderer. (#287)
+- Fonts: `.ttf` and `.otf` files in a project are font assets, cooked into distance-field atlases through stb_truetype; extra characters are set in their `.meta`. The engine's default UI font is Barlow Semi Condensed. (#287)
+- Editor: Edit → Create UI (canvas, image, text, rect); fonts in the Assets dock; agents get `ui.create`, `ui.layout` and `font.info` over MCP. Scripts change text with `entity:setText` (C#: `Entity.SetText`). (#287)
+
 ## [0.12.0] — 2026-12-06
 
 M11, audio: music, effects and 3D and 2D sounds on entities, played when the game starts or from scripts, mixed through buses with fades, ducking and effects, heard in the editor's Play.

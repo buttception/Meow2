@@ -158,11 +158,11 @@ set(meow2ProfilingEnabled "$<AND:$<BOOL:${MEOW2_PROFILING}>,$<NOT:$<CONFIG:Relea
 target_compile_definitions(TracyClient PUBLIC "$<${meow2ProfilingEnabled}:TRACY_ENABLE>")
 set_target_properties(TracyClient PROPERTIES FOLDER "External/Tracy")
 
-# ---- glTF and images (cgltf, stb_image; techstack.md §4, §13) ---------------------------------------
-# Both are single headers whose implementation is compiled once, in its own library, so the engine's warnings don't
-# apply to it. Only src/Assets/Gltf/ and src/Assets/Texture/ include them. Their memory goes through the engine's
-# allocator hooks (MemTag::Assets): cgltf's through its options, stb_image's through the meow2Stb* functions the
-# engine defines.
+# ---- glTF, images and fonts (cgltf, stb_image, stb_truetype; techstack.md §4, §13) --------------------
+# All are single headers whose implementation is compiled once, in its own library, so the engine's warnings don't
+# apply to it. Only src/Assets/Gltf/, src/Assets/Texture/ and src/Assets/Font/ include them. Their memory goes
+# through the engine's allocator hooks (MemTag::Assets): cgltf's through its options, stb_image's and
+# stb_truetype's through the meow2Stb* functions the engine defines.
 set(meow2CgltfDir "${PROJECT_SOURCE_DIR}/external/cgltf")
 if(NOT EXISTS "${meow2CgltfDir}/cgltf.h")
     message(FATAL_ERROR "cgltf is missing (${meow2CgltfDir} is empty).\n"
@@ -176,8 +176,13 @@ endif()
 set_target_properties(meow2_cgltf PROPERTIES FOLDER "External")
 
 add_library(meow2_stb_image STATIC "${PROJECT_SOURCE_DIR}/Meow2Engine/src/Assets/Texture/StbImage.cpp"
-    "${PROJECT_SOURCE_DIR}/Meow2Engine/src/Assets/Texture/StbImageWrite.cpp") # PNG writing too (golden images)
+    "${PROJECT_SOURCE_DIR}/Meow2Engine/src/Assets/Texture/StbImageWrite.cpp" # PNG writing too (golden images)
+    "${PROJECT_SOURCE_DIR}/Meow2Engine/src/Assets/Font/StbTruetype.cpp") # and font rasterising (game UI, M12)
 target_include_directories(meow2_stb_image SYSTEM PUBLIC "${PROJECT_SOURCE_DIR}/external/stb")
+# Its allocation hooks (meow2StbMalloc, meow2StbFree) are defined in the engine (src/Assets/Texture/Image.cpp). A
+# program that cooks fonts but never decodes images wouldn't otherwise pull that file in: GNU ld reads static
+# libraries once, in order. Linking the engine after this library (link only: no flags or includes) resolves it.
+target_link_libraries(meow2_stb_image PRIVATE "$<LINK_ONLY:Meow2Engine>")
 set_target_properties(meow2_stb_image PROPERTIES FOLDER "External")
 
 # ---- meshoptimizer (mesh optimisation and meshlets; techstack.md §4, §11) ----------------------------

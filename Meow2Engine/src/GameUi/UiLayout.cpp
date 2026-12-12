@@ -1,0 +1,322 @@
+/// @file
+/// @brief Laying out the game UI (UiLayout.h).
+
+#include <Meow2/GameUi/UiLayout.h>
+#include <Meow2/Scene/TransformHierarchy.h>
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_map>
+#include <utility>
+
+namespace Meow2::GameUi
+{
+namespace
+{
+/// @brief An element's children with a UiRect, by parent, each list in drawing order.
+using ChildMap = std::unordered_map<entt::entity, std::vector<entt::entity>>;
+
+/// @brief Builds the child lists, sorted by UiRect::order, then EntityId (so the order is the same every run).
+ChildMap childrenOf(const Scene::Scene& scene)
+{
+    const Scene::Scene::Registry& registry = scene.registry();
+    ChildMap children;
+    // One component per view: a view of several on a const registry doesn't build with the engine's allocator
+    // (EnTT default-constructs a placeholder storage, and ResourceAllocator has no default).
+    for (const auto [entity, parent] : registry.view<const Scene::Parent>().each())
+    {
+        if (registry.all_of<UiRect>(entity))
+        {
+            children[parent.entity].push_back(entity);
+        }
+    }
+    for (auto& [parent, list] : children)
+    {
+        std::ranges::sort(list,
+                          [&](entt::entity a, entt::entity b)
+                          {
+                              const std::int32_t orderA = registry.get<UiRect>(a).order;
+                              const std::int32_t orderB = registry.get<UiRect>(b).order;
+                              return orderA != orderB ? orderA < orderB : scene.idOf(a) < scene.idOf(b);
+                          });
+    }
+    return children;
+}
+
+/// @brief Whether an entity has a canvas above it (so it isn't a root canvas itself).
+bool insideCanvas(const Scene::Scene::Registry& registry, entt::entity entity)
+{
+    const Scene::Parent* parent = registry.try_get<Scene::Parent>(entity);
+    while (parent != nullptr && registry.valid(parent->entity))
+    {
+        if (registry.all_of<UiCanvas>(parent->entity))
+        {
+            return true;
+        }
+        parent = registry.try_get<Scene::Parent>(parent->entity);
+    }
+    return false;
+}
+
+/// @brief Walks one canvas's tree, appending elements in drawing order.
+class Walker
+{
+public:
+    /// @brief Walks with these inputs; all must outlive the walker.
+    Walker(const Scene::Scene& scene, const ChildMap& children, float screenHeight, float scale, entt::entity canvas,
+           std::vector<UiElement>& out)
+        : m_registry(scene.registry())
+        , m_children(children)
+        , m_screenHeight(screenHeight)
+        , m_scale(scale)
+        , m_canvas(canvas)
+        , m_out(out)
+    {
+    }
+
+    /// @brief Adds an element at `rect` (canvas units) and, after it, everything under it.
+    void visit(entt::entity entity, const UiUnitRect& rect, std::uint32_t depth, const UiBox& clip)
+    {
+        m_out.push_back({.entity = entity,
+                         .canvas = m_canvas,
+                         .box = toScreen(rect),
+                         .clip = clip,
+                         .scale = m_scale,
+                         .depth = depth});
+        const auto found = m_children.find(entity);
+        if (found == m_children.end())
+        {
+            return;
+        }
+        std::vector<entt::entity> shown;
+        for (const entt::entity child : found->second)
+        {
+            if (m_registry.get<UiRect>(child).visible)
+            {
+                shown.push_back(child);
+            }
+        }
+        std::vector<UiUnitRect> placed(shown.size());
+        for (std::size_t i = 0; i < shown.size(); ++i)
+        {
+            placed[i] = placeRect(m_registry.get<UiRect>(shown[i]), rect);
+        }
+        if (const UiLayoutGroup* group = m_registry.try_get<UiLayoutGroup>(entity))
+        {
+            // The children the group places (not ignoring it), with their own size and settings.
+            std::vector<std::pair<UiUnitRect, const UiLayoutElement*>> members;
+            std::vector<std::size_t> indices;
+            for (std::size_t i = 0; i < shown.size(); ++i)
+            {
+                const UiLayoutElement* element = m_registry.try_get<UiLayoutElement>(shown[i]);
+                if (element == nullptr || !element->ignoreLayout)
+                {
+                    members.emplace_back(placed[i], element);
+                    indices.push_back(i);
+                }
+            }
+            const std::vector<UiUnitRect> arranged = arrangeGroup(*group, rect, members);
+            for (std::size_t i = 0; i < indices.size(); ++i)
+            {
+                placed[indices[i]] = arranged[i];
+            }
+        }
+        for (std::size_t i = 0; i < shown.size(); ++i)
+        {
+            visit(shown[i], placed[i], depth + 1, clip);
+        }
+    }
+
+private:
+    /// @brief Canvas units (y up from the bottom) to screen pixels (y down from the top).
+    [[nodiscard]] UiBox toScreen(const UiUnitRect& rect) const
+    {
+        return {.x = rect.x * m_scale,
+                .y = m_screenHeight - (rect.y + rect.height) * m_scale,
+                .width = rect.width * m_scale,
+                .height = rect.height * m_scale};
+    }
+
+    const Scene::Scene::Registry& m_registry;
+    const ChildMap& m_children;
+    float m_screenHeight;
+    float m_scale;
+    entt::entity m_canvas;
+    std::vector<UiElement>& m_out;
+};
+} // namespace
+
+float canvasScale(const UiCanvas& canvas, float screenWidth, float screenHeight) noexcept
+{
+    float scale = 1.0F;
+    if (canvas.scaleMode == UiScaleMode::ConstantPixelSize)
+    {
+        scale = canvas.scale;
+    }
+    else if (canvas.referenceWidth > 0.0F && canvas.referenceHeight > 0.0F && screenWidth > 0.0F && screenHeight > 0.0F)
+    {
+        // Averaged in log space (Unity's CanvasScaler): halfway between a 2× wider and a 2× narrower fit is 1×.
+        const float match = std::clamp(canvas.match, 0.0F, 1.0F);
+        const float logWidth = std::log2(screenWidth / canvas.referenceWidth);
+        const float logHeight = std::log2(screenHeight / canvas.referenceHeight);
+        scale = std::exp2(logWidth + (logHeight - logWidth) * match);
+    }
+    return scale > 0.0F && std::isfinite(scale) ? scale : 1.0F;
+}
+
+UiUnitRect placeRect(const UiRect& rect, const UiUnitRect& parent) noexcept
+{
+    const float minX = parent.x + rect.anchorMinX * parent.width;
+    const float minY = parent.y + rect.anchorMinY * parent.height;
+    const float maxX = parent.x + rect.anchorMaxX * parent.width;
+    const float maxY = parent.y + rect.anchorMaxY * parent.height;
+    const float width = (maxX - minX) + rect.width;
+    const float height = (maxY - minY) + rect.height;
+    // The pivot sits at the same fraction between the anchors as it does across the rectangle, plus the offset.
+    const float pivotX = minX + (maxX - minX) * rect.pivotX + rect.x;
+    const float pivotY = minY + (maxY - minY) * rect.pivotY + rect.y;
+    return {.x = pivotX - rect.pivotX * width, .y = pivotY - rect.pivotY * height, .width = width, .height = height};
+}
+
+std::vector<UiUnitRect> arrangeGroup(const UiLayoutGroup& group, const UiUnitRect& parent,
+                                     const std::vector<std::pair<UiUnitRect, const UiLayoutElement*>>& children)
+{
+    std::vector<UiUnitRect> out(children.size());
+    if (children.empty())
+    {
+        return out;
+    }
+    const UiUnitRect inner{.x = parent.x + group.paddingLeft,
+                           .y = parent.y + group.paddingBottom,
+                           .width = parent.width - group.paddingLeft - group.paddingRight,
+                           .height = parent.height - group.paddingTop - group.paddingBottom};
+    // The alignment as fractions: 0 left (top), 0.5 centre, 1 right (bottom).
+    const auto alignment = static_cast<std::uint32_t>(group.childAlignment);
+    const float across = static_cast<float>(alignment % 3) * 0.5F;
+    const float down = static_cast<float>(alignment / 3) * 0.5F;
+    const auto count = static_cast<float>(children.size());
+    const auto preferredWidth = [](const std::pair<UiUnitRect, const UiLayoutElement*>& child)
+    {
+        return child.second != nullptr && child.second->preferredWidth > 0.0F ? child.second->preferredWidth
+                                                                              : child.first.width;
+    };
+    const auto preferredHeight = [](const std::pair<UiUnitRect, const UiLayoutElement*>& child)
+    {
+        return child.second != nullptr && child.second->preferredHeight > 0.0F ? child.second->preferredHeight
+                                                                               : child.first.height;
+    };
+
+    if (group.kind == UiLayoutKind::Grid)
+    {
+        const float cellWidth = std::max(group.cellWidth, 0.0F);
+        const float cellHeight = std::max(group.cellHeight, 0.0F);
+        const std::size_t columns =
+            group.columns > 0
+                ? static_cast<std::size_t>(group.columns)
+                : static_cast<std::size_t>(std::max(
+                      1.0F, std::floor((inner.width + group.spacing) / std::max(cellWidth + group.spacing, 1e-3F))));
+        const std::size_t used = std::min(columns, children.size());
+        const std::size_t rows = (children.size() + columns - 1) / columns;
+        const float blockWidth = static_cast<float>(used) * cellWidth + static_cast<float>(used - 1) * group.spacing;
+        const float blockHeight = static_cast<float>(rows) * cellHeight + static_cast<float>(rows - 1) * group.spacing;
+        const float left = inner.x + std::max(inner.width - blockWidth, 0.0F) * across;
+        const float top = inner.y + inner.height - std::max(inner.height - blockHeight, 0.0F) * down;
+        for (std::size_t i = 0; i < children.size(); ++i)
+        {
+            const auto column = static_cast<float>(i % columns);
+            const auto row = static_cast<float>(i / columns);
+            out[i] = {.x = left + column * (cellWidth + group.spacing),
+                      .y = top - (row + 1.0F) * cellHeight - row * group.spacing,
+                      .width = cellWidth,
+                      .height = cellHeight};
+        }
+        return out;
+    }
+
+    const bool row = group.kind == UiLayoutKind::Horizontal;
+    // Sizes along the line, then the spare space shared by flexibility (or left over and placed by the alignment).
+    std::vector<float> sizes(children.size());
+    float total = group.spacing * (count - 1.0F);
+    float flexible = 0.0F;
+    for (std::size_t i = 0; i < children.size(); ++i)
+    {
+        sizes[i] = std::max(row ? preferredWidth(children[i]) : preferredHeight(children[i]), 0.0F);
+        total += sizes[i];
+        if (const UiLayoutElement* element = children[i].second)
+        {
+            flexible += std::max(row ? element->flexibleWidth : element->flexibleHeight, 0.0F);
+        }
+    }
+    float spare = (row ? inner.width : inner.height) - total;
+    if (spare > 0.0F && flexible > 0.0F)
+    {
+        for (std::size_t i = 0; i < children.size(); ++i)
+        {
+            if (const UiLayoutElement* element = children[i].second)
+            {
+                sizes[i] += spare * std::max(row ? element->flexibleWidth : element->flexibleHeight, 0.0F) / flexible;
+            }
+        }
+        spare = 0.0F;
+    }
+    spare = std::max(spare, 0.0F);
+    if (row)
+    {
+        float x = inner.x + spare * across;
+        for (std::size_t i = 0; i < children.size(); ++i)
+        {
+            const float height = group.expandHeight ? inner.height : preferredHeight(children[i]);
+            const float y = inner.y + (inner.height - height) * (1.0F - down);
+            out[i] = {.x = x, .y = y, .width = sizes[i], .height = height};
+            x += sizes[i] + group.spacing;
+        }
+    }
+    else
+    {
+        float top = inner.y + inner.height - spare * down;
+        for (std::size_t i = 0; i < children.size(); ++i)
+        {
+            const float width = group.expandWidth ? inner.width : preferredWidth(children[i]);
+            const float x = inner.x + (inner.width - width) * across;
+            out[i] = {.x = x, .y = top - sizes[i], .width = width, .height = sizes[i]};
+            top -= sizes[i] + group.spacing;
+        }
+    }
+    return out;
+}
+
+void layoutUi(const Scene::Scene& scene, float screenWidth, float screenHeight, std::vector<UiElement>& out)
+{
+    out.clear();
+    const Scene::Scene::Registry& registry = scene.registry();
+    std::vector<entt::entity> canvases;
+    for (const entt::entity entity : registry.view<const UiCanvas>())
+    {
+        const UiRect* rect = registry.try_get<UiRect>(entity);
+        if ((rect == nullptr || rect->visible) && !insideCanvas(registry, entity))
+        {
+            canvases.push_back(entity);
+        }
+    }
+    if (canvases.empty())
+    {
+        return;
+    }
+    std::ranges::sort(canvases,
+                      [&](entt::entity a, entt::entity b)
+                      {
+                          const std::int32_t orderA = registry.get<UiCanvas>(a).sortOrder;
+                          const std::int32_t orderB = registry.get<UiCanvas>(b).sortOrder;
+                          return orderA != orderB ? orderA < orderB : scene.idOf(a) < scene.idOf(b);
+                      });
+    const ChildMap children = childrenOf(scene);
+    const UiBox screen{.x = 0.0F, .y = 0.0F, .width = screenWidth, .height = screenHeight};
+    for (const entt::entity canvas : canvases)
+    {
+        const float scale = canvasScale(registry.get<UiCanvas>(canvas), screenWidth, screenHeight);
+        Walker walker{scene, children, screenHeight, scale, canvas, out};
+        walker.visit(canvas, {.x = 0.0F, .y = 0.0F, .width = screenWidth / scale, .height = screenHeight / scale}, 0,
+                     screen);
+    }
+}
+} // namespace Meow2::GameUi

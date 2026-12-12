@@ -5,6 +5,7 @@
 
 #include <Meow2/Audio/AudioComponents.h>
 #include <Meow2/Audio/AudioTypes.h>
+#include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Graphics/Renderer/Sprites.h>
 #include <Meow2/Scene/Camera.h>
 #include <Meow2/Scene/Environment.h>
@@ -544,4 +545,57 @@ TEST_F(SceneEditorTest, AudioBusSettings)
     ok(m_commands, u"edit.undo");
     EXPECT_EQ(Meow2::Audio::audioMix(m_world.scene()).buses[static_cast<std::size_t>(Meow2::Audio::Bus::Music)],
               Meow2::Audio::BusMix{});
+}
+
+namespace
+{
+using UiCommands = Meow2::Tests::EditorTest;
+} // namespace
+
+// #286 T12: ui.create makes a canvas when there's none and puts elements under it; ui.layout reports their
+//           rectangles on a screen; a parent outside any canvas or an unknown kind is refused; undo removes them.
+TEST_F(UiCommands, CreateAndLayout)
+{
+    const QJsonObject text = ok(m_commands, u"ui.create", {{u"kind"_s, u"text"_s}, {u"text"_s, u"Score: 0"_s}});
+    const QString canvas = text.value(u"canvas").toString();
+    ASSERT_FALSE(canvas.isEmpty()) << "a canvas was made";
+    const QJsonObject image = ok(m_commands, u"ui.create", {{u"kind"_s, u"image"_s}, {u"name"_s, u"Icon"_s}});
+    EXPECT_EQ(image.value(u"canvas").toString(), canvas) << "the same canvas";
+    const entt::entity label = entityOf(m_world, text.value(u"id").toString());
+    ASSERT_NE(label, entt::entity{entt::null});
+    EXPECT_EQ(m_world.scene().registry().get<Meow2::GameUi::UiText>(label).text, "Score: 0");
+
+    // A 1920 × 1080 canvas on a 960 × 540 screen: half size.
+    const QJsonArray elements =
+        ok(m_commands, u"ui.layout", {{u"width"_s, 960}, {u"height"_s, 540}}).value(u"elements").toArray();
+    ASSERT_EQ(elements.size(), 3);
+    const QJsonObject root = elements[0].toObject();
+    EXPECT_EQ(root.value(u"id").toString(), canvas);
+    EXPECT_EQ(root.value(u"depth").toInt(), 0);
+    EXPECT_DOUBLE_EQ(root.value(u"width").toDouble(), 960.0);
+    EXPECT_DOUBLE_EQ(root.value(u"scale").toDouble(), 0.5);
+    const QJsonObject first = elements[1].toObject();
+    EXPECT_EQ(first.value(u"id").toString(), text.value(u"id").toString()) << "made first, drawn first";
+    EXPECT_DOUBLE_EQ(first.value(u"x").toDouble(), 380.0) << "400 × 80 units, centred";
+    EXPECT_DOUBLE_EQ(first.value(u"y").toDouble(), 250.0);
+    EXPECT_DOUBLE_EQ(first.value(u"width").toDouble(), 200.0);
+    const QJsonObject second = elements[2].toObject();
+    EXPECT_EQ(second.value(u"name").toString(), u"Icon"_s);
+    EXPECT_DOUBLE_EQ(second.value(u"height").toDouble(), 50.0);
+    EXPECT_EQ(second.value(u"depth").toInt(), 1);
+
+    const QString outside = ok(m_commands, u"entity.create", {{u"name"_s, u"World"_s}}).value(u"id").toString();
+    EXPECT_FALSE(m_commands.execute(u"ui.create", {{u"kind"_s, u"image"_s}, {u"parent"_s, outside}}))
+        << "not under a canvas";
+    EXPECT_FALSE(m_commands.execute(u"ui.create", {{u"kind"_s, u"button"_s}})) << "not a kind (yet)";
+    EXPECT_FALSE(m_commands.execute(u"ui.layout", {{u"width"_s, 0}}));
+
+    ok(m_commands, u"edit.undo"); // the World entity
+    ok(m_commands, u"edit.undo"); // the image
+    ok(m_commands, u"edit.undo"); // the text and its canvas
+    EXPECT_TRUE(ok(m_commands, u"ui.layout").value(u"elements").toArray().isEmpty());
+    EXPECT_EQ(entityOf(m_world, canvas), entt::entity{entt::null});
+    ok(m_commands, u"edit.redo");
+    EXPECT_NE(entityOf(m_world, canvas), entt::entity{entt::null}) << "the same IDs again";
+    EXPECT_EQ(ok(m_commands, u"ui.layout").value(u"elements").toArray().size(), 2);
 }

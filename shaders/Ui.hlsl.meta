@@ -1,0 +1,9 @@
+id = "01a24c62-5a10-8000-80a8-ab5e98d7d172"
+
+[[entry]]
+name = "vsMain"
+stage = "vertex"
+
+[[entry]]
+name = "psMain"
+stage = "pixel"

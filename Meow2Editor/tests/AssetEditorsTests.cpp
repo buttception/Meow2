@@ -90,6 +90,7 @@ using MaterialEditor = AssetEditorTest;
 using AssetsDockMaterials = AssetEditorTest;
 using MaterialOverrides = AssetEditorTest;
 using AssetCommands = AssetEditorTest;
+using FontCommands = AssetEditorTest;
 } // namespace
 
 // T8: the viewer shows the texture's size, format and mips; channels change the picture; a settings change is saved
@@ -641,4 +642,35 @@ TEST_F(AssetCommands, AudioDockShowsVoicesAndBuses)
     dock.refresh(true);
     EXPECT_EQ(voices.rowCount(), 0);
     m_audio->setBusMix(Meow2::Audio::Bus::Music, {});
+}
+
+// #286 T13: font.info gives a font file an ID and reports its cooked atlas: family, characters, kerning, sizes; a
+//           missing or broken font is an error; the Assets dock shows fonts with their icon.
+TEST_F(FontCommands, Info)
+{
+    const std::filesystem::path file = m_project / "Assets" / "Ui.ttf";
+    std::filesystem::copy_file(
+        std::filesystem::path{MEOW2_FONTS_DIR} / "BarlowSemiCondensed" / "BarlowSemiCondensed-Regular.ttf", file);
+    EXPECT_EQ(Meow2::Editor::assetIconName(QFileInfo(QString::fromStdWString(file.wstring()))), u"Font"_s);
+
+    const QJsonObject info = ok(u"font.info", {{u"font"_s, u"Assets/Ui.ttf"_s}});
+    EXPECT_FALSE(info.value(u"id").toString().isEmpty());
+    EXPECT_TRUE(std::filesystem::exists(m_project / "Assets" / "Ui.ttf.meta")) << "it has an ID";
+    EXPECT_TRUE(info.value(u"family").toString().contains(u"Barlow"_s))
+        << info.value(u"family").toString().toStdString();
+    EXPECT_GE(info.value(u"glyphs").toInt(), 95) << "printable ASCII at least";
+    EXPECT_GT(info.value(u"kerningPairs").toInt(), 0);
+    EXPECT_GT(info.value(u"atlasWidth").toInt(), 0);
+    EXPECT_GT(info.value(u"atlasHeight").toInt(), 0);
+    EXPECT_DOUBLE_EQ(info.value(u"sdfSize").toDouble(), 48.0);
+    EXPECT_GT(info.value(u"lineHeight").toDouble(), 0.0);
+    EXPECT_EQ(ok(u"font.info", {{u"font"_s, info.value(u"id").toString()}}).value(u"glyphs"), info.value(u"glyphs"))
+        << "by ID too";
+
+    EXPECT_FALSE(m_commands.execute(u"font.info", {{u"font"_s, u"Assets/Missing.ttf"_s}}));
+    {
+        std::ofstream broken(m_project / "Assets" / "Broken.ttf", std::ios::binary);
+        broken << "not a font";
+    }
+    EXPECT_FALSE(m_commands.execute(u"font.info", {{u"font"_s, u"Assets/Broken.ttf"_s}}));
 }

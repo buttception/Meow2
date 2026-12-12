@@ -7,6 +7,7 @@
 #include "Panels/FittingScrollArea.h"
 #include "Panels/NumberScrub.h"
 
+#include <Meow2/Assets/Font/Font.h>
 #include <Meow2/Assets/Material/MaterialFile.h>
 #include <Meow2/Assets/Sound/SoundGroup.h>
 #include <Meow2/Assets/Sound/SoundSettings.h>
@@ -81,6 +82,10 @@ QString assetKindOf(const std::string& path)
     if (extension == Assets::c_materialExtension)
     {
         return u"material"_s;
+    }
+    if (Assets::isFontExtension(extension))
+    {
+        return u"font"_s;
     }
     return {};
 }
