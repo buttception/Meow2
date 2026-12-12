@@ -259,8 +259,9 @@ private:
     /// @brief The pointer over the game viewport for its game UI: the left button while the game viewport has focus.
     /// @param width  The game viewport's width in pixels.
     /// @param height Its height.
-    /// @return The pointer; not inside without focus.
-    [[nodiscard]] GameUi::UiPointerInput gameUiPointer(std::uint32_t width, std::uint32_t height) const;
+    /// @return The pointer, with every press and release of the frame in order (they point into a member, valid
+    ///         until the next call); not inside without focus.
+    [[nodiscard]] GameUi::UiPointerInput gameUiPointer(std::uint32_t width, std::uint32_t height);
     /// @brief The game UI's navigation while the game viewport has focus: the arrows and the D-pad move, Enter and the
     ///        gamepad's South button submit.
     /// @return This frame's moves and submit; none without focus.
@@ -296,11 +297,13 @@ private:
     RectHandle m_rectHover = RectHandle::None;     ///< Its handle under the cursor.
     EntityId m_rectEntity{};                       ///< What its drag edits.
     std::optional<GameUi::UiRect> m_rectLast;      ///< The last settings the drag previewed.
-    std::optional<Input::Vec2> m_uiPress;          ///< Where a press that may be a click went down (logical pixels).
-    bool m_uiPressToggle = false;                  ///< Ctrl was held at it.
-    std::uint64_t m_shotSerial = 0;                ///< Screenshots asked for (`viewport.screenshot`).
-    std::uint64_t m_shotReady = 0;                 ///< The serial m_shot answers; 0: none yet.
-    int m_shotMaxSize = 1024;                      ///< The asked-for picture's longest side.
-    QJsonObject m_shot;                            ///< The last screenshot, as `viewport.screenshotResult` answers.
+    std::vector<GameUi::UiPointerEdge>
+        m_gameUiEdges;                    ///< gameUiPointer()'s edges, this frame's left presses and releases.
+    std::optional<Input::Vec2> m_uiPress; ///< Where a press that may be a click went down (logical pixels).
+    bool m_uiPressToggle = false;         ///< Ctrl was held at it.
+    std::uint64_t m_shotSerial = 0;       ///< Screenshots asked for (`viewport.screenshot`).
+    std::uint64_t m_shotReady = 0;        ///< The serial m_shot answers; 0: none yet.
+    int m_shotMaxSize = 1024;             ///< The asked-for picture's longest side.
+    QJsonObject m_shot;                   ///< The last screenshot, as `viewport.screenshotResult` answers.
 };
 } // namespace Meow2::Editor

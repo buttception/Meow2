@@ -7,6 +7,7 @@
 #include <Meow2/Scene/TransformHierarchy.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -287,25 +288,60 @@ void UiInteraction::update(Scene::Scene& scene, std::span<const UiElement> eleme
     }
 
     m_states.hovered = pointer.inside ? widgetFor(scene, elementAt(elements, pointer.x, pointer.y)) : entt::null;
-    if (pointer.pressed)
+
+    // Every press and release in order, each where it happened. Spam clicking in a slow frame gives several, and
+    // a release followed by a new press; one pair of flags would merge them and lose clicks (owner report, #289).
+    std::array<UiPointerEdge, 2> fromFlags{};
+    std::span<const UiPointerEdge> edges = pointer.edges;
+    if (edges.empty())
     {
-        // A press on nothing takes the focus away, as clicking beside a field does in any UI.
-        m_states.pressed = m_states.hovered;
-        m_states.focused = m_states.hovered;
+        std::size_t count = 0;
+        if (pointer.pressed)
+        {
+            fromFlags[count++] = {.x = pointer.x, .y = pointer.y, .down = true};
+        }
+        if (pointer.released)
+        {
+            fromFlags[count++] = {.x = pointer.x, .y = pointer.y, .down = false};
+        }
+        edges = std::span<const UiPointerEdge>{fromFlags.data(), count};
     }
-    const bool sliding = m_states.pressed != entt::null && scene.registry().all_of<UiSlider>(m_states.pressed);
-    if (sliding && (pointer.pressed || pointer.down))
+    const auto isSlider = [&scene](entt::entity widget)
     {
-        dragSlider(scene, elements, m_states.pressed, pointer.x, pointer.y, events);
-    }
-    if (pointer.released || (!pointer.down && !pointer.pressed))
+        return widget != entt::null && scene.registry().all_of<UiSlider>(widget);
+    };
+    for (const UiPointerEdge& edge : edges)
     {
+        const entt::entity hit = widgetFor(scene, elementAt(elements, edge.x, edge.y));
+        if (edge.down)
+        {
+            // A press on nothing takes the focus away, as clicking beside a field does in any UI.
+            m_states.pressed = hit;
+            m_states.focused = hit;
+            if (isSlider(hit))
+            {
+                dragSlider(scene, elements, hit, edge.x, edge.y, events);
+            }
+            continue;
+        }
+        if (isSlider(m_states.pressed))
+        {
+            dragSlider(scene, elements, m_states.pressed, edge.x, edge.y, events); // lets go where it was dropped
+        }
         // A click is a press and a release on the same widget; dragging off it and letting go cancels it.
-        if (pointer.released && !sliding && m_states.pressed != entt::null && m_states.pressed == m_states.hovered)
+        else if (m_states.pressed != entt::null && m_states.pressed == hit)
         {
             activate(scene, m_states.pressed, events);
         }
         m_states.pressed = entt::null;
+    }
+    if (pointer.down && isSlider(m_states.pressed))
+    {
+        dragSlider(scene, elements, m_states.pressed, pointer.x, pointer.y, events); // follows the pointer while held
+    }
+    else if (!pointer.down)
+    {
+        m_states.pressed = entt::null; // a release that never reached us (focus lost) lets go too
     }
 
     if (navigation.submit && m_states.focused != entt::null)

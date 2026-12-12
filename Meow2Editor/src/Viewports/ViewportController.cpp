@@ -283,15 +283,23 @@ std::pair<float, float> ViewportController::cursorPixels() const
     return {at.x * ratio, at.y * ratio};
 }
 
-GameUi::UiPointerInput ViewportController::gameUiPointer(std::uint32_t width, std::uint32_t height) const
+GameUi::UiPointerInput ViewportController::gameUiPointer(std::uint32_t width, std::uint32_t height)
 {
     using Input::MouseButton;
+    m_gameUiEdges.clear();
     if (m_deps.inputSource.activeViewport() != &m_deps.gameViewport)
     {
         return {};
     }
     const Input::InputSystem& input = m_deps.input;
     const auto ratio = static_cast<float>(m_deps.gameViewport.devicePixelRatioF());
+    for (const Input::MouseButtonEdge& edge : input.mouseButtonEdges())
+    {
+        if (edge.button == MouseButton::Left)
+        {
+            m_gameUiEdges.push_back({.x = edge.position.x * ratio, .y = edge.position.y * ratio, .down = edge.down});
+        }
+    }
     const Input::Vec2 at = input.mousePosition();
     const float x = at.x * ratio;
     const float y = at.y * ratio;
@@ -300,7 +308,8 @@ GameUi::UiPointerInput ViewportController::gameUiPointer(std::uint32_t width, st
             .y = y,
             .down = input.isDown(MouseButton::Left),
             .pressed = input.wasPressed(MouseButton::Left),
-            .released = input.wasReleased(MouseButton::Left)};
+            .released = input.wasReleased(MouseButton::Left),
+            .edges = m_gameUiEdges};
 }
 
 GameUi::UiNavigationInput ViewportController::gameUiNavigation() const

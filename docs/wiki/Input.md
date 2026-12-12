@@ -41,6 +41,7 @@ for (const GamepadId pad : input.connectedGamepads())
 |---|---|
 | `isDown(Key)` / `isDown(MouseButton)` / `isDown(pad, GamepadButton)` | held now |
 | `wasPressed(…)` / `wasReleased(…)` | went down / up **this frame** (for `update`) |
+| `mouseButtonEdges()` | every mouse press and release of the frame, in order, each with where the mouse was: the flags above can't tell two quick clicks in one frame from one (the game UI uses this) |
 | `fixedWasPressed(…)` / `fixedWasReleased(Key)` | went down / up **since the last `endFixedStep()`** (for `fixedUpdate`) |
 | `mousePosition()` | in the window's client area, desktop units |
 | `mouseDelta()` / `wheelDelta()` | summed over the frame |

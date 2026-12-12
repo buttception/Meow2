@@ -27,7 +27,19 @@ struct UiStates
     float flashSeconds = 0.0F;         ///< How much longer `flashed` is drawn pressed, in seconds.
 };
 
+/// @brief The primary button going down or up, and where, in screen pixels. Plain data.
+struct UiPointerEdge
+{
+    float x = 0.0F;    ///< Pixels from the left.
+    float y = 0.0F;    ///< Pixels from the top.
+    bool down = false; ///< Pressed (`true`) or released.
+};
+
 /// @brief The pointer this frame, in screen pixels (the same space as UiElement::box). Plain data.
+///
+/// Clicks come either from `edges` (every press and release of the frame, in order: nothing is lost however many
+/// clicks a slow frame holds) or, when it's empty, from the `pressed` and `released` flags (a press before a
+/// release when both are set).
 struct UiPointerInput
 {
     bool inside = false;   ///< Over the screen at all; outside, nothing is hovered.
@@ -36,6 +48,8 @@ struct UiPointerInput
     bool down = false;     ///< The primary button is held.
     bool pressed = false;  ///< It went down this frame.
     bool released = false; ///< It went up this frame.
+    std::span<const UiPointerEdge>
+        edges{}; ///< The frame's presses and releases in order; when set, the flags are ignored.
 };
 
 /// @brief Keyboard and gamepad navigation this frame (edges, not held keys). Plain data.

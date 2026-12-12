@@ -312,3 +312,46 @@ TEST(UiWidgets, ClickFlashesPressed)
     w.interaction.update(w.ui.scene, w.elements, {}, {.submit = true}, w.events, 1.0F / 60.0F);
     EXPECT_EQ(tintColor(instant, w.ui.scene, button, w.interaction.states()).r, tint.selected.r);
 }
+
+// #289 (owner report: spam clicking didn't work well): every click in a slow frame counts. Three clicks within one
+// frame click three times; a release and a new press within one frame finish one click and start the next; a press on
+// the button released off it, then a click elsewhere, clicks nothing.
+TEST(UiInteraction, SpamClicksAllCount)
+{
+    WidgetScene w;
+    const entt::entity button = w.button({.width = 100.0F, .height = 50.0F});
+    w.layout();
+    const auto frame = [&w](std::initializer_list<UiPointerEdge> edges, bool down)
+    {
+        const std::vector<UiPointerEdge> list(edges);
+        const UiPointerEdge last = list.empty() ? UiPointerEdge{.x = 200.0F, .y = 200.0F} : list.back();
+        w.interaction.update(w.ui.scene, w.elements,
+                             {.inside = true, .x = last.x, .y = last.y, .down = down, .edges = list}, {}, w.events,
+                             1.0F / 60.0F);
+    };
+    const UiPointerEdge press{.x = 200.0F, .y = 200.0F, .down = true};
+    const UiPointerEdge release{.x = 200.0F, .y = 200.0F, .down = false};
+
+    frame({press, release, press, release, press, release}, false);
+    ASSERT_EQ(w.events.size(), 3U);
+    EXPECT_EQ(w.events[2].entity, button);
+
+    // Pressed at the end of one frame; released and pressed again in the next; released in the third.
+    w.events.clear();
+    frame({press}, true);
+    frame({release, press}, true);
+    EXPECT_EQ(w.events.size(), 1U);
+    EXPECT_EQ(w.interaction.states().pressed, button) << "the second press is held";
+    frame({release}, false);
+    EXPECT_EQ(w.events.size(), 2U);
+
+    // Each edge is tested where it happened: dragged off and released, then clicked elsewhere, all in one frame.
+    w.events.clear();
+    frame({press,
+           {.x = 10.0F, .y = 10.0F, .down = false},
+           {.x = 10.0F, .y = 10.0F, .down = true},
+           {.x = 10.0F, .y = 10.0F, .down = false}},
+          false);
+    EXPECT_TRUE(w.events.empty());
+    EXPECT_EQ(w.interaction.states().focused, entt::entity{entt::null});
+}

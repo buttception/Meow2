@@ -73,6 +73,7 @@ void InputSystem::beginFrame()
     }
     m_mouseDelta = {};
     m_wheelDelta = {};
+    m_mouseButtonEdges.clear();
 
     // Swap first: a handler can't run here (events are only enqueued), but this keeps submit() during apply safe.
     std::vector<InputEvent> queue;
@@ -133,6 +134,7 @@ void InputSystem::apply(const InputEvent& event)
                     return;
                 }
                 m_mouseButtons.set(index, input.down);
+                m_mouseButtonEdges.push_back({.button = input.button, .down = input.down, .position = m_mousePosition});
                 m_events.enqueue(MouseButtonChanged{
                     .button = input.button, .down = input.down, .x = m_mousePosition.x, .y = m_mousePosition.y});
             },

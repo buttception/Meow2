@@ -236,6 +236,36 @@ TEST_F(InputSystemTest, ReleaseAllReleasesHeld)
     EXPECT_EQ(m_log, expected);
 }
 
+// #289: two clicks and a third press within one frame keep every press and release, in order, each with where the
+//       mouse was; the next frame starts with none.
+TEST_F(InputSystemTest, MouseButtonEdgesKeepEveryClick)
+{
+    const auto click = [this](float x, bool down)
+    {
+        m_input.submit(MouseMotionInput{.x = x, .y = 5.0F});
+        m_input.submit(MouseButtonInput{.button = MouseButton::Left, .down = down});
+    };
+    click(10.0F, true);
+    click(11.0F, false);
+    click(20.0F, true);
+    click(21.0F, false);
+    click(30.0F, true);
+    m_input.submit(MouseButtonInput{.button = MouseButton::Right, .down = true});
+    m_input.beginFrame();
+    const std::span<const MouseButtonEdge> edges = m_input.mouseButtonEdges();
+    ASSERT_EQ(edges.size(), 6U);
+    EXPECT_TRUE(edges[0].down);
+    EXPECT_FLOAT_EQ(edges[0].position.x, 10.0F);
+    EXPECT_FALSE(edges[3].down);
+    EXPECT_FLOAT_EQ(edges[3].position.x, 21.0F);
+    EXPECT_TRUE(edges[4].down);
+    EXPECT_EQ(edges[5].button, MouseButton::Right);
+    EXPECT_TRUE(m_input.isDown(MouseButton::Left)) << "the flags give only the end state";
+
+    m_input.beginFrame();
+    EXPECT_TRUE(m_input.mouseButtonEdges().empty());
+}
+
 TEST(InputTypes, KeysAreHidUsageIds)
 {
     // The values are the USB HID keyboard page, the same numbers as SDL's scancodes: sources rely on it.
