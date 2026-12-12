@@ -117,7 +117,7 @@ Result<void> readFloat(const toml::table& table, std::string_view key, float min
         return {};
     }
     const std::optional<double> number = node->value<double>(); // integers too
-    if (!number || *number < minimum || *number > maximum)
+    if (!number || *number < static_cast<double>(minimum) || *number > static_cast<double>(maximum))
     {
         return fail(ErrorCode::ParseError,
                     std::format("{}: {}.{}: expected a number from {} to {}", path, c_table, key, minimum, maximum));
