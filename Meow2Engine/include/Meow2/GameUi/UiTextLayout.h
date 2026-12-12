@@ -3,6 +3,10 @@
 /// @file
 /// @brief Laying out text: UTF-8 broken into lines that fit a box, aligned, and turned into one rectangle per glyph
 ///        with its place in the font's atlas.
+///
+/// @par Thread safety
+/// The functions keep no state and touch only their arguments (and what the callbacks they are given touch), so
+/// any thread may call them on its own data.
 
 #include <Meow2/Assets/Font/Font.h>
 #include <Meow2/GameUi/UiComponents.h>

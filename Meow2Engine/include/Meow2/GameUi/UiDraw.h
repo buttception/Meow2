@@ -3,6 +3,10 @@
 /// @file
 /// @brief Turning laid-out UI elements into rectangles to draw (UiQuad), which the renderer's UiPass draws on top of
 ///        the scene.
+///
+/// @par Thread safety
+/// The functions keep no state and touch only their arguments (and what the callbacks they are given touch), so
+/// any thread may call them on its own data.
 
 #include <Meow2/Assets/Font/Font.h>
 #include <Meow2/Core/Id/Uuid.h>

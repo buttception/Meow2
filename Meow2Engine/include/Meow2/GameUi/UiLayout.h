@@ -2,6 +2,10 @@
 
 /// @file
 /// @brief Laying out the game UI: every canvas's elements turned into screen rectangles, in drawing order.
+///
+/// @par Thread safety
+/// The functions keep no state. layoutUi reads the scene, so it runs where the scene may be read (the main thread, or
+/// a job while nothing changes the scene); the rest touch only their arguments.
 
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Scene/Scene.h>
