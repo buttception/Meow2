@@ -8,6 +8,7 @@
 #include "Editing/ClickSelection.h"
 #include "Editing/EntityIcons.h"
 #include "Editing/Gizmo.h"
+#include "Editing/RectTool.h"
 #include "Editing/SceneEditor.h"
 #include "Editing/TilePainter.h"
 #include "Viewports/CaptureTools.h"
@@ -18,12 +19,15 @@
 #include "ViewportWidget.h"
 
 #include <Meow2/Core/Log/Logger.h>
+#include <Meow2/GameUi/UiLayout.h>
+#include <Meow2/GameUi/UiWidgets.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 
 #include <cstdint>
 #include <optional>
 #include <QJsonObject>
 #include <utility>
+#include <vector>
 
 namespace Meow2::Editor
 {
@@ -75,10 +79,20 @@ struct ViewportControllerDeps
 ///   `local`) and snapping (each optional);
 /// - `viewport.set2DView {enabled}`: in a 2D scene, the 2D view (front, orthographic, planar gizmo) or the 3D camera
 ///   and full gizmo, to see and change depth; it keeps the framing either way;
-/// - query `viewport.info`: each viewport's size, visibility, whether it drew, the camera mode and the render scale.
+/// - `viewport.setUiView {enabled}`: the UI view (below), or back to the scene;
+/// - query `viewport.info` (with `uiView` and the UI view's `page`): each viewport's size, visibility, whether it drew,
+/// the camera mode and the render scale.
 /// - query `viewport.screenshot {viewport, maxSize}`: a PNG of a viewport, deferred (an MCP call waits for it):
 ///   the renderer copies the next frame of it back (EditorRenderer::requestScreenshot()), and the query
 ///   `viewport.screenshotResult {serial}` answers `{waiting: true}` until it has come back and been encoded.
+/// **UI view** (Unity's 2D view of a canvas): the editor viewport shows the game screen as a page, the size the game
+/// viewport has (1920 × 1080 without one), with the game UI laid out on it and nothing of the scene. The wheel zooms
+/// about the cursor; the middle or right button, or Alt with the left, pans. A click selects the topmost element
+/// under the cursor (Ctrl adds or removes it); the selected element gets the Rect tool (RectTool): drag inside to move
+/// it, an edge or corner to resize it (Alt about its centre, Shift keeping its proportions), the pivot to move it, an
+/// anchor to re-anchor it; Ctrl snaps. A drag runs `ui.setRect` previews and one recorded step on release.
+/// `viewport.focus` on a UI element (F, or a double-click in the Hierarchy) turns the UI view on and frames the page;
+/// on anything else it turns it off.
 /// Headless (ViewportControllerDeps::headlessSize), both viewports are offscreen textures of a fixed size, always
 /// drawn.
 /// @par Thread safety
@@ -137,6 +151,20 @@ public:
         return m_view2D;
     }
 
+    /// @brief Whether the editor viewport shows the UI view (`viewport.setUiView`).
+    /// @return True in the UI view.
+    [[nodiscard]] bool uiView() const
+    {
+        return m_uiView;
+    }
+
+    /// @brief How the UI view shows the page (its zoom and position), for tests.
+    /// @return The view.
+    [[nodiscard]] const UiPageView& pageView() const
+    {
+        return m_page;
+    }
+
     /// @brief Whether the scene was 2D at the last tick (the 2D view toggle applies only then).
     /// @return True for a 2D scene.
     [[nodiscard]] bool scene2D() const
@@ -193,6 +221,28 @@ private:
     /// @brief The editor camera as the gizmo sees it this frame.
     /// @return It, or nothing while the editor viewport has no size.
     [[nodiscard]] std::optional<GizmoView> gizmoView() const;
+    /// @brief The UI view's frame: the page's size, zooming and panning, the Rect tool and clicks.
+    /// @param editorFocused Whether the editor viewport has the keyboard and mouse.
+    void tickUiView(bool editorFocused);
+    /// @brief The element the Rect tool is on: the last selected one, if it's laid out on the page.
+    /// @return It and its parent, or nothing.
+    [[nodiscard]] std::optional<std::pair<entt::entity, RectTarget>> rectTarget() const;
+    /// @brief Ends a Rect tool drag: one recorded `ui.setRect` from where it began, if it changed anything.
+    void finishRectDrag();
+    /// @brief Selects the topmost element under a viewport point on the page, or clears the selection.
+    /// @param x      Viewport pixels.
+    /// @param y      Viewport pixels.
+    /// @param toggle Ctrl: add or remove it instead (and keep the selection on a miss).
+    void pickUi(float x, float y, bool toggle);
+    /// @brief What the editor viewport draws in the UI view: the backdrop, the page, the game UI on it, the
+    ///        selection and the Rect tool.
+    /// @param width  The editor viewport's width, pixels.
+    /// @param height Its height.
+    /// @return Quads in the viewport's pixels.
+    [[nodiscard]] std::vector<GameUi::UiQuad> uiViewQuads(std::uint32_t width, std::uint32_t height);
+    /// @brief Turns the UI view on or off; on, it frames the page at the next tick.
+    /// @param enabled On or off.
+    void setUiView(bool enabled);
     /// @brief Encodes a screenshot that came back from the renderer as m_shot (a PNG, scaled to m_shotMaxSize).
     void takeScreenshot();
     /// @brief A viewport widget's size in pixels; the fixed size when headless.
@@ -206,6 +256,16 @@ private:
     /// @brief The cursor in the editor viewport's pixels.
     /// @return x and y.
     [[nodiscard]] std::pair<float, float> cursorPixels() const;
+    /// @brief The pointer over the game viewport for its game UI: the left button while the game viewport has focus.
+    /// @param width  The game viewport's width in pixels.
+    /// @param height Its height.
+    /// @return The pointer, with every press and release of the frame in order (they point into a member, valid
+    ///         until the next call); not inside without focus.
+    [[nodiscard]] GameUi::UiPointerInput gameUiPointer(std::uint32_t width, std::uint32_t height);
+    /// @brief The game UI's navigation while the game viewport has focus: the arrows and the D-pad move, Enter and the
+    ///        gamepad's South button submit.
+    /// @return This frame's moves and submit; none without focus.
+    [[nodiscard]] GameUi::UiNavigationInput gameUiNavigation() const;
 
     ViewportControllerDeps m_deps;
     DebugTools m_debugTools;     ///< The debug.* and stats.frame commands; applied to the renderer each frame.
@@ -214,24 +274,36 @@ private:
     EditorCamera m_camera;
     std::optional<ViewportId> m_editorViewport; ///< In the renderer; unset without one (or without native windows).
     std::optional<ViewportId> m_gameViewport;
-    ClickSelection m_clicks;                   ///< Steps through the surfaces under repeated clicks.
-    std::optional<Input::Vec2> m_press;        ///< Where the left button went down (logical pixels), for a click.
-    bool m_pressToggle = false;                ///< Ctrl was held at that press.
-    bool m_pickToggle = false;                 ///< Ctrl was held for the pick in flight.
-    Gizmo m_gizmo;                             ///< The editor viewport's gizmo.
-    bool m_drew = false;                       ///< drewLastFrame().
-    bool m_snap = false;                       ///< `viewport.setGizmo {snap}`.
-    bool m_view2D = true;                      ///< `viewport.set2DView`: a 2D scene seen in the 2D view.
-    bool m_scene2D = false;                    ///< The scene was 2D last frame (to notice one being entered).
-    bool m_frameAfterUpdate = false;           ///< A 2D scene was entered: frame it once the world has updated.
-    GizmoHandle m_hover = GizmoHandle::None;   ///< The handle under the cursor this frame.
-    std::optional<Math::Vec3> m_axisHover;     ///< The view-axis gizmo's ball under the cursor.
-    EntityId m_dragEntity{};                   ///< What the drag moves.
-    Math::Transform m_dragFrom{};              ///< Its local transform when the drag began.
-    std::optional<Math::Transform> m_dragLast; ///< The last local transform the drag previewed.
-    std::uint64_t m_shotSerial = 0;            ///< Screenshots asked for (`viewport.screenshot`).
-    std::uint64_t m_shotReady = 0;             ///< The serial m_shot answers; 0: none yet.
-    int m_shotMaxSize = 1024;                  ///< The asked-for picture's longest side.
-    QJsonObject m_shot;                        ///< The last screenshot, as `viewport.screenshotResult` answers.
+    ClickSelection m_clicks;                       ///< Steps through the surfaces under repeated clicks.
+    std::optional<Input::Vec2> m_press;            ///< Where the left button went down (logical pixels), for a click.
+    bool m_pressToggle = false;                    ///< Ctrl was held at that press.
+    bool m_pickToggle = false;                     ///< Ctrl was held for the pick in flight.
+    Gizmo m_gizmo;                                 ///< The editor viewport's gizmo.
+    bool m_drew = false;                           ///< drewLastFrame().
+    bool m_snap = false;                           ///< `viewport.setGizmo {snap}`.
+    bool m_view2D = true;                          ///< `viewport.set2DView`: a 2D scene seen in the 2D view.
+    bool m_scene2D = false;                        ///< The scene was 2D last frame (to notice one being entered).
+    bool m_frameAfterUpdate = false;               ///< A 2D scene was entered: frame it once the world has updated.
+    GizmoHandle m_hover = GizmoHandle::None;       ///< The handle under the cursor this frame.
+    std::optional<Math::Vec3> m_axisHover;         ///< The view-axis gizmo's ball under the cursor.
+    EntityId m_dragEntity{};                       ///< What the drag moves.
+    Math::Transform m_dragFrom{};                  ///< Its local transform when the drag began.
+    std::optional<Math::Transform> m_dragLast;     ///< The last local transform the drag previewed.
+    bool m_uiView = false;                         ///< `viewport.setUiView`.
+    bool m_frameUi = false;                        ///< Frame the page at the next tick (entered, or its size changed).
+    UiPageView m_page;                             ///< How the UI view shows the page.
+    std::vector<GameUi::UiElement> m_pageElements; ///< The UI laid out on the page this frame.
+    RectTool m_rectTool;                           ///< The UI view's Rect tool.
+    RectHandle m_rectHover = RectHandle::None;     ///< Its handle under the cursor.
+    EntityId m_rectEntity{};                       ///< What its drag edits.
+    std::optional<GameUi::UiRect> m_rectLast;      ///< The last settings the drag previewed.
+    std::vector<GameUi::UiPointerEdge>
+        m_gameUiEdges;                    ///< gameUiPointer()'s edges, this frame's left presses and releases.
+    std::optional<Input::Vec2> m_uiPress; ///< Where a press that may be a click went down (logical pixels).
+    bool m_uiPressToggle = false;         ///< Ctrl was held at it.
+    std::uint64_t m_shotSerial = 0;       ///< Screenshots asked for (`viewport.screenshot`).
+    std::uint64_t m_shotReady = 0;        ///< The serial m_shot answers; 0: none yet.
+    int m_shotMaxSize = 1024;             ///< The asked-for picture's longest side.
+    QJsonObject m_shot;                   ///< The last screenshot, as `viewport.screenshotResult` answers.
 };
 } // namespace Meow2::Editor

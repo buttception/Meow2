@@ -307,6 +307,7 @@ bool QtInputSource::eventFilter(QObject* watched, QEvent* event)
             m_haveMouse = false;
             break;
         case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonDblClick:
             viewport->setFocus(Qt::MouseFocusReason); // a click gives the viewport the keyboard too
             m_active = viewport;
             break;
@@ -349,6 +350,7 @@ bool QtInputSource::eventFilter(QObject* watched, QEvent* event)
             break;
         }
         case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonDblClick: // Qt sends a quick second press as this instead (owner report, #289)
         case QEvent::MouseButtonRelease:
         {
             const auto* mouse = static_cast<QMouseEvent*>(event);
@@ -364,7 +366,9 @@ bool QtInputSource::eventFilter(QObject* watched, QEvent* event)
                                                    .dy = static_cast<float>(delta.y())});
             if (const std::optional<Input::MouseButton> button = buttonFromQt(mouse->button()))
             {
-                const bool down = event->type() == QEvent::MouseButtonPress;
+                // Without the double-click the second of two quick clicks lost its press, then its release (the
+                // button wasn't down), so rapid clicking on game UI buttons dropped every other click.
+                const bool down = event->type() != QEvent::MouseButtonRelease;
                 m_input.submit(Input::MouseButtonInput{.button = *button, .down = down});
                 if (down)
                 {

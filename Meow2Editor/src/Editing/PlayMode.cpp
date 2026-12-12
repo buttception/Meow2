@@ -272,8 +272,13 @@ void PlayMode::update(float seconds)
 {
     if (!playing() || m_paused)
     {
+        // Paused, the UI's clicks are dropped: they'd all arrive at once on resuming.
+        static_cast<void>(m_deps.world.takeUiEvents());
         return;
     }
+    // The game UI's clicks and value changes of this frame, before onUpdate, as Unity's EventSystem runs first.
+    const std::vector<GameUi::UiEvent> uiEvents = m_deps.world.takeUiEvents();
+    m_scripts->dispatchUiEvents(uiEvents);
     m_scripts->update(seconds);
     if (m_audioScene)
     {

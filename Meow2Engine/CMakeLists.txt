@@ -54,7 +54,9 @@ target_sources(Meow2Engine
         src/GameUi/UiComponents.cpp
         src/GameUi/UiDraw.cpp
         src/GameUi/UiLayout.cpp
+        src/GameUi/UiRectEdit.cpp
         src/GameUi/UiTextLayout.cpp
+        src/GameUi/UiWidgets.cpp
         src/Core/Version.cpp
         src/Graphics/Renderer/FontLibrary.cpp
         src/Graphics/Renderer/FrameCapture.cpp
@@ -160,7 +162,9 @@ target_sources(Meow2Engine
             include/Meow2/GameUi/UiComponents.h
             include/Meow2/GameUi/UiDraw.h
             include/Meow2/GameUi/UiLayout.h
+            include/Meow2/GameUi/UiRectEdit.h
             include/Meow2/GameUi/UiTextLayout.h
+            include/Meow2/GameUi/UiWidgets.h
             include/Meow2/Graphics/Renderer/FontLibrary.h
             include/Meow2/Graphics/Renderer/FrameCapture.h
             include/Meow2/Graphics/Renderer/FrameFlow.h

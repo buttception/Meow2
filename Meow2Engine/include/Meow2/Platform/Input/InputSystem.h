@@ -37,6 +37,14 @@ struct Vec2
     friend bool operator==(const Vec2&, const Vec2&) = default;
 };
 
+/// @brief One mouse button going down or up, where the mouse was then (InputSystem::mouseButtonEdges()). Plain data.
+struct MouseButtonEdge
+{
+    MouseButton button = MouseButton::Left; ///< Which button.
+    bool down = false;                      ///< Pressed (`true`) or released.
+    Vec2 position{};                        ///< The mouse position at that moment, in desktop units.
+};
+
 /// @brief Keeps the current state of keys, mouse and gamepads, built from the raw input that sources submit.
 ///
 /// **Per frame:** input sources call submit() while the platform pumps; beginFrame() then applies everything in
@@ -123,6 +131,17 @@ public:
     /// @return `true` until the next endFixedStep().
     [[nodiscard]] bool fixedWasPressed(MouseButton button) const;
 
+    /// @brief Every mouse button press and release the last beginFrame() applied, in the order they happened.
+    ///
+    /// The frame's flags (wasPressed(), wasReleased()) say only *whether* a button went down or up: two quick clicks
+    /// within one frame look like one, and a release followed by a new press looks like a press then a release.
+    /// Code that must see every click (the game UI) walks these instead.
+    /// @return The changes; valid until the next beginFrame().
+    [[nodiscard]] std::span<const MouseButtonEdge> mouseButtonEdges() const
+    {
+        return m_mouseButtonEdges;
+    }
+
     /// @brief The mouse position after the last beginFrame().
     /// @return Position in the window's client area, in desktop units.
     [[nodiscard]] Vec2 mousePosition() const;
@@ -198,6 +217,7 @@ private:
     Vec2 m_mousePosition;
     Vec2 m_mouseDelta;
     Vec2 m_wheelDelta;
+    std::vector<MouseButtonEdge> m_mouseButtonEdges; ///< This frame's presses and releases, in order.
     std::vector<Gamepad> m_gamepads;
     std::vector<GamepadId> m_gamepadIds;
 };

@@ -374,14 +374,16 @@ std::vector<GameUi::UiQuad> EditorWorld::buildUi(std::uint32_t width, std::uint3
                                                  std::span<const EntityId> selected)
 {
     std::vector<GameUi::UiQuad> quads;
-    if (m_materialLibrary == nullptr || m_materialGpu == nullptr || width == 0 || height == 0)
-    {
-        return quads; // the library is made by update() with a GPU scene
-    }
-    GameUi::layoutUi(*m_scene, static_cast<float>(width), static_cast<float>(height), m_uiElements);
-    if (m_uiElements.empty())
+    if (width == 0 || height == 0)
     {
         return quads;
+    }
+    // Laid out even without a GPU (headless tests), so the UI's input has rectangles to work on.
+    GameUi::applyUiWidgets(*m_scene); // fills, handles and checkmarks follow the values, in editing as in Play
+    GameUi::layoutUi(*m_scene, static_cast<float>(width), static_cast<float>(height), m_uiElements);
+    if (m_materialLibrary == nullptr || m_materialGpu == nullptr || m_uiElements.empty())
+    {
+        return quads; // the library is made by update() with a GPU scene
     }
     Renderer::GpuScene* const gpu = m_materialGpu;
     if (m_fonts == nullptr)
@@ -413,7 +415,7 @@ std::vector<GameUi::UiQuad> EditorWorld::buildUi(std::uint32_t width, std::uint3
         const std::array<std::uint32_t, 2> size = gpu->textureSize(*index);
         return GameUi::UiTexture{.heapIndex = gpu->textureHeapIndex(*index), .width = size[0], .height = size[1]};
     };
-    GameUi::buildUiQuads(*m_scene, m_uiElements, textures, m_fonts->lookup(), quads);
+    GameUi::buildUiQuads(*m_scene, m_uiElements, textures, m_fonts->lookup(), quads, &m_uiInteraction.states());
 
     // The selection: an orange frame around each selected element's rectangle, over everything, so an element with
     // nothing to draw (a layout group) can still be found. Drawn as four thin solid quads by the same pass.

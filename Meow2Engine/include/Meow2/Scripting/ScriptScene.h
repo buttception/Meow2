@@ -6,6 +6,7 @@
 #include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/GameUi/UiWidgets.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
@@ -148,6 +149,11 @@ public:
     ///        entity towards the other), `onCollisionExit(other)`, `onTriggerEnter(other)`, `onTriggerExit(other)`.
     ///        `other` is nil when that entity is gone. Call it after the steps, before the next fixedUpdate().
     void dispatchPhysicsEvents();
+
+    /// @brief Calls the game UI's callbacks on each widget's scripts, in order: `onClick()` for a click,
+    ///        `onValueChanged(value)` for a toggle (1 or 0) or a slider. Widgets that are gone are skipped.
+    /// @param events From GameUi::UiInteraction this frame.
+    void dispatchUiEvents(std::span<const GameUi::UiEvent> events);
 
     /// @brief One frame: `onUpdate(seconds)` of every running instance.
     /// @param seconds The frame's time.

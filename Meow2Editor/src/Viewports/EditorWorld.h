@@ -12,6 +12,7 @@
 #include <Meow2/Core/Result.h>
 #include <Meow2/GameUi/UiDraw.h>
 #include <Meow2/GameUi/UiLayout.h>
+#include <Meow2/GameUi/UiWidgets.h>
 #include <Meow2/Graphics/Renderer/FontLibrary.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/MaterialLibrary.h>
@@ -180,6 +181,13 @@ public:
     /// @return The quads, in drawing order; empty before an update() with a GPU scene.
     [[nodiscard]] std::vector<GameUi::UiQuad> buildUi(std::uint32_t width, std::uint32_t height,
                                                       std::span<const EntityId> selected = {});
+
+    /// @brief The UI as the last buildUi() laid it out, in its screen's pixels.
+    /// @return The elements; empty before a buildUi().
+    [[nodiscard]] std::span<const GameUi::UiElement> uiElements() const
+    {
+        return m_uiElements;
+    }
 
     /// @brief The entity a GPU instance slot was drawn for by the last update() (a pick names slots).
     /// @param slot The slot.
@@ -367,6 +375,41 @@ public:
     void setPlaying(bool playing)
     {
         m_playing = playing;
+        m_uiInteraction.reset(); // hover, press and focus belong to one run
+        m_uiEvents.clear();
+    }
+
+    /// @brief One frame of the game UI's input while playing, on the UI as the last buildUi() laid it out: hover,
+    ///        clicks, drags and focus (GameUi::UiInteraction). What the widgets did waits for takeUiEvents().
+    /// @param pointer    The pointer in the game viewport's pixels.
+    /// @param navigation Keys and gamepad.
+    /// @param deltaSeconds The frame's length, in seconds (a click's pressed flash runs down with it).
+    void interactUi(const GameUi::UiPointerInput& pointer, const GameUi::UiNavigationInput& navigation,
+                    float deltaSeconds = 0.0F)
+    {
+        m_uiInteraction.update(*m_scene, m_uiElements, pointer, navigation, m_uiEvents, deltaSeconds);
+    }
+
+    /// @brief Activates a widget as a submit would (an agent's `ui.press`): a button clicks, a toggle flips.
+    /// @param widget The widget.
+    /// @return False when it isn't an interactable button or toggle.
+    bool pressUi(entt::entity widget)
+    {
+        return m_uiInteraction.press(*m_scene, widget, m_uiEvents);
+    }
+
+    /// @brief What the game UI's widgets did since the last call, for the scripts (PlayMode).
+    /// @return The events, in order; the list is emptied.
+    [[nodiscard]] std::vector<GameUi::UiEvent> takeUiEvents()
+    {
+        return std::exchange(m_uiEvents, {});
+    }
+
+    /// @brief Where the game UI's pointer and focus are (tints, `ui.state`).
+    /// @return The states; all empty when not playing.
+    [[nodiscard]] const GameUi::UiStates& uiStates() const
+    {
+        return m_uiInteraction.states();
     }
 
 private:
@@ -411,6 +454,8 @@ private:
     std::unique_ptr<Renderer::FontLibrary> m_fonts; ///< The UI's fonts in m_materialGpu; made with the library.
     std::vector<GameUi::UiElement> m_uiElements;    ///< The last UI layout, reused.
     bool m_playing = false;                         ///< playing().
+    GameUi::UiInteraction m_uiInteraction;          ///< The game UI's hover, press and focus while playing.
+    std::vector<GameUi::UiEvent> m_uiEvents;        ///< What its widgets did, until takeUiEvents().
     /// @brief A loaded model reloadChangedModels() watches. Plain data.
     struct WatchedModel
     {

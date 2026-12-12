@@ -615,6 +615,29 @@ void ScriptScene::fixedUpdate(float seconds)
     m_impl->seconds += static_cast<double>(seconds);
 }
 
+void ScriptScene::dispatchUiEvents(std::span<const GameUi::UiEvent> events)
+{
+    Impl& impl = *m_impl;
+    if (impl.instances.empty() || events.empty())
+    {
+        return;
+    }
+    const auto byEntity = impl.instancesByEntity();
+    impl.context.seconds = impl.seconds;
+    for (const GameUi::UiEvent& event : events)
+    {
+        if (event.kind == GameUi::UiEventKind::Click)
+        {
+            impl.notify(byEntity, event.entity, "onClick", {});
+        }
+        else
+        {
+            const std::array<ScriptValue, 1> value{ScriptValue{event.value}};
+            impl.notify(byEntity, event.entity, "onValueChanged", value);
+        }
+    }
+}
+
 void ScriptScene::dispatchPhysicsEvents()
 {
     Impl& impl = *m_impl;

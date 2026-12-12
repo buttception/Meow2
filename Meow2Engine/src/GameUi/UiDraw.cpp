@@ -2,9 +2,12 @@
 /// @brief Building the UI's quads (UiDraw.h).
 
 #include <Meow2/GameUi/UiDraw.h>
+#include <Meow2/GameUi/UiWidgets.h>
 
 #include <algorithm>
 #include <array>
+#include <utility>
+#include <vector>
 
 namespace Meow2::GameUi
 {
@@ -211,16 +214,33 @@ float textDistanceScale(const Assets::FontData& font, float pixelSize) noexcept
 }
 
 void buildUiQuads(const Scene::Scene& scene, std::span<const UiElement> elements, const UiTextureLookup& textures,
-                  const UiFontLookup& fonts, std::vector<UiQuad>& out)
+                  const UiFontLookup& fonts, std::vector<UiQuad>& out, const UiStates* states)
 {
     out.clear();
     const Scene::Scene::Registry& registry = scene.registry();
+    // Each tint's colour for its target, found once per frame rather than per element (tints are few).
+    std::vector<std::pair<entt::entity, Math::Color>> tints;
+    const UiStates noStates{};
+    for (const auto [widget, tint] : registry.view<const UiColorTint>().each())
+    {
+        tints.emplace_back(tint.target != entt::null ? tint.target : widget,
+                           tintColor(tint, scene, widget, states != nullptr ? *states : noStates));
+    }
     UiTextLayout layout; // reused, so its glyph list isn't allocated per text
     for (const UiElement& element : elements)
     {
         if (const UiImage* image = registry.try_get<UiImage>(element.entity))
         {
-            addImage(*image, element, textures, out);
+            UiImage tinted = *image;
+            for (const auto& [target, color] : tints)
+            {
+                if (target == element.entity)
+                {
+                    tinted.color = {tinted.color.r * color.r, tinted.color.g * color.g, tinted.color.b * color.b,
+                                    tinted.color.a * color.a};
+                }
+            }
+            addImage(tinted, element, textures, out);
         }
         if (const UiText* text = registry.try_get<UiText>(element.entity))
         {
