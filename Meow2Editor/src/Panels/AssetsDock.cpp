@@ -58,6 +58,10 @@ QString assetIconName(const QFileInfo& file)
     {
         return u"Audio"_s;
     }
+    if (suffix == u"ttf"_s || suffix == u"otf"_s)
+    {
+        return u"Font"_s;
+    }
     return {};
 }
 
@@ -107,11 +111,11 @@ AssetsDock::AssetsDock(QWidget* parent)
     setObjectName(u"AssetsDock"_s); // QMainWindow::saveState() keys docks by object name
     m_icons = std::make_unique<AssetIconProvider>();
     m_model->setIconProvider(m_icons.get());
-    // The project's scenes, models, textures, scripts and sounds (Scenes/, Assets/); not the .meta sidecars or the
-    // project file.
+    // The project's scenes, models, textures, scripts, sounds and fonts (Scenes/, Assets/); not the .meta sidecars or
+    // the project file.
     m_model->setNameFilters({u"*.m2scene"_s, u"*.m2material"_s, u"*.gltf"_s, u"*.glb"_s, u"*.png"_s, u"*.jpg"_s,
                              u"*.jpeg"_s, u"*.hlsl"_s, u"*.lua"_s, u"*.cs"_s, u"*.wav"_s, u"*.mp3"_s, u"*.flac"_s,
-                             u"*.ogg"_s, u"*.m2soundgroup"_s});
+                             u"*.ogg"_s, u"*.m2soundgroup"_s, u"*.ttf"_s, u"*.otf"_s});
     m_model->setNameFilterDisables(false); // hide what doesn't match, rather than greying it out
     m_tree->setModel(m_model);
     m_tree->setObjectName(u"AssetsTree"_s);

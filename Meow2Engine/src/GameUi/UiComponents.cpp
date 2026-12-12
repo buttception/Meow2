@@ -1,0 +1,95 @@
+/// @file
+/// @brief Registering the game UI components (UiComponents.h).
+
+#include <Meow2/GameUi/UiComponents.h>
+
+#include <utility>
+
+namespace Meow2::GameUi
+{
+void registerUiComponents(Scene::ComponentRegistry& registry)
+{
+    using Scene::component;
+    using Scene::field;
+    using Scene::withAssetKind;
+
+    using C = UiCanvas;
+    registry.add(component<C>("UiCanvas", 1,
+                              {field<C>("scaleMode", [](C& c) -> auto& { return c.scaleMode; }),
+                               field<C>("referenceWidth", [](C& c) -> auto& { return c.referenceWidth; }),
+                               field<C>("referenceHeight", [](C& c) -> auto& { return c.referenceHeight; }),
+                               field<C>("match", [](C& c) -> auto& { return c.match; }),
+                               field<C>("scale", [](C& c) -> auto& { return c.scale; }),
+                               field<C>("sortOrder", [](C& c) -> auto& { return c.sortOrder; })}));
+
+    using R = UiRect;
+    registry.add(component<R>(
+        "UiRect", 1,
+        {field<R>("anchorMinX", [](R& c) -> auto& { return c.anchorMinX; }),
+         field<R>("anchorMinY", [](R& c) -> auto& { return c.anchorMinY; }),
+         field<R>("anchorMaxX", [](R& c) -> auto& { return c.anchorMaxX; }),
+         field<R>("anchorMaxY", [](R& c) -> auto& { return c.anchorMaxY; }),
+         field<R>("pivotX", [](R& c) -> auto& { return c.pivotX; }),
+         field<R>("pivotY", [](R& c) -> auto& { return c.pivotY; }), field<R>("x", [](R& c) -> auto& { return c.x; }),
+         field<R>("y", [](R& c) -> auto& { return c.y; }), field<R>("width", [](R& c) -> auto& { return c.width; }),
+         field<R>("height", [](R& c) -> auto& { return c.height; }),
+         field<R>("order", [](R& c) -> auto& { return c.order; }),
+         field<R>("visible", [](R& c) -> auto& { return c.visible; })}));
+
+    using I = UiImage;
+    registry.add(component<I>("UiImage", 1,
+                              {withAssetKind(field<I>("texture", [](I& c) -> auto& { return c.texture; }), "texture"),
+                               field<I>("color", [](I& c) -> auto& { return c.color; }),
+                               field<I>("mode", [](I& c) -> auto& { return c.mode; }),
+                               field<I>("borderLeft", [](I& c) -> auto& { return c.borderLeft; }),
+                               field<I>("borderRight", [](I& c) -> auto& { return c.borderRight; }),
+                               field<I>("borderTop", [](I& c) -> auto& { return c.borderTop; }),
+                               field<I>("borderBottom", [](I& c) -> auto& { return c.borderBottom; }),
+                               field<I>("borderScale", [](I& c) -> auto& { return c.borderScale; }),
+                               field<I>("preserveAspect", [](I& c) -> auto& { return c.preserveAspect; }),
+                               field<I>("regionX", [](I& c) -> auto& { return c.regionX; }),
+                               field<I>("regionY", [](I& c) -> auto& { return c.regionY; }),
+                               field<I>("regionWidth", [](I& c) -> auto& { return c.regionWidth; }),
+                               field<I>("regionHeight", [](I& c) -> auto& { return c.regionHeight; })}));
+
+    using T = UiText;
+    registry.add(component<T>("UiText", 1,
+                              {withAssetKind(field<T>("font", [](T& c) -> auto& { return c.font; }), "font"),
+                               field<T>("text", [](T& c) -> auto& { return c.text; }),
+                               field<T>("size", [](T& c) -> auto& { return c.size; }),
+                               field<T>("color", [](T& c) -> auto& { return c.color; }),
+                               field<T>("alignX", [](T& c) -> auto& { return c.alignX; }),
+                               field<T>("alignY", [](T& c) -> auto& { return c.alignY; }),
+                               field<T>("wrap", [](T& c) -> auto& { return c.wrap; }),
+                               field<T>("overflow", [](T& c) -> auto& { return c.overflow; }),
+                               field<T>("lineSpacing", [](T& c) -> auto& { return c.lineSpacing; }),
+                               field<T>("outlineWidth", [](T& c) -> auto& { return c.outlineWidth; }),
+                               field<T>("outlineColor", [](T& c) -> auto& { return c.outlineColor; }),
+                               field<T>("shadowX", [](T& c) -> auto& { return c.shadowX; }),
+                               field<T>("shadowY", [](T& c) -> auto& { return c.shadowY; }),
+                               field<T>("shadowColor", [](T& c) -> auto& { return c.shadowColor; })}));
+
+    using G = UiLayoutGroup;
+    registry.add(component<G>("UiLayoutGroup", 1,
+                              {field<G>("kind", [](G& c) -> auto& { return c.kind; }),
+                               field<G>("paddingLeft", [](G& c) -> auto& { return c.paddingLeft; }),
+                               field<G>("paddingRight", [](G& c) -> auto& { return c.paddingRight; }),
+                               field<G>("paddingTop", [](G& c) -> auto& { return c.paddingTop; }),
+                               field<G>("paddingBottom", [](G& c) -> auto& { return c.paddingBottom; }),
+                               field<G>("spacing", [](G& c) -> auto& { return c.spacing; }),
+                               field<G>("cellWidth", [](G& c) -> auto& { return c.cellWidth; }),
+                               field<G>("cellHeight", [](G& c) -> auto& { return c.cellHeight; }),
+                               field<G>("columns", [](G& c) -> auto& { return c.columns; }),
+                               field<G>("childAlignment", [](G& c) -> auto& { return c.childAlignment; }),
+                               field<G>("expandWidth", [](G& c) -> auto& { return c.expandWidth; }),
+                               field<G>("expandHeight", [](G& c) -> auto& { return c.expandHeight; })}));
+
+    using E = UiLayoutElement;
+    registry.add(component<E>("UiLayoutElement", 1,
+                              {field<E>("preferredWidth", [](E& c) -> auto& { return c.preferredWidth; }),
+                               field<E>("preferredHeight", [](E& c) -> auto& { return c.preferredHeight; }),
+                               field<E>("flexibleWidth", [](E& c) -> auto& { return c.flexibleWidth; }),
+                               field<E>("flexibleHeight", [](E& c) -> auto& { return c.flexibleHeight; }),
+                               field<E>("ignoreLayout", [](E& c) -> auto& { return c.ignoreLayout; })}));
+}
+} // namespace Meow2::GameUi

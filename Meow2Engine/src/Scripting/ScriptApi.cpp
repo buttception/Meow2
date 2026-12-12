@@ -4,6 +4,7 @@
 #include <Meow2/Audio/AudioComponents.h>
 #include <Meow2/Audio/AudioScene.h>
 #include <Meow2/Audio/AudioSystem.h>
+#include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Physics/PhysicsScene.h>
 #include <Meow2/Physics/PhysicsWorld.h>
 #include <Meow2/Physics2D/PhysicsScene2D.h>
@@ -1232,6 +1233,31 @@ Result<ScriptValue> entityIsPlayingSound(ApiContext& context, Arguments argument
     return context.audio.scene != nullptr && context.audio.scene->isPlaying(entity);
 }
 
+// ---- game UI -----------------------------------------------------------------------------------------------------
+
+Result<ScriptValue> entityText(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const auto* text = context.scene.registry().try_get<GameUi::UiText>(entity);
+    if (text == nullptr)
+    {
+        return fail(ErrorCode::InvalidArgument, "the entity has no UiText");
+    }
+    return text->text;
+}
+
+Result<ScriptValue> entitySetText(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    auto* text = context.scene.registry().try_get<GameUi::UiText>(entity);
+    if (text == nullptr)
+    {
+        return fail(ErrorCode::InvalidArgument, "the entity has no UiText");
+    }
+    text->text = std::get<std::string>(arguments[1]);
+    return ScriptValue{};
+}
+
 Result<ScriptValue> entitySetSoundVolume(ApiContext& context, Arguments arguments)
 {
     MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
@@ -1599,6 +1625,13 @@ std::span<const ApiFunction> scriptApi()
          {c_self, {"volume", Number}, {"fade", Number, true}},
          Nil,
          entitySetSoundVolume},
+        {"entity", "text", "Its UiText's text (an error without one).", {c_self}, String, entityText},
+        {"entity",
+         "setText",
+         "Changes its UiText's text (an error without one); a newline in it breaks the line.",
+         {c_self, {"text", String}},
+         Nil,
+         entitySetText},
         {"entity",
          "setVelocity",
          "Sets its body's velocity in m/s.",

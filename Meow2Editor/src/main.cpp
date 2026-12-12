@@ -44,6 +44,7 @@
 #include <Meow2/Core/Time/GameLoop.h>
 #include <Meow2/Core/Time/GameLoopConfig.h>
 #include <Meow2/Core/Version.h>
+#include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics2D/PhysicsComponents2D.h>
@@ -58,11 +59,13 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <QApplication>
 #include <QByteArray>
 #include <QClipboard>
+#include <QFile>
 #include <QRandomGenerator>
 #include <QTimer>
 #include <string>
@@ -221,6 +224,7 @@ int main(int argc, char** argv)
     Meow2::Physics2D::registerPhysics2DComponents(components);
     Meow2::Scripting::registerScriptComponents(components);
     Meow2::Audio::registerAudioComponents(components);
+    Meow2::GameUi::registerUiComponents(components);
     // The physics library's process-wide state (techstack.md §14), for Play; it outlives the window, whose Play uses
     // it.
     Meow2::Physics::PhysicsLibrary physics{engineLog};
@@ -275,8 +279,25 @@ int main(int argc, char** argv)
                 applyVolumes();
             }
         });
+    // The game UI's default font, from fonts/ next to the exe (the same file the editor's own UI uses).
+    std::vector<std::byte> uiFont;
+    {
+        QFile file{QString::fromStdWString((Meow2::executablePath().parent_path() / "fonts" / "BarlowSemiCondensed" /
+                                            "BarlowSemiCondensed-Regular.ttf")
+                                               .wstring())};
+        if (file.open(QIODevice::ReadOnly))
+        {
+            const QByteArray bytes = file.readAll();
+            uiFont.resize(static_cast<std::size_t>(bytes.size()));
+            std::memcpy(uiFont.data(), bytes.constData(), uiFont.size());
+        }
+        else
+        {
+            MEOW2_LOG_WARN(engineLog, "Game UI font not found: {}", file.fileName().toStdString());
+        }
+    }
     Meow2::Editor::EditorWorld world{
-        {.ids = ids, .jobs = jobs, .components = components, .assets = assets, .log = engineLog}};
+        {.ids = ids, .jobs = jobs, .components = components, .assets = assets, .log = engineLog, .uiFont = uiFont}};
     std::unique_ptr<Meow2::Editor::EditorRenderer> renderer;
     if ((arguments->headless || QGuiApplication::platformName() != u"offscreen") &&
         config.getBool("editor.render", true))

@@ -301,6 +301,7 @@ void EditorWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> sele
         m_materialLibrary = std::make_unique<Renderer::MaterialLibrary>(Renderer::MaterialLibraryDeps{
             .gpu = *gpu, .assets = m_deps.assets, .jobs = &m_deps.jobs, .log = m_deps.log});
         m_materialGpu = gpu;
+        m_fonts.reset();                // its atlases were in the old GPU scene
         m_failedSpriteTextures.clear(); // a new library tries them again
     }
     m_materialLibrary->prepare(*m_scene);
@@ -367,6 +368,87 @@ void EditorWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> sele
     }
     m_selectedSprites = selectedSpriteEntities(*m_scene, m_sprites, selected); // the same rule
     gpu->setInstances(m_instances); // only what moved (or changed selection) goes to the GPU
+}
+
+std::vector<GameUi::UiQuad> EditorWorld::buildUi(std::uint32_t width, std::uint32_t height,
+                                                 std::span<const EntityId> selected)
+{
+    std::vector<GameUi::UiQuad> quads;
+    if (m_materialLibrary == nullptr || m_materialGpu == nullptr || width == 0 || height == 0)
+    {
+        return quads; // the library is made by update() with a GPU scene
+    }
+    GameUi::layoutUi(*m_scene, static_cast<float>(width), static_cast<float>(height), m_uiElements);
+    if (m_uiElements.empty())
+    {
+        return quads;
+    }
+    Renderer::GpuScene* const gpu = m_materialGpu;
+    if (m_fonts == nullptr)
+    {
+        m_fonts = std::make_unique<Renderer::FontLibrary>(
+            Renderer::FontLibraryDeps{.gpu = *gpu, .assets = m_deps.assets, .log = m_deps.log});
+        if (!m_deps.uiFont.empty())
+        {
+            if (Result<void> set = m_fonts->setDefaultFont(m_deps.uiFont, "Barlow Semi Condensed"); !set)
+            {
+                MEOW2_LOG_WARN(m_deps.log, "UI default font: {}", set.error());
+            }
+        }
+    }
+    // Images through the same library as sprites: each texture uploaded once, with its import settings.
+    const auto textures = [this, gpu](AssetId texture) -> std::optional<GameUi::UiTexture>
+    {
+        if (m_failedSpriteTextures.contains(texture))
+        {
+            return std::nullopt;
+        }
+        Result<std::uint32_t> index = m_materialLibrary->requireTexture(texture);
+        if (!index)
+        {
+            m_failedSpriteTextures.insert(texture);
+            MEOW2_LOG_WARN(m_deps.log, "UI texture {} can't be loaded: {}", texture.uuid().toString(), index.error());
+            return std::nullopt;
+        }
+        const std::array<std::uint32_t, 2> size = gpu->textureSize(*index);
+        return GameUi::UiTexture{.heapIndex = gpu->textureHeapIndex(*index), .width = size[0], .height = size[1]};
+    };
+    GameUi::buildUiQuads(*m_scene, m_uiElements, textures, m_fonts->lookup(), quads);
+
+    // The selection: an orange frame around each selected element's rectangle, over everything, so an element with
+    // nothing to draw (a layout group) can still be found. Drawn as four thin solid quads by the same pass.
+    constexpr float c_frame = 2.0F;
+    constexpr Math::Color c_orange{.r = 1.0F, .g = 0.45F, .b = 0.05F, .a = 1.0F};
+    const GameUi::UiBox screen{
+        .x = 0.0F, .y = 0.0F, .width = static_cast<float>(width), .height = static_cast<float>(height)};
+    for (const EntityId id : selected)
+    {
+        const std::optional<entt::entity> entity = m_scene->find(id);
+        if (!entity)
+        {
+            continue;
+        }
+        const auto found = std::ranges::find_if(m_uiElements, [&entity](const GameUi::UiElement& candidate)
+                                                { return candidate.entity == *entity; });
+        if (found == m_uiElements.end())
+        {
+            continue;
+        }
+        const GameUi::UiBox& box = found->box;
+        for (const GameUi::UiBox edge :
+             {GameUi::UiBox{.x = box.x, .y = box.y, .width = box.width, .height = c_frame},
+              GameUi::UiBox{.x = box.x, .y = box.y + box.height - c_frame, .width = box.width, .height = c_frame},
+              GameUi::UiBox{.x = box.x, .y = box.y, .width = c_frame, .height = box.height},
+              GameUi::UiBox{.x = box.x + box.width - c_frame, .y = box.y, .width = c_frame, .height = box.height}})
+        {
+            quads.push_back(GameUi::UiQuad{.box = edge,
+                                           .color = c_orange,
+                                           .kind = GameUi::UiQuadKind::Solid,
+                                           .clip = screen,
+                                           .entity = static_cast<std::uint32_t>(*entity)});
+        }
+    }
+    return quads;
 }
 
 entt::entity EditorWorld::instanceEntity(std::uint32_t slot) const

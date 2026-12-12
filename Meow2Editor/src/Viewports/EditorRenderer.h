@@ -20,6 +20,7 @@
 #include <Meow2/Graphics/Renderer/SkyAtmosphere.h>
 #include <Meow2/Graphics/Renderer/SpritePass.h>
 #include <Meow2/Graphics/Renderer/ToneMapPass.h>
+#include <Meow2/Graphics/Renderer/UiPass.h>
 #include <Meow2/Math/Camera.h>
 #include <Meow2/Math/Transform.h>
 #include <Meow2/Platform/Window/Window.h>
@@ -263,6 +264,12 @@ public:
     /// @param overlay  The shapes; empty draws none.
     void setOverlay(ViewportId viewport, ViewportOverlay overlay);
 
+    /// @brief The game UI to draw over a viewport each frame until changed (EditorWorld::buildUi()), after the tone
+    ///        map, in the viewport's pixels.
+    /// @param viewport The viewport.
+    /// @param quads    The quads; empty draws none.
+    void setUi(ViewportId viewport, std::vector<GameUi::UiQuad> quads);
+
     /// @brief Tells the renderer whether any instance is marked selected, so the outline passes can be skipped.
     /// @param any True if some InstanceDesc has `selected`.
     void setHasSelection(bool any);
@@ -376,6 +383,7 @@ private:
         std::uint32_t maskWidth = 0;                                  ///< The mask's size.
         std::uint32_t maskHeight = 0;
         ViewportOverlay overlay;                                  ///< setOverlay().
+        std::vector<GameUi::UiQuad> ui;                           ///< setUi().
         std::unique_ptr<Renderer::DebugLines> debugLines;         ///< Draws its world shapes; made on first use.
         std::unique_ptr<Renderer::DebugLines> screenLines;        ///< Draws its screen shapes; made with debugLines.
         std::optional<Renderer::GraphResource> offscreenResource; ///< Its offscreen target in this frame's graph.
@@ -388,6 +396,11 @@ private:
         std::uint32_t x = 0;     ///< The viewport's pixel.
         std::uint32_t y = 0;
     };
+
+    /// @brief The UI pass, made the first time a viewport has UI to draw.
+    /// @param slot This frame's slot.
+    /// @return It.
+    [[nodiscard]] Renderer::UiPass& uiPass(std::uint32_t slot);
 
     /// @brief Makes the pick and selection-mask draw pipelines in the current GPU scene.
     /// @return Nothing, or the error.
@@ -444,6 +457,7 @@ private:
     std::unique_ptr<Renderer::InfiniteGrid> m_grid;              ///< The ground grid; made on first use.
     std::unique_ptr<Renderer::DepthPositionView> m_positionView; ///< The Position view's pass; made on first use.
     std::unique_ptr<Renderer::SpritePass> m_spritePass;          ///< Draws the sprites; made on first use.
+    std::unique_ptr<Renderer::UiPass> m_uiPass;                  ///< Draws the game UI; made on first use.
     Renderer::SpriteList m_sprites;                              ///< setSprites().
     std::vector<std::uint32_t> m_selectedSprites;                ///< setSelectedSprites(), sorted.
     std::vector<Renderer::SpriteQuad> m_sortedSprites;           ///< What a view sees, sorted for its camera (reused).

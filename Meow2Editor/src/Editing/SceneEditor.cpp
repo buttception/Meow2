@@ -302,6 +302,7 @@ SceneEditor::SceneEditor(const SceneEditorDeps& deps)
     : m_deps(deps)
 {
     registerCommands();
+    registerUiCommands();
 }
 
 SceneEditor::~SceneEditor()
@@ -1172,7 +1173,7 @@ void SceneEditor::registerCommands()
     add({.name = u"component.list"_s,
          .description =
              u"Every component the editor knows: its fields with their types (and an enum's values; an asset "
-             u"field's assetKind: mesh, material, texture, script or sound); and "
+             u"field's assetKind: mesh, material, texture, script, sound or font); and "
              u"the scene settings (settings), changed with scene.setSetting."_s,
          .kind = CommandKind::Query},
         [this, describe](const QJsonObject&) -> Result<CommandOutcome>

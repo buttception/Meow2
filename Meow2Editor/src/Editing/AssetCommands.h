@@ -126,6 +126,8 @@ private:
     void registerCommands();
     /// @brief Registers `sound.*`, `soundGroup.*` and `audio.state` (SoundCommands.cpp).
     void registerSoundCommands();
+    /// @brief Registers `font.info` (FontCommands.cpp).
+    void registerFontCommands();
 
     AssetCommandsDeps m_deps;
     std::vector<QString> m_names;                                  ///< The commands it registered.

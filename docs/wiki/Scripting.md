@@ -151,7 +151,7 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 
 | Module | Functions |
 |---|---|
-| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])` |
+| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)` ([GameUi](GameUi.md)) |
 | `scene` | `find(name)`, `findById(id)`, `create(name)` |
 | `input` | `isDown(key)`, `wasPressed(key)`, `wasReleased(key)` |
 | `time` | `delta()`, `seconds()` |

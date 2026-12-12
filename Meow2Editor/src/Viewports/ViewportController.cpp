@@ -654,6 +654,11 @@ void ViewportController::tick(float deltaSeconds)
                     ViewportCamera{.transform = *transform, .lens = scene.registry().get<Scene::Camera>(*main).lens};
             }
         }
+        // The game UI in the game viewport's pixels; the selected elements framed while editing (not in Play).
+        const auto [width, height] = sizeOf(m_deps.gameViewport);
+        renderer->setUi(
+            *m_gameViewport,
+            m_deps.world.buildUi(width, height, m_deps.world.playing() ? std::span<const EntityId>{} : selection));
     }
     m_debugTools.apply(); // the Debug dock's choices, set through debug.* commands
     if (Result<void> drawn = renderer->renderFrame(cameras); !drawn)

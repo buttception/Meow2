@@ -82,6 +82,7 @@ The editor's window is only the viewport so far, so most of this shows once dock
 | `Scene` | scene: mountains |
 | `Prefab` | prefab: two stacked squares |
 | `Audio` | audio: a speaker |
+| `Font` | font: a capital A with a red type mark |
 | `Script` | script: `</>`, kept for scripting |
 
 ## Tests

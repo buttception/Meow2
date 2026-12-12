@@ -327,6 +327,22 @@ void EditorRenderer::setOverlay(ViewportId viewport, ViewportOverlay overlay)
     m_viewports.at(viewport).overlay = std::move(overlay);
 }
 
+Renderer::UiPass& EditorRenderer::uiPass(std::uint32_t slot)
+{
+    if (!m_uiPass)
+    {
+        m_uiPass = std::make_unique<Renderer::UiPass>(*m_device, *m_pipelines,
+                                                      shaderId("01a24c62-5a10-8000-80a8-ab5e98d7d172"), m_deps.log);
+        m_uiPass->beginFrame(slot); // made mid-frame: this frame's buffers start here
+    }
+    return *m_uiPass;
+}
+
+void EditorRenderer::setUi(ViewportId viewport, std::vector<GameUi::UiQuad> quads)
+{
+    m_viewports.at(viewport).ui = std::move(quads);
+}
+
 bool pickedBefore(const PickHit& a, const PickHit& b)
 {
     if (a.distance != b.distance)
@@ -759,6 +775,10 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
     {
         m_spritePass->beginFrame(slot); // and its sprite buffers are free
     }
+    if (m_uiPass)
+    {
+        m_uiPass->beginFrame(slot); // and its UI buffers
+    }
     Renderer::RenderGraph graph;
     bool skyAdded = false;
     // Resources whose states carry over to the next frame, read back after compile().
@@ -1101,6 +1121,10 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
             {
                 toneMap->addPass(graph, hdr, viewport.color, *viewport.swapchain, device);
             }
+            if (!viewport.ui.empty())
+            {
+                uiPass(slot).addPass(graph, slot, viewport.ui, *viewport.swapchain);
+            }
         }
         else
         {
@@ -1113,6 +1137,10 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
             if (toneMap != nullptr)
             {
                 toneMap->addPass(graph, hdr, viewport.color, target, viewport.offscreen->texture(), device);
+            }
+            if (!viewport.ui.empty())
+            {
+                uiPass(slot).addPass(graph, slot, viewport.ui, target, viewport.offscreen->texture());
             }
         }
         viewport.drawn = true;

@@ -10,6 +10,9 @@
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/GameUi/UiDraw.h>
+#include <Meow2/GameUi/UiLayout.h>
+#include <Meow2/Graphics/Renderer/FontLibrary.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/MaterialLibrary.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
@@ -55,6 +58,9 @@ struct EditorWorldDeps
     const Scene::ComponentRegistry& components; ///< What scene files save and load.
     Assets::AssetManager& assets;               ///< Models' stable mesh IDs; a scene's models by mesh ID.
     Log::Logger& log;                           ///< Import and scene-file warnings.
+    /// @brief The game UI's default font file (Barlow Semi Condensed), for texts that name none; empty: those texts
+    ///        aren't drawn.
+    std::span<const std::byte> uiFont{};
 };
 
 /// @brief Whether an entity is one of `roots` or under one (an ancestor through Parent is): the selection outline's
@@ -165,6 +171,15 @@ public:
     /// @param selected The selection: their instances, and their children's, are marked InstanceDesc::selected (the
     ///                 outline); IDs not in the scene are ignored.
     void update(Renderer::GpuScene* gpu, std::span<const EntityId> selected = {});
+
+    /// @brief The scene's game UI laid out for a screen (the game viewport), as quads for UiPass, after update(): fonts
+    ///        and textures loaded into its GPU scene the first time. The selected elements get an orange frame on top.
+    /// @param width    The screen's width in pixels.
+    /// @param height   Its height in pixels.
+    /// @param selected The selection; elements among them are framed.
+    /// @return The quads, in drawing order; empty before an update() with a GPU scene.
+    [[nodiscard]] std::vector<GameUi::UiQuad> buildUi(std::uint32_t width, std::uint32_t height,
+                                                      std::span<const EntityId> selected = {});
 
     /// @brief The entity a GPU instance slot was drawn for by the last update() (a pick names slots).
     /// @param slot The slot.
@@ -391,9 +406,11 @@ private:
     std::unordered_map<AssetId, std::vector<MaterialSlot>> m_materialSlots; ///< materialSlots().
     Physics::CollisionMeshes m_collisionMeshes;                             ///< collisionMeshes().
     std::unique_ptr<Renderer::MaterialLibrary>
-        m_materialLibrary;                       ///< materials(); made for the GPU scene update() gets.
-    Renderer::GpuScene* m_materialGpu = nullptr; ///< The GPU scene m_materialLibrary fills.
-    bool m_playing = false;                      ///< playing().
+        m_materialLibrary;                          ///< materials(); made for the GPU scene update() gets.
+    Renderer::GpuScene* m_materialGpu = nullptr;    ///< The GPU scene m_materialLibrary fills.
+    std::unique_ptr<Renderer::FontLibrary> m_fonts; ///< The UI's fonts in m_materialGpu; made with the library.
+    std::vector<GameUi::UiElement> m_uiElements;    ///< The last UI layout, reused.
+    bool m_playing = false;                         ///< playing().
     /// @brief A loaded model reloadChangedModels() watches. Plain data.
     struct WatchedModel
     {
