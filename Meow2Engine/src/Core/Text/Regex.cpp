@@ -25,7 +25,7 @@ constexpr char32_t c_maxCodepoint = 0x10FFFF;
 /// @brief A set of code points as sorted, non-overlapping ranges.
 struct CharClass
 {
-    std::vector<Range> ranges;
+    std::vector<Range> ranges{};
     bool negated = false;
 
     void add(char32_t lo, char32_t hi)
@@ -149,7 +149,7 @@ struct Node
     int min = 0;                  ///< Repeat: at least.
     int max = 0;                  ///< Repeat: at most; -1 for no limit.
     bool lazy = false;            ///< Repeat: prefers fewer.
-    std::vector<std::uint32_t> children;
+    std::vector<std::uint32_t> children{};
 };
 
 /// @brief One VM instruction's operation.
@@ -188,12 +188,12 @@ bool isAssertion(Op op) noexcept
 /// @brief The compiled form: instructions, character classes and group names.
 struct Regex::Program
 {
-    std::string pattern;
-    RegexOptions options;
-    std::vector<Instruction> code;
-    std::vector<CharClass> classes;
+    std::string pattern{};
+    RegexOptions options{};
+    std::vector<Instruction> code{};
+    std::vector<CharClass> classes{};
     std::size_t captures = 0; ///< Capturing groups, not counting group 0.
-    std::shared_ptr<const std::vector<std::string>> names;
+    std::shared_ptr<const std::vector<std::string>> names{};
 };
 
 namespace
