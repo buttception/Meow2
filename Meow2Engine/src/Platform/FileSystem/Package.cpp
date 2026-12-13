@@ -69,7 +69,9 @@ Result<std::shared_ptr<const Package>> Package::open(const std::filesystem::path
 {
     const std::string name = displayPath(file);
     const auto damaged = [&name](std::string_view why)
-    { return fail(ErrorCode::ParseError, std::format("{} isn't a usable package: {}", name, why)); };
+    {
+        return fail(ErrorCode::ParseError, std::format("{} isn't a usable package: {}", name, why));
+    };
 
     std::error_code error;
     const std::uintmax_t fileSize = std::filesystem::file_size(file, error);
@@ -100,8 +102,8 @@ Result<std::shared_ptr<const Package>> Package::open(const std::filesystem::path
     const auto version = static_cast<std::uint32_t>(Format::getLe<4>(header, 8));
     if (version > Format::c_version)
     {
-        return damaged(std::format("format version {} comes from a newer engine (this one reads {})", version,
-                                   Format::c_version));
+        return damaged(
+            std::format("format version {} comes from a newer engine (this one reads {})", version, Format::c_version));
     }
     if (version != Format::c_version)
     {
@@ -114,8 +116,8 @@ Result<std::shared_ptr<const Package>> Package::open(const std::filesystem::path
     const std::uint64_t recordedSize = Format::getLe<8>(header, 40);
     if (recordedSize != fileSize)
     {
-        return damaged(std::format("{} bytes, but its header says {} (truncated or appended to)", fileSize,
-                                   recordedSize));
+        return damaged(
+            std::format("{} bytes, but its header says {} (truncated or appended to)", fileSize, recordedSize));
     }
     // The table is the last thing in the file and holds at least the records.
     if (count > Format::c_maxEntries || tableSize > Format::c_maxTableSize || tableOffset < Format::c_headerSize ||
@@ -140,7 +142,8 @@ Result<std::shared_ptr<const Package>> Package::open(const std::filesystem::path
     entries.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i)
     {
-        const std::span<const std::byte> record = std::span{table}.subspan(i * Format::c_recordSize, Format::c_recordSize);
+        const std::span<const std::byte> record =
+            std::span{table}.subspan(i * Format::c_recordSize, Format::c_recordSize);
         PackageEntry entry{.offset = Format::getLe<8>(record, 0),
                            .storedSize = Format::getLe<8>(record, 8),
                            .size = Format::getLe<8>(record, 16),
@@ -242,8 +245,8 @@ Result<std::vector<std::byte>> Package::read(const PackageEntry& entry) const
     std::vector<std::byte> stored(static_cast<std::size_t>(entry.storedSize));
     if (Result<void> read = readAt(stream, entry.offset, stored); !read)
     {
-        return fail(ErrorCode::IoError, std::format("'{}' in {}: {}", entry.path, displayPath(m_file),
-                                                    read.error().message));
+        return fail(ErrorCode::IoError,
+                    std::format("'{}' in {}: {}", entry.path, displayPath(m_file), read.error().message));
     }
     if (Format::crc32(stored) != entry.crc)
     {

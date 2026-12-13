@@ -9,6 +9,8 @@
 #include "Meow2/Packaging/ProjectFile.h"
 #include "Meow2/Platform/FileSystem/FileSystem.h"
 
+#include <toml++/toml.h>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -17,8 +19,6 @@
 #include <system_error>
 #include <utility>
 #include <vector>
-
-#include <toml++/toml.h>
 
 namespace Meow2::Packaging
 {
@@ -149,8 +149,8 @@ std::string writePackageManifest(const PackageManifest& manifest)
                        "format = \"meow2-package\"\nversion = {}\nname = {}\nengine = {}\nscriptLanguage = {}\n"
                        "startScene = {}\nprojectFile = {}\n",
                        c_packageManifestVersion, tomlQuoted(manifest.name), tomlQuoted(manifest.engineVersion),
-                       tomlQuoted(Scripting::scriptLanguageId(manifest.scriptLanguage)), tomlQuoted(manifest.startScene),
-                       tomlQuoted(manifest.projectFile));
+                       tomlQuoted(Scripting::scriptLanguageId(manifest.scriptLanguage)),
+                       tomlQuoted(manifest.startScene), tomlQuoted(manifest.projectFile));
 }
 
 Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePackageDesc& desc, Jobs::JobSystem* jobs,
@@ -194,8 +194,8 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
     const std::string startScene = joined(c_packageProjectFolder, project->startScene);
     if (std::ranges::find(sources, startScene, &SourceFile::packagePath) == sources.end())
     {
-        return fail(ErrorCode::NotFound, std::format("the start scene {} isn't in the project's Assets/ or Scenes/",
-                                                     project->startScene));
+        return fail(ErrorCode::NotFound,
+                    std::format("the start scene {} isn't in the project's Assets/ or Scenes/", project->startScene));
     }
     // One language per project: a script in the other couldn't run in the game, so packing stops and names them all.
     std::string otherLanguage;
@@ -245,9 +245,8 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
     {
         return Unexpected<Error>{added.error()};
     }
-    if (Result<void> added =
-            writer->add(joined(c_packageProjectFolder, desc.projectFile), std::as_bytes(std::span{*projectText}),
-                        FileSystem::PackageCompression::None);
+    if (Result<void> added = writer->add(joined(c_packageProjectFolder, desc.projectFile),
+                                         std::as_bytes(std::span{*projectText}), FileSystem::PackageCompression::None);
         !added)
     {
         return Unexpected<Error>{added.error()};
@@ -328,10 +327,10 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
                                    .size = summary->size,
                                    .storedSize = summary->storedSize,
                                    .packageSize = summary->packageSize};
-    MEOW2_LOG_INFO(log, "Packed {} ({} files, {} compressed): {} bytes into {} ({:.0f} %)", project->name,
-                   report.files, report.compressedFiles, report.size, report.packageSize,
-                   report.size == 0 ? 100.0 : 100.0 * static_cast<double>(report.packageSize) /
-                                                  static_cast<double>(report.size));
+    MEOW2_LOG_INFO(
+        log, "Packed {} ({} files, {} compressed): {} bytes into {} ({:.0f} %)", project->name, report.files,
+        report.compressedFiles, report.size, report.packageSize,
+        report.size == 0 ? 100.0 : 100.0 * static_cast<double>(report.packageSize) / static_cast<double>(report.size));
     return report;
 }
 } // namespace Meow2::Packaging

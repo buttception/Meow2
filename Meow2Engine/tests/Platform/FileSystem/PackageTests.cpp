@@ -69,8 +69,8 @@ protected:
         EXPECT_TRUE(writer->add("scenes/level1.m2scene", bytesOf(m_text), PackageCompression::Zstd, 3).has_value());
         EXPECT_TRUE(writer->add("textures/cat.png", bytesOf(m_image), PackageCompression::None).has_value());
         EXPECT_TRUE(writer->add("textures/ui/button.png", bytesOf("b"), PackageCompression::None).has_value());
-        EXPECT_TRUE(writer->add("textures.txt", bytesOf("a file beside a folder"), PackageCompression::Zstd, 3)
-                        .has_value());
+        EXPECT_TRUE(
+            writer->add("textures.txt", bytesOf("a file beside a folder"), PackageCompression::Zstd, 3).has_value());
         EXPECT_TRUE(writer->add("empty.bin", {}, PackageCompression::Zstd, 3).has_value());
         const Meow2::Result<Meow2::FileSystem::PackageSummary> summary = writer->finish();
         EXPECT_TRUE(summary.has_value());
@@ -78,7 +78,8 @@ protected:
     }
 
     fs::path m_root;
-    std::string m_text = [] {
+    std::string m_text = []
+    {
         std::string text;
         for (int i = 0; i < 2000; ++i)
         {
@@ -115,7 +116,7 @@ TEST_F(PackageTest, RoundTrip)
     for (std::size_t i = 1; i < entries.size(); ++i)
     {
         EXPECT_LT(entries[i - 1].path, entries[i].path); // sorted
-        EXPECT_EQ(entries[i].offset % 16, 0U);          // aligned
+        EXPECT_EQ(entries[i].offset % 16, 0U);           // aligned
     }
 
     const Meow2::FileSystem::PackageEntry* scene = (*package)->find("scenes/level1.m2scene");

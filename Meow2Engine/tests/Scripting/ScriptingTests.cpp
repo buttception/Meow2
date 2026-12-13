@@ -164,10 +164,10 @@ protected:
     Events::EventBus m_events{*std::pmr::new_delete_resource()};
     Input::InputSystem m_input{m_events};
     std::map<AssetId, ScriptSource> m_sources;
-    std::map<std::string, std::string> m_files; ///< What `require` reads, by path.
-    ScriptPhysics m_physics{};                  ///< The physics scripts see (set by the physics tests).
-    ScriptAudio m_scriptAudio{};                ///< The sound scripts hear (set by the audio tests).
-    std::unique_ptr<DotNetLibrary> m_dotnet;    ///< C# fixtures' runtime (started by the first C# script).
+    std::map<std::string, std::string> m_files;      ///< What `require` reads, by path.
+    ScriptPhysics m_physics{};                       ///< The physics scripts see (set by the physics tests).
+    ScriptAudio m_scriptAudio{};                     ///< The sound scripts hear (set by the audio tests).
+    std::unique_ptr<DotNetLibrary> m_dotnet;         ///< C# fixtures' runtime (started by the first C# script).
     std::optional<ScriptLanguage> m_projectLanguage; ///< The project's one language; unset: every language runs.
 };
 

@@ -379,6 +379,10 @@ TEST_F(MaterialOverrides, MaterialOverrideCommand)
 //           existing file or another extension, and the Assets dock lists scripts.
 TEST_F(AssetCommands, CreatesScript)
 {
+    // #292: one language per project, chosen before the first script.
+    EXPECT_FALSE(m_commands.execute(u"script.create", {{u"path"_s, u"Assets/Scripts/Player.lua"_s}})) << "no language";
+    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
+    EXPECT_FALSE(m_commands.execute(u"script.create", {{u"path"_s, u"Assets/Scripts/Player.cs"_s}})) << "not Lua";
     const QJsonObject made = ok(u"script.create", {{u"path"_s, u"Assets/Scripts/Player.lua"_s}});
     EXPECT_FALSE(made.value(u"id").toString().isEmpty());
     const std::filesystem::path file = m_project / "Assets" / "Scripts" / "Player.lua";
@@ -403,6 +407,7 @@ TEST_F(AssetCommands, DescribesScript)
     {
         GTEST_SKIP() << "built without Lua (MEOW2_SCRIPTING_LUA)";
     }
+    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
     const QString id = ok(u"script.create", {{u"path"_s, u"Assets/Scripts/Turret.lua"_s}}).value(u"id").toString();
     const auto write = [this](std::string_view text)
     {
@@ -439,6 +444,7 @@ TEST_F(AssetCommands, DescribesScript)
 //           script.describe compiles it and lists its public fields; the Assets dock lists C# scripts.
 TEST_F(AssetCommands, CreatesCSharpScript)
 {
+    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"csharp"_s}}));
     const QString id = ok(u"script.create", {{u"path"_s, u"Assets/Scripts/2-Fast.cs"_s}}).value(u"id").toString();
     EXPECT_FALSE(id.isEmpty());
     const std::filesystem::path file = m_project / "Assets" / "Scripts" / "2-Fast.cs";

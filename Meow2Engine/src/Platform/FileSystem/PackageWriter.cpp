@@ -69,14 +69,14 @@ Result<PreparedPackageFile> preparePackageFile(std::string path, std::span<const
 /// @brief The file being written and the table so far.
 struct PackageWriter::Impl
 {
-    std::filesystem::path file;             ///< The final name.
-    std::filesystem::path temporary;        ///< `<file>.tmp`, renamed into place by finish().
-    std::ofstream stream;                   ///< Open on `temporary` until finish().
-    std::uint64_t position = 0;             ///< Bytes written so far.
-    std::vector<PackageEntry> entries;      ///< In the order added.
+    std::filesystem::path file;               ///< The final name.
+    std::filesystem::path temporary;          ///< `<file>.tmp`, renamed into place by finish().
+    std::ofstream stream;                     ///< Open on `temporary` until finish().
+    std::uint64_t position = 0;               ///< Bytes written so far.
+    std::vector<PackageEntry> entries;        ///< In the order added.
     std::set<std::string, std::less<>> paths; ///< For refusing a path twice.
-    bool failed = false;                    ///< A write failed: the package is unusable.
-    bool finished = false;                  ///< finish() ran (successfully or not).
+    bool failed = false;                      ///< A write failed: the package is unusable.
+    bool finished = false;                    ///< finish() ran (successfully or not).
 
     /// @brief Writes bytes at the current position.
     bool write(std::span<const std::byte> bytes)
@@ -166,8 +166,8 @@ Result<void> PackageWriter::add(PreparedPackageFile file)
         return fail(ErrorCode::AlreadyExists, std::format("'{}' is in the package already", file.path));
     }
     // Each file starts on a 16-byte boundary, so a later memory-mapped reader gets aligned data.
-    const std::uint64_t padding = (Format::c_dataAlignment - m_impl->position % Format::c_dataAlignment) %
-                                  Format::c_dataAlignment;
+    const std::uint64_t padding =
+        (Format::c_dataAlignment - m_impl->position % Format::c_dataAlignment) % Format::c_dataAlignment;
     const std::array<std::byte, Format::c_dataAlignment> zeros{};
     if (!m_impl->write(std::span{zeros}.first(static_cast<std::size_t>(padding))))
     {

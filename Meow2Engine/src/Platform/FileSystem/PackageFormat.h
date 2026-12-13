@@ -45,13 +45,13 @@ namespace Meow2::FileSystem::PackageFormat
 {
 /// @brief The first 8 bytes. The `\x1A\r\n` tail (as in PNG's signature) shows a package damaged by a text-mode copy
 ///        (which turns `\r\n` into `\n`) or read by a tool that stops at Ctrl+Z.
-inline constexpr std::array<std::byte, 8> c_magic{std::byte{'M'},  std::byte{'2'},  std::byte{'P'},  std::byte{'A'},
-                                                  std::byte{'K'},  std::byte{0x1A}, std::byte{'\r'}, std::byte{'\n'}};
-inline constexpr std::uint32_t c_version = 1;          ///< The layout this engine reads and writes.
-inline constexpr std::size_t c_headerSize = 64;        ///< Bytes before the first file.
-inline constexpr std::size_t c_recordSize = 48;        ///< Bytes per table record.
-inline constexpr std::size_t c_dataAlignment = 16;     ///< Each file starts on a multiple of this.
-inline constexpr std::uint32_t c_maxEntries = 1U << 20; ///< More files than this is a damaged table.
+inline constexpr std::array<std::byte, 8> c_magic{std::byte{'M'}, std::byte{'2'},  std::byte{'P'},  std::byte{'A'},
+                                                  std::byte{'K'}, std::byte{0x1A}, std::byte{'\r'}, std::byte{'\n'}};
+inline constexpr std::uint32_t c_version = 1;                 ///< The layout this engine reads and writes.
+inline constexpr std::size_t c_headerSize = 64;               ///< Bytes before the first file.
+inline constexpr std::size_t c_recordSize = 48;               ///< Bytes per table record.
+inline constexpr std::size_t c_dataAlignment = 16;            ///< Each file starts on a multiple of this.
+inline constexpr std::uint32_t c_maxEntries = 1U << 20;       ///< More files than this is a damaged table.
 inline constexpr std::uint64_t c_maxTableSize = 256ULL << 20; ///< Bytes; the same.
 /// @brief The largest file a package may hold once unpacked, so a damaged size can't ask for an absurd allocation.
 inline constexpr std::uint64_t c_maxFileSize = 4ULL << 30;

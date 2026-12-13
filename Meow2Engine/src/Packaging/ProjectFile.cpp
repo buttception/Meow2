@@ -5,9 +5,9 @@
 
 #include "Meow2/Platform/FileSystem/Package.h"
 
-#include <format>
-
 #include <toml++/toml.h>
+
+#include <format>
 
 namespace Meow2::Packaging
 {
@@ -85,9 +85,10 @@ Result<ProjectFile> parseProjectFile(std::string_view text)
     // The start scene is found in the project folder or the game's package, so it's a relative path with '/'.
     if (!project.startScene.empty() && !FileSystem::isValidPackagePath(project.startScene))
     {
-        return fail(ErrorCode::ParseError, std::format("the start scene '{}' isn't a path inside the project (relative, "
-                                                       "'/' between folders, no '..')",
-                                                       project.startScene));
+        return fail(ErrorCode::ParseError,
+                    std::format("the start scene '{}' isn't a path inside the project (relative, "
+                                "'/' between folders, no '..')",
+                                project.startScene));
     }
     return project;
 }

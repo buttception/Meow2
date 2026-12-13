@@ -100,7 +100,8 @@ private:
 // T6: the project file keeps its name, language and start scene; old files (no language) still read; bad ones don't.
 TEST(ProjectFile, ReadsAndWrites)
 {
-    const ProjectFile full{.name = "Cat \"Game\"", .scriptLanguage = ScriptLanguage::CSharp, .startScene = "Scenes/A.m2scene"};
+    const ProjectFile full{
+        .name = "Cat \"Game\"", .scriptLanguage = ScriptLanguage::CSharp, .startScene = "Scenes/A.m2scene"};
     EXPECT_EQ(Meow2::Packaging::parseProjectFile(Meow2::Packaging::writeProjectFile(full)).value(), full);
 
     // A project made before the language existed (what the editor wrote up to 0.13).
@@ -112,10 +113,10 @@ TEST(ProjectFile, ReadsAndWrites)
     EXPECT_TRUE(old->startScene.empty());
     EXPECT_EQ(Meow2::Packaging::writeProjectFile(*old).find("scriptLanguage"), std::string::npos);
 
-    for (const char* bad : {"not toml [", "format = \"other\"\nversion = 1\n",
-                            "format = \"meow2-project\"\nversion = 2\n",
-                            "format = \"meow2-project\"\nversion = 1\nscriptLanguage = \"python\"\n",
-                            "format = \"meow2-project\"\nversion = 1\nstartScene = \"../outside.m2scene\"\n"})
+    for (const char* bad :
+         {"not toml [", "format = \"other\"\nversion = 1\n", "format = \"meow2-project\"\nversion = 2\n",
+          "format = \"meow2-project\"\nversion = 1\nscriptLanguage = \"python\"\n",
+          "format = \"meow2-project\"\nversion = 1\nstartScene = \"../outside.m2scene\"\n"})
     {
         EXPECT_EQ(Meow2::Packaging::parseProjectFile(bad).error().code, ErrorCode::ParseError) << bad;
     }
@@ -172,7 +173,10 @@ TEST_F(GamePackagerTest, PacksAProject)
 // T8: nothing is packed from a project without a language or a start scene, or with scripts in the other language.
 TEST_F(GamePackagerTest, RefusesIncompleteProjects)
 {
-    const auto pack = [this] { return Meow2::Packaging::packGame(m_files, desc(), &m_jobs, m_log); };
+    const auto pack = [this]
+    {
+        return Meow2::Packaging::packGame(m_files, desc(), &m_jobs, m_log);
+    };
 
     writeProject({.name = "Cat Game", .startScene = "Scenes/Main.m2scene"});
     EXPECT_EQ(pack().error().code, ErrorCode::InvalidArgument);

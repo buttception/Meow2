@@ -24,10 +24,10 @@ inline constexpr int c_defaultPackageCompressionLevel = 19;
 /// @brief A file ready to be written into a package: its bytes as they'll be stored. Plain data.
 struct PreparedPackageFile
 {
-    std::string path{};                                  ///< Its path inside the package (isValidPackagePath()).
-    std::vector<std::byte> stored{};                     ///< The bytes as stored (compressed or not).
-    std::uint64_t size = 0;                              ///< Bytes once unpacked.
-    std::uint32_t crc = 0;                               ///< CRC-32 of `stored`.
+    std::string path{};                                        ///< Its path inside the package (isValidPackagePath()).
+    std::vector<std::byte> stored{};                           ///< The bytes as stored (compressed or not).
+    std::uint64_t size = 0;                                    ///< Bytes once unpacked.
+    std::uint32_t crc = 0;                                     ///< CRC-32 of `stored`.
     PackageCompression compression = PackageCompression::None; ///< How `stored` is kept.
 };
 
@@ -69,10 +69,17 @@ public:
     /// @return The writer; IoError when the temporary file can't be made.
     [[nodiscard]] static Result<PackageWriter> create(const std::filesystem::path& file);
 
-    PackageWriter(PackageWriter&& other) noexcept;            ///< Takes over the package being written.
-    PackageWriter& operator=(PackageWriter&& other) noexcept; ///< Takes over the package being written.
-    PackageWriter(const PackageWriter&) = delete;             ///< Not copyable: one file being written.
-    PackageWriter& operator=(const PackageWriter&) = delete;  ///< Not copyable: one file being written.
+    /// @brief Takes over the package being written.
+    /// @param other Left empty: destroying it deletes nothing.
+    PackageWriter(PackageWriter&& other) noexcept;
+
+    /// @brief Takes over the package being written; one this writer had unfinished is abandoned (its file deleted).
+    /// @param other Left empty.
+    /// @return This writer.
+    PackageWriter& operator=(PackageWriter&& other) noexcept;
+
+    PackageWriter(const PackageWriter&) = delete;            ///< Not copyable: one file being written.
+    PackageWriter& operator=(const PackageWriter&) = delete; ///< Not copyable: one file being written.
 
     /// @brief Deletes the temporary file unless finish() succeeded.
     ~PackageWriter();

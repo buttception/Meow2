@@ -364,13 +364,16 @@ Owner decisions 2026-12-12: text through **stb_truetype** as signed distance fie
 
 **Released as `v0.13.0`** once PR #291 is merged and tagged (with the owner's go-ahead). Not in M12: drag-and-drop, IME composition, elastic scrolling.
 
-## M13 — Export ⬜
+## M13 — Export 🟨
 **Goal:** the editor produces a standalone game.
 **Depends on:** M7, M10, M11, M12
 
-- Package format + cooker (scenes, meshes, textures, shaders, sounds)
-- `Meow2Player` mounts the package and runs the start scene
-- Editor export command
+Owner decisions 2026-12-13: **one package file** with a table of offsets, files compressed with **zstd** (submodule approved) and unpacked only at run time; **one script language per project**, chosen when it's made and never changed (older projects ask once on open; scripts in the other language are errors, not deleted); the **.NET runtime shipped beside** a C# game; a **WiX MSI** installer later (WiX needs approval when its PR starts). Planned as four PRs.
+
+- ✅ **PR 1 Package format, zstd and the project language** — #292 / PR #293: `.m2pak` (`Package`, `PackageWriter`, read-only package mounts in the VFS), `ProjectFile` and `packGame`; `project.info`, `project.setScriptLanguage`, `project.setStartScene`, `project.pack`; Play and `script.create` keep to the project's language
+- **PR 2 Player runs a package:** `Meow2Player` mounts a package and runs its start scene with scripts, physics, sound and UI; C# compiled at pack time (to confirm)
+- **PR 3 Export:** the editor's export command and window: a folder with `Meow2Player`, the package, the runtime DLLs and .NET for C# games
+- **PR 4 Installer and close:** a WiX MSI with the MSVC runtime; closing PR bumps the version to **0.14.0**
 
 ## M14 — Advanced rendering 🟨
 **Goal:** what comes after PBR, once the editor is up (owner decision 2026-11-07).
@@ -455,3 +458,4 @@ Owner decisions 2026-12-12: text through **stb_truetype** as signed distance fie
 - 2026-12-12 — M12 planned as three PRs (owner decisions: SDF text through stb_truetype, UI entities and components, anchors and layout groups, all common widgets); PR 1 canvas, layout, images and text (#286).
 - 2026-12-12 — M12 PR 2 gains Unity-style canvas editing (owner request): the UI view, the Rect tool and anchor presets, with the widgets (#288 / PR #289).
 - 2026-12-13 — M12 done (0.13.0): input fields, scroll views, drop-downs, a regex engine and rich text (#290 / PR #291; regex and rich text owner requests).
+- 2026-12-13 — M13 planned as four PRs (owner decisions: one package file, zstd, one script language per project, .NET beside the game, WiX later); PR 1 the package format and the project language (#292 / PR #293).

@@ -540,6 +540,7 @@ TEST_F(InspectorDockTest, ScriptProperties)
                                          .jobs = m_jobs,
                                          .log = m_log}};
     Meow2::Editor::EditorMainWindow window{windowDeps()};
+    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
     const QString script = m_commands.execute(u"script.create", {{u"path"_s, u"Assets/Walker.lua"_s}})
                                .value()
                                .toObject()
@@ -613,6 +614,7 @@ TEST_F(InspectorDockTest, AssetPickersByKind)
     const QString step = idOf(u"Assets/Sounds/Step.wav"_s);
     ASSERT_FALSE(step.isEmpty());
     ASSERT_FALSE(idOf(u"Assets/Sounds/Hum.wav"_s).isEmpty());
+    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
     ASSERT_TRUE(m_commands.execute(u"script.create", {{u"path"_s, u"Assets/Noise.lua"_s}}));
 
     Meow2::Editor::EditorMainWindow window{windowDeps()};

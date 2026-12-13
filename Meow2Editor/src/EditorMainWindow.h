@@ -17,6 +17,7 @@
 #include <Meow2/Physics2D/PhysicsLibrary2D.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scripting/DotNetLibrary.h>
+#include <Meow2/Scripting/ScriptScene.h>
 
 #include <cstdint>
 #include <functional>
@@ -224,6 +225,20 @@ public:
         m_askUnsaved = std::move(ask);
     }
 
+    /// @brief Replaces how the window asks for a project's script language (a list of Lua and C# by default); tests
+    ///        answer directly.
+    /// @param ask Gets whether it's for a new project (else an older one without a language); returns the language,
+    ///            or nothing for cancelled.
+    void setScriptLanguagePrompt(std::function<std::optional<Scripting::ScriptLanguage>(bool newProject)> ask)
+    {
+        m_askScriptLanguage = std::move(ask);
+    }
+
+    /// @brief Asks for the open project's script language when it has none (an older project), once: the answer is
+    ///        saved in the project file (`project.setScriptLanguage`). Done on Open project and at startup.
+    /// @return True if the project has a language afterwards.
+    bool ensureScriptLanguage();
+
     /// @brief Replaces how the window picks a file to save to (a file dialog by default); tests answer directly.
     /// @param pick Returns a path relative to the project, or empty for cancelled.
     void setSaveAsPrompt(std::function<QString()> pick)
@@ -336,7 +351,8 @@ private:
     QMenu* m_recentMenu = nullptr;                    ///< File → Open Recent.
     QStringList m_recentShown;                        ///< What m_recentMenu lists.
     std::function<UnsavedAnswer()> m_askUnsaved;      ///< setUnsavedPrompt().
-    std::function<QString()> m_pickSaveAs;            ///< setSaveAsPrompt().
+    std::function<std::optional<Scripting::ScriptLanguage>(bool)> m_askScriptLanguage; ///< setScriptLanguagePrompt().
+    std::function<QString()> m_pickSaveAs;                                             ///< setSaveAsPrompt().
     std::function<Qt::MouseButtons()> m_mouseButtons; ///< setMouseButtonsSource(); unset: the real buttons.
     AssetCommands* m_assetCommands = nullptr;         ///< EditorMainWindowDeps::assets.
     /// @brief An open asset editor window and how to show what changed in it.

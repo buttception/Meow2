@@ -13,9 +13,11 @@
 #include <Meow2/Core/Config/Config.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Packaging/ProjectFile.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 
 #include <filesystem>
+#include <optional>
 #include <QString>
 #include <QStringList>
 #include <string>
@@ -26,7 +28,9 @@ namespace Meow2::Editor
 /// @brief The config key of the project folder (a native path).
 inline constexpr const char* c_projectKey = "editor.project";
 /// @brief The extension of a project's file, `<name>.m2project`, in its folder beside Assets/ and Scenes/.
-inline constexpr const char* c_projectExtension = ".m2project";
+inline constexpr std::string_view c_projectExtension = Packaging::c_projectExtension;
+/// @brief The cooked engine shaders' mount (made by the composition root), packed into games when it exists.
+inline constexpr const char* c_cookedMount = "cooked";
 /// @brief The config key of the recent scenes: project-relative paths, newest first, one per line.
 inline constexpr const char* c_recentScenesKey = "editor.recentScenes";
 /// @brief How many recent scenes are kept.
@@ -52,7 +56,11 @@ struct SceneDocumentDeps
 ///
 /// | Command | Kind | Parameters | What it does |
 /// |---|---|---|---|
-/// | `project.open` | action | `path`, `discard` | Opens (or creates) a project folder and starts a new scene |
+/// | `project.open` | action | `path`, `discard`, `scriptLanguage` | Opens (or creates) a project folder and starts a
+/// new scene | | `project.info` | query | — | The project's name, script language, start scene, scripts in another
+/// language | | `project.setScriptLanguage` | action | `language` | Chooses the project's one script language, once |
+/// | `project.setStartScene` | action | `path` | The scene a packed game starts in |
+/// | `project.pack` | action | `output`, `level` | Packs the project into one game package (`.m2pak`) |
 /// | `scene.new` | action | `discard` | A new scene: a main camera and an Environment |
 /// | `scene.open` | action | `path`, `discard` | Opens a `.m2scene` of the project |
 /// | `scene.save` | action | — | Saves to the scene's file (fails for an untitled scene) |
@@ -86,6 +94,23 @@ public:
     {
         return m_projectFolder;
     }
+
+    /// @brief The open project's settings (its `.m2project` file).
+    [[nodiscard]] const Packaging::ProjectFile& project() const
+    {
+        return m_project;
+    }
+
+    /// @brief The language every script of the project is written in; unset until it's chosen (owner decision
+    ///        2026-12-13: chosen once, never changed).
+    [[nodiscard]] std::optional<Scripting::ScriptLanguage> projectLanguage() const
+    {
+        return m_project.scriptLanguage;
+    }
+
+    /// @brief The project's scripts written in another language than its own (none while it has no language).
+    /// @return Project-relative paths, sorted.
+    [[nodiscard]] QStringList scriptsInOtherLanguage() const;
 
     /// @brief The scene's file, relative to the project.
     /// @return The path, or empty for an untitled scene.
@@ -137,8 +162,14 @@ public:
                                                   std::initializer_list<const char*> extensions) const;
 
 private:
-    /// @brief Mounts a project folder (creating it if needed) and scans its `.meta` files.
-    [[nodiscard]] Result<void> mountProject(const std::filesystem::path& folder);
+    /// @brief Mounts a project folder (creating it if needed), reads or writes its project file and scans its
+    ///        `.meta` files.
+    /// @param folder   The folder.
+    /// @param language The script language a new project file gets, or one without a language (an older project).
+    [[nodiscard]] Result<void> mountProject(const std::filesystem::path& folder,
+                                            std::optional<Scripting::ScriptLanguage> language = std::nullopt);
+    /// @brief Writes m_project to the project file.
+    [[nodiscard]] Result<void> saveProjectFile();
     /// @brief Fails when there are unsaved changes and `discard` isn't set.
     [[nodiscard]] Result<void> checkUnsaved(const QJsonObject& parameters) const;
     /// @brief Starts a new, untitled scene.
@@ -159,6 +190,8 @@ private:
     SceneDocumentDeps m_deps;
     std::filesystem::path m_projectFolder; ///< Native.
     std::string m_mount;                   ///< The project folder's mount: a name from a hash of its path.
+    std::string m_projectFile;             ///< The project file's name in the folder (`<name>.m2project`).
+    Packaging::ProjectFile m_project;      ///< What the project file says.
     QString m_scenePath;                   ///< Relative to the project; empty for an untitled scene.
     QStringList m_recent;                  ///< Newest first.
     std::vector<QString> m_commandNames;   ///< What it registered.

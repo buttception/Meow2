@@ -5,6 +5,7 @@
 #include "EditorTestRig.h"
 
 #include <Meow2/Graphics/Renderer/SceneModel.h>
+#include <Meow2/Platform/FileSystem/Package.h>
 #include <Meow2/Scene/Camera.h>
 #include <Meow2/Scene/Environment.h>
 
@@ -249,4 +250,92 @@ TEST_F(SceneDocumentTest, ChangedModelsReload)
     std::filesystem::last_write_time(model, std::filesystem::last_write_time(model) + std::chrono::seconds(4));
     EXPECT_EQ(m_world.reloadChangedModels(nullptr, true), 0U);
     EXPECT_EQ(m_world.meshName(before.front().first), "Triangle: Renamed!");
+}
+
+// #292 T10: a project's script language is chosen once: set by project.setScriptLanguage or by project.open for a new
+//           project (or an older one without a language), saved in the project file, and never changed.
+TEST_F(SceneDocumentTest, ScriptLanguageIsChosenOnce)
+{
+    const auto projectInfo = [this]
+    {
+        return m_commands.execute(u"project.info").value().toObject();
+    };
+    const auto readProjectFile = [](const std::filesystem::path& file)
+    {
+        std::ifstream stream{file, std::ios::binary};
+        return std::string{std::istreambuf_iterator<char>{stream}, {}};
+    };
+    EXPECT_TRUE(projectInfo().value(u"scriptLanguage").isNull());
+    EXPECT_EQ(projectInfo().value(u"name").toString(), u"project"_s);
+
+    EXPECT_FALSE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"python"_s}}));
+    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
+    EXPECT_EQ(projectInfo().value(u"scriptLanguage").toString(), u"lua"_s);
+    EXPECT_NE(readProjectFile(m_project / "project.m2project").find("scriptLanguage = \"lua\""), std::string::npos);
+    EXPECT_FALSE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"csharp"_s}})) << "chosen once";
+    EXPECT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}})) << "the same is fine";
+
+    // Scripts in the other language are listed (not deleted).
+    std::filesystem::create_directories(m_project / "Assets" / "Scripts");
+    std::ofstream{m_project / "Assets" / "Scripts" / "Old.cs"} << "public class Old : Script {}";
+    std::ofstream{m_project / "Assets" / "Scripts" / "New.lua"} << "return {}";
+    EXPECT_EQ(projectInfo().value(u"scriptsInOtherLanguage").toArray(), QJsonArray{u"Assets/Scripts/Old.cs"_s});
+
+    // A new project gets the language project.open names.
+    const std::filesystem::path fresh = m_project.parent_path() / "Fresh";
+    ASSERT_TRUE(m_commands.execute(u"project.open", {{u"path"_s, QString::fromStdString(fresh.string())},
+                                                     {u"discard"_s, true},
+                                                     {u"scriptLanguage"_s, u"csharp"_s}}));
+    EXPECT_EQ(projectInfo().value(u"scriptLanguage").toString(), u"csharp"_s);
+    EXPECT_NE(readProjectFile(fresh / "Fresh.m2project").find("scriptLanguage = \"csharp\""), std::string::npos);
+
+    // An older project (no language) stays without one until it's chosen, then keeps it.
+    const std::filesystem::path old = m_project.parent_path() / "Old";
+    std::filesystem::create_directories(old);
+    std::ofstream{old / "Old.m2project"} << "format = \"meow2-project\"\nversion = 1\nname = \"Old\"\n";
+    ASSERT_TRUE(
+        m_commands.execute(u"project.open", {{u"path"_s, QString::fromStdString(old.string())}, {u"discard"_s, true}}));
+    EXPECT_TRUE(projectInfo().value(u"scriptLanguage").isNull());
+    EXPECT_FALSE(m_document->projectLanguage().has_value());
+    ASSERT_TRUE(m_commands.execute(
+        u"project.open",
+        {{u"path"_s, QString::fromStdString(old.string())}, {u"discard"_s, true}, {u"scriptLanguage"_s, u"lua"_s}}));
+    EXPECT_EQ(m_document->projectLanguage(), Meow2::Scripting::ScriptLanguage::Lua);
+    ASSERT_TRUE(m_commands.execute(
+        u"project.open",
+        {{u"path"_s, QString::fromStdString(old.string())}, {u"discard"_s, true}, {u"scriptLanguage"_s, u"csharp"_s}}));
+    EXPECT_EQ(m_document->projectLanguage(), Meow2::Scripting::ScriptLanguage::Lua) << "an existing language wins";
+}
+
+// #292 T11: project.pack writes one game package once the project has a language and a start scene.
+TEST_F(SceneDocumentTest, PacksTheProject)
+{
+    EXPECT_FALSE(m_commands.execute(u"project.pack", {{u"level"_s, 1}})) << "no language yet";
+    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
+    EXPECT_FALSE(m_commands.execute(u"project.pack", {{u"level"_s, 1}})) << "no start scene yet";
+
+    EXPECT_FALSE(m_commands.execute(u"project.setStartScene", {{u"path"_s, u"Scenes/Main.m2scene"_s}})) << "not saved";
+    ASSERT_TRUE(m_commands.execute(u"scene.saveAs", {{u"path"_s, u"Scenes/Main.m2scene"_s}}));
+    EXPECT_FALSE(m_commands.execute(u"project.setStartScene", {{u"path"_s, u"../Main.m2scene"_s}}));
+    ASSERT_TRUE(m_commands.execute(u"project.setStartScene", {{u"path"_s, u"Scenes/Main.m2scene"_s}}));
+    EXPECT_EQ(m_document->project().startScene, "Scenes/Main.m2scene");
+
+    EXPECT_FALSE(m_commands.execute(u"project.pack", {{u"output"_s, u"../Out.m2pak"_s}})) << "outside the project";
+    EXPECT_FALSE(m_commands.execute(u"project.pack", {{u"output"_s, u"Builds/Out.zip"_s}}));
+    const Meow2::Result<QJsonValue> packed = m_commands.execute(u"project.pack", {{u"level"_s, 1}});
+    ASSERT_TRUE(packed.has_value()) << std::format("{}", packed.error());
+    const QJsonObject report = packed->toObject();
+    EXPECT_EQ(report.value(u"output").toString(), u"Builds/project.m2pak"_s);
+    EXPECT_GE(report.value(u"files").toInt(), 3); // manifest, project file, scene
+
+    const std::shared_ptr<const Meow2::FileSystem::Package> package =
+        Meow2::FileSystem::Package::open(m_project / "Builds" / "project.m2pak").value();
+    EXPECT_NE(package->find("package.toml"), nullptr);
+    EXPECT_NE(package->find("project/project.m2project"), nullptr);
+    EXPECT_NE(package->find("project/Scenes/Main.m2scene"), nullptr);
+
+    // Packing again doesn't pack the last package into the new one (Builds/ is skipped).
+    ASSERT_TRUE(m_commands.execute(u"project.pack", {{u"level"_s, 1}}));
+    EXPECT_FALSE(
+        Meow2::FileSystem::Package::open(m_project / "Builds" / "project.m2pak").value()->isFolder("project/Builds"));
 }

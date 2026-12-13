@@ -35,11 +35,11 @@ enum class PackageCompression : std::uint8_t
 /// @brief One file of a package, as its table of contents gives it. Plain data.
 struct PackageEntry
 {
-    std::string path{};                                  ///< Its path inside the package, `/`-separated (UTF-8).
-    std::uint64_t offset = 0;                            ///< Where its bytes start in the package file.
-    std::uint64_t storedSize = 0;                        ///< Bytes in the package.
-    std::uint64_t size = 0;                              ///< Bytes once unpacked.
-    std::uint32_t crc = 0;                               ///< CRC-32 of the stored bytes.
+    std::string path{};                                        ///< Its path inside the package, `/`-separated (UTF-8).
+    std::uint64_t offset = 0;                                  ///< Where its bytes start in the package file.
+    std::uint64_t storedSize = 0;                              ///< Bytes in the package.
+    std::uint64_t size = 0;                                    ///< Bytes once unpacked.
+    std::uint32_t crc = 0;                                     ///< CRC-32 of the stored bytes.
     PackageCompression compression = PackageCompression::None; ///< How they're kept.
 };
 
@@ -74,15 +74,19 @@ public:
     [[nodiscard]] static Result<std::shared_ptr<const Package>> open(const std::filesystem::path& file);
 
     /// @brief Use open(). (Public only so open() can use std::make_shared.)
+    /// @param file    The package file.
+    /// @param entries Its checked table of contents, sorted by path.
     Package(Token, std::filesystem::path file, std::vector<PackageEntry> entries);
 
     /// @brief The package file.
+    /// @return Its path, as given to open().
     [[nodiscard]] const std::filesystem::path& file() const noexcept
     {
         return m_file;
     }
 
     /// @brief Every file, sorted by path (byte order).
+    /// @return The table of contents.
     [[nodiscard]] const std::vector<PackageEntry>& entries() const noexcept
     {
         return m_entries;

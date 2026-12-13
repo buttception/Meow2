@@ -11,6 +11,7 @@
 #include <Meow2/Assets/Sound/SoundSettings.h>
 #include <Meow2/Core/Assert.h>
 #include <Meow2/Core/Process.h>
+#include <Meow2/Packaging/GamePackager.h>
 
 #include <algorithm>
 #include <cctype>
@@ -44,6 +45,32 @@ std::string lowerExtension(const std::filesystem::path& path)
 QJsonObject pathParameter(const QString& description)
 {
     return propertySchema(u"string"_s, description);
+}
+
+/// @brief The `scriptLanguage`/`language` parameter: one of the language ids.
+QJsonObject languageParameter(const QString& description)
+{
+    QJsonObject schema = propertySchema(u"string"_s, description);
+    schema.insert(u"enum",
+                  QJsonArray{QString::fromUtf8(Scripting::scriptLanguageId(Scripting::ScriptLanguage::Lua)),
+                             QString::fromUtf8(Scripting::scriptLanguageId(Scripting::ScriptLanguage::CSharp))});
+    return schema;
+}
+
+/// @brief A language id from a parameter: nothing when it's absent, an error when it's unknown.
+Result<std::optional<Scripting::ScriptLanguage>> languageFrom(const QJsonObject& parameters, const QString& key)
+{
+    if (!parameters.contains(key))
+    {
+        return std::optional<Scripting::ScriptLanguage>{};
+    }
+    const std::string id = parameters.value(key).toString().toStdString();
+    const std::optional<Scripting::ScriptLanguage> language = Scripting::scriptLanguageFromId(id);
+    if (!language)
+    {
+        return fail(ErrorCode::InvalidArgument, std::format("'{}' isn't a script language: lua or csharp", id));
+    }
+    return language;
 }
 
 QJsonObject discardParameter()
@@ -145,7 +172,8 @@ Result<QString> SceneDocument::copyIntoProject(const std::filesystem::path& mode
     return projectPath(target / model.filename());
 }
 
-Result<void> SceneDocument::mountProject(const std::filesystem::path& folder)
+Result<void> SceneDocument::mountProject(const std::filesystem::path& folder,
+                                         std::optional<Scripting::ScriptLanguage> language)
 {
     std::error_code error;
     std::filesystem::create_directories(folder, error);
@@ -170,23 +198,40 @@ Result<void> SceneDocument::mountProject(const std::filesystem::path& folder)
     // that names it. Made when missing, so any folder opened becomes a project.
     std::filesystem::create_directories(normal / "Assets", error);
     std::filesystem::create_directories(normal / "Scenes", error);
-    bool hasProjectFile = false;
+    std::string projectFile;
     for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(normal, error))
     {
-        hasProjectFile = hasProjectFile || entry.path().extension() == c_projectExtension;
+        if (projectFile.empty() && entry.path().extension() == c_projectExtension)
+        {
+            const std::u8string name = entry.path().filename().u8string();
+            projectFile.assign(reinterpret_cast<const char*>(name.data()), name.size());
+        }
     }
-    if (!hasProjectFile)
+    Packaging::ProjectFile project;
+    if (projectFile.empty())
     {
-        const std::string name = normal.filename().string();
-        const std::string text = std::format("# Meow2 project: Assets/ holds what's imported, Scenes/ the scenes.\n"
-                                             "format = \"meow2-project\"\nversion = 1\nname = \"{}\"\n",
-                                             name);
+        const std::u8string name = normal.filename().u8string();
+        project.name.assign(reinterpret_cast<const char*>(name.data()), name.size());
+        project.scriptLanguage = language;
+        projectFile = project.name + std::string{c_projectExtension};
         if (Result<void> written =
-                m_deps.files.writeText(std::format("{}/{}{}", mount, name, c_projectExtension), text);
+                m_deps.files.writeText(std::format("{}/{}", mount, projectFile), Packaging::writeProjectFile(project));
             !written)
         {
             MEOW2_LOG_WARN(m_deps.log, "Project {}: no project file: {}", normal.string(), written.error());
         }
+    }
+    else
+    {
+        Result<std::string> text = m_deps.files.readText(std::format("{}/{}", mount, projectFile));
+        Result<Packaging::ProjectFile> parsed =
+            text ? Packaging::parseProjectFile(*text) : Result<Packaging::ProjectFile>{Unexpected<Error>{text.error()}};
+        if (!parsed)
+        {
+            // A broken or newer project file isn't overwritten: the user may want it back.
+            return fail(parsed.error().code, std::format("{}: {}", projectFile, parsed.error().message));
+        }
+        project = std::move(*parsed);
     }
     if (Result<std::size_t> scanned = m_deps.assets.scan(mount); !scanned)
     {
@@ -194,8 +239,51 @@ Result<void> SceneDocument::mountProject(const std::filesystem::path& folder)
     }
     m_projectFolder = normal;
     m_mount = mount;
+    m_projectFile = std::move(projectFile);
+    m_project = std::move(project);
+    // An older project without a language takes the one asked for when it's opened (once: it's then saved).
+    if (!m_project.scriptLanguage && language)
+    {
+        m_project.scriptLanguage = language;
+        if (Result<void> saved = saveProjectFile(); !saved)
+        {
+            MEOW2_LOG_WARN(m_deps.log, "Project {}: {}", normal.string(), saved.error());
+        }
+    }
     MEOW2_LOG_INFO(m_deps.log, "Project: {}", normal.string());
     return {};
+}
+
+Result<void> SceneDocument::saveProjectFile()
+{
+    if (m_mount.empty())
+    {
+        return fail(ErrorCode::NotFound, "no project folder is open");
+    }
+    return m_deps.files.writeText(std::format("{}/{}", m_mount, m_projectFile), Packaging::writeProjectFile(m_project));
+}
+
+QStringList SceneDocument::scriptsInOtherLanguage() const
+{
+    QStringList found;
+    if (!m_project.scriptLanguage)
+    {
+        return found;
+    }
+    std::error_code error;
+    for (auto entry = std::filesystem::recursive_directory_iterator{m_projectFolder / "Assets", error};
+         !error && entry != std::filesystem::recursive_directory_iterator{}; entry.increment(error))
+    {
+        const std::u8string name = entry->path().filename().u8string();
+        const std::optional<Scripting::ScriptLanguage> language =
+            Scripting::scriptLanguageOf(std::string_view{reinterpret_cast<const char*>(name.data()), name.size()});
+        if (language && *language != *m_project.scriptLanguage && entry->is_regular_file(error))
+        {
+            found.push_back(projectPath(entry->path()));
+        }
+    }
+    found.sort();
+    return found;
 }
 
 Result<std::string> SceneDocument::virtualPath(const QString& path, std::initializer_list<const char*> extensions) const
@@ -346,12 +434,21 @@ void SceneDocument::registerCommands()
              u"scenes and a <name>.m2project file, added if missing. Starts a new scene in it."_s,
          .parameters = objectSchema(
              {{.name = u"path"_s, .schema = pathParameter(u"The folder, a full native path."_s), .required = true},
-              {.name = u"discard"_s, .schema = discardParameter(), .required = false}})},
+              {.name = u"discard"_s, .schema = discardParameter(), .required = false},
+              {.name = u"scriptLanguage"_s,
+               .schema = languageParameter(u"The language of every script of a new project (or of an older one "
+                                           u"that has none yet); it can't be changed afterwards."_s),
+               .required = false}})},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
             if (Result<void> unsaved = checkUnsaved(parameters); !unsaved)
             {
                 return Unexpected<Error>{unsaved.error()};
+            }
+            Result<std::optional<Scripting::ScriptLanguage>> language = languageFrom(parameters, u"scriptLanguage"_s);
+            if (!language)
+            {
+                return Unexpected<Error>{language.error()};
             }
             const std::string text = toUtf8(parameters.value(u"path").toString());
             const std::filesystem::path folder{reinterpret_cast<const char8_t*>(text.c_str())};
@@ -359,7 +456,7 @@ void SceneDocument::registerCommands()
             {
                 return fail(ErrorCode::InvalidArgument, "the project folder must be a full path");
             }
-            if (Result<void> mounted = mountProject(folder); !mounted)
+            if (Result<void> mounted = mountProject(folder, *language); !mounted)
             {
                 return Unexpected<Error>{mounted.error()};
             }
@@ -369,6 +466,132 @@ void SceneDocument::registerCommands()
             static_cast<void>(m_deps.config.save());
             startNewScene();
             return CommandOutcome{};
+        });
+
+    add({.name = u"project.info"_s,
+         .description = u"The open project: its folder, name, script language (null until chosen), the scene a packed "
+                        u"game starts in, and any scripts written in a language other than the project's."_s,
+         .kind = CommandKind::Query},
+        [this](const QJsonObject&) -> Result<CommandOutcome>
+        {
+            return CommandOutcome{
+                .result = QJsonObject{
+                    {u"folder"_s, QString::fromStdString(m_projectFolder.string())},
+                    {u"name"_s, QString::fromStdString(m_project.name)},
+                    {u"scriptLanguage"_s,
+                     m_project.scriptLanguage
+                         ? QJsonValue{QString::fromUtf8(Scripting::scriptLanguageId(*m_project.scriptLanguage))}
+                         : QJsonValue{QJsonValue::Null}},
+                    {u"startScene"_s, QString::fromStdString(m_project.startScene)},
+                    {u"scriptsInOtherLanguage"_s, QJsonArray::fromStringList(scriptsInOtherLanguage())}}};
+        });
+
+    add({.name = u"project.setScriptLanguage"_s,
+         .description = u"Chooses the language every script of the project is written in. Only once: a project's "
+                        u"language can't be changed. Nothing to undo."_s,
+         .parameters = objectSchema(
+             {{.name = u"language"_s, .schema = languageParameter(u"lua or csharp."_s), .required = true}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            Result<std::optional<Scripting::ScriptLanguage>> language = languageFrom(parameters, u"language"_s);
+            if (!language)
+            {
+                return Unexpected<Error>{language.error()};
+            }
+            if (m_mount.empty())
+            {
+                return fail(ErrorCode::NotFound, "no project folder is open");
+            }
+            if (m_project.scriptLanguage)
+            {
+                if (*m_project.scriptLanguage == **language)
+                {
+                    return CommandOutcome{};
+                }
+                return fail(ErrorCode::InvalidArgument,
+                            std::format("the project's scripts are {}: a project's language can't be changed",
+                                        Scripting::scriptLanguageName(*m_project.scriptLanguage)));
+            }
+            m_project.scriptLanguage = *language;
+            if (Result<void> saved = saveProjectFile(); !saved)
+            {
+                m_project.scriptLanguage.reset();
+                return Unexpected<Error>{saved.error()};
+            }
+            MEOW2_LOG_INFO(m_deps.log, "Project {}: scripts are {}", m_project.name,
+                           Scripting::scriptLanguageName(**language));
+            return CommandOutcome{};
+        });
+
+    add({.name = u"project.setStartScene"_s,
+         .description = u"Sets the scene a packed game starts in, a .m2scene of the project. Nothing to undo."_s,
+         .parameters =
+             objectSchema({{.name = u"path"_s,
+                            .schema = pathParameter(u"Relative to the project folder, e.g. Scenes/Main.m2scene."_s),
+                            .required = true}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            const QString path = parameters.value(u"path").toString();
+            Result<std::string> checked = virtualPath(path, {".m2scene"});
+            if (!checked)
+            {
+                return Unexpected<Error>{checked.error()};
+            }
+            if (!m_deps.files.exists(*checked))
+            {
+                return fail(ErrorCode::NotFound, std::format("{} doesn't exist", toUtf8(path)));
+            }
+            const std::string previous = m_project.startScene;
+            m_project.startScene = toUtf8(path);
+            if (Result<void> saved = saveProjectFile(); !saved)
+            {
+                m_project.startScene = previous;
+                return Unexpected<Error>{saved.error()};
+            }
+            return CommandOutcome{};
+        });
+
+    QJsonObject level = propertySchema(u"integer"_s, u"zstd's compression level, 1 (fastest) to 22 (smallest); "
+                                                     u"19 by default."_s);
+    level.insert(u"minimum", 1);
+    level.insert(u"maximum", 22);
+    add({.name = u"project.pack"_s,
+         .description =
+             u"Packs the project into one game package (.m2pak): its project file, Assets/, Scenes/ and the engine's "
+             u"cooked shaders, compressed with zstd. Needs a script language and a start scene, and refuses scripts in "
+             u"another language. Save the scene first: files are packed as they are on disk."_s,
+         .parameters = objectSchema({{.name = u"output"_s,
+                                      .schema = pathParameter(u"Relative to the project folder, ending in .m2pak; "
+                                                              u"Builds/<name>.m2pak by default."_s),
+                                      .required = false},
+                                     {.name = u"level"_s, .schema = level, .required = false}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            const QString output = parameters.contains(u"output")
+                                       ? parameters.value(u"output").toString()
+                                       : u"Builds/%1.m2pak"_s.arg(QString::fromStdString(m_project.name));
+            if (Result<std::string> checked = virtualPath(output, {".m2pak"}); !checked)
+            {
+                return Unexpected<Error>{checked.error()};
+            }
+            const Packaging::GamePackageDesc desc{
+                .projectFolder = m_mount,
+                .projectFile = m_projectFile,
+                .cookedFolder = m_deps.files.isMounted(c_cookedMount) ? std::string{c_cookedMount} : std::string{},
+                .output = nativePath(output),
+                .compressionLevel = parameters.value(u"level").toInt(FileSystem::c_defaultPackageCompressionLevel)};
+            Result<Packaging::GamePackageReport> report =
+                Packaging::packGame(m_deps.files, desc, &m_deps.world.jobs(), m_deps.log);
+            if (!report)
+            {
+                return Unexpected<Error>{report.error()};
+            }
+            return CommandOutcome{.result =
+                                      QJsonObject{{u"output"_s, output},
+                                                  {u"files"_s, static_cast<qint64>(report->files)},
+                                                  {u"compressedFiles"_s, static_cast<qint64>(report->compressedFiles)},
+                                                  {u"bytes"_s, static_cast<qint64>(report->size)},
+                                                  {u"packageBytes"_s, static_cast<qint64>(report->packageSize)}}};
         });
 
     QJsonObject sceneMode = propertySchema(

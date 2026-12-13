@@ -182,7 +182,8 @@ Result<void> PlayMode::start()
         // so everything read here is the project's.
         .readFile = [this](std::string_view path) -> Result<std::string>
         { return m_deps.world.assets().files().readText(path); },
-        .dotnet = m_deps.dotnet});
+        .dotnet = m_deps.dotnet,
+        .projectLanguage = m_deps.projectLanguage ? m_deps.projectLanguage() : std::nullopt});
     std::vector<std::string> scriptWarnings = m_scripts->build();
     m_warnings.insert(m_warnings.end(), scriptWarnings.begin(), scriptWarnings.end());
     m_sinceReload = 0.0;

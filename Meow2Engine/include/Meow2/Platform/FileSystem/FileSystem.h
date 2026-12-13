@@ -60,7 +60,8 @@ struct DirectoryEntry
 /// @par Thread safety
 /// Thread-safe. Reads, writes and queries may run on any thread at once (jobs load assets); they look up the mount
 /// under a shared lock and do the file I/O without holding it. mountDirectory() and unmount() take the lock
-/// exclusively (mountPackage() too). Two threads writing the same file at once is still a race on the file itself (last rename wins).
+/// exclusively (mountPackage() too). Two threads writing the same file at once is still a race on the file itself (last
+/// rename wins).
 /// @par Lifetime
 /// The Logger must outlive the FileSystem.
 class FileSystem

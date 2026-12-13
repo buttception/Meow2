@@ -50,10 +50,10 @@ inline constexpr std::int64_t c_packageManifestVersion = 1;
 ///        Plain data.
 struct PackageManifest
 {
-    std::string name{};                                                    ///< The game's name.
-    std::string engineVersion{};                                           ///< The engine that packed it.
+    std::string name{};                                                        ///< The game's name.
+    std::string engineVersion{};                                               ///< The engine that packed it.
     Scripting::ScriptLanguage scriptLanguage = Scripting::ScriptLanguage::Lua; ///< Its scripts' language.
-    std::string startScene{}; ///< The first scene, relative to the package's project folder.
+    std::string startScene{};  ///< The first scene, relative to the package's project folder.
     std::string projectFile{}; ///< The project file's name inside the project folder.
 
     friend bool operator==(const PackageManifest&, const PackageManifest&) = default; ///< Field by field.
@@ -72,9 +72,9 @@ struct PackageManifest
 /// @brief What to pack. Plain data.
 struct GamePackageDesc
 {
-    std::string projectFolder{}; ///< The project folder, as a virtual path (its mount, or a folder under one).
-    std::string projectFile{};   ///< The project file's name in it (`<name>.m2project`).
-    std::string cookedFolder{};  ///< The engine's cooked shaders, as a virtual folder; empty: none.
+    std::string projectFolder{};    ///< The project folder, as a virtual path (its mount, or a folder under one).
+    std::string projectFile{};      ///< The project file's name in it (`<name>.m2project`).
+    std::string cookedFolder{};     ///< The engine's cooked shaders, as a virtual folder; empty: none.
     std::filesystem::path output{}; ///< The package to write; its folder is made if missing. Replaced when it exists.
     int compressionLevel = FileSystem::c_defaultPackageCompressionLevel; ///< zstd's level, 1 to 22.
 };
