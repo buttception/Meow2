@@ -74,6 +74,7 @@ void InputSystem::beginFrame()
     m_mouseDelta = {};
     m_wheelDelta = {};
     m_mouseButtonEdges.clear();
+    m_typedText.clear();
 
     // Swap first: a handler can't run here (events are only enqueued), but this keeps submit() during apply safe.
     std::vector<InputEvent> queue;
@@ -149,7 +150,11 @@ void InputSystem::apply(const InputEvent& event)
                 m_wheelDelta.x += input.x;
                 m_wheelDelta.y += input.y;
             },
-            [this](const TextInput& input) { m_events.enqueue(TextEntered{.text = input.text}); },
+            [this](const TextInput& input)
+            {
+                m_typedText += input.text;
+                m_events.enqueue(TextEntered{.text = input.text});
+            },
             [this](const GamepadConnection& input)
             {
                 if (input.connected)

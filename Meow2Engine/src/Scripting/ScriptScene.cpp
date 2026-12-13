@@ -626,14 +626,27 @@ void ScriptScene::dispatchUiEvents(std::span<const GameUi::UiEvent> events)
     impl.context.seconds = impl.seconds;
     for (const GameUi::UiEvent& event : events)
     {
-        if (event.kind == GameUi::UiEventKind::Click)
+        switch (event.kind)
         {
-            impl.notify(byEntity, event.entity, "onClick", {});
-        }
-        else
-        {
-            const std::array<ScriptValue, 1> value{ScriptValue{event.value}};
-            impl.notify(byEntity, event.entity, "onValueChanged", value);
+            case GameUi::UiEventKind::Click:
+                impl.notify(byEntity, event.entity, "onClick", {});
+                break;
+            case GameUi::UiEventKind::ValueChanged:
+            {
+                const std::array<ScriptValue, 1> value{ScriptValue{event.value}};
+                impl.notify(byEntity, event.entity, "onValueChanged", value);
+                break;
+            }
+            case GameUi::UiEventKind::TextChanged:
+            case GameUi::UiEventKind::Submit:
+            {
+                const std::array<ScriptValue, 1> text{ScriptValue{event.text}};
+                impl.notify(byEntity, event.entity,
+                            event.kind == GameUi::UiEventKind::Submit ? "onSubmit" : "onTextChanged", text);
+                break;
+            }
+            case GameUi::UiEventKind::Copy:
+                break; // for the app's clipboard, not scripts
         }
     }
 }

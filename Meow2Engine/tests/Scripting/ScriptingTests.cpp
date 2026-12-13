@@ -2099,3 +2099,99 @@ public class Widget : Script
     ASSERT_EQ(scene->errors().size(), 1U);
     EXPECT_NE(scene->errors()[0].find("no UiButton"), std::string::npos) << scene->errors()[0];
 }
+
+// #290 T17: Lua's regex module (test, match with groups, findAll, replace, split, flags) agrees with the engine's
+//           regex; an input field calls onTextChanged and onSubmit with its text, scripts read and set its text, and
+//           read and replace a drop-down's options; a bad pattern is an error with the compiler's message.
+TEST_F(LuaUi, RegexApi)
+{
+    const AssetId script = addScript("Scripts/Form.lua", R"lua(
+local Form = {}
+function Form:onTextChanged(text)
+    local m = regex.match("(\\w+)@(\\w+)\\.com", text)
+    self.entity:setName(#m .. " " .. (m[2] or "-") .. " " .. (m[3] or "-"))
+end
+function Form:onSubmit(text)
+    local words = regex.findAll("[a-z]+", text, "i")
+    local parts = regex.split("\\s*,\\s*", "a , b,c")
+    local swapped = regex.replace("(\\w+)@(\\w+)", text, "$2 at $1")
+    self.entity:setText(table.concat(words, "+") .. "|" .. table.concat(parts, "/") .. "|" .. swapped)
+    local menu = scene.find("Menu")
+    local options = menu:options()
+    options[#options + 1] = "Extra"
+    menu:setOptions(options)
+    self.entity:setName(tostring(regex.test("^\\d+$", "123")) .. " " .. tostring(regex.test("^\\d+$", "12a")) ..
+                        " " .. menu:uiValue() .. " " .. #menu:options())
+end
+function Form:onClick()
+    regex.test("(unclosed", "x")
+end
+return Form
+)lua");
+    const entt::entity field = make("Field", {script});
+    m_scene.registry().emplace<GameUi::UiInputField>(field);
+    const entt::entity menu = make("Menu", {});
+    m_scene.registry().emplace<GameUi::UiDropdown>(menu, GameUi::UiDropdown{.options = {"A", "B"}, .value = 1});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    ASSERT_TRUE(scene->build().empty());
+
+    std::array<GameUi::UiEvent, 1> events{
+        GameUi::UiEvent{.kind = GameUi::UiEventKind::TextChanged, .entity = field, .text = "me@example.com"}};
+    scene->dispatchUiEvents(events);
+    ASSERT_EQ(scene->errors().size(), 0U) << scene->errors()[0];
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(field).name, "3 me example");
+
+    events[0] = GameUi::UiEvent{.kind = GameUi::UiEventKind::Copy, .entity = field, .text = "ignored"};
+    scene->dispatchUiEvents(events); // not for scripts
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(field).name, "3 me example");
+
+    events[0] = GameUi::UiEvent{.kind = GameUi::UiEventKind::Submit, .entity = field, .text = "Ann@Home x"};
+    scene->dispatchUiEvents(events);
+    ASSERT_EQ(scene->errors().size(), 0U) << scene->errors()[0];
+    EXPECT_EQ(m_scene.registry().get<GameUi::UiInputField>(field).text, "Ann+Home+x|a/b/c|Home at Ann x");
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(field).name, "true false 1.0 3");
+    EXPECT_EQ(m_scene.registry().get<GameUi::UiDropdown>(menu).options, (std::vector<std::string>{"A", "B", "Extra"}));
+
+    events[0] = GameUi::UiEvent{.kind = GameUi::UiEventKind::Click, .entity = field};
+    scene->dispatchUiEvents(events);
+    ASSERT_EQ(scene->errors().size(), 1U);
+    EXPECT_NE(scene->errors()[0].find("Form.lua"), std::string::npos) << scene->errors()[0];
+}
+
+// #290 T17 in C#: Regex.Test, Match, FindAll, Replace and Split from Meow2's regex (not .NET's), OnTextChanged and
+//           OnSubmit with the text, Entity.Text and SetText on an input field.
+TEST_F(CSharpUi, RegexApi)
+{
+    const AssetId script = addScript("Scripts/Form.cs", R"cs(
+public class Form : Script
+{
+    public void OnTextChanged(string text)
+    {
+        string[] m = Regex.Match(@"(\w+)@(\w+)\.com", text);
+        Entity.SetName(m.Length + " " + m[1] + " " + m[2]);
+    }
+    public void OnSubmit(string text)
+    {
+        string words = string.Join("+", Regex.FindAll("[a-z]+", text, "i"));
+        string parts = string.Join("/", Regex.Split(@"\s*,\s*", "a , b,c"));
+        Entity.SetText(words + "|" + parts + "|" + Regex.Replace(@"(\w+)@(\w+)", Entity.Text(), "$2 at $1"));
+        Entity.SetName(Regex.Test(@"^\d+$", "123") + " " + Regex.Test(@"^\d+$", "12a"));
+    }
+}
+)cs");
+    const entt::entity field = make("Field", {script});
+    m_scene.registry().emplace<GameUi::UiInputField>(field, GameUi::UiInputField{.text = "Ann@Home x"});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    const std::array<GameUi::UiEvent, 2> events{
+        GameUi::UiEvent{.kind = GameUi::UiEventKind::TextChanged, .entity = field, .text = "me@example.com"},
+        GameUi::UiEvent{.kind = GameUi::UiEventKind::Submit, .entity = field, .text = "Ann@Home x"}};
+    scene->dispatchUiEvents(std::span{events}.first(1));
+    ASSERT_EQ(scene->errors().size(), 0U) << scene->errors()[0];
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(field).name, "3 me example");
+    scene->dispatchUiEvents(std::span{events}.subspan(1));
+    ASSERT_EQ(scene->errors().size(), 0U) << scene->errors()[0];
+    EXPECT_EQ(m_scene.registry().get<GameUi::UiInputField>(field).text, "Ann+Home+x|a/b/c|Home at Ann x");
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(field).name, "True False");
+}

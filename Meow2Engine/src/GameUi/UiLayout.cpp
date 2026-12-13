@@ -30,6 +30,14 @@ ChildMap childrenOf(const Scene::Scene& scene)
             children[parent.entity].push_back(entity);
         }
     }
+    // An open drop-down's items are under its list through their own link, not the transform hierarchy.
+    for (const auto [entity, item] : registry.view<const UiDropdownItem>().each())
+    {
+        if (registry.all_of<UiRect>(entity) && registry.valid(item.parent))
+        {
+            children[item.parent].push_back(entity);
+        }
+    }
     for (auto& [parent, list] : children)
     {
         std::ranges::sort(list,
@@ -121,9 +129,21 @@ public:
                 placed[indices[i]] = arranged[i];
             }
         }
+        // A mask clips everything under it to its own rectangle, inside whatever clipped it already.
+        UiBox childClip = clip;
+        if (const UiMask* mask = m_registry.try_get<UiMask>(entity); mask != nullptr && mask->enabled)
+        {
+            const UiBox box = toScreen(rect);
+            const float left = std::max(clip.x, box.x);
+            const float top = std::max(clip.y, box.y);
+            const float right = std::min(clip.x + clip.width, box.x + box.width);
+            const float bottom = std::min(clip.y + clip.height, box.y + box.height);
+            childClip = {
+                .x = left, .y = top, .width = std::max(right - left, 0.0F), .height = std::max(bottom - top, 0.0F)};
+        }
         for (std::size_t i = 0; i < shown.size(); ++i)
         {
-            visit(shown[i], placed[i], depth + 1, clip);
+            visit(shown[i], placed[i], depth + 1, childClip);
         }
     }
 

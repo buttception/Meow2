@@ -383,11 +383,14 @@ public:
     ///        clicks, drags and focus (GameUi::UiInteraction). What the widgets did waits for takeUiEvents().
     /// @param pointer    The pointer in the game viewport's pixels.
     /// @param navigation Keys and gamepad.
-    /// @param deltaSeconds The frame's length, in seconds (a click's pressed flash runs down with it).
+    /// @param deltaSeconds The frame's length, in seconds (a click's pressed flash and the caret's blink run on it).
     void interactUi(const GameUi::UiPointerInput& pointer, const GameUi::UiNavigationInput& navigation,
                     float deltaSeconds = 0.0F)
     {
-        m_uiInteraction.update(*m_scene, m_uiElements, pointer, navigation, m_uiEvents, deltaSeconds);
+        // The fonts place an input field's caret where it's clicked; before the first buildUi() there are none.
+        const GameUi::UiFontLookup fonts = m_fonts != nullptr ? m_fonts->lookup() : GameUi::UiFontLookup{};
+        m_uiInteraction.update(*m_scene, m_uiElements, pointer, navigation, m_uiEvents, deltaSeconds,
+                               m_fonts != nullptr ? &fonts : nullptr);
     }
 
     /// @brief Activates a widget as a submit would (an agent's `ui.press`): a button clicks, a toggle flips.

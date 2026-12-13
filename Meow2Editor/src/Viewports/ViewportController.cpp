@@ -17,6 +17,8 @@
 #include <array>
 #include <cmath>
 #include <QBuffer>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -309,10 +311,12 @@ GameUi::UiPointerInput ViewportController::gameUiPointer(std::uint32_t width, st
             .down = input.isDown(MouseButton::Left),
             .pressed = input.wasPressed(MouseButton::Left),
             .released = input.wasReleased(MouseButton::Left),
-            .edges = m_gameUiEdges};
+            .edges = m_gameUiEdges,
+            .wheelX = input.wheelDelta().x,
+            .wheelY = input.wheelDelta().y};
 }
 
-GameUi::UiNavigationInput ViewportController::gameUiNavigation() const
+GameUi::UiNavigationInput ViewportController::gameUiNavigation()
 {
     using Input::GamepadButton;
     using Input::Key;
@@ -326,6 +330,7 @@ GameUi::UiNavigationInput ViewportController::gameUiNavigation() const
     bool up = input.wasPressed(Key::Up);
     bool down = input.wasPressed(Key::Down);
     bool submit = input.wasPressed(Key::Return) || input.wasPressed(Key::KeypadEnter);
+    bool cancel = input.wasPressed(Key::Escape);
     for (const Input::GamepadId pad : input.connectedGamepads())
     {
         left = left || input.wasPressed(pad, GamepadButton::DpadLeft);
@@ -333,8 +338,28 @@ GameUi::UiNavigationInput ViewportController::gameUiNavigation() const
         up = up || input.wasPressed(pad, GamepadButton::DpadUp);
         down = down || input.wasPressed(pad, GamepadButton::DpadDown);
         submit = submit || input.wasPressed(pad, GamepadButton::South);
+        cancel = cancel || input.wasPressed(pad, GamepadButton::East);
     }
-    return {.moveX = (right ? 1 : 0) - (left ? 1 : 0), .moveY = (up ? 1 : 0) - (down ? 1 : 0), .submit = submit};
+    const bool ctrl = input.isDown(Key::LeftCtrl) || input.isDown(Key::RightCtrl);
+    const bool paste = ctrl && input.wasPressed(Key::V);
+    m_gameUiClipboard = paste ? QGuiApplication::clipboard()->text().toStdString() : std::string{};
+    // Typed characters come from the text input events, so Ctrl+letter shortcuts (which type nothing) don't add text.
+    return {.moveX = (right ? 1 : 0) - (left ? 1 : 0),
+            .moveY = (up ? 1 : 0) - (down ? 1 : 0),
+            .submit = submit,
+            .cancel = cancel,
+            .text = input.typedText(),
+            .backspace = input.wasPressed(Key::Backspace),
+            .deleteKey = input.wasPressed(Key::Delete),
+            .home = input.wasPressed(Key::Home),
+            .end = input.wasPressed(Key::End),
+            .shift = input.isDown(Key::LeftShift) || input.isDown(Key::RightShift),
+            .word = ctrl,
+            .selectAll = ctrl && input.wasPressed(Key::A),
+            .copy = ctrl && input.wasPressed(Key::C),
+            .cut = ctrl && input.wasPressed(Key::X),
+            .paste = paste,
+            .clipboard = m_gameUiClipboard};
 }
 
 std::optional<entt::entity> ViewportController::gizmoTarget() const

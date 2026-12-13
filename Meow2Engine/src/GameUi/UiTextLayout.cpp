@@ -4,6 +4,7 @@
 #include <Meow2/GameUi/UiTextLayout.h>
 
 #include <algorithm>
+#include <array>
 
 namespace Meow2::GameUi
 {
@@ -314,8 +315,10 @@ void layoutText(const Assets::FontData& font, std::string_view text, const UiTex
                 closeBars(line.end, penX, true);
             }
         }
-        // The line break that ended this line (if any) is a character too, at the line's end.
-        if (line.rawEnd < characters.size() && characters[line.rawEnd].codepoint == U'\n')
+        // The line break or the space a wrap broke at (if any) is a character too, at the line's end, so a caret
+        // can sit on it.
+        if (line.rawEnd < characters.size() &&
+            (characters[line.rawEnd].codepoint == U'\n' || characters[line.rawEnd].codepoint == U' '))
         {
             out.characters.push_back({.offset = characters[line.rawEnd].offset,
                                       .x = x + penX,

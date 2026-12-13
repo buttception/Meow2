@@ -13,6 +13,8 @@
 
 #include <format>
 #include <optional>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <span>
@@ -278,6 +280,14 @@ void PlayMode::update(float seconds)
     }
     // The game UI's clicks and value changes of this frame, before onUpdate, as Unity's EventSystem runs first.
     const std::vector<GameUi::UiEvent> uiEvents = m_deps.world.takeUiEvents();
+    for (const GameUi::UiEvent& event : uiEvents)
+    {
+        // An input field's Ctrl+C and Ctrl+X: the game UI has no clipboard of its own, so the editor's is used.
+        if (event.kind == GameUi::UiEventKind::Copy)
+        {
+            QGuiApplication::clipboard()->setText(QString::fromStdString(event.text));
+        }
+    }
     m_scripts->dispatchUiEvents(uiEvents);
     m_scripts->update(seconds);
     if (m_audioScene)

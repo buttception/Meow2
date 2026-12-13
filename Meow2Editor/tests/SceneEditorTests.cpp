@@ -587,7 +587,7 @@ TEST_F(UiCommands, CreateAndLayout)
     const QString outside = ok(m_commands, u"entity.create", {{u"name"_s, u"World"_s}}).value(u"id").toString();
     EXPECT_FALSE(m_commands.execute(u"ui.create", {{u"kind"_s, u"image"_s}, {u"parent"_s, outside}}))
         << "not under a canvas";
-    EXPECT_FALSE(m_commands.execute(u"ui.create", {{u"kind"_s, u"dropdown"_s}})) << "not a kind (yet)";
+    EXPECT_FALSE(m_commands.execute(u"ui.create", {{u"kind"_s, u"carousel"_s}})) << "not a kind (yet)";
     EXPECT_FALSE(m_commands.execute(u"ui.layout", {{u"width"_s, 0}}));
 
     ok(m_commands, u"edit.undo"); // the World entity
@@ -742,7 +742,70 @@ TEST_F(UiCommands, CreateWidgets)
     ok(m_commands, u"edit.undo"); // the value
     ok(m_commands, u"edit.undo"); // the progress bar and its parts
     EXPECT_FALSE(registry.valid(bar));
-    EXPECT_FALSE(m_commands.execute(u"ui.create", {{u"kind"_s, u"dropdown"_s}}));
+    EXPECT_FALSE(m_commands.execute(u"ui.create", {{u"kind"_s, u"carousel"_s}}));
     // A canvas, then 2 + 4 + 4 entities for the button, toggle and slider.
     EXPECT_EQ(registry.view<Meow2::Scene::NameComponent>().size(), before + 1 + 2 + 4 + 4);
+}
+
+// #290 T18: ui.create makes an input field (text and placeholder), a scroll view (masked, a content column and a
+//           scrollbar) and a drop-down (caption, hidden list and item template); one undo removes each; regex.test
+//           reports whole and partial matches, groups, every match and replacements, and refuses a broken pattern.
+TEST_F(UiCommands, CreateInputScrollDropdown)
+{
+    using namespace Meow2::GameUi;
+    const auto& registry = m_world.scene().registry();
+    const auto named = [&registry](entt::entity entity)
+    {
+        return registry.valid(entity) ? registry.get<Meow2::Scene::NameComponent>(entity).name : std::string{};
+    };
+
+    const entt::entity field =
+        entityOf(m_world, ok(m_commands, u"ui.create", {{u"kind"_s, u"inputField"_s}}).value(u"id").toString());
+    const UiInputField& fieldData = registry.get<UiInputField>(field);
+    EXPECT_EQ(named(fieldData.textElement), "Text");
+    EXPECT_EQ(named(fieldData.placeholder), "Placeholder");
+    EXPECT_FALSE(registry.get<UiText>(fieldData.textElement).richText);
+
+    const entt::entity scroll =
+        entityOf(m_world, ok(m_commands, u"ui.create", {{u"kind"_s, u"scrollView"_s}}).value(u"id").toString());
+    EXPECT_TRUE(registry.all_of<UiMask>(scroll));
+    const UiScrollRect& scrollData = registry.get<UiScrollRect>(scroll);
+    EXPECT_EQ(named(scrollData.content), "Content");
+    EXPECT_TRUE(registry.all_of<UiLayoutGroup>(scrollData.content));
+    EXPECT_EQ(named(scrollData.verticalBar), "Scrollbar");
+    EXPECT_TRUE(registry.all_of<UiSlider>(scrollData.verticalBar));
+
+    const QString dropdownId = ok(m_commands, u"ui.create", {{u"kind"_s, u"dropdown"_s}}).value(u"id").toString();
+    const entt::entity dropdown = entityOf(m_world, dropdownId);
+    const UiDropdown& dropdownData = registry.get<UiDropdown>(dropdown);
+    EXPECT_EQ(dropdownData.options.size(), 3U);
+    EXPECT_EQ(named(dropdownData.caption), "Caption");
+    EXPECT_EQ(named(dropdownData.list), "List");
+    EXPECT_EQ(named(dropdownData.itemTemplate), "Item");
+    EXPECT_FALSE(registry.get<UiRect>(dropdownData.list).visible) << "closed at first";
+
+    // Laid out: the caption shows the first option.
+    static_cast<void>(m_world.buildUi(1920, 1080));
+    EXPECT_EQ(registry.get<UiText>(dropdownData.caption).text, "Option A");
+
+    ok(m_commands, u"edit.undo");
+    EXPECT_FALSE(registry.valid(dropdown));
+    ok(m_commands, u"edit.undo");
+    EXPECT_FALSE(registry.valid(scroll));
+
+    const QJsonObject email = ok(m_commands, u"regex.test",
+                                 {{u"pattern"_s, u"(?<user>\\w+)@(\\w+)\\.com"_s},
+                                  {u"text"_s, u"a@b.com and c@d.com"_s},
+                                  {u"replacement"_s, u"${user} at $2"_s}});
+    EXPECT_FALSE(email.value(u"matchesWhole").toBool());
+    EXPECT_TRUE(email.value(u"found").toBool());
+    EXPECT_EQ(email.value(u"groups").toArray(), (QJsonArray{u"a@b.com"_s, u"a"_s, u"b"_s}));
+    EXPECT_EQ(email.value(u"all").toArray(), (QJsonArray{u"a@b.com"_s, u"c@d.com"_s}));
+    EXPECT_EQ(email.value(u"replaced").toString(), u"a at b and c at d"_s);
+    const QJsonObject digits =
+        ok(m_commands, u"regex.test", {{u"pattern"_s, u"[A-F\\d]+"_s}, {u"text"_s, u"c0ffee"_s}, {u"flags"_s, u"i"_s}});
+    EXPECT_TRUE(digits.value(u"matchesWhole").toBool());
+    EXPECT_FALSE(m_commands.execute(u"regex.test", {{u"pattern"_s, u"(unclosed"_s}, {u"text"_s, u"x"_s}}));
+    EXPECT_FALSE(
+        m_commands.execute(u"regex.test", {{u"pattern"_s, u"x"_s}, {u"text"_s, u"x"_s}, {u"flags"_s, u"q"_s}}));
 }

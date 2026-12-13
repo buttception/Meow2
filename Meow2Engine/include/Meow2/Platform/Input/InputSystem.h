@@ -23,6 +23,8 @@
 #include <array>
 #include <bitset>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace Meow2::Input
@@ -142,6 +144,13 @@ public:
         return m_mouseButtonEdges;
     }
 
+    /// @brief Everything typed in the last frame, in order (also published as TextEntered events).
+    /// @return UTF-8; empty when nothing was typed.
+    [[nodiscard]] std::string_view typedText() const
+    {
+        return m_typedText;
+    }
+
     /// @brief The mouse position after the last beginFrame().
     /// @return Position in the window's client area, in desktop units.
     [[nodiscard]] Vec2 mousePosition() const;
@@ -218,6 +227,7 @@ private:
     Vec2 m_mouseDelta;
     Vec2 m_wheelDelta;
     std::vector<MouseButtonEdge> m_mouseButtonEdges; ///< This frame's presses and releases, in order.
+    std::string m_typedText;                         ///< This frame's typed text.
     std::vector<Gamepad> m_gamepads;
     std::vector<GamepadId> m_gamepadIds;
 };
