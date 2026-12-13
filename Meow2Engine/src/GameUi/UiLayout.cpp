@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace Meow2::GameUi
@@ -71,10 +72,11 @@ class Walker
 {
 public:
     /// @brief Walks with these inputs; all must outlive the walker.
-    Walker(const Scene::Scene& scene, const ChildMap& children, float screenHeight, float scale, entt::entity canvas,
-           std::vector<UiElement>& out)
+    Walker(const Scene::Scene& scene, const ChildMap& children, const std::unordered_set<entt::entity>& popups,
+           float screenHeight, float scale, entt::entity canvas, std::vector<UiElement>& out)
         : m_registry(scene.registry())
         , m_children(children)
+        , m_popups(popups)
         , m_screenHeight(screenHeight)
         , m_scale(scale)
         , m_canvas(canvas)
@@ -82,15 +84,41 @@ public:
     {
     }
 
-    /// @brief Adds an element at `rect` (canvas units) and, after it, everything under it.
-    void visit(entt::entity entity, const UiUnitRect& rect, std::uint32_t depth, const UiBox& clip)
+    /// @brief Lays out the canvas: its tree first, then the pop-ups set aside while walking it, so they draw (and are
+    ///        hit) on top of everything else in the canvas.
+    /// @param rect   The canvas's rectangle in canvas units.
+    /// @param screen The whole screen, the canvas's clip.
+    void walkCanvas(const UiUnitRect& rect, const UiBox& screen)
     {
+        visit(m_canvas, rect, 0, screen);
+        // A pop-up may hold pop-ups of its own (a drop-down inside an open list): they go after it, in order.
+        for (std::size_t i = 0; i < m_deferred.size(); ++i)
+        {
+            const Deferred popup = m_deferred[i];
+            visit(popup.entity, popup.rect, popup.depth, screen, true);
+        }
+    }
+
+    /// @brief Adds an element at `rect` (canvas units) and, after it, everything under it.
+    /// @param popupNow Whether this is a pop-up being drawn after its canvas (rather than reached in the tree).
+    void visit(entt::entity entity, const UiUnitRect& rect, std::uint32_t depth, const UiBox& clip,
+               bool popupNow = false)
+    {
+        // A pop-up (an open drop-down's list) is placed by its parent but drawn after the whole canvas, unclipped by
+        // the masks above it, as uGUI gives the list its own canvas: otherwise later siblings of the drop-down (a
+        // label under it, a scroll view) would draw over the list and take its clicks.
+        if (!popupNow && m_popups.contains(entity))
+        {
+            m_deferred.push_back({.entity = entity, .rect = rect, .depth = depth});
+            return;
+        }
         m_out.push_back({.entity = entity,
                          .canvas = m_canvas,
                          .box = toScreen(rect),
                          .clip = clip,
                          .scale = m_scale,
-                         .depth = depth});
+                         .depth = depth,
+                         .popup = popupNow});
         const auto found = m_children.find(entity);
         if (found == m_children.end())
         {
@@ -157,8 +185,18 @@ private:
                 .height = rect.height * m_scale};
     }
 
+    /// @brief A pop-up set aside until the canvas's tree is done.
+    struct Deferred
+    {
+        entt::entity entity = entt::null; ///< The pop-up.
+        UiUnitRect rect{};                ///< Where its parent placed it.
+        std::uint32_t depth = 0;          ///< Its depth in the tree.
+    };
+
     const Scene::Scene::Registry& m_registry;
     const ChildMap& m_children;
+    const std::unordered_set<entt::entity>& m_popups; ///< Elements drawn after their canvas.
+    std::vector<Deferred> m_deferred;                 ///< Pop-ups met so far, in tree order.
     float m_screenHeight;
     float m_scale;
     entt::entity m_canvas;
@@ -330,13 +368,20 @@ void layoutUi(const Scene::Scene& scene, float screenWidth, float screenHeight, 
                           return orderA != orderB ? orderA < orderB : scene.idOf(a) < scene.idOf(b);
                       });
     const ChildMap children = childrenOf(scene);
+    std::unordered_set<entt::entity> popups; // drop-down lists (drawn only while open, so only open ones matter)
+    for (const auto [entity, dropdown] : registry.view<const UiDropdown>().each())
+    {
+        if (dropdown.list != entt::null)
+        {
+            popups.insert(dropdown.list);
+        }
+    }
     const UiBox screen{.x = 0.0F, .y = 0.0F, .width = screenWidth, .height = screenHeight};
     for (const entt::entity canvas : canvases)
     {
         const float scale = canvasScale(registry.get<UiCanvas>(canvas), screenWidth, screenHeight);
-        Walker walker{scene, children, screenHeight, scale, canvas, out};
-        walker.visit(canvas, {.x = 0.0F, .y = 0.0F, .width = screenWidth / scale, .height = screenHeight / scale}, 0,
-                     screen);
+        Walker walker{scene, children, popups, screenHeight, scale, canvas, out};
+        walker.walkCanvas({.x = 0.0F, .y = 0.0F, .width = screenWidth / scale, .height = screenHeight / scale}, screen);
     }
 }
 } // namespace Meow2::GameUi

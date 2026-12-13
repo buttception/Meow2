@@ -90,7 +90,7 @@ Widget values set from code (`setUiValue`) don't call `onValueChanged`: a script
   - `characterPattern`: a [regex](Regex.md) each typed character must match (`[A-Fa-f0-9]` for hex); `validPattern`: one the whole text is checked against, setting `valid` (for an email address, say), which scripts and tints can read.
   - The text element's `richText` is turned off, so what a player types is shown as typed.
 - **`UiScrollRect`** scrolls its `content` inside its `viewport` (its own element when none); a `UiMask` on the viewport clips the content to its box (clips nest: a mask inside a mask clips to both). The wheel scrolls the rect under the pointer (a slider under it wins), a drag past 8 pixels scrolls by hand and cancels the click it started, and the arrow keys bring a focused widget inside into view. `horizontalBar` and `verticalBar` are sliders: dragging one scrolls, and scrolling moves it.
-- **`UiDropdown`** shows its chosen option in its `caption` and, when clicked, fills its hidden `list` with copies of `itemTemplate`, one per option (runtime-only entities, never saved), and shows it. Arrow keys move along the items, Enter or a click picks one (`ValueChanged` with its index, so scripts hear `onValueChanged(index)`), Escape or a click outside closes it. Options may use rich text.
+- **`UiDropdown`** shows its chosen option in its `caption` and, when clicked, fills its hidden `list` with copies of `itemTemplate`, one per option (runtime-only entities, never saved), and shows it. Arrow keys move along the items, Enter or a click picks one (`ValueChanged` with its index, so scripts hear `onValueChanged(index)`), Escape or a click outside closes it. Options may use rich text. The open list is drawn after everything else in its canvas and isn't clipped by masks above the drop-down (uGUI gives it a canvas of its own for the same reason), so labels and scroll views after the drop-down never cover it or take its clicks.
 - **`UiNavigation`** sets explicit `up`, `down`, `left` and `right` neighbours; a direction it leaves empty falls back to the nearest widget that way. Sliders also take the mouse wheel.
 
 ## Rich text
@@ -201,7 +201,7 @@ On an entity without the component they need these are errors that stop that scr
 | `GameUi.UiRichText.*` | Tag parsing, malformed tags as text, runs measured and drawn: colours, bold, italic, underlines, sizes |
 | `GameUi.UiInputField.TypeEditSubmit`, `ContentTypeAndPatterns`, `CaretSelectionClipboard` | Typing, editing keys, submit and cancel; content types, limits and patterns; the caret, selection and clipboard |
 | `GameUi.UiScrollRect.WheelAndClip`, `DragBarAndFocus` | The wheel, clamping and mask clipping; dragging, scrollbars both ways, focus scrolled into view |
-| `GameUi.UiDropdown.OpenPickClose` | Opening, the items, keys and clicks, closing |
+| `GameUi.UiDropdown.OpenPickClose`, `ListDrawsOnTop` | Opening, the items, keys and clicks, closing; the open list over later siblings and outside masks |
 | `GameUi.UiInteraction.WheelAndNavLinks` | The wheel on sliders, explicit navigation links |
 | `Scripting.LuaUi.RegexApi`, `Scripting.CSharpUi.RegexApi` | The regex module and the input-field and drop-down functions and callbacks in both languages |
 | `Editor.UiCommands.CreateInputScrollDropdown` | The new `ui.create` kinds and `regex.test` |

@@ -574,6 +574,64 @@ TEST(UiDropdown, OpenPickClose)
     EXPECT_FALSE(registry.get<UiRect>(list).visible);
 }
 
+// #291 follow-up: an open drop-down's list draws after the rest of its canvas, so a later sibling (a label under the
+//                 drop-down) doesn't cover it or take its clicks, and a mask above the drop-down doesn't clip it.
+TEST(UiDropdown, ListDrawsOnTop)
+{
+    InputScene s;
+    Scene::Scene::Registry& registry = s.ui.scene.registry();
+    // A masked panel, 200 × 200, centred on the 400 × 400 screen: 100..300 across and down.
+    const entt::entity panel = s.ui.element(s.canvas, {.width = 200.0F, .height = 200.0F}, "Panel");
+    registry.emplace<UiMask>(panel);
+    UiRect dropdownRect = topRow(0.0F, 40.0F); // 100..140 down
+    const entt::entity dropdown = s.ui.element(panel, dropdownRect, "Dropdown");
+    registry.emplace<UiImage>(dropdown);
+    UiRect listRect{.anchorMinX = 0.0F,
+                    .anchorMinY = 0.0F,
+                    .anchorMaxX = 1.0F,
+                    .anchorMaxY = 0.0F,
+                    .pivotY = 1.0F,
+                    .width = 0.0F,
+                    .height = 0.0F};
+    listRect.visible = false;
+    const entt::entity list = s.ui.element(dropdown, listRect, "List");
+    registry.emplace<UiImage>(list);
+    UiRect templateRect = topRow(0.0F, 60.0F);
+    templateRect.visible = false;
+    const entt::entity itemTemplate = s.ui.element(list, templateRect, "Item");
+    registry.emplace<UiImage>(itemTemplate);
+    registry.emplace<UiDropdown>(dropdown,
+                                 UiDropdown{.options = {"A", "B", "C"}, .list = list, .itemTemplate = itemTemplate});
+    // A label after the drop-down, right where the list opens: 140..300 down.
+    const entt::entity label = s.ui.element(panel, topRow(-40.0F, 160.0F), "Label");
+    registry.emplace<UiImage>(label);
+
+    s.layout();
+    s.click(200.0F, 120.0F);
+    ASSERT_EQ(s.interaction.states().openDropdown, dropdown);
+    s.layout();
+    const auto indexOf = [&s](entt::entity entity)
+    {
+        const auto found = std::ranges::find(s.elements, entity, &UiElement::entity);
+        return found == s.elements.end() ? s.elements.size() : static_cast<std::size_t>(found - s.elements.begin());
+    };
+    ASSERT_LT(indexOf(list), s.elements.size());
+    EXPECT_GT(indexOf(list), indexOf(label)) << "the list draws after the label";
+    EXPECT_TRUE(s.elements[indexOf(list)].popup);
+    // Three 60-unit items: the list spans 140..320 down, past the panel's mask at 300, and isn't clipped by it.
+    EXPECT_FLOAT_EQ(s.elements[indexOf(list)].clip.height, 400.0F);
+    // Over the label (170 down) the list's first item is hit, not the label; past the mask too (310 down).
+    const entt::entity hit = elementAt(s.elements, 200.0F, 170.0F);
+    ASSERT_TRUE(registry.valid(hit));
+    EXPECT_TRUE(registry.all_of<UiDropdownItem>(hit));
+    EXPECT_TRUE(registry.all_of<UiDropdownItem>(elementAt(s.elements, 200.0F, 310.0F)));
+
+    s.click(200.0F, 310.0F); // the third item
+    EXPECT_EQ(registry.get<UiDropdown>(dropdown).value, 2);
+    s.layout();
+    EXPECT_EQ(elementAt(s.elements, 200.0F, 170.0F), label) << "closed, the label is on top again";
+}
+
 // T16: the wheel steps a slider under the pointer (or a focused one), and an explicit navigation link wins over the
 //      nearest widget that way, falling back to the nearest when its target can't take the focus.
 TEST(UiInteraction, WheelAndNavLinks)

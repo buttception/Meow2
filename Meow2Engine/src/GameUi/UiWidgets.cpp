@@ -322,13 +322,14 @@ std::optional<Text::Regex> compiled(const std::string& pattern)
     return regex ? std::optional<Text::Regex>{std::move(*regex)} : std::nullopt;
 }
 
-/// @brief The box around an element and everything under it (the elements after it with a greater depth).
+/// @brief The box around an element and everything under it (the elements after it with a greater depth, up to a
+///        pop-up drawn after the canvas, which isn't under it).
 UiBox extentOf(std::span<const UiElement> elements, const UiElement& root)
 {
     const auto index = static_cast<std::size_t>(&root - elements.data());
     float right = root.box.x + root.box.width;
     float bottom = root.box.y + root.box.height;
-    for (std::size_t i = index + 1; i < elements.size() && elements[i].depth > root.depth; ++i)
+    for (std::size_t i = index + 1; i < elements.size() && elements[i].depth > root.depth && !elements[i].popup; ++i)
     {
         right = std::max(right, elements[i].box.x + elements[i].box.width);
         bottom = std::max(bottom, elements[i].box.y + elements[i].box.height);
