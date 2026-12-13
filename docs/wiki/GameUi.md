@@ -69,7 +69,7 @@ Scene ──layoutUi(screen size)──► UiElement list ──buildUiQuads(tex
 
 1. **Layout** (`GameUi::layoutUi`, CPU): every visible canvas, by sort order, is walked depth first. Each element's `UiRect` is placed in its parent (`placeRect`), then its parent's `UiLayoutGroup`, if any, rearranges the children that don't ignore it (`arrangeGroup`). Hidden elements and everything under them are skipped. The result is a list of `UiElement`s in drawing order: entity, canvas, box in screen pixels, clip box, scale, depth.
 2. **Quads** (`GameUi::buildUiQuads`, CPU): images become one quad (nine for 9-slice), text becomes one quad per glyph, its shadow's first. Each quad keeps the element's entity (for picking) and its clip rectangle. Textures and fonts are looked up through callbacks the app provides, so `GameUi` knows nothing about the GPU.
-3. **Drawing** (`Renderer::UiPass`, GPU): the quads go into a per-frame upload buffer (96 bytes each) and are drawn in one instanced draw, six vertices per quad, alpha-blended, no depth, straight onto the swapchain **after the tone map**, so UI colours are exactly what was asked for and the scene's exposure doesn't touch them. The pixel shader discards pixels outside a quad's clip rectangle: clipping costs no extra draws or scissor changes. Pipelines are made per target format, buffers per frame slot, and both are rebuilt after a Vulkan ↔ D3D12 switch.
+3. **Drawing** (`Renderer::UiPass`, GPU): the quads go into a per-frame upload buffer (112 bytes each: box, UVs, colours, clip, outline, and the rich-text style: bold dilation and italic shear) and are drawn in one instanced draw, six vertices per quad, alpha-blended, no depth, straight onto the swapchain **after the tone map**, so UI colours are exactly what was asked for and the scene's exposure doesn't touch them. The pixel shader discards pixels outside a quad's clip rectangle: clipping costs no extra draws or scissor changes. Pipelines are made per target format, buffers per frame slot, and both are rebuilt after a Vulkan ↔ D3D12 switch.
 
 `GameUi::elementAt(elements, x, y)` returns the topmost element under a point; input is built on it (below).
 
@@ -82,6 +82,31 @@ Widgets are components on elements, and their parts (a slider's fill and handle,
 3. **Tints**: `buildUiQuads` takes the interaction's states, so a `UiColorTint` colours its target by state as the quads are built. A press and release usually land in the same frame, so the pressed state alone would never be drawn; `activate` starts a *flash* (`UiStates::flashed`, run down by `update`'s frame time) that draws the widget pressed for its tint's `fadeDuration`.
 
 Widget values set from code (`setUiValue`) don't call `onValueChanged`: a script reacting to its own change would loop (Unity's `SetValueWithoutNotify`).
+
+### Input fields, scroll views and drop-downs
+
+- **`UiInputField`** points at a text element and a placeholder (shown while the field is empty). A click or Enter starts editing: typed text (`InputSystem::typedText()`) goes in at the caret, which blinks (0.53 s) and is placed by clicking; dragging, Shift + arrows and Ctrl + A select (drawn behind the text); Ctrl + arrows move by word, Home and End to the line's ends, up and down by line in a multi-line field; Backspace, Delete, Ctrl + C, X and V work on the selection. Enter submits (in a multi-line field it adds a line, and Ctrl + Enter submits), Escape puts the text back as it was. Every change is a `TextChanged` event, a submit a `Submit` event; scripts hear `onTextChanged(text)` and `onSubmit(text)`. A copy is a `Copy` event the app puts on its clipboard, since the engine has none.
+  - `contentType`: `standard`, `integer`, `decimal`, `alphanumeric`, `pin` (digits, shown as `*`) or `password` (anything, shown as `*`); `characterLimit` counts characters, not bytes.
+  - `characterPattern`: a [regex](Regex.md) each typed character must match (`[A-Fa-f0-9]` for hex); `validPattern`: one the whole text is checked against, setting `valid` (for an email address, say), which scripts and tints can read.
+  - The text element's `richText` is turned off, so what a player types is shown as typed.
+- **`UiScrollRect`** scrolls its `content` inside its `viewport` (its own element when none); a `UiMask` on the viewport clips the content to its box (clips nest: a mask inside a mask clips to both). The wheel scrolls the rect under the pointer (a slider under it wins), a drag past 8 pixels scrolls by hand and cancels the click it started, and the arrow keys bring a focused widget inside into view. `horizontalBar` and `verticalBar` are sliders: dragging one scrolls, and scrolling moves it.
+- **`UiDropdown`** shows its chosen option in its `caption` and, when clicked, fills its hidden `list` with copies of `itemTemplate`, one per option (runtime-only entities, never saved), and shows it. Arrow keys move along the items, Enter or a click picks one (`ValueChanged` with its index, so scripts hear `onValueChanged(index)`), Escape or a click outside closes it. Options may use rich text.
+- **`UiNavigation`** sets explicit `up`, `down`, `left` and `right` neighbours; a direction it leaves empty falls back to the nearest widget that way. Sliders also take the mouse wheel.
+
+## Rich text
+
+A `UiText` with `richText` on (the default) reads TextMeshPro-style tags:
+
+| Tag | Effect |
+|---|---|
+| `<color=#f00>`, `#ff0000`, `#ff000080`, `<color=red>`, `</color>` | Colour (sRGB, as picked in a colour picker), with alpha in 8-digit form |
+| `<alpha=#80>`, `</alpha>` | Opacity only |
+| `<b>`, `<i>`, `<u>`, `<s>` and their closing tags | Bold, italic, underline, strikethrough |
+| `<size=24>`, `<size=150%>`, `<size=+4>`, `</size>` | Size in canvas units, relative, or added |
+| `<br>` | A line break |
+| `<noparse>…</noparse>` | Tags inside are drawn as text |
+
+Tags nest; a closing tag ends the latest one of its kind. Anything that isn't a well-formed tag is drawn as written, so a stray `<` never hides text. `GameUi::parseRichText` turns the string into plain text plus style runs, and layout measures each run at its own size (lines grow to their tallest). Bold is drawn by moving the distance field's edge outwards, italic by shearing the glyph's quad, so neither needs a second font; underlines and strikethroughs are solid quads under or through each run on each line.
 
 Meow2Renderer draws the UI of an opened `.m2scene`; the editor draws it in the game viewport (and, when not playing, frames the selected elements in orange).
 
@@ -100,8 +125,8 @@ Text is drawn from a **signed distance field** (SDF) atlas: each texel stores ho
 
 ## Editor and MCP
 
-- **Edit → Create UI → Canvas / Image / Text / Rect / Button / Toggle / Slider / Progress bar** runs `ui.create`; widgets come with their parts (a button with a label; a toggle with a box, checkmark and label; a slider with a background, fill and handle; a progress bar with a background and fill), already wired and tinted. One undo step removes what it made (a canvas made along with it too).
-- **In Play**, the game viewport's UI takes the mouse and keys while it has focus, and the widgets' events reach the scripts before their `onUpdate`. Paused, clicks are dropped.
+- **Edit → Create UI → Canvas / Image / Text / Rect / Button / Toggle / Slider / Progress bar / Input field / Scroll view / Drop-down** runs `ui.create`; widgets come with their parts (a button with a label; a toggle with a box, checkmark and label; a slider with a background, fill and handle; a progress bar with a background and fill; an input field with a text and a placeholder; a scroll view with a mask, a content column and a scrollbar; a drop-down with a caption, an arrow and a hidden list holding its item template), already wired and tinted. One undo step removes what it made (a canvas made along with it too).
+- **In Play**, the game viewport's UI takes the mouse, the wheel, typed text, the editing keys and the clipboard while it has focus, and the widgets' events reach the scripts before their `onUpdate`. Paused, clicks are dropped.
 
 ### Editing the canvas (UI view)
 
@@ -116,12 +141,13 @@ Unity's way of laying out a UI, in the editor viewport:
 
 | Command | What it does |
 |---|---|
-| `ui.create {kind, name?, parent?, text?}` | Makes a `canvas`, `image`, `text`, `rect` (an empty rectangle, for layout groups), `button`, `toggle`, `slider` or `progressBar` under `parent` or the scene's first canvas, making a canvas when there's none. Returns `{id, canvas}`. |
+| `ui.create {kind, name?, parent?, text?}` | Makes a `canvas`, `image`, `text`, `rect` (an empty rectangle, for layout groups), `button`, `toggle`, `slider`, `progressBar`, `inputField`, `scrollView` or `dropdown` under `parent` or the scene's first canvas, making a canvas when there's none. Returns `{id, canvas}`. |
 | `ui.setRect {id, rect, preview?, from?}` | Sets some of an element's `UiRect` fields (`anchorMinX` … `height`, `order`) in one undo step; `preview` changes them without recording, and `from` gives the values undo goes back to (a drag). |
 | `ui.anchorPreset {id, x, y, pivot?, position?}` | Unity's anchor grid: `x` left, center, right or stretch; `y` top, middle, bottom or stretch. Keeps the element where it is unless `position`; `pivot` moves the pivot too. |
 | `ui.press {id}` | While playing: presses a button or toggle as a click would; its scripts hear it next frame. |
 | `viewport.setUiView {enabled}` | The editor viewport's UI view on or off; `viewport.info` says `uiView` and the page's size and zoom. |
 | `ui.layout {width?, height?}` | The UI laid out for a screen (1920 × 1080 by default): each visible element's id, name, canvas, `x`, `y`, `width`, `height` in pixels (y down), the canvas's scale and its depth, in drawing order. |
+| `regex.test {pattern, text, flags?, replacement?}` | Tries a [regex](Regex.md) before putting it in a field: `matchesWhole`, `found`, the first match's `groups` (null for a group that didn't take part), `all` matches, and `replaced` when a replacement is given. |
 | `font.info {font}` | A font by ID or project path: family, `sdfSize`, `spread`, atlas size, glyph and kerning-pair counts, line height. |
 
 Fields are changed with `component.setField` (`UiRect`, `UiImage`, `UiText`, …), as for any component.
@@ -131,23 +157,26 @@ Fields are changed with `component.setField` (`UiRect`, `UiImage`, `UiText`, …
 | Function | What it does |
 |---|---|
 | `entity:text()` / `Entity.Text()` | Its `UiText`'s text. |
-| `entity:setText(text)` / `Entity.SetText(text)` | Changes it; a newline breaks the line. |
-
+| `entity:setText(text)` / `Entity.SetText(text)` | Changes it; a newline breaks the line. On an input field these are its text (setting it calls no `onTextChanged`). |
+| `entity:options()` / `Entity.Options()` | A drop-down's options, as a list. |
+| `entity:setOptions(list)` / `Entity.SetOptions(list)` | Replaces them (the chosen index is clamped). |
+| `onTextChanged(text)` / `OnTextChanged(string text)` | Called on an input field's scripts as its text changes. |
+| `onSubmit(text)` / `OnSubmit(string text)` | Called when it's submitted. |
 | `onClick()` / `OnClick()` | Called on a button's scripts when it's clicked. |
-| `onValueChanged(value)` / `OnValueChanged(double value)` | Called on a toggle's (1 or 0) or a slider's scripts when its value changes. |
+| `onValueChanged(value)` / `OnValueChanged(double value)` | Called on a toggle's (1 or 0), a slider's or a drop-down's (the chosen index, from 0) scripts when its value changes. |
 | `entity:uiValue()` / `Entity.UiValue()` | A slider's value, a toggle's 1 or 0, a progress bar's 0..1. |
 | `entity:setUiValue(v)` / `Entity.SetUiValue(v)` | Sets it, clamped to its range (a toggle is on when non-zero), without calling `onValueChanged`. |
-| `entity:setInteractable(on)` / `Entity.SetInteractable(on)` | Turns a button, toggle or slider on or off. |
+| `entity:setInteractable(on)` / `Entity.SetInteractable(on)` | Turns a button, toggle, slider, input field or drop-down on or off. |
 
-On an entity without the component they need these are errors that stop that script instance. Every other field (colour, size, visibility) goes through `entity:set("UiText", "color", {…})` and friends.
+On an entity without the component they need these are errors that stop that script instance. Scripts also get the [regex](Regex.md) module (`regex.test`, `match`, `findAll`, `replace`, `split`) to check and reshape what players type. Every other field (colour, size, visibility) goes through `entity:set("UiText", "color", {…})` and friends.
 
 ## Limits (for now)
 
-- Text fields, scroll views and drop-downs come in PR 3; no drag-and-drop or rich text.
-- Navigation is by position only (no explicit up/down/left/right links per widget), and there's no mouse wheel for sliders.
+- No drag-and-drop; no undo inside an input field; no input method editor (IME) composition window for typing Chinese, Japanese or Korean: composed text arrives when it's committed.
+- Scroll views stop at their ends, without elastic overscroll or inertia.
 - Elements can't be rotated or scaled.
 - The game viewport draws nothing without a main camera, so the UI needs one too.
-- Text is left to right, one font per text, no rich text.
+- Text is left to right, one font per text (rich text changes colour, style and size, not the font).
 
 ## Tests
 
@@ -168,6 +197,15 @@ On an entity without the component they need these are errors that stop that scr
 | `GameUi.UiInteraction.ButtonClick`, `ToggleAndSlider`, `Navigation`, `GameUi.UiWidgets.FillsAndTints`, `ClickFlashesPressed`, `SpamClicksAllCount` | Clicks, drags, focus and navigation, fills and tints, the pressed flash, several clicks per frame |
 | `Scripting.LuaUi.WidgetEvents`, `Scripting.CSharpUi.WidgetEvents` | `onClick`, `onValueChanged` and the value functions in both languages |
 | `Editor.PlayModeTest.UiPressReachesScripts` | `ui.press` and a click in Play reach the scripts; paused clicks dropped |
+| `Core.Regex.*`, `Core.Utf8.*` | The regex engine (see [Regex](Regex.md)) and UTF-8 helpers |
+| `GameUi.UiRichText.*` | Tag parsing, malformed tags as text, runs measured and drawn: colours, bold, italic, underlines, sizes |
+| `GameUi.UiInputField.TypeEditSubmit`, `ContentTypeAndPatterns`, `CaretSelectionClipboard` | Typing, editing keys, submit and cancel; content types, limits and patterns; the caret, selection and clipboard |
+| `GameUi.UiScrollRect.WheelAndClip`, `DragBarAndFocus` | The wheel, clamping and mask clipping; dragging, scrollbars both ways, focus scrolled into view |
+| `GameUi.UiDropdown.OpenPickClose` | Opening, the items, keys and clicks, closing |
+| `GameUi.UiInteraction.WheelAndNavLinks` | The wheel on sliders, explicit navigation links |
+| `Scripting.LuaUi.RegexApi`, `Scripting.CSharpUi.RegexApi` | The regex module and the input-field and drop-down functions and callbacks in both languages |
+| `Editor.UiCommands.CreateInputScrollDropdown` | The new `ui.create` kinds and `regex.test` |
+| `Editor.PlayModeTest.InputFieldReachesScripts` | Typing and submitting in Play reach the script; copying fills the clipboard |
 
 ## Further reading
 

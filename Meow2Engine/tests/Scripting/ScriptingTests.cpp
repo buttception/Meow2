@@ -195,8 +195,8 @@ protected:
 TEST(ScriptApi, EveryFunctionDescribed)
 {
     std::set<std::pair<std::string_view, std::string_view>> names;
-    const std::set<std::string_view> modules{"entity", "scene",   "input",     "time",
-                                             "log",    "physics", "physics2d", "audio"};
+    const std::set<std::string_view> modules{"entity",  "scene",     "input", "time", "log",
+                                             "physics", "physics2d", "audio", "regex"};
     ASSERT_FALSE(scriptApi().empty());
     for (const ApiFunction& function : scriptApi())
     {
