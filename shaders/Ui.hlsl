@@ -1,7 +1,7 @@
 /// Game UI (Meow2/Graphics/Renderer/UiPass.h): screen-space rectangles, one instance of six vertices each, drawn over
 /// the finished image in the order given and alpha-blended. g_push.userData is the heap index of a buffer holding a
 /// float4 header (x, y: the target's width and height in pixels; z: the sampler's heap index as bits), then one quad
-/// (96 bytes) each:
+/// (112 bytes) each:
 ///   float4 box          x, y (top-left), width, height, in pixels (y down)
 ///   float4 uv           uv0 (top-left), uv1 (bottom-right)
 ///   float4 color        linear colour and opacity
@@ -9,6 +9,8 @@
 ///   float4 clip         left, top, right, bottom in pixels: nothing is drawn outside
 ///   float4 parameters   x: texture heap index (bits), y: kind (0 solid, 1 image, 2 text; bits),
 ///                       z: text: pixels per unit of the sampled distance, w: text: outline width in pixels
+///   float4 style        text: x: how far the edge moves out in pixels (bold), y: slant per pixel of height
+///                       (italic), z: the baseline's y in pixels (what the slant leans around)
 
 #include "Common.hlsli"
 
@@ -25,13 +27,14 @@ struct VertexOutput
     nointerpolation float4 clip : TEXCOORD2;
     nointerpolation float4 parameters : TEXCOORD3;
     nointerpolation uint samplerIndex : TEXCOORD4;
+    nointerpolation float dilate : TEXCOORD5;
 };
 
 VertexOutput vsMain(uint vertexId : SV_VertexID)
 {
     const ByteAddressBuffer quads = heapBuffer(g_push.userData);
     const float4 header = quads.Load<float4>(0);
-    const uint quad = 16 + (vertexId / 6) * 96;
+    const uint quad = 16 + (vertexId / 6) * 112;
     // Two triangles over the unit square: (0,0) (1,0) (1,1), (0,0) (1,1) (0,1); (0,0) is the top-left corner.
     const uint corner = vertexId % 6;
     const float2 at = float2(corner == 1 || corner == 2 || corner == 4 ? 1.0 : 0.0,
@@ -39,7 +42,10 @@ VertexOutput vsMain(uint vertexId : SV_VertexID)
     const float4 box = quads.Load<float4>(quad);
     const float4 uv = quads.Load<float4>(quad + 16);
     VertexOutput output;
+    const float4 style = quads.Load<float4>(quad + 96);
     output.pixel = box.xy + at * box.zw;
+    // Italic: each corner moves right by its height above the baseline times the slant (y grows downwards).
+    output.pixel.x += (style.z - output.pixel.y) * style.y;
     // Pixels (y down) to clip space (y up); the Vulkan viewport flip makes this the same on both backends.
     output.position = float4(output.pixel.x / header.x * 2.0 - 1.0, 1.0 - output.pixel.y / header.y * 2.0, 0.0, 1.0);
     output.uv = lerp(uv.xy, uv.zw, at);
@@ -48,6 +54,7 @@ VertexOutput vsMain(uint vertexId : SV_VertexID)
     output.clip = quads.Load<float4>(quad + 64);
     output.parameters = quads.Load<float4>(quad + 80);
     output.samplerIndex = asuint(header.z);
+    output.dilate = style.x;
     return output;
 }
 
@@ -70,7 +77,8 @@ float4 psMain(VertexOutput input) : SV_Target
     }
     // Text: the stored distance to the outline, in screen pixels (positive inside). Coverage ramps over one pixel
     // around the edge, so letters are smooth at any size; the outline is the same ramp moved outwards.
-    const float distance = (texel.r - c_edge) * input.parameters.z;
+    // Bold moves the edge outwards by input.dilate pixels: the same distance field, read further out.
+    const float distance = (texel.r - c_edge) * input.parameters.z + input.dilate;
     const float fill = saturate(distance + 0.5);
     const float outlineWidth = input.parameters.w;
     if (outlineWidth <= 0.0)

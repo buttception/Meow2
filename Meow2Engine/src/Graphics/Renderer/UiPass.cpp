@@ -25,8 +25,9 @@ struct UiQuadGpu
     Math::Vec4 outlineColor; ///< Text: the outline's colour.
     Math::Vec4 clip;         ///< left, top, right, bottom in pixels.
     Math::Vec4 parameters;   ///< x: texture (bits), y: kind (bits), z: distance scale, w: outline width.
+    Math::Vec4 style;        ///< Text: x: dilation in pixels (bold), y: slant (italic), z: baseline y in pixels.
 };
-static_assert(sizeof(UiQuadGpu) == 96, "Ui.hlsl reads 96 bytes per quad");
+static_assert(sizeof(UiQuadGpu) == 112, "Ui.hlsl reads 112 bytes per quad");
 } // namespace
 
 UiPass::UiPass(RenderDevice& device, PipelineLibrary& pipelines, AssetId shader, Log::Logger& log)
@@ -182,7 +183,8 @@ std::optional<std::uint32_t> UiPass::upload(std::uint32_t frameSlot, std::span<c
             .clip = {quad.clip.x, quad.clip.y, quad.clip.x + quad.clip.width, quad.clip.y + quad.clip.height},
             .parameters = {std::bit_cast<float>(quad.texture),
                            std::bit_cast<float>(static_cast<std::uint32_t>(quad.kind)), quad.distanceScale,
-                           quad.outlineWidth}};
+                           quad.outlineWidth},
+            .style = {quad.dilate, quad.slant, quad.baseline, 0.0F}};
     }
     return device.bindlessIndex(buffer);
 }

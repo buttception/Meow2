@@ -48,6 +48,9 @@ struct UiQuad
     Math::Color outlineColor{0.0F, 0.0F, 0.0F, 1.0F}; ///< Text: the outline's colour.
     UiBox clip{};                                     ///< Nothing is drawn outside this, screen pixels.
     std::uint32_t entity = 0;                         ///< The element's runtime number (for picking).
+    float dilate = 0.0F;   ///< Text: how far the letters' edge moves out, screen pixels (bold); 0 none.
+    float slant = 0.0F;    ///< Text: horizontal shift per pixel above the baseline (italic); 0 upright.
+    float baseline = 0.0F; ///< Text: the baseline's height on screen, pixels (what italic slants around).
 };
 
 /// @brief A texture as the UI sees it: where shaders find it and its size. Plain data.

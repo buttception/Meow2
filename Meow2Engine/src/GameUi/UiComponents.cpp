@@ -67,7 +67,8 @@ void registerUiComponents(Scene::ComponentRegistry& registry)
                                field<T>("outlineColor", [](T& c) -> auto& { return c.outlineColor; }),
                                field<T>("shadowX", [](T& c) -> auto& { return c.shadowX; }),
                                field<T>("shadowY", [](T& c) -> auto& { return c.shadowY; }),
-                               field<T>("shadowColor", [](T& c) -> auto& { return c.shadowColor; })}));
+                               field<T>("shadowColor", [](T& c) -> auto& { return c.shadowColor; }),
+                               field<T>("richText", [](T& c) -> auto& { return c.richText; })}));
 
     using G = UiLayoutGroup;
     registry.add(component<G>("UiLayoutGroup", 1,

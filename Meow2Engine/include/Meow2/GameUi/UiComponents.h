@@ -160,6 +160,7 @@ struct UiText
     float shadowX = 0.0F;                             ///< A drop shadow's offset right, canvas units; 0 and 0: none.
     float shadowY = 0.0F;                             ///< Its offset up (negative: below).
     Math::Color shadowColor{0.0F, 0.0F, 0.0F, 0.5F};  ///< The shadow's colour.
+    bool richText = true; ///< Read TextMeshPro-style tags (`<color>`, `<b>`, `<size>`, …; UiRichText.h) in the text.
 };
 
 /// @brief Arranges the element's children (those with a UiRect) in a row, a column or a grid, replacing their own
