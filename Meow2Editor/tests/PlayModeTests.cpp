@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -899,4 +901,77 @@ return Counter
 
     ok(m_commands, u"play.stop");
     EXPECT_FALSE(m_commands.execute(u"ui.press", {{u"id"_s, button}}));
+}
+
+// #290 T19: in Play, typing into an input field in the game view calls its script's onTextChanged, Enter its
+//           onSubmit, both with the text; Ctrl+C puts the selection on the clipboard.
+TEST_F(PlayModeTest, InputFieldReachesScripts)
+{
+    if (!Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::Lua))
+    {
+        GTEST_SKIP() << "built without Lua (MEOW2_SCRIPTING_LUA)";
+    }
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Editor::PlayMode play{{.commands = m_commands,
+                                  .history = m_history,
+                                  .world = m_world,
+                                  .jobs = m_jobs,
+                                  .physics = &physics,
+                                  .log = m_log,
+                                  .input = &m_input,
+                                  .physics2D = nullptr}};
+    Meow2::Editor::AssetCommands assets{{.commands = m_commands,
+                                         .document = *m_document,
+                                         .assets = m_assets,
+                                         .world = m_world,
+                                         .jobs = m_jobs,
+                                         .log = m_log}};
+    std::filesystem::create_directories(m_project / "Assets");
+    const QString script =
+        ok(m_commands, u"script.create", {{u"path"_s, u"Assets/Form.lua"_s}}).value(u"id").toString();
+    {
+        std::ofstream file(m_project / "Assets" / "Form.lua", std::ios::binary | std::ios::trunc);
+        file << R"lua(
+local Form = {}
+function Form:onTextChanged(text) self.entity:setName("typed " .. text) end
+function Form:onSubmit(text)
+    self.entity:setName("sent " .. text .. " " .. tostring(regex.test("^\\w+$", text)))
+end
+return Form
+)lua";
+    }
+    const QString field = ok(m_commands, u"ui.create", {{u"kind"_s, u"inputField"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, field}, {u"component"_s, u"Script"_s}});
+    setField(m_commands, field, u"Script"_s, u"scripts"_s, QJsonArray{script});
+
+    const Meow2::Result<QJsonValue> started = m_commands.execute(u"play.start");
+    if (!started && started.error().code == Meow2::ErrorCode::Unsupported)
+    {
+        GTEST_SKIP() << "built without physics (MEOW2_PHYSICS_BACKEND=None)";
+    }
+    ASSERT_TRUE(started) << started.error().message;
+    const auto name = [this](const QString& id)
+    {
+        return m_world.scene().registry().get<Meow2::Scene::NameComponent>(entityOf(m_world, id)).name;
+    };
+
+    // The field sits at the middle of a 1920 × 1080 view: a click there starts the edit.
+    static_cast<void>(m_world.buildUi(1920, 1080));
+    m_world.interactUi({.inside = true, .x = 960.0F, .y = 540.0F, .down = true, .pressed = true}, {});
+    m_world.interactUi({.inside = true, .x = 960.0F, .y = 540.0F, .released = true}, {});
+    m_world.interactUi({}, {.text = "hello"});
+    play.update(1.0F / 60.0F);
+    EXPECT_EQ(name(field), "typed hello");
+    m_world.interactUi({}, {.submit = true});
+    play.update(1.0F / 60.0F);
+    EXPECT_EQ(name(field), "sent hello true");
+    EXPECT_EQ(m_world.scene().registry().get<Meow2::GameUi::UiInputField>(entityOf(m_world, field)).text, "hello");
+
+    m_world.interactUi({}, {.selectAll = true, .copy = true});
+    play.update(1.0F / 60.0F);
+    EXPECT_EQ(QGuiApplication::clipboard()->text(), u"hello"_s);
+
+    ok(m_commands, u"play.stop");
+    EXPECT_EQ(m_world.scene().registry().get<Meow2::GameUi::UiInputField>(entityOf(m_world, field)).text, "")
+        << "Stop puts the scene back";
 }

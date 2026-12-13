@@ -2,10 +2,12 @@
 /// @brief Building the UI's quads (UiDraw.h).
 
 #include <Meow2/GameUi/UiDraw.h>
+#include <Meow2/GameUi/UiRichText.h>
 #include <Meow2/GameUi/UiWidgets.h>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -140,21 +142,42 @@ void addImage(const UiImage& image, const UiElement& element, const UiTextureLoo
     }
 }
 
-/// @brief Adds a text's quads: its shadow's glyphs (if it has one), then its own.
-void addText(const UiText& text, const UiElement& element, const UiFontLookup& fonts, UiTextLayout& layout,
-             std::vector<UiQuad>& out)
+/// @brief Bold letters' edge moves out by this share of their size.
+constexpr float c_boldDilation = 0.035F;
+
+/// @brief Italic letters lean this far right per unit of height (about 11 degrees).
+constexpr float c_italicSlant = 0.2F;
+
+/// @brief Lays out a text in its element (rich text parsed into `rich` and `runs`, sizes scaled to pixels).
+/// @return The font, or nothing when it can't be had or there's nothing to lay out.
+std::optional<UiFont> layoutTextOf(const UiText& text, const UiElement& element, const UiFontLookup& fonts,
+                                   UiRichText& rich, std::vector<UiTextRun>& runs, UiTextLayout& layout)
 {
-    if (text.text.empty() || text.size <= 0.0F)
+    layout = {};
+    runs.clear();
+    if (text.size <= 0.0F)
     {
-        return;
+        return std::nullopt;
     }
-    const std::optional<UiFont> font = fonts(text.font);
+    std::optional<UiFont> font = fonts(text.font);
     if (!font || font->data == nullptr)
     {
-        return;
+        return std::nullopt;
     }
     const float pixelSize = text.size * element.scale;
-    layoutText(*font->data, text.text,
+    std::string_view plain = text.text;
+    if (text.richText)
+    {
+        // Sizes in tags are canvas units like the UiText's own, so the runs are scaled to pixels for layout.
+        parseRichText(text.text, {.color = text.color, .size = text.size}, rich);
+        plain = rich.plain;
+        for (UiTextRun run : rich.runs)
+        {
+            run.style.size *= element.scale;
+            runs.push_back(run);
+        }
+    }
+    layoutText(*font->data, plain,
                {.size = pixelSize,
                 .boxWidth = element.box.width,
                 .boxHeight = element.box.height,
@@ -162,16 +185,57 @@ void addText(const UiText& text, const UiElement& element, const UiFontLookup& f
                 .alignY = text.alignY,
                 .wrap = text.wrap,
                 .lineSpacing = text.lineSpacing},
-               layout);
+               layout, runs);
+    return font;
+}
+
+/// @brief Buffers reused from text to text, so drawing text doesn't allocate per element once warm.
+struct TextScratch
+{
+    UiTextLayout layout;         ///< The laid-out text.
+    UiRichText rich;             ///< The text with its tags taken out.
+    std::vector<UiTextRun> runs; ///< The runs with sizes in pixels.
+};
+
+/// @brief Adds a text's quads: its shadow's glyphs and lines (if it has one), then its own.
+void addText(const UiText& text, const UiElement& element, const UiFontLookup& fonts, TextScratch& scratch,
+             std::vector<UiQuad>& out)
+{
+    const std::optional<UiFont> font = layoutTextOf(text, element, fonts, scratch.rich, scratch.runs, scratch.layout);
+    if (!font || text.text.empty())
+    {
+        return;
+    }
+    const float pixelSize = text.size * element.scale;
+    UiTextLayout& layout = scratch.layout;
     const UiBox clip = text.overflow == UiOverflow::Clip ? intersect(element.clip, element.box) : element.clip;
-    const float distanceScale = textDistanceScale(*font->data, pixelSize);
-    // The outline can't reach past the distance the atlas stores (its spread), so it's capped there.
-    const float maxOutline = font->data->spread * pixelSize / font->data->sdfSize;
-    const float outline = std::clamp(text.outlineWidth * element.scale, 0.0F, maxOutline);
-    const auto add = [&](float offsetX, float offsetY, const Math::Color& color, const Math::Color& outlineColor)
+    const float outlineUnits = text.outlineWidth * element.scale / pixelSize; // the outline as a share of the size
+    const auto styleOf = [&](std::uint32_t run) -> const UiTextStyle*
+    {
+        return scratch.runs.empty() ? nullptr : &scratch.runs[run].style;
+    };
+    // shadow: the shadow's colour, with each run's opacity (a faded run casts a faded shadow).
+    const auto add = [&](float offsetX, float offsetY, const Math::Color* shadow)
     {
         for (const UiGlyphQuad& glyph : layout.glyphs)
         {
+            const UiTextStyle* style = styleOf(glyph.run);
+            Math::Color color = style != nullptr ? style->color : text.color;
+            Math::Color outlineColor = text.outlineColor;
+            if (shadow != nullptr)
+            {
+                color = {shadow->r, shadow->g, shadow->b, shadow->a * (style != nullptr ? style->color.a : 1.0F)};
+                outlineColor = color;
+            }
+            const float size = glyph.size > 0.0F ? glyph.size : pixelSize;
+            const bool bold = style != nullptr && style->bold;
+            const bool italic = style != nullptr && style->italic;
+            // The outline and bold together can't reach past the distance the atlas stores (its spread).
+            const float spreadPixels = font->data->spread * size / font->data->sdfSize;
+            const float dilate = bold ? std::min(c_boldDilation * size, spreadPixels * 0.5F) : 0.0F;
+            const float outline = std::clamp(outlineUnits * size, 0.0F, std::max(spreadPixels - dilate, 0.0F));
+            // Italic letters lean right above the baseline and left below it, so the box grows on both sides.
+            const float lean = italic ? c_italicSlant * glyph.height : 0.0F;
             UiQuad quad{.box = {.x = element.box.x + glyph.x + offsetX,
                                 .y = element.box.y + glyph.y + offsetY,
                                 .width = glyph.width,
@@ -181,11 +245,41 @@ void addText(const UiText& text, const UiElement& element, const UiFontLookup& f
                         .color = color,
                         .texture = font->heapIndex,
                         .kind = UiQuadKind::Text,
-                        .distanceScale = distanceScale,
+                        .distanceScale = textDistanceScale(*font->data, size),
                         .outlineWidth = outline,
                         .outlineColor = outlineColor,
                         .clip = clip,
-                        .entity = static_cast<std::uint32_t>(element.entity)};
+                        .entity = static_cast<std::uint32_t>(element.entity),
+                        .dilate = dilate,
+                        .slant = italic ? c_italicSlant : 0.0F,
+                        .baseline = element.box.y + glyph.baseline + offsetY};
+            // visible() is checked on the box grown by the lean, so a slanted letter at a clip edge isn't dropped.
+            const UiBox reach{.x = quad.box.x - lean,
+                              .y = quad.box.y,
+                              .width = quad.box.width + (2.0F * lean),
+                              .height = quad.box.height};
+            if (visible(reach, quad.clip))
+            {
+                out.push_back(quad);
+            }
+        }
+        // Underlines and strikethroughs: solid bars in their run's colour (or the shadow's).
+        for (const UiTextDecoration& line : layout.decorations)
+        {
+            const UiTextStyle* style = styleOf(line.run);
+            Math::Color color = style != nullptr ? style->color : text.color;
+            if (shadow != nullptr)
+            {
+                color = {shadow->r, shadow->g, shadow->b, shadow->a * color.a};
+            }
+            const UiQuad quad{.box = {.x = element.box.x + line.x + offsetX,
+                                      .y = element.box.y + line.y + offsetY,
+                                      .width = line.width,
+                                      .height = line.height},
+                              .color = color,
+                              .kind = UiQuadKind::Solid,
+                              .clip = clip,
+                              .entity = static_cast<std::uint32_t>(element.entity)};
             if (visible(quad.box, quad.clip))
             {
                 out.push_back(quad);
@@ -196,9 +290,150 @@ void addText(const UiText& text, const UiElement& element, const UiFontLookup& f
     {
         // The shadow takes the outline's shape too, so an outlined text casts an outlined shadow. Y up in units,
         // down on screen.
-        add(text.shadowX * element.scale, -text.shadowY * element.scale, text.shadowColor, text.shadowColor);
+        add(text.shadowX * element.scale, -text.shadowY * element.scale, &text.shadowColor);
     }
-    add(0.0F, 0.0F, text.color, text.outlineColor);
+    add(0.0F, 0.0F, nullptr);
+}
+} // namespace
+
+namespace
+{
+/// @brief Where the caret goes for a display offset in laid-out text: its left edge, top and height, relative to the
+///        element. Empty text puts it where the first line would start.
+UiBox caretBox(const UiTextLayout& layout, const UiText& text, const UiElement& element, const Assets::FontData& font,
+               std::size_t offset)
+{
+    const float width = std::max(1.0F, 2.0F * element.scale);
+    if (layout.lineBoxes.empty())
+    {
+        const float pixelSize = text.size * element.scale;
+        const float height = font.sdfSize > 0.0F ? (font.ascent - font.descent) * pixelSize / font.sdfSize : pixelSize;
+        float x = 0.0F;
+        if (text.alignX == UiAlignX::Center)
+        {
+            x = element.box.width * 0.5F;
+        }
+        else if (text.alignX == UiAlignX::Right)
+        {
+            x = element.box.width - width;
+        }
+        float y = 0.0F;
+        if (text.alignY == UiAlignY::Middle)
+        {
+            y = (element.box.height - height) * 0.5F;
+        }
+        else if (text.alignY == UiAlignY::Bottom)
+        {
+            y = element.box.height - height;
+        }
+        return {.x = x, .y = y, .width = width, .height = height};
+    }
+    float x = 0.0F;
+    std::size_t line = layout.lineBoxes.size() - 1;
+    bool found = false;
+    for (const UiTextCharacter& character : layout.characters)
+    {
+        if (character.offset >= offset)
+        {
+            x = character.x;
+            line = character.line;
+            found = true;
+            break;
+        }
+    }
+    if (!found)
+    {
+        // At the end: after the last character, or at the start of the empty line a final break began.
+        line = layout.lineBoxes.size() - 1;
+        x = layout.lineBoxes[line].x;
+        if (!layout.characters.empty() && layout.characters.back().line == line)
+        {
+            x = layout.characters.back().x + layout.characters.back().advance;
+        }
+    }
+    const UiTextLine& box = layout.lineBoxes[line];
+    return {.x = x, .y = box.top, .width = width, .height = box.height};
+}
+
+/// @brief The selection's rectangles between two display offsets, one per stretch of a line, relative to the element.
+void selectionBoxes(const UiTextLayout& layout, std::size_t from, std::size_t to, std::vector<UiBox>& out)
+{
+    for (const UiTextCharacter& character : layout.characters)
+    {
+        if (character.offset < from || character.offset >= to)
+        {
+            continue;
+        }
+        const UiTextLine& line = layout.lineBoxes[character.line];
+        // A selected line break shows as a little room at the line's end, as text editors do.
+        const float width = character.advance > 0.0F ? character.advance : line.height * 0.3F;
+        if (!out.empty() && std::abs(out.back().y - line.top) < 0.5F &&
+            std::abs(out.back().x + out.back().width - character.x) < 0.5F)
+        {
+            out.back().width += width;
+            continue;
+        }
+        out.push_back({.x = character.x, .y = line.top, .width = width, .height = line.height});
+    }
+}
+} // namespace
+
+bool layoutElementText(const UiText& text, const UiElement& element, const UiFontLookup& fonts, UiTextLayout& out)
+{
+    UiRichText rich;
+    std::vector<UiTextRun> runs;
+    return layoutTextOf(text, element, fonts, rich, runs, out).has_value();
+}
+
+namespace
+{
+/// @brief Adds the selection behind (at `textStart`) and the caret after an edited field's text quads.
+void addEditing(const UiInputField& field, const UiText& text, const UiElement& element, const UiFontLookup& fonts,
+                const UiTextLayout& layout, const UiStates& states, std::size_t textStart, std::vector<UiQuad>& out)
+{
+    const std::optional<UiFont> font = fonts(text.font);
+    if (!font || font->data == nullptr)
+    {
+        return;
+    }
+    const UiBox clip = intersect(element.clip, element.box);
+    const auto entity = static_cast<std::uint32_t>(element.entity);
+    const std::size_t caret = inputFieldDisplayOffset(field, states.caret);
+    const std::size_t anchor = inputFieldDisplayOffset(field, states.selectionAnchor);
+    if (caret != anchor)
+    {
+        std::vector<UiBox> boxes;
+        selectionBoxes(layout, std::min(caret, anchor), std::max(caret, anchor), boxes);
+        std::vector<UiQuad> quads;
+        for (const UiBox& box : boxes)
+        {
+            const UiQuad quad{.box = {.x = element.box.x + box.x,
+                                      .y = element.box.y + box.y,
+                                      .width = box.width,
+                                      .height = box.height},
+                              .color = field.selectionColor,
+                              .clip = clip,
+                              .entity = entity};
+            if (visible(quad.box, quad.clip))
+            {
+                quads.push_back(quad);
+            }
+        }
+        out.insert(out.begin() + static_cast<std::ptrdiff_t>(textStart), quads.begin(), quads.end());
+    }
+    if (states.caretVisible)
+    {
+        const UiBox box = caretBox(layout, text, element, *font->data, caret);
+        const UiQuad quad{
+            .box = {.x = element.box.x + box.x, .y = element.box.y + box.y, .width = box.width, .height = box.height},
+            .color = field.caretColor,
+            .clip = clip,
+            .entity = entity};
+        if (visible(quad.box, quad.clip))
+        {
+            out.push_back(quad);
+        }
+    }
 }
 } // namespace
 
@@ -226,7 +461,7 @@ void buildUiQuads(const Scene::Scene& scene, std::span<const UiElement> elements
         tints.emplace_back(tint.target != entt::null ? tint.target : widget,
                            tintColor(tint, scene, widget, states != nullptr ? *states : noStates));
     }
-    UiTextLayout layout; // reused, so its glyph list isn't allocated per text
+    TextScratch scratch; // reused, so its buffers aren't allocated per text
     for (const UiElement& element : elements)
     {
         if (const UiImage* image = registry.try_get<UiImage>(element.entity))
@@ -244,7 +479,16 @@ void buildUiQuads(const Scene::Scene& scene, std::span<const UiElement> elements
         }
         if (const UiText* text = registry.try_get<UiText>(element.entity))
         {
-            addText(*text, element, fonts, layout, out);
+            const std::size_t textStart = out.size();
+            addText(*text, element, fonts, scratch, out);
+            if (states != nullptr && registry.valid(states->editing))
+            {
+                const UiInputField* field = registry.try_get<UiInputField>(states->editing);
+                if (field != nullptr && field->textElement == element.entity)
+                {
+                    addEditing(*field, *text, element, fonts, scratch.layout, *states, textStart, out);
+                }
+            }
         }
     }
 }

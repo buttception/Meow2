@@ -72,7 +72,7 @@ Engine code is grouped by **subsystem**, then **module**, then (in `src/` only) 
 
 | Subsystem | Modules (folder) | Backends / OS folders (in `src/`) |
 |---|---|---|
-| `Core` | files directly in `Core/` (Platform, Version, Assert, Debugger), `Memory`, `Log`, `Crash`, `Config`, `Time`, `Events`, `Jobs`, `Profiling`, `Id` | `Win32`, `Linux`, `Android`; library wrappers such as `Spdlog`, `Enkits`, `Tracy` |
+| `Core` | files directly in `Core/` (Platform, Version, Assert, Debugger), `Memory`, `Log`, `Crash`, `Config`, `Time`, `Events`, `Jobs`, `Profiling`, `Id`, `Text` | `Win32`, `Linux`, `Android`; library wrappers such as `Spdlog`, `Enkits`, `Tracy` |
 | `Platform` | `Window`, `Input`, `FileSystem` | `Sdl`, `Win32`, `Linux`, `Android` |
 | `Scene` | files directly in `Scene/` (planned, §25) | — |
 | `Math` | files directly in `Math/` | — |
@@ -146,6 +146,7 @@ ctest --preset windows-msvc-debug -L unit
 | Jobs | `JobSystem` | **enkiTS** | §19 |
 | Profiling | `MEOW2_PROFILE_*` macros | **Tracy** | Debug/RelWithDebInfo only; compiled out of Release |
 | Id | `Uuid`, `EntityId`, `AssetId`, …, `UuidGenerator` | in-house, 128-bit snowflake-style UUIDv8 with a kind tag | §24 (M2) |
+| Text | `Regex`, UTF-8 helpers | in-house (M12, owner decision 2026-12-12): a linear-time Pike VM, no backreferences or lookaround, because patterns come from players and files | used by input fields and scripts (`regex` module) |
 | Scene | `Scene` (entities, components) | **EnTT** | §25 (M2) |
 | Platform / Window | `Platform`, `Window` | **SDL3** (§9) | One window; the editor's windows are Qt's |
 | Input | `InputSystem` + input sources | SDL3 sources (engine), Qt source (editor) | §9 |
@@ -158,7 +159,7 @@ ctest --preset windows-msvc-debug -L unit
 | Physics | `PhysicsLibrary`, `PhysicsWorld` (bodies, shapes, layers, queries, contact and sensor events) | **Jolt** (M8); Box3D possible later | selected at build time, or `None` (§14); 2D through Box2D in its own module (M9) |
 | Physics2D | `PhysicsLibrary2D`, `PhysicsWorld2D` (bodies, shapes incl. chains, layers, one-way platforms, queries, contact and sensor events) | **Box2D** v3.2 (M9) | selected at build time, or `None` (§14) |
 | Scripting | `Script` component, `ScriptScene`, `scriptApi()` (one API description every language binds) | **Lua 5.4** through **sol2** (M10); **C#** on **.NET 10**, hosted through `hostfxr`, compiled in-process by **Roslyn** into collectible load contexts (M10) | languages chosen at build time (`MEOW2_SCRIPTING_<LANG>`), several side by side, picked per script by file extension (owner decision 2026-12-05); Lua sandboxed under `MemTag::Scripting`; C# trusted like game code (not sandboxed), its GC heap untagged |
-| GameUI | `UiCanvas`, `UiRect`, `UiImage`, `UiText`, `UiLayoutGroup`, `UiLayoutElement`, `UiButton`, `UiToggle`, `UiSlider`, `UiProgressBar`, `UiColorTint` (components), `layoutUi`, `applyUiWidgets`, `UiInteraction`, `buildUiQuads`, `Renderer::UiPass` | in-house (M12): entities with UI components (uGUI-style), anchors and layout groups, laid out and built into quads on the CPU, drawn in one instanced draw after the tone map with per-quad clip rectangles; text from signed-distance-field atlases cooked from `.ttf`/`.otf` font assets through **stb_truetype** (owner decisions 2026-12-12) | Used by every app (Player from M13) |
+| GameUI | `UiCanvas`, `UiRect`, `UiImage`, `UiText`, `UiLayoutGroup`, `UiLayoutElement`, `UiButton`, `UiToggle`, `UiSlider`, `UiProgressBar`, `UiInputField`, `UiScrollRect`, `UiMask`, `UiDropdown`, `UiNavigation`, `UiColorTint` (components), `layoutUi`, `applyUiWidgets`, `UiInteraction`, `buildUiQuads`, `Renderer::UiPass` | in-house (M12): entities with UI components (uGUI-style), anchors and layout groups, laid out and built into quads on the CPU, drawn in one instanced draw after the tone map with per-quad clip rectangles; text from signed-distance-field atlases cooked from `.ttf`/`.otf` font assets through **stb_truetype**, with TextMeshPro-style rich-text tags (bold by dilation, italic by shear) (owner decisions 2026-12-12) | Used by every app (Player from M13) |
 | Packaging | `GamePackager` | in-house | Editor export |
 | Audio | `AudioSystem`, `SoundBank`, `AudioScene`, `AudioSource`, `AudioListener` | **miniaudio** 0.11.26 (M11) | selected at build time (`MEOW2_AUDIO_BACKEND`, or `None`); mixed on miniaudio's thread, voices changed from the main thread; sounds decoded or streamed (`.meta`); buses master, music, effects, ui, voice, each with fades, ducking and effects (low-pass, high-pass, echo, reverb) saved as scene settings; sound groups (`.m2soundgroup`) and per-play variation from a seeded `Math::Random`; planar (2D) panning in 2D scenes; `MemTag::Audio` |
 
@@ -812,3 +813,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-12-06 — §3/§4: audio mix (M11 PR 2, owner request): bus fades, ducking and per-bus effects (miniaudio's filter and delay nodes, its `extras` Freeverb node) saved as scene settings, a voice bus, sound groups and seeded variation, planar 2D panning. M11 done (0.12.0) with it instead of #283.
 - 2026-12-12 — §3/§4: game UI (M12 PR 1, owner decisions): UI as entities with components, anchors and layout groups, distance-field text through stb_truetype v1.26 (copied in, owner-approved), `UiPass` after the tone map; `Assets/Font` module.
 - 2026-12-12 — §3: game UI widgets and input (M12 PR 2): widgets point at their parts (fill, handle, checkmark) as uGUI does, `UiInteraction` is the event system (pointer, keys, gamepad, focus by position), events reach scripts as `onClick`/`onValueChanged`; Unity-style canvas editing in the editor (UI view, Rect tool, anchor presets).
+- 2026-12-13 — §2/§3: a Core `Text` module: our own linear-time regex (Pike VM) and UTF-8 helpers, used by input fields and scripts; rich-text tags in `UiText`; input fields, scroll views with masks and drop-downs (M12 PR 3, owner decisions 2026-12-12). M12 done (0.13.0).

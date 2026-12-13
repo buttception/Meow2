@@ -127,7 +127,8 @@ function Pickup:onTriggerEnter(other) other:destroy() end  -- a sensor Collider
   `other` is nil when that entity is gone, also when an earlier callback of the same step destroyed it (C#:
   `Entity.None`). 3D events come first, then 2D, each in the world's order.
 - **Game UI events** before `onUpdate`, to the widget's scripts: `onClick()` for a button, `onValueChanged(value)` for
-  a toggle (1 or 0) or a slider ([GameUi](GameUi.md#widgets-and-input)).
+  a toggle (1 or 0), a slider or a drop-down (the chosen index), `onTextChanged(text)` and `onSubmit(text)` for an
+  input field ([GameUi](GameUi.md#input-fields-scroll-views-and-drop-downs)).
 
 ## Sound
 
@@ -153,7 +154,8 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 
 | Module | Functions |
 |---|---|
-| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)` ([GameUi](GameUi.md)) |
+| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)`, `options()`, `setOptions(list)` ([GameUi](GameUi.md)) |
+| `regex` | `test(pattern, text[, flags])`, `match(pattern, text[, flags])` (the whole match and its groups, empty when none), `findAll(pattern, text[, flags])`, `replace(pattern, text, replacement[, flags])` (`$1`, `${name}`, ``text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)` ([GameUi](GameUi.md)) |`, `$`), `split(pattern, text[, flags])`; flags `i`, `m`, `s`. The engine's linear-time [regex](Regex.md), the same in every language; a bad pattern is an error naming where |
 | `scene` | `find(name)`, `findById(id)`, `create(name)` |
 | `input` | `isDown(key)`, `wasPressed(key)`, `wasReleased(key)` |
 | `time` | `delta()`, `seconds()` |
@@ -209,11 +211,14 @@ public class Spinner : Script
 ```
 
 - **The API** is the [same table](#the-api), generated into C# when the runtime starts: a static class per module
-  (`Scene`, `Input`, `Time`, `Log`, `Physics`, `Physics2D`, `Audio`) and the `entity` module's functions as methods of `Entity`
+  (`Scene`, `Input`, `Time`, `Log`, `Physics`, `Physics2D`, `Audio`, `Regex`) and the `entity` module's functions as methods of `Entity`
   (`Entity.SetPosition(...)`, `other.Name()`), all in PascalCase. Numbers are `double` (whole numbers `long`), lists of
   numbers `double[]`, entities `Entity` (`Entity.None` for none, `IsNone` to check; `Valid()` says whether it still
   exists), records (components' values, options) `Record`, made with a collection initializer:
   `new Record { { "volume", 0.5 } }`.
+  The engine's `Regex` class has the name of .NET's `System.Text.RegularExpressions.Regex`: a script that imports
+  both writes `Meow2.Regex.Test(...)` (or aliases one), and should prefer ours for patterns that come from players,
+  since .NET's backtracks.
   An API error is a `Meow2.ScriptException`, which stops the instance like any exception, with the script's line.
 - **Properties** are public, non-readonly fields of `bool`, whole and real numbers, `string`, numeric arrays and
   `System.Numerics` vectors (`Vector2`, `Vector3`, `Vector4`), with their initialisers as defaults. `script.describe`

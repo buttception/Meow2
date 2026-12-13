@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Meow2::GameUi
 {
@@ -160,6 +161,7 @@ struct UiText
     float shadowX = 0.0F;                             ///< A drop shadow's offset right, canvas units; 0 and 0: none.
     float shadowY = 0.0F;                             ///< Its offset up (negative: below).
     Math::Color shadowColor{0.0F, 0.0F, 0.0F, 0.5F};  ///< The shadow's colour.
+    bool richText = true; ///< Read TextMeshPro-style tags (`<color>`, `<b>`, `<size>`, …; UiRichText.h) in the text.
 };
 
 /// @brief Arranges the element's children (those with a UiRect) in a row, a column or a grid, replacing their own
@@ -249,10 +251,130 @@ struct UiColorTint
     float fadeDuration = 0.1F; ///< Seconds a click (pointer, Enter, gamepad) keeps showing `pressed`, 0..1.
 };
 
+/// @brief Clips everything under its element to the element's rectangle (Unity's RectMask2D): a scroll view's
+///        viewport, a panel whose children shouldn't spill out. A component: plain data.
+struct UiMask
+{
+    bool enabled = true; ///< Off, children draw outside it again.
+};
+
+/// @brief Where the focus goes from a widget on left, right, up and down, instead of the nearest widget that way.
+///        A component on the widget: plain data.
+struct UiNavigation
+{
+    entt::entity up = entt::null;    ///< Up; none: the nearest widget above.
+    entt::entity down = entt::null;  ///< Down; none: the nearest below.
+    entt::entity left = entt::null;  ///< Left; none: the nearest to the left.
+    entt::entity right = entt::null; ///< Right; none: the nearest to the right.
+};
+
+/// @brief What an input field accepts as it's typed.
+enum class UiContentType : std::uint8_t
+{
+    Standard,     ///< Anything.
+    Integer,      ///< Digits, with a '-' first.
+    Decimal,      ///< Digits, one '.', with a '-' first.
+    Alphanumeric, ///< ASCII letters and digits.
+    Password,     ///< Anything, drawn as '*'.
+    Pin,          ///< Digits, drawn as '*'.
+};
+
+/// @brief Lines in an input field.
+enum class UiLineType : std::uint8_t
+{
+    SingleLine, ///< Enter submits (scripts' `onSubmit(text)`).
+    MultiLine,  ///< Enter starts a new line; the field submits when it loses the focus.
+};
+
+/// @brief A text box the player types into. It shows `text` in its text element (or the placeholder while empty),
+///        and calls `onTextChanged(text)` on each edit and `onSubmit(text)` on Enter in its scripts. A component:
+///        plain data.
+///
+/// Focusing it (a click, or submit while focused) starts editing: typing, Backspace and Delete, the arrows, Home and
+/// End, Shift to select, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V; a click places the caret, dragging selects; Escape puts
+/// back the text it had when editing started.
+struct UiInputField
+{
+    std::string text{};                                  ///< What's typed, UTF-8.
+    entt::entity textElement = entt::null;               ///< Its UiText shows the text (with rich text off).
+    entt::entity placeholder = entt::null;               ///< Shown while the text is empty; none: nothing.
+    UiContentType contentType = UiContentType::Standard; ///< What may be typed.
+    UiLineType lineType = UiLineType::SingleLine;        ///< One line or several.
+    std::int32_t characterLimit = 0;                     ///< Most characters (code points); 0: no limit.
+    std::string characterPattern{}; ///< A regex every typed character must match (e.g. `[a-f0-9]`); empty: any.
+    std::string validPattern{};     ///< A regex the whole text must match for `valid`; empty: always valid.
+    bool valid = true;              ///< Whether the text matches `validPattern` (kept up to date).
+    bool readOnly = false;          ///< Can be focused, selected and copied, not changed.
+    bool interactable = true;       ///< Off, it ignores the pointer and focus.
+    Math::Color caretColor{1.0F, 1.0F, 1.0F, 1.0F};       ///< The caret's colour.
+    Math::Color selectionColor{0.65F, 0.8F, 1.0F, 0.75F}; ///< Behind selected text.
+};
+
+/// @brief Scrolls a content element inside a masked viewport, by dragging, the mouse wheel, scrollbars (sliders) and
+///        the focus moving onto a hidden widget. A component: plain data.
+///
+/// The content's UiRect is moved; its scrollable size is the box around it and everything under it, so a layout
+/// group's children count. Put a UiMask on the viewport.
+struct UiScrollRect
+{
+    entt::entity content = entt::null;       ///< What moves; anchor it to the viewport's top-left.
+    entt::entity viewport = entt::null;      ///< What it's seen through; none: the scroll rect itself.
+    bool horizontal = false;                 ///< Scrolls left and right.
+    bool vertical = true;                    ///< Scrolls up and down.
+    float scrollX = 0.0F;                    ///< How far it's scrolled right, canvas units (0 at the left).
+    float scrollY = 0.0F;                    ///< How far it's scrolled down, canvas units (0 at the top).
+    float wheelSpeed = 40.0F;                ///< Canvas units per notch of the mouse wheel.
+    entt::entity horizontalBar = entt::null; ///< A UiSlider (0..1) kept in step both ways; none: no bar.
+    entt::entity verticalBar = entt::null;   ///< A UiSlider (0..1; 1 at the top, BottomToTop) kept in step; none.
+};
+
+/// @brief A drop-down: a button showing the chosen option that opens a list of the others. Choosing one sets
+///        `value` and calls `onValueChanged(index)` in its scripts. A component: plain data.
+///
+/// The list is the `list` element (hidden while closed); on opening, one item per option is made from
+/// `itemTemplate` (a hidden child of the list with a UiButton, and a UiText on it or a child), placed one under the
+/// other and removed on closing. The template's own UiRect gives each item's height.
+struct UiDropdown
+{
+    std::vector<std::string> options{};     ///< The choices, in order.
+    std::int32_t value = 0;                 ///< The chosen option's index.
+    entt::entity caption = entt::null;      ///< Its UiText shows the chosen option; none: nothing.
+    entt::entity list = entt::null;         ///< Shown while open.
+    entt::entity itemTemplate = entt::null; ///< Copied per option.
+    bool interactable = true;               ///< Off, it ignores the pointer and focus.
+};
+
+/// @brief One item of an open drop-down's list (or a part of one, such as its label), made from the template while
+///        the list is open. Never saved, and outside the transform hierarchy: `parent` is its place in the UI
+///        tree instead of a Scene::Parent. A component: plain data.
+struct UiDropdownItem
+{
+    entt::entity dropdown = entt::null; ///< Its drop-down.
+    std::int32_t index = 0;             ///< Which option it is.
+    entt::entity parent = entt::null;   ///< The element it's under: the list, or (for a part) its item.
+};
+
 /// @brief Registers the UI components with a component registry, for scene files, the inspector and MCP.
 /// @param registry The registry.
 void registerUiComponents(Scene::ComponentRegistry& registry);
 } // namespace Meow2::GameUi
+
+/// @brief Names of GameUi::UiContentType's values.
+template <>
+struct Meow2::Scene::EnumNames<Meow2::GameUi::UiContentType>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 6> c_names{"standard",     "integer",  "decimal",
+                                                             "alphanumeric", "password", "pin"};
+};
+
+/// @brief Names of GameUi::UiLineType's values.
+template <>
+struct Meow2::Scene::EnumNames<Meow2::GameUi::UiLineType>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 2> c_names{"singleLine", "multiLine"};
+};
 
 /// @brief Names of GameUi::UiScaleMode's values.
 template <>

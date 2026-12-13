@@ -4,6 +4,7 @@
 #include <Meow2/Audio/AudioComponents.h>
 #include <Meow2/Audio/AudioScene.h>
 #include <Meow2/Audio/AudioSystem.h>
+#include <Meow2/Core/Text/Regex.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/GameUi/UiWidgets.h>
 #include <Meow2/Physics/PhysicsScene.h>
@@ -700,6 +701,94 @@ Result<ScriptValue> timeSeconds(ApiContext& context, Arguments /*arguments*/)
     return context.seconds;
 }
 
+/// @brief Compiles a script's pattern with its optional flags ("i" ignore case, "m" multiline, "s" dot matches all).
+Result<Text::Regex> scriptRegex(const ScriptValue& pattern, const ScriptValue& flags)
+{
+    Text::RegexOptions options;
+    if (const auto* text = std::get_if<std::string>(&flags))
+    {
+        for (const char flag : *text)
+        {
+            if (flag == 'i')
+            {
+                options.ignoreCase = true;
+            }
+            else if (flag == 'm')
+            {
+                options.multiline = true;
+            }
+            else if (flag == 's')
+            {
+                options.dotAll = true;
+            }
+            else
+            {
+                return fail(ErrorCode::InvalidArgument, std::format("unknown regex flag '{}' (use i, m or s)", flag));
+            }
+        }
+    }
+    return Text::Regex::compile(std::get<std::string>(pattern), options);
+}
+
+/// @brief Compiles the regex in arguments[0] with the flags at `flagsAt`, or returns its error from the calling
+/// function.
+#define MEOW2_REGEX_OR_FAIL(name, flagsAt)                                                                             \
+    Result<Text::Regex> name = scriptRegex(arguments[0], arguments[flagsAt]);                                          \
+    if (!(name))                                                                                                       \
+    {                                                                                                                  \
+        return Unexpected<Error>{(name).error()};                                                                      \
+    }
+
+Result<ScriptValue> regexTest(ApiContext& /*context*/, Arguments arguments)
+{
+    MEOW2_REGEX_OR_FAIL(regex, 2);
+    return regex->test(std::get<std::string>(arguments[1]));
+}
+
+Result<ScriptValue> regexMatch(ApiContext& /*context*/, Arguments arguments)
+{
+    MEOW2_REGEX_OR_FAIL(regex, 2);
+    std::vector<std::string> groups;
+    if (const std::optional<Text::RegexMatch> match = regex->search(std::get<std::string>(arguments[1])))
+    {
+        for (std::size_t i = 0; i < match->groupCount(); ++i)
+        {
+            groups.emplace_back(match->group(i)); // a group that took no part is empty
+        }
+    }
+    return groups;
+}
+
+Result<ScriptValue> regexFindAll(ApiContext& /*context*/, Arguments arguments)
+{
+    MEOW2_REGEX_OR_FAIL(regex, 2);
+    std::vector<std::string> found;
+    for (const Text::RegexMatch& match : regex->findAll(std::get<std::string>(arguments[1])))
+    {
+        found.emplace_back(match.text());
+    }
+    return found;
+}
+
+Result<ScriptValue> regexReplace(ApiContext& /*context*/, Arguments arguments)
+{
+    MEOW2_REGEX_OR_FAIL(regex, 3);
+    return regex->replace(std::get<std::string>(arguments[1]), std::get<std::string>(arguments[2]));
+}
+
+Result<ScriptValue> regexSplit(ApiContext& /*context*/, Arguments arguments)
+{
+    MEOW2_REGEX_OR_FAIL(regex, 2);
+    std::vector<std::string> parts;
+    for (const std::string_view part : regex->split(std::get<std::string>(arguments[1])))
+    {
+        parts.emplace_back(part);
+    }
+    return parts;
+}
+
+#undef MEOW2_REGEX_OR_FAIL
+
 Result<ScriptValue> logInfo(ApiContext& context, Arguments arguments)
 {
     MEOW2_LOG_INFO(context.log, "{}: {}", context.script, std::get<std::string>(arguments[0]));
@@ -1239,10 +1328,15 @@ Result<ScriptValue> entityIsPlayingSound(ApiContext& context, Arguments argument
 Result<ScriptValue> entityText(ApiContext& context, Arguments arguments)
 {
     MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    // An input field's text is what's typed (its text element shows it, masked for passwords).
+    if (const auto* field = context.scene.registry().try_get<GameUi::UiInputField>(entity))
+    {
+        return field->text;
+    }
     const auto* text = context.scene.registry().try_get<GameUi::UiText>(entity);
     if (text == nullptr)
     {
-        return fail(ErrorCode::InvalidArgument, "the entity has no UiText");
+        return fail(ErrorCode::InvalidArgument, "the entity has no UiText or UiInputField");
     }
     return text->text;
 }
@@ -1250,10 +1344,15 @@ Result<ScriptValue> entityText(ApiContext& context, Arguments arguments)
 Result<ScriptValue> entitySetText(ApiContext& context, Arguments arguments)
 {
     MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (auto* field = context.scene.registry().try_get<GameUi::UiInputField>(entity))
+    {
+        field->text = std::get<std::string>(arguments[1]); // set from code: no onTextChanged
+        return ScriptValue{};
+    }
     auto* text = context.scene.registry().try_get<GameUi::UiText>(entity);
     if (text == nullptr)
     {
-        return fail(ErrorCode::InvalidArgument, "the entity has no UiText");
+        return fail(ErrorCode::InvalidArgument, "the entity has no UiText or UiInputField");
     }
     text->text = std::get<std::string>(arguments[1]);
     return ScriptValue{};
@@ -1265,7 +1364,7 @@ Result<ScriptValue> entityUiValue(ApiContext& context, Arguments arguments)
     const std::optional<double> value = GameUi::widgetValue(context.scene, entity);
     if (!value)
     {
-        return fail(ErrorCode::InvalidArgument, "the entity has no UiSlider, UiToggle or UiProgressBar");
+        return fail(ErrorCode::InvalidArgument, "the entity has no UiSlider, UiToggle, UiProgressBar or UiDropdown");
     }
     return *value;
 }
@@ -1277,8 +1376,34 @@ Result<ScriptValue> entitySetUiValue(ApiContext& context, Arguments arguments)
     // SetValueWithoutNotify).
     if (!GameUi::setWidgetValue(context.scene, entity, std::get<double>(arguments[1])))
     {
-        return fail(ErrorCode::InvalidArgument, "the entity has no UiSlider, UiToggle or UiProgressBar");
+        return fail(ErrorCode::InvalidArgument, "the entity has no UiSlider, UiToggle, UiProgressBar or UiDropdown");
     }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entityOptions(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const auto* dropdown = context.scene.registry().try_get<GameUi::UiDropdown>(entity);
+    if (dropdown == nullptr)
+    {
+        return fail(ErrorCode::InvalidArgument, "the entity has no UiDropdown");
+    }
+    return dropdown->options;
+}
+
+Result<ScriptValue> entitySetOptions(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    auto* dropdown = context.scene.registry().try_get<GameUi::UiDropdown>(entity);
+    if (dropdown == nullptr)
+    {
+        return fail(ErrorCode::InvalidArgument, "the entity has no UiDropdown");
+    }
+    dropdown->options = std::get<std::vector<std::string>>(arguments[1]);
+    // The chosen index stays in range, as setUiValue keeps it.
+    const auto last = static_cast<std::int32_t>(std::max<std::size_t>(dropdown->options.size(), 1) - 1);
+    dropdown->value = std::clamp(dropdown->value, 0, last);
     return ScriptValue{};
 }
 
@@ -1299,9 +1424,18 @@ Result<ScriptValue> entitySetInteractable(ApiContext& context, Arguments argumen
     {
         slider->interactable = on;
     }
+    else if (auto* field = registry.try_get<GameUi::UiInputField>(entity))
+    {
+        field->interactable = on;
+    }
+    else if (auto* dropdown = registry.try_get<GameUi::UiDropdown>(entity))
+    {
+        dropdown->interactable = on;
+    }
     else
     {
-        return fail(ErrorCode::InvalidArgument, "the entity has no UiButton, UiToggle or UiSlider");
+        return fail(ErrorCode::InvalidArgument,
+                    "the entity has no UiButton, UiToggle, UiSlider, UiInputField or UiDropdown");
     }
     return ScriptValue{};
 }
@@ -1673,16 +1807,23 @@ std::span<const ApiFunction> scriptApi()
          {c_self, {"volume", Number}, {"fade", Number, true}},
          Nil,
          entitySetSoundVolume},
-        {"entity", "text", "Its UiText's text (an error without one).", {c_self}, String, entityText},
+        {"entity",
+         "text",
+         "Its UiInputField's typed text, or its UiText's text (an error without either).",
+         {c_self},
+         String,
+         entityText},
         {"entity",
          "setText",
-         "Changes its UiText's text (an error without one); a newline in it breaks the line.",
+         "Changes its UiInputField's text (without calling onTextChanged) or its UiText's text (an error without "
+         "either); a newline in it breaks the line.",
          {c_self, {"text", String}},
          Nil,
          entitySetText},
         {"entity",
          "uiValue",
-         "Its UI widget's value: a UiSlider's, a UiToggle's 1 or 0, a UiProgressBar's 0..1 (an error without one).",
+         "Its UI widget's value: a UiSlider's, a UiToggle's 1 or 0, a UiProgressBar's 0..1, a UiDropdown's chosen "
+         "index (an error without one).",
          {c_self},
          Number,
          entityUiValue},
@@ -1695,10 +1836,18 @@ std::span<const ApiFunction> scriptApi()
          entitySetUiValue},
         {"entity",
          "setInteractable",
-         "Turns its UiButton, UiToggle or UiSlider on or off; off, it ignores the pointer and focus.",
+         "Turns its UiButton, UiToggle, UiSlider, UiInputField or UiDropdown on or off; off, it ignores the pointer "
+         "and focus.",
          {c_self, {"interactable", Bool}},
          Nil,
          entitySetInteractable},
+        {"entity", "options", "Its UiDropdown's options.", {c_self}, Strings, entityOptions},
+        {"entity",
+         "setOptions",
+         "Replaces its UiDropdown's options; the chosen index is kept in range.",
+         {c_self, {"options", Strings}},
+         Nil,
+         entitySetOptions},
         {"entity",
          "setVelocity",
          "Sets its body's velocity in m/s.",
@@ -1749,6 +1898,38 @@ std::span<const ApiFunction> scriptApi()
          Number,
          timeDelta},
         {"time", "seconds", "Seconds played so far.", {}, Number, timeSeconds},
+        {"regex",
+         "test",
+         "Whether the pattern matches anywhere in the text. Patterns are the engine's linear-time regex (no "
+         "backreferences); flags: \"i\" ignore case, \"m\" multiline, \"s\" dot matches newlines.",
+         {{"pattern", String}, {"text", String}, {"flags", String, true}},
+         Bool,
+         regexTest},
+        {"regex",
+         "match",
+         "The first match: the whole match, then each group (empty when it took no part); an empty list if none.",
+         {{"pattern", String}, {"text", String}, {"flags", String, true}},
+         Strings,
+         regexMatch},
+        {"regex",
+         "findAll",
+         "Every match, left to right, not overlapping.",
+         {{"pattern", String}, {"text", String}, {"flags", String, true}},
+         Strings,
+         regexFindAll},
+        {"regex",
+         "replace",
+         "The text with every match replaced; in the replacement $0 is the match, $1 a group, ${name} a named "
+         "group, $ a dollar.",
+         {{"pattern", String}, {"text", String}, {"replacement", String}, {"flags", String, true}},
+         String,
+         regexReplace},
+        {"regex",
+         "split",
+         "The text split at each match.",
+         {{"pattern", String}, {"text", String}, {"flags", String, true}},
+         Strings,
+         regexSplit},
         {"log", "info", "Writes a line to the log (and the editor's console).", {{"message", String}}, Nil, logInfo},
         {"log", "warn", "Writes a warning.", {{"message", String}}, Nil, logWarn},
         {"log", "error", "Writes an error (the script goes on).", {{"message", String}}, Nil, logError},

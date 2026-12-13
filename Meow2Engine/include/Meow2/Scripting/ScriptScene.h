@@ -151,7 +151,9 @@ public:
     void dispatchPhysicsEvents();
 
     /// @brief Calls the game UI's callbacks on each widget's scripts, in order: `onClick()` for a click,
-    ///        `onValueChanged(value)` for a toggle (1 or 0) or a slider. Widgets that are gone are skipped.
+    ///        `onValueChanged(value)` for a toggle (1 or 0), a slider or a drop-down (the chosen index),
+    ///        `onTextChanged(text)` and `onSubmit(text)` for an input field. Copy events are left to the app. Widgets
+    ///        that are gone are skipped.
     /// @param events From GameUi::UiInteraction this frame.
     void dispatchUiEvents(std::span<const GameUi::UiEvent> events);
 

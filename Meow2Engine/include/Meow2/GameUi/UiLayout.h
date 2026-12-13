@@ -48,6 +48,9 @@ struct UiElement
     UiBox clip{};                     ///< What it may draw in: the screen, or less inside a clipping parent.
     float scale = 1.0F;               ///< Screen pixels per canvas unit (canvasScale()).
     std::uint32_t depth = 0;          ///< 0 for a canvas, 1 for its children, and so on.
+    /// @brief Whether it's a pop-up's root (an open drop-down's list), drawn after the rest of its canvas: the elements
+    ///        before it aren't its parents, whatever their depth.
+    bool popup = false;
 };
 
 /// @brief A canvas's pixels per unit on a screen of this size.
@@ -79,7 +82,9 @@ arrangeGroup(const UiLayoutGroup& group, const UiUnitRect& parent,
 ///
 /// A canvas is an entity with a UiCanvas (and no parent with one); its box is the whole screen. Its elements are the
 /// descendants with a UiRect reached through others with a UiRect: an entity without one breaks the chain. A text that
-/// clips (UiOverflow::Clip) clips only itself.
+/// clips (UiOverflow::Clip) clips only itself. An open drop-down's list (UiDropdown::list) is the exception to the
+/// order: it and everything under it come after the rest of its canvas, unclipped by masks, so the list is drawn and
+/// hit on top.
 /// @param scene        The scene.
 /// @param screenWidth  Pixels.
 /// @param screenHeight Pixels.

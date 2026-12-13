@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <optional>
 #include <QJsonObject>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -262,10 +263,12 @@ private:
     /// @return The pointer, with every press and release of the frame in order (they point into a member, valid
     ///         until the next call); not inside without focus.
     [[nodiscard]] GameUi::UiPointerInput gameUiPointer(std::uint32_t width, std::uint32_t height);
-    /// @brief The game UI's navigation while the game viewport has focus: the arrows and the D-pad move, Enter and the
-    ///        gamepad's South button submit.
-    /// @return This frame's moves and submit; none without focus.
-    [[nodiscard]] GameUi::UiNavigationInput gameUiNavigation() const;
+    /// @brief The game UI's navigation and text editing while the game viewport has focus: the arrows and the D-pad
+    ///        move, Enter and the gamepad's South button submit, Escape and East cancel; typed text, the editing keys
+    ///        and Ctrl+A/C/X/V, with the clipboard's text on a paste.
+    /// @return This frame's input (its text points into the InputSystem and a member, valid until the next frame);
+    ///         none without focus.
+    [[nodiscard]] GameUi::UiNavigationInput gameUiNavigation();
 
     ViewportControllerDeps m_deps;
     DebugTools m_debugTools;     ///< The debug.* and stats.frame commands; applied to the renderer each frame.
@@ -299,6 +302,7 @@ private:
     std::optional<GameUi::UiRect> m_rectLast;      ///< The last settings the drag previewed.
     std::vector<GameUi::UiPointerEdge>
         m_gameUiEdges;                    ///< gameUiPointer()'s edges, this frame's left presses and releases.
+    std::string m_gameUiClipboard;        ///< gameUiNavigation()'s clipboard text on a paste, this frame.
     std::optional<Input::Vec2> m_uiPress; ///< Where a press that may be a click went down (logical pixels).
     bool m_uiPressToggle = false;         ///< Ctrl was held at it.
     std::uint64_t m_shotSerial = 0;       ///< Screenshots asked for (`viewport.screenshot`).

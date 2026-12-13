@@ -48,6 +48,9 @@ struct UiQuad
     Math::Color outlineColor{0.0F, 0.0F, 0.0F, 1.0F}; ///< Text: the outline's colour.
     UiBox clip{};                                     ///< Nothing is drawn outside this, screen pixels.
     std::uint32_t entity = 0;                         ///< The element's runtime number (for picking).
+    float dilate = 0.0F;   ///< Text: how far the letters' edge moves out, screen pixels (bold); 0 none.
+    float slant = 0.0F;    ///< Text: horizontal shift per pixel above the baseline (italic); 0 upright.
+    float baseline = 0.0F; ///< Text: the baseline's height on screen, pixels (what italic slants around).
 };
 
 /// @brief A texture as the UI sees it: where shaders find it and its size. Plain data.
@@ -78,8 +81,17 @@ using UiFontLookup = std::function<std::optional<UiFont>(AssetId)>;
 /// @return `255 / 128 × spread × pixelSize / sdfSize` (the shader's scale from the sampled value to pixels).
 [[nodiscard]] float textDistanceScale(const Assets::FontData& font, float pixelSize) noexcept;
 
+/// @brief Lays out an element's text exactly as buildUiQuads() draws it (its size, box, alignment and rich text).
+/// @param text     The element's text.
+/// @param element  The element, laid out.
+/// @param fonts    Finds the text's font.
+/// @param[out] out The layout, relative to the element's top-left corner; cleared first.
+/// @return False when the font can't be had (`out` is then empty).
+bool layoutElementText(const UiText& text, const UiElement& element, const UiFontLookup& fonts, UiTextLayout& out);
+
 /// @brief The quads that draw the elements, in their order: for each, its UiImage, then its UiText (shadow first,
-///        then the glyphs).
+///        then the glyphs; underlines and strikethroughs after their glyphs). The text element of the input field
+///        being edited also gets its selection (behind the text) and its blinking caret (UiStates::editing).
 /// @param scene    The scene the elements are from.
 /// @param elements From layoutUi().
 /// @param textures Finds images' textures.

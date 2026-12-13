@@ -21,6 +21,8 @@ meow2_add_test_suite(
         Core/ProcessTests.cpp
         Core/Profiling/ProfileTests.cpp
         Core/ResultTests.cpp
+        Core/Text/RegexTests.cpp
+        Core/Text/Utf8Tests.cpp
         Core/Time/FixedTimestepTests.cpp
         Core/Time/FrameClockTests.cpp
         Core/Time/GameLoopTests.cpp
@@ -219,9 +221,11 @@ meow2_add_test_suite(
     SOURCES
         GameUi/UiComponentsTests.cpp
         GameUi/UiDrawTests.cpp
+        GameUi/UiInputTests.cpp
         GameUi/UiLayoutTests.cpp
         GameUi/UiRectEditTests.cpp
         GameUi/UiTestScene.h
+        GameUi/UiRichTextTests.cpp
         GameUi/UiTextTests.cpp
         GameUi/UiWidgetsTests.cpp)
 target_include_directories(Meow2EngineGameUiTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

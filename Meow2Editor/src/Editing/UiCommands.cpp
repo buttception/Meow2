@@ -5,6 +5,7 @@
 #include "Editing/SceneEditor.h"
 
 #include <Meow2/Core/Assert.h>
+#include <Meow2/Core/Text/Regex.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/GameUi/UiLayout.h>
 #include <Meow2/GameUi/UiRectEdit.h>
@@ -73,7 +74,7 @@ QJsonObject kindSchema()
 {
     QJsonObject schema = propertySchema(u"string"_s, u"What to make."_s);
     schema.insert(u"enum", QJsonArray{u"canvas"_s, u"image"_s, u"text"_s, u"rect"_s, u"button"_s, u"toggle"_s,
-                                      u"slider"_s, u"progressBar"_s});
+                                      u"slider"_s, u"progressBar"_s, u"inputField"_s, u"scrollView"_s, u"dropdown"_s});
     return schema;
 }
 
@@ -224,6 +225,112 @@ void SceneEditor::makeWidget(entt::entity element, const QString& kind)
         handleTint.target = slider.handle;
         registry.emplace<UiColorTint>(element, handleTint);
     }
+    else if (kind == u"inputField")
+    {
+        registry.emplace<UiRect>(element, UiRect{.width = 300.0F, .height = 40.0F});
+        registry.emplace<UiImage>(element, UiImage{.color = c_white});
+        registry.emplace<UiColorTint>(element, c_buttonTint);
+        // Text and placeholder fill it, 10 units in from each side.
+        UiRect inside = c_fill;
+        inside.width = -20.0F;
+        inside.height = -8.0F;
+        UiInputField field;
+        field.placeholder = label(element, inside, "Enter text...", UiAlignX::Left);
+        registry.get<UiText>(field.placeholder).color = grey(0.45F);
+        registry.get<Scene::NameComponent>(field.placeholder).name = "Placeholder";
+        field.textElement = label(element, inside, "", UiAlignX::Left);
+        registry.get<UiText>(field.textElement).richText = false;
+        registry.get<Scene::NameComponent>(field.textElement).name = "Text";
+        field.selectionColor = Math::Color{.r = 0.75F, .g = 0.02F, .b = 0.02F, .a = 0.5F};
+        registry.emplace<UiInputField>(element, field);
+    }
+    else if (kind == u"scrollView")
+    {
+        // A masked panel whose content (a column of children) scrolls up and down, with a bar on its right.
+        registry.emplace<UiRect>(element, UiRect{.width = 300.0F, .height = 200.0F});
+        registry.emplace<UiImage>(element, UiImage{.color = c_panel});
+        registry.emplace<UiMask>(element);
+        UiScrollRect scroll;
+        scroll.content = part(element, "Content",
+                              UiRect{.anchorMinX = 0.0F,
+                                     .anchorMinY = 1.0F,
+                                     .anchorMaxX = 1.0F,
+                                     .anchorMaxY = 1.0F,
+                                     .pivotY = 1.0F,
+                                     .x = -7.0F,
+                                     .width = -14.0F,
+                                     .height = 400.0F});
+        registry.emplace<UiLayoutGroup>(scroll.content, UiLayoutGroup{.kind = UiLayoutKind::Vertical,
+                                                                      .paddingLeft = 8.0F,
+                                                                      .paddingRight = 8.0F,
+                                                                      .paddingTop = 8.0F,
+                                                                      .paddingBottom = 8.0F,
+                                                                      .spacing = 8.0F});
+        UiSlider bar{.value = 1.0F, .direction = UiDirection::BottomToTop};
+        const entt::entity barEntity = part(element, "Scrollbar",
+                                            UiRect{.anchorMinX = 1.0F,
+                                                   .anchorMinY = 0.0F,
+                                                   .anchorMaxX = 1.0F,
+                                                   .anchorMaxY = 1.0F,
+                                                   .pivotX = 1.0F,
+                                                   .width = 12.0F,
+                                                   .height = 0.0F});
+        registry.emplace<UiImage>(barEntity, UiImage{.color = c_track});
+        bar.handle =
+            part(barEntity, "Handle", UiRect{.anchorMinX = 0.0F, .anchorMaxX = 1.0F, .width = 0.0F, .height = 40.0F});
+        registry.emplace<UiImage>(bar.handle, UiImage{.color = c_white});
+        registry.emplace<UiSlider>(barEntity, bar);
+        UiColorTint handleTint = c_knobTint;
+        handleTint.target = bar.handle;
+        registry.emplace<UiColorTint>(barEntity, handleTint);
+        scroll.verticalBar = barEntity;
+        registry.emplace<UiScrollRect>(element, scroll);
+    }
+    else if (kind == u"dropdown")
+    {
+        registry.emplace<UiRect>(element, UiRect{.width = 300.0F, .height = 40.0F});
+        registry.emplace<UiImage>(element, UiImage{.color = c_white});
+        registry.emplace<UiColorTint>(element, c_buttonTint);
+        UiRect captionRect = c_fill;
+        captionRect.x = -10.0F;
+        captionRect.width = -60.0F;
+        UiDropdown dropdown{.options = {"Option A", "Option B", "Option C"}};
+        dropdown.caption = label(element, captionRect, "Option A", UiAlignX::Left);
+        registry.get<Scene::NameComponent>(dropdown.caption).name = "Caption";
+        UiRect arrowRect = c_fill;
+        arrowRect.anchorMinX = 1.0F;
+        arrowRect.pivotX = 1.0F;
+        arrowRect.x = -10.0F;
+        arrowRect.width = 20.0F;
+        registry.get<Scene::NameComponent>(label(element, arrowRect, "v", UiAlignX::Center)).name = "Arrow";
+        // The list hangs under the drop-down, hidden until it opens; its items are copies of the hidden template.
+        UiRect listRect{.anchorMinX = 0.0F,
+                        .anchorMinY = 0.0F,
+                        .anchorMaxX = 1.0F,
+                        .anchorMaxY = 0.0F,
+                        .pivotY = 1.0F,
+                        .width = 0.0F,
+                        .height = 0.0F,
+                        .order = 100,
+                        .visible = false};
+        dropdown.list = part(element, "List", listRect);
+        registry.emplace<UiImage>(dropdown.list, UiImage{.color = c_panel});
+        UiRect itemRect{.anchorMinX = 0.0F,
+                        .anchorMinY = 1.0F,
+                        .anchorMaxX = 1.0F,
+                        .anchorMaxY = 1.0F,
+                        .pivotY = 1.0F,
+                        .width = 0.0F,
+                        .height = 36.0F,
+                        .visible = false};
+        dropdown.itemTemplate = part(dropdown.list, "Item", itemRect);
+        registry.emplace<UiImage>(dropdown.itemTemplate, UiImage{.color = c_white});
+        registry.emplace<UiColorTint>(dropdown.itemTemplate, c_buttonTint);
+        UiRect itemLabel = c_fill;
+        itemLabel.width = -20.0F;
+        label(dropdown.itemTemplate, itemLabel, "Option", UiAlignX::Left);
+        registry.emplace<UiDropdown>(element, dropdown);
+    }
     else // progressBar
     {
         registry.emplace<UiRect>(element, UiRect{.width = 300.0F, .height = 20.0F});
@@ -253,7 +360,10 @@ void SceneEditor::registerUiCommands()
              u"`parent`, or the scene's first canvas; a canvas is made first when there's none. Returns its ID and "
              u"the canvas's. Widgets come with their parts: a button with a label, a toggle with a box, a checkmark "
              u"and a "
-             u"label, a slider with a background, a fill and a handle, a progress bar with a background and a fill. "
+             u"label, a slider with a background, a fill and a handle, a progress bar with a background and a fill, an "
+             u"input "
+             u"field with a text and a placeholder, a scroll view with a masked content column and a scrollbar, a "
+             u"drop-down with a caption and a hidden list holding the item template. "
              u"Change fields with component.setField (UiRect, UiImage, UiText, UiSlider, ...)."_s,
          .parameters = objectSchema(
              {{.name = u"kind"_s, .schema = kindSchema(), .required = true},
@@ -324,7 +434,8 @@ void SceneEditor::registerUiCommands()
                 defaultName[0] = defaultName[0].toUpper();
                 element = scene.create(parameters.value(u"name").toString(defaultName).toStdString());
                 m_deps.world.hierarchy().add(element, {}, parent);
-                if (kind == u"button" || kind == u"toggle" || kind == u"slider" || kind == u"progressBar")
+                if (kind == u"button" || kind == u"toggle" || kind == u"slider" || kind == u"progressBar" ||
+                    kind == u"inputField" || kind == u"scrollView" || kind == u"dropdown")
                 {
                     makeWidget(element, kind);
                 }
@@ -395,6 +506,80 @@ void SceneEditor::registerUiCommands()
                 result.insert(u"value"_s, *value);
             }
             return CommandOutcome{.result = result}; // the game's state: nothing to undo (Stop puts it back)
+        });
+
+    add({.name = u"regex.test"_s,
+         .description =
+             u"Tries one of the engine's regular expressions (the ones UiInputField's characterPattern and "
+             u"validPattern and scripts' regex module use: linear time, no backreferences) on a text: whether it "
+             u"matches the whole text and anywhere in it, the first match's groups, every match, and the text with "
+             u"matches replaced when `replacement` is given. A pattern that doesn't compile is an error saying where."_s,
+         .kind = CommandKind::Query,
+         .parameters = objectSchema(
+             {{.name = u"pattern"_s, .schema = propertySchema(u"string"_s, u"The pattern."_s), .required = true},
+              {.name = u"text"_s, .schema = propertySchema(u"string"_s, u"The text to try it on."_s), .required = true},
+              {.name = u"flags"_s,
+               .schema =
+                   propertySchema(u"string"_s, u"Any of i (ignore case), m (multiline), s (dot matches newlines)."_s),
+               .required = false},
+              {.name = u"replacement"_s,
+               .schema =
+                   propertySchema(u"string"_s, u"A replacement: $0 the match, $1 a group, ${name} a named group."_s),
+               .required = false}})},
+        [](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            Text::RegexOptions options;
+            for (const QChar flag : parameters.value(u"flags").toString())
+            {
+                if (flag == u'i')
+                {
+                    options.ignoreCase = true;
+                }
+                else if (flag == u'm')
+                {
+                    options.multiline = true;
+                }
+                else if (flag == u's')
+                {
+                    options.dotAll = true;
+                }
+                else
+                {
+                    return fail(ErrorCode::InvalidArgument, "flags: use i, m or s");
+                }
+            }
+            const Result<Text::Regex> regex =
+                Text::Regex::compile(parameters.value(u"pattern").toString().toStdString(), options);
+            if (!regex)
+            {
+                return Unexpected<Error>{regex.error()};
+            }
+            const std::string text = parameters.value(u"text").toString().toStdString();
+            QJsonArray groups;
+            if (const std::optional<Text::RegexMatch> first = regex->search(text))
+            {
+                for (std::size_t i = 0; i < first->groupCount(); ++i)
+                {
+                    groups.append(first->groupSpan(i).matched()
+                                      ? QJsonValue{QString::fromStdString(std::string{first->group(i)})}
+                                      : QJsonValue{});
+                }
+            }
+            QJsonArray all;
+            for (const Text::RegexMatch& match : regex->findAll(text, 1000))
+            {
+                all.append(QString::fromStdString(std::string{match.text()}));
+            }
+            QJsonObject result{{u"matchesWhole"_s, regex->matchWhole(text).has_value()},
+                               {u"found"_s, !groups.isEmpty()},
+                               {u"groups"_s, groups},
+                               {u"all"_s, all}};
+            if (parameters.contains(u"replacement"))
+            {
+                result.insert(u"replaced"_s, QString::fromStdString(regex->replace(
+                                                 text, parameters.value(u"replacement").toString().toStdString())));
+            }
+            return CommandOutcome{.result = result};
         });
 
     add({.name = u"ui.layout"_s,

@@ -8,12 +8,21 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-13
+
+M12, game UI: a UI drawn over the game, made of entities, with text, images, layout, every common widget including text input, scrolling and drop-downs, rich text, and a regex engine for checking what players type.
+
 ### Added
 - Game UI: a UI drawn over the game, made of entities with UI components, so it is saved in scenes, edited in the Inspector and built by agents. A `UiCanvas` scales with the screen from a reference resolution; `UiRect` places elements with anchors and a pivot; `UiImage` draws a texture or a colour, optionally 9-sliced; `UiText` draws crisp text at any size from distance-field fonts, with alignment, wrapping, outlines and shadows; `UiLayoutGroup` arranges children in rows, columns or grids. Drawn by the editor's game viewport and Meow2Renderer. (#287)
 - Fonts: `.ttf` and `.otf` files in a project are font assets, cooked into distance-field atlases through stb_truetype; extra characters are set in their `.meta`. The engine's default UI font is Barlow Semi Condensed. (#287)
 - Editor: Edit → Create UI (canvas, image, text, rect); fonts in the Assets dock; agents get `ui.create`, `ui.layout` and `font.info` over MCP. Scripts change text with `entity:setText` (C#: `Entity.SetText`). (#287)
 - Game UI widgets: buttons, toggles, sliders and progress bars, clicked and dragged with the mouse or reached with the arrow keys, Enter and a gamepad's D-pad; colour tints for hover, press, focus and disabled. Scripts hear `onClick()` and `onValueChanged(value)` and use `uiValue`, `setUiValue` and `setInteractable` (Lua and C#). In the editor's Play the game view's UI responds; Edit → Create UI makes each widget with its parts, and agents press widgets with `ui.press`. (#289)
 - Editor: Unity-style canvas editing. The toolbar's UI button (or F on a UI element) shows the game UI flat in the editor viewport, zoomed and panned; the Rect tool moves, resizes, re-pivots and re-anchors the selected element (Shift, Alt and Ctrl to keep proportions, resize around the centre and snap), and the Inspector has Unity's anchor preset grid. Agents get `ui.setRect`, `ui.anchorPreset` and `viewport.setUiView`. (#289)
+- Input fields: click and type, with a blinking caret, selection by dragging, Shift + arrows or Ctrl + A, word jumps, Home and End, copy, cut and paste, Enter to submit and Escape to cancel. A field can take only numbers, a PIN or letters and digits, hide a password, cap its length, filter typed characters with a regex and check its whole text against another. Scripts hear `onTextChanged(text)` and `onSubmit(text)`. (#291)
+- Scroll views: content clipped to a mask, scrolled by the mouse wheel, by dragging, by scrollbars and by moving the focus with the keys. Drop-downs: a list of options opened under a caption and picked with the mouse or keys; scripts hear `onValueChanged(index)` and change the options with `setOptions`. Sliders follow the mouse wheel, and any widget can name its up, down, left and right neighbours. (#291)
+- Rich text: `<color=#ff8000>`, `<b>`, `<i>`, `<u>`, `<s>`, `<size=…>`, `<alpha=…>`, `<br>` and `<noparse>` in any text, as in TextMeshPro; bold and italic come from the same font. (#291)
+- Regular expressions that can't hang the game: the engine's own regex runs in time proportional to the text whatever the pattern, so patterns from players and files are safe. Scripts get `regex.test`, `match`, `findAll`, `replace` and `split` (C#: `Meow2.Regex`), with named groups and `i`, `m`, `s` flags. (#291)
+- Editor: Edit → Create UI makes input fields, scroll views and drop-downs with their parts; the game view in Play takes typed text, the wheel and the clipboard. Agents get the new `ui.create` kinds and `regex.test` to try a pattern. (#291)
 
 ## [0.12.0] — 2026-12-06
 

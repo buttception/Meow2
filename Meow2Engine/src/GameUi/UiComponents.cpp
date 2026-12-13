@@ -67,7 +67,8 @@ void registerUiComponents(Scene::ComponentRegistry& registry)
                                field<T>("outlineColor", [](T& c) -> auto& { return c.outlineColor; }),
                                field<T>("shadowX", [](T& c) -> auto& { return c.shadowX; }),
                                field<T>("shadowY", [](T& c) -> auto& { return c.shadowY; }),
-                               field<T>("shadowColor", [](T& c) -> auto& { return c.shadowColor; })}));
+                               field<T>("shadowColor", [](T& c) -> auto& { return c.shadowColor; }),
+                               field<T>("richText", [](T& c) -> auto& { return c.richText; })}));
 
     using G = UiLayoutGroup;
     registry.add(component<G>("UiLayoutGroup", 1,
@@ -127,5 +128,52 @@ void registerUiComponents(Scene::ComponentRegistry& registry)
                                field<N>("selected", [](N& c) -> auto& { return c.selected; }),
                                field<N>("disabled", [](N& c) -> auto& { return c.disabled; }),
                                field<N>("fadeDuration", [](N& c) -> auto& { return c.fadeDuration; })}));
+
+    using M = UiMask;
+    registry.add(component<M>("UiMask", 1, {field<M>("enabled", [](M& c) -> auto& { return c.enabled; })}));
+
+    using V = UiNavigation;
+    registry.add(component<V>("UiNavigation", 1,
+                              {field<V>("up", [](V& c) -> auto& { return c.up; }),
+                               field<V>("down", [](V& c) -> auto& { return c.down; }),
+                               field<V>("left", [](V& c) -> auto& { return c.left; }),
+                               field<V>("right", [](V& c) -> auto& { return c.right; })}));
+
+    using F = UiInputField;
+    registry.add(component<F>("UiInputField", 1,
+                              {field<F>("text", [](F& c) -> auto& { return c.text; }),
+                               field<F>("textElement", [](F& c) -> auto& { return c.textElement; }),
+                               field<F>("placeholder", [](F& c) -> auto& { return c.placeholder; }),
+                               field<F>("contentType", [](F& c) -> auto& { return c.contentType; }),
+                               field<F>("lineType", [](F& c) -> auto& { return c.lineType; }),
+                               field<F>("characterLimit", [](F& c) -> auto& { return c.characterLimit; }),
+                               field<F>("characterPattern", [](F& c) -> auto& { return c.characterPattern; }),
+                               field<F>("validPattern", [](F& c) -> auto& { return c.validPattern; }),
+                               field<F>("valid", [](F& c) -> auto& { return c.valid; }),
+                               field<F>("readOnly", [](F& c) -> auto& { return c.readOnly; }),
+                               field<F>("interactable", [](F& c) -> auto& { return c.interactable; }),
+                               field<F>("caretColor", [](F& c) -> auto& { return c.caretColor; }),
+                               field<F>("selectionColor", [](F& c) -> auto& { return c.selectionColor; })}));
+
+    using L = UiScrollRect;
+    registry.add(component<L>("UiScrollRect", 1,
+                              {field<L>("content", [](L& c) -> auto& { return c.content; }),
+                               field<L>("viewport", [](L& c) -> auto& { return c.viewport; }),
+                               field<L>("horizontal", [](L& c) -> auto& { return c.horizontal; }),
+                               field<L>("vertical", [](L& c) -> auto& { return c.vertical; }),
+                               field<L>("scrollX", [](L& c) -> auto& { return c.scrollX; }),
+                               field<L>("scrollY", [](L& c) -> auto& { return c.scrollY; }),
+                               field<L>("wheelSpeed", [](L& c) -> auto& { return c.wheelSpeed; }),
+                               field<L>("horizontalBar", [](L& c) -> auto& { return c.horizontalBar; }),
+                               field<L>("verticalBar", [](L& c) -> auto& { return c.verticalBar; })}));
+
+    using D = UiDropdown;
+    registry.add(component<D>("UiDropdown", 1,
+                              {field<D>("options", [](D& c) -> auto& { return c.options; }),
+                               field<D>("value", [](D& c) -> auto& { return c.value; }),
+                               field<D>("caption", [](D& c) -> auto& { return c.caption; }),
+                               field<D>("list", [](D& c) -> auto& { return c.list; }),
+                               field<D>("itemTemplate", [](D& c) -> auto& { return c.itemTemplate; }),
+                               field<D>("interactable", [](D& c) -> auto& { return c.interactable; })}));
 }
 } // namespace Meow2::GameUi
