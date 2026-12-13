@@ -45,14 +45,7 @@ bool hasExtension(std::string_view path, std::string_view extension)
 /// @brief A language's name, for messages.
 std::string_view languageName(ScriptLanguage language)
 {
-    switch (language)
-    {
-        case ScriptLanguage::Lua:
-            return "Lua";
-        case ScriptLanguage::CSharp:
-            return "C#";
-    }
-    return "?";
+    return scriptLanguageName(language);
 }
 
 /// @brief How many errors errors() keeps.
@@ -103,6 +96,42 @@ bool scriptLanguageAvailable(ScriptLanguage language)
             return MEOW2_SCRIPTING_DOTNET != 0;
     }
     return false;
+}
+
+std::string_view scriptLanguageId(ScriptLanguage language)
+{
+    switch (language)
+    {
+        case ScriptLanguage::Lua:
+            return "lua";
+        case ScriptLanguage::CSharp:
+            return "csharp";
+    }
+    return "?";
+}
+
+std::optional<ScriptLanguage> scriptLanguageFromId(std::string_view id)
+{
+    for (const ScriptLanguage language : {ScriptLanguage::Lua, ScriptLanguage::CSharp})
+    {
+        if (id == scriptLanguageId(language))
+        {
+            return language;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string_view scriptLanguageName(ScriptLanguage language)
+{
+    switch (language)
+    {
+        case ScriptLanguage::Lua:
+            return "Lua";
+        case ScriptLanguage::CSharp:
+            return "C#";
+    }
+    return "?";
 }
 
 /// @brief The runtimes, scripts and instances.
@@ -161,6 +190,13 @@ struct ScriptScene::Impl
     /// @brief Loads a script's text into its language's runtime.
     Result<void> loadScript(AssetId id, ScriptFile& record)
     {
+        // One language per project: a script in the other is an error, not a second runtime (owner decision).
+        if (deps.projectLanguage && *record.language != *deps.projectLanguage)
+        {
+            return fail(ErrorCode::Unsupported,
+                        std::format("{}: this project's scripts are {}; this one is {}", record.path,
+                                    languageName(*deps.projectLanguage), languageName(*record.language)));
+        }
         context.script = record.path;
         context.phase = ScriptPhase::Start;
         switch (*record.language)

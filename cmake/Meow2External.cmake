@@ -480,3 +480,18 @@ if(MEOW2_SCRIPTING_LUA)
     endif()
     set_target_properties(meow2_lua PROPERTIES LINKER_LANGUAGE CXX FOLDER "External")
 endif()
+
+# ---- zstd (game package compression; techstack.md §4, §15) ----------------------------------------------------------
+# Built from its sources, without its CMake project (install rules, programs and options of its own), outside the
+# engine's warnings. Only the library: no dictionary builder, no legacy formats, no multithreading (the packager
+# compresses files in parallel on our JobSystem instead). ZSTD_DISABLE_ASM leaves out its x86-64 assembly decoder, so
+# every compiler builds the same C code. Its memory goes through the engine's tracker by its custom allocator
+# functions (MemTag::Assets). Only src/Platform/FileSystem/ includes it.
+set(meow2ZstdDir "${PROJECT_SOURCE_DIR}/external/zstd/lib")
+meow2_require_submodule(zstd "${PROJECT_SOURCE_DIR}/external/zstd")
+file(GLOB meow2ZstdSources CONFIGURE_DEPENDS
+    "${meow2ZstdDir}/common/*.c" "${meow2ZstdDir}/compress/*.c" "${meow2ZstdDir}/decompress/*.c")
+add_library(meow2_zstd STATIC ${meow2ZstdSources})
+target_include_directories(meow2_zstd SYSTEM PUBLIC "${meow2ZstdDir}")
+target_compile_definitions(meow2_zstd PUBLIC ZSTD_DISABLE_ASM=1)
+set_target_properties(meow2_zstd PROPERTIES FOLDER "External")

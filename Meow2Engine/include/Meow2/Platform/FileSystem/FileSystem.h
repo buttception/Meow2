@@ -2,7 +2,7 @@
 
 /// @file
 /// @brief FileSystem: files by virtual path (`assets/textures/cat.png`), with the composition root deciding what each
-///        mount (`assets`, `save`, …) is: a folder now, a game package or Android's assets later.
+///        mount (`assets`, `save`, …) is: a folder or a game package (`.m2pak`); Android's assets later.
 ///
 /// @code
 /// Meow2::FileSystem::FileSystem files{engineLog};
@@ -28,6 +28,8 @@
 
 namespace Meow2::FileSystem
 {
+class Package;
+
 /// @brief Whether files under a mount may be written.
 enum class MountAccess : std::uint8_t
 {
@@ -52,12 +54,13 @@ struct DirectoryEntry
 /// ErrorCode::InvalidArgument: an empty path, a leading `/`, `\`, `:`, empty components (`a//b`), and `.` or `..`,
 /// so no path can leave its mount. A path whose mount isn't mounted is ErrorCode::NotFound.
 ///
-/// **Mounts** are given by the composition root: today native folders (mountDirectory()); game packages (M13) and
-/// Android assets (M15) will be further kinds of mount with the same paths, so game code doesn't change.
+/// **Mounts** are given by the composition root: native folders (mountDirectory()) and game packages, read-only
+/// (mountPackage()); Android assets (M15) will be a further kind of mount with the same paths, so game code doesn't
+/// change.
 /// @par Thread safety
 /// Thread-safe. Reads, writes and queries may run on any thread at once (jobs load assets); they look up the mount
 /// under a shared lock and do the file I/O without holding it. mountDirectory() and unmount() take the lock
-/// exclusively. Two threads writing the same file at once is still a race on the file itself (last rename wins).
+/// exclusively (mountPackage() too). Two threads writing the same file at once is still a race on the file itself (last rename wins).
 /// @par Lifetime
 /// The Logger must outlive the FileSystem.
 class FileSystem
@@ -83,6 +86,16 @@ public:
     ///         exist, ErrorCode::AlreadyExists if the name is taken.
     [[nodiscard]] Result<void> mountDirectory(std::string_view name, const std::filesystem::path& directory,
                                               MountAccess access = MountAccess::ReadOnly);
+
+    /// @brief Makes a game package, or one folder of it, available as `<name>/…`, read-only: writeFile() is
+    ///        ErrorCode::AccessDenied and nativePath() ErrorCode::Unsupported under it.
+    /// @param name    The mount name: letters, digits, `_` and `-`.
+    /// @param package The opened package (Package::open()); the mount shares it.
+    /// @param folder  A folder of the package to mount (no trailing `/`), or empty for all of it.
+    /// @return Nothing, or ErrorCode::InvalidArgument for a bad name or a null package, ErrorCode::NotFound if the
+    ///         folder isn't in the package, ErrorCode::AlreadyExists if the name is taken.
+    [[nodiscard]] Result<void> mountPackage(std::string_view name, std::shared_ptr<const Package> package,
+                                            std::string_view folder = {});
 
     /// @brief Removes a mount. Paths under it are ErrorCode::NotFound afterwards.
     /// @param name The mount name.
@@ -136,7 +149,8 @@ public:
 
     /// @brief The native path a virtual path maps to, e.g. for the editor or external tools.
     /// @param path A virtual path (the file doesn't have to exist).
-    /// @return The native path, or ErrorCode::InvalidArgument or ErrorCode::NotFound (no such mount).
+    /// @return The native path, or ErrorCode::InvalidArgument, ErrorCode::NotFound (no such mount) or
+    ///         ErrorCode::Unsupported (the mount is a package: its files have no native path).
     [[nodiscard]] Result<std::filesystem::path> nativePath(std::string_view path) const;
 
 private:

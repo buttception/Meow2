@@ -137,7 +137,8 @@ protected:
                                 }
                                 return found->second;
                             },
-                            .dotnet = m_dotnet.get()});
+                            .dotnet = m_dotnet.get(),
+                            .projectLanguage = m_projectLanguage});
     }
 
     /// @brief Whether any error contains a text.
@@ -167,6 +168,7 @@ protected:
     ScriptPhysics m_physics{};                  ///< The physics scripts see (set by the physics tests).
     ScriptAudio m_scriptAudio{};                ///< The sound scripts hear (set by the audio tests).
     std::unique_ptr<DotNetLibrary> m_dotnet;    ///< C# fixtures' runtime (started by the first C# script).
+    std::optional<ScriptLanguage> m_projectLanguage; ///< The project's one language; unset: every language runs.
 };
 
 /// @brief The contract in Lua: skipped in a build without it.
@@ -537,6 +539,37 @@ TEST_F(LuaScriptTest, UnknownLanguageWarns)
     ASSERT_EQ(report.size(), 1U);
     EXPECT_NE(report[0].find("Scripts/Thing.py"), std::string::npos) << report[0];
     EXPECT_EQ(scene->instanceCount(), 1U);
+}
+
+// #292 T9: a project's scripts are in its one language: a script in the other is reported and makes no instance;
+//          the ids and names of the languages round-trip.
+TEST_F(LuaScriptTest, OnlyTheProjectLanguage)
+{
+    const AssetId lua = addScript("Scripts/Mover.lua", "return {}");
+    const AssetId csharp = addScript("Scripts/Mover.cs", "public class Mover : Script {}");
+    make("A", {lua, csharp});
+
+    m_projectLanguage = ScriptLanguage::Lua;
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_EQ(report.size(), 1U);
+    EXPECT_NE(report[0].find("Scripts/Mover.cs"), std::string::npos) << report[0];
+    EXPECT_NE(report[0].find("this project's scripts are Lua"), std::string::npos) << report[0];
+    EXPECT_EQ(scene->instanceCount(), 1U);
+
+    m_projectLanguage = ScriptLanguage::CSharp;
+    scene = scripts();
+    const std::vector<std::string> other = scene->build();
+    EXPECT_TRUE(std::ranges::any_of(other, [](const std::string& line)
+                                    { return line.find("Scripts/Mover.lua") != std::string::npos; }));
+
+    for (const ScriptLanguage language : {ScriptLanguage::Lua, ScriptLanguage::CSharp})
+    {
+        EXPECT_EQ(scriptLanguageFromId(scriptLanguageId(language)), language);
+    }
+    EXPECT_EQ(scriptLanguageId(ScriptLanguage::CSharp), "csharp");
+    EXPECT_EQ(scriptLanguageName(ScriptLanguage::CSharp), "C#");
+    EXPECT_FALSE(scriptLanguageFromId("Lua").has_value()); // ids are exact
 }
 
 // #276 T12: the Lua state's memory is counted under MemTag::Scripting (with memory tracking).
