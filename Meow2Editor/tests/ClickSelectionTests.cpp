@@ -2,8 +2,7 @@
 /// @brief Tests for ClickSelection: what a click in the editor viewport selects from the surfaces under it.
 
 #include "Editing/ClickSelection.h"
-#include "Viewports/EditorRenderer.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Scene/Scene.h>

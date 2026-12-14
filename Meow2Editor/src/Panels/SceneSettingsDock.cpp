@@ -44,7 +44,7 @@ QString labelFor(const QString& name)
 }
 } // namespace
 
-SceneSettingsDock::SceneSettingsDock(EditorCommandRegistry& commands, const EditorWorld& world, Log::Logger& log,
+SceneSettingsDock::SceneSettingsDock(EditorCommandRegistry& commands, const GameWorld& world, Log::Logger& log,
                                      QWidget* parent)
     : QDockWidget(u"Scene settings"_s, parent)
     , m_commands(commands)

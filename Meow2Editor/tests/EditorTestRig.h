@@ -15,7 +15,7 @@
 #include "EditorMainWindow.h"
 #include "Project/SceneDocument.h"
 #include "QtTestApplication.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Audio/AudioComponents.h>
 #include <Meow2/Audio/AudioSystem.h>
@@ -176,7 +176,7 @@ protected:
         return registry;
     }();
     /// @brief Without a GPU: entities and cameras only.
-    Editor::EditorWorld m_world{
+    Editor::GameWorld m_world{
         {.ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = m_assets, .log = m_log}};
     /// @brief The edit commands, as the editor makes them.
     Editor::SceneEditor m_sceneEditor{

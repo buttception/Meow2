@@ -8,6 +8,7 @@
 #include "Meow2/Core/Version.h"
 #include "Meow2/Packaging/ProjectFile.h"
 #include "Meow2/Platform/FileSystem/FileSystem.h"
+#include "Meow2/Scripting/DotNetLibrary.h"
 
 #include <toml++/toml.h>
 
@@ -91,6 +92,80 @@ Result<void> collect(const FileSystem::FileSystem& files, const std::string& fol
         }
     }
     return {};
+}
+
+/// @brief The asset ID in a `.meta` file's text.
+Result<AssetId> metaId(std::string_view text, std::string_view metaPath)
+{
+    toml::parse_result parsed = toml::parse(text);
+    if (!parsed)
+    {
+        return fail(ErrorCode::ParseError, std::format("{}: {}", metaPath, parsed.error().description()));
+    }
+    Result<Uuid> uuid = Uuid::parse(parsed.table()["id"].value_or(std::string_view{}));
+    if (!uuid)
+    {
+        return fail(ErrorCode::ParseError, std::format("{}: no valid id", metaPath));
+    }
+    return AssetId::fromUuid(*uuid);
+}
+
+/// @brief A file made while packing (a compiled script), stored as it is given.
+struct MadeFile
+{
+    std::string packagePath;      ///< Stored under this path.
+    std::vector<std::byte> bytes; ///< Its contents.
+};
+
+/// @brief Compiles a C# project's scripts for the package and takes their sources out of `sources`.
+/// @return The assemblies to store (the API's first), or every compile error.
+Result<std::vector<MadeFile>> compileCSharp(FileSystem::FileSystem& files, std::vector<SourceFile>& sources,
+                                            Scripting::DotNetLibrary& dotnet)
+{
+    std::vector<MadeFile> made;
+    Result<std::vector<std::byte>> api = dotnet.apiImage();
+    if (!api)
+    {
+        return fail(api.error().code, std::format("C# scripts can't be compiled: {}", api.error().message));
+    }
+    made.push_back({joined(c_packageScriptsFolder, c_packageApiAssembly), std::move(*api)});
+    std::string errors;
+    const std::string projectPrefix = std::format("{}/", c_packageProjectFolder);
+    for (const SourceFile& source : sources)
+    {
+        if (lowerExtension(source.packagePath) != ".cs")
+        {
+            continue;
+        }
+        Result<std::string> metaText = files.readText(source.virtualPath + ".meta");
+        Result<std::string> text = files.readText(source.virtualPath);
+        Result<AssetId> id = metaText ? metaId(*metaText, source.virtualPath + ".meta")
+                                      : Result<AssetId>{fail(ErrorCode::NotFound, std::format("{}: no .meta (open the "
+                                                                                              "project in the editor "
+                                                                                              "once)",
+                                                                                              source.virtualPath))};
+        if (!id || !text)
+        {
+            errors += std::format("{}{}", errors.empty() ? "" : "\n", (!id ? id.error() : text.error()).message);
+            continue;
+        }
+        // Named as the running game knows the file (its project mounted at c_gameMount), for errors and stack traces.
+        const std::string gamePath =
+            joined(c_gameMount, std::string_view{source.packagePath}.substr(projectPrefix.size()));
+        Result<std::vector<std::byte>> image = dotnet.compile(*id, gamePath, *text);
+        if (!image)
+        {
+            errors += std::format("{}{}", errors.empty() ? "" : "\n", image.error().message);
+            continue;
+        }
+        made.push_back({joined(c_packageScriptsFolder, std::format("{}.dll", id->uuid())), std::move(*image)});
+    }
+    if (!errors.empty())
+    {
+        return fail(ErrorCode::InvalidArgument, std::format("C# scripts don't compile:\n{}", errors));
+    }
+    std::erase_if(sources, [](const SourceFile& source) { return lowerExtension(source.packagePath) == ".cs"; });
+    return made;
 }
 
 /// @brief A TOML basic string (the manifest's values are names and paths: quotes and backslashes escaped).
@@ -223,6 +298,22 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
         }
     }
 
+    // C# is compiled before anything is written, so a script that doesn't compile leaves no package behind.
+    std::vector<MadeFile> made;
+    if (*project->scriptLanguage == Scripting::ScriptLanguage::CSharp)
+    {
+        if (desc.dotnet == nullptr)
+        {
+            return fail(ErrorCode::Unsupported, "packing a C# project needs .NET to compile its scripts");
+        }
+        Result<std::vector<MadeFile>> compiled = compileCSharp(files, sources, *desc.dotnet);
+        if (!compiled)
+        {
+            return Unexpected<Error>{compiled.error()};
+        }
+        made = std::move(*compiled);
+    }
+
     std::error_code error;
     if (desc.output.has_parent_path())
     {
@@ -250,6 +341,16 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
         !added)
     {
         return Unexpected<Error>{added.error()};
+    }
+
+    for (MadeFile& file : made)
+    {
+        if (Result<void> added = writer->add(std::move(file.packagePath), file.bytes,
+                                             FileSystem::PackageCompression::Zstd, desc.compressionLevel);
+            !added)
+        {
+            return Unexpected<Error>{added.error()};
+        }
     }
 
     // In batches: read the files, compress them in parallel (zstd's high levels are slow), then write them in order.
@@ -326,7 +427,8 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
                                    .compressedFiles = summary->compressedFiles,
                                    .size = summary->size,
                                    .storedSize = summary->storedSize,
-                                   .packageSize = summary->packageSize};
+                                   .packageSize = summary->packageSize,
+                                   .compiledScripts = made.empty() ? 0 : made.size() - 1};
     MEOW2_LOG_INFO(
         log, "Packed {} ({} files, {} compressed): {} bytes into {} ({:.0f} %)", project->name, report.files,
         report.compressedFiles, report.size, report.packageSize,

@@ -1,0 +1,7 @@
+# Meow2 project: Assets/ holds what's imported, Scenes/ the scenes.
+format = "meow2-project"
+version = 1
+name = "LuaGame"
+# Every script of the project is in this language; it can't be changed.
+scriptLanguage = "lua"
+startScene = "Scenes/Main.m2scene"

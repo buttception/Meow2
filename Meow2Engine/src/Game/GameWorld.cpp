@@ -1,10 +1,9 @@
 /// @file
-/// @brief EditorWorld (EditorWorld.h).
-
-#include "Viewports/EditorWorld.h"
+/// @brief GameWorld (GameWorld.h).
 
 #include <Meow2/Assets/Gltf/GltfImporter.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
+#include <Meow2/Game/GameWorld.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Scene/Camera.h>
 
@@ -17,15 +16,15 @@
 #include <string>
 #include <unordered_set>
 
-namespace Meow2::Editor
+namespace Meow2::Game
 {
-EditorWorld::EditorWorld(const EditorWorldDeps& deps)
+GameWorld::GameWorld(const GameWorldDeps& deps)
     : m_deps(deps)
 {
     adopt(makeScene());
 }
 
-EditorWorld::Fresh EditorWorld::makeScene() const
+GameWorld::Fresh GameWorld::makeScene() const
 {
     Fresh fresh;
     fresh.scene = std::make_unique<Scene::Scene>(m_deps.ids, Memory::globalTracker(), m_deps.jobs.threadCount());
@@ -34,7 +33,7 @@ EditorWorld::Fresh EditorWorld::makeScene() const
     return fresh;
 }
 
-void EditorWorld::adopt(Fresh fresh)
+void GameWorld::adopt(Fresh fresh)
 {
     // The old hierarchy goes before its scene (it's connected to the scene's signals).
     m_hierarchy = std::move(fresh.hierarchy);
@@ -51,7 +50,7 @@ void EditorWorld::adopt(Fresh fresh)
     ++m_revision;
 }
 
-Result<void> EditorWorld::buildDefaultScene(Renderer::GpuScene* gpu)
+Result<void> GameWorld::buildDefaultScene(Renderer::GpuScene* gpu)
 {
     // One cube mesh; each colour is its own mesh asset (the same GPU mesh with another material).
     const auto makeMeshAsset = [&](const Math::Color& color, float roughness, std::string name) -> Result<AssetId>
@@ -288,7 +287,7 @@ std::optional<Math::MinMax> spriteBounds(const Scene::Scene& scene, const Render
     return box;
 }
 
-void EditorWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> selected)
+void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> selected)
 {
     m_hierarchy->update();
     if (gpu == nullptr)
@@ -370,8 +369,8 @@ void EditorWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> sele
     gpu->setInstances(m_instances); // only what moved (or changed selection) goes to the GPU
 }
 
-std::vector<GameUi::UiQuad> EditorWorld::buildUi(std::uint32_t width, std::uint32_t height,
-                                                 std::span<const EntityId> selected)
+std::vector<GameUi::UiQuad> GameWorld::buildUi(std::uint32_t width, std::uint32_t height,
+                                               std::span<const EntityId> selected)
 {
     std::vector<GameUi::UiQuad> quads;
     if (width == 0 || height == 0)
@@ -453,12 +452,12 @@ std::vector<GameUi::UiQuad> EditorWorld::buildUi(std::uint32_t width, std::uint3
     return quads;
 }
 
-entt::entity EditorWorld::instanceEntity(std::uint32_t slot) const
+entt::entity GameWorld::instanceEntity(std::uint32_t slot) const
 {
     return slot < m_instanceEntities.size() ? m_instanceEntities[slot] : entt::entity{entt::null};
 }
 
-void EditorWorld::newScene(const FreshGpu& freshGpu, Scene::SceneMode mode)
+void GameWorld::newScene(const FreshGpu& freshGpu, Scene::SceneMode mode)
 {
     if (freshGpu)
     {
@@ -494,7 +493,7 @@ void EditorWorld::newScene(const FreshGpu& freshGpu, Scene::SceneMode mode)
     adopt(std::move(fresh));
 }
 
-Result<Assets::SceneReadReport> EditorWorld::openScene(std::string_view path, const FreshGpu& freshGpu)
+Result<Assets::SceneReadReport> GameWorld::openScene(std::string_view path, const FreshGpu& freshGpu)
 {
     Fresh fresh = makeScene();
     Result<Assets::SceneReadReport> read =
@@ -549,12 +548,12 @@ Result<Assets::SceneReadReport> EditorWorld::openScene(std::string_view path, co
     return read;
 }
 
-Result<void> EditorWorld::saveScene(std::string_view path) const
+Result<void> GameWorld::saveScene(std::string_view path) const
 {
     return Assets::saveScene(m_deps.assets.files(), path, *m_scene, m_deps.components);
 }
 
-Result<std::vector<entt::entity>> EditorWorld::importModel(std::string_view source, Renderer::GpuScene* gpu)
+Result<std::vector<entt::entity>> GameWorld::importModel(std::string_view source, Renderer::GpuScene* gpu)
 {
     Result<Assets::ImportedModel> model = Assets::importGltf(m_deps.assets.files(), source, m_deps.log, &m_deps.jobs);
     if (!model)
@@ -597,7 +596,7 @@ Result<std::vector<entt::entity>> EditorWorld::importModel(std::string_view sour
     return entities;
 }
 
-void EditorWorld::destroyEntities(std::span<const entt::entity> entities)
+void GameWorld::destroyEntities(std::span<const entt::entity> entities)
 {
     ++m_revision;
     // Last first: nodes come after their parents, so children go before the entities they hang under.
@@ -610,7 +609,7 @@ void EditorWorld::destroyEntities(std::span<const entt::entity> entities)
     }
 }
 
-std::optional<Scene::Environment> EditorWorld::environment() const
+std::optional<Scene::Environment> GameWorld::environment() const
 {
     if (!Scene::hasEnvironment(*m_scene))
     {
@@ -619,8 +618,8 @@ std::optional<Scene::Environment> EditorWorld::environment() const
     return Scene::environment(*m_scene);
 }
 
-void EditorWorld::nameMeshes(std::string_view source, const Assets::ImportedModel& model,
-                             std::span<const AssetId> meshIds)
+void GameWorld::nameMeshes(std::string_view source, const Assets::ImportedModel& model,
+                           std::span<const AssetId> meshIds)
 {
     // "Sponza: mesh_12": the model's file name without its folder and extension, then the mesh's own name.
     std::string stem{source.substr(source.find_last_of('/') + 1)};
@@ -651,13 +650,13 @@ void EditorWorld::nameMeshes(std::string_view source, const Assets::ImportedMode
     }
 }
 
-std::vector<EditorWorld::MaterialSlot> EditorWorld::materialSlots(AssetId mesh) const
+std::vector<GameWorld::MaterialSlot> GameWorld::materialSlots(AssetId mesh) const
 {
     const auto found = m_materialSlots.find(mesh);
     return found != m_materialSlots.end() ? found->second : std::vector<MaterialSlot>{};
 }
 
-void EditorWorld::keepCollisionMeshes(const Assets::ImportedModel& model, std::span<const AssetId> meshIds)
+void GameWorld::keepCollisionMeshes(const Assets::ImportedModel& model, std::span<const AssetId> meshIds)
 {
     // All of a mesh's primitives as one triangle list: a Collider uses the whole mesh, whatever its materials.
     for (std::size_t i = 0; i < meshIds.size() && i < model.meshes.size(); ++i)
@@ -676,12 +675,12 @@ void EditorWorld::keepCollisionMeshes(const Assets::ImportedModel& model, std::s
     }
 }
 
-Result<std::string> EditorWorld::snapshot() const
+Result<std::string> GameWorld::snapshot() const
 {
     return Assets::writeScene(*m_scene, m_deps.components);
 }
 
-Result<void> EditorWorld::restore(std::string_view text)
+Result<void> GameWorld::restore(std::string_view text)
 {
     Fresh fresh = makeScene();
     Result<Assets::SceneReadReport> read =
@@ -699,7 +698,7 @@ Result<void> EditorWorld::restore(std::string_view text)
     return {};
 }
 
-std::optional<Math::Sphere> EditorWorld::boundsOf(entt::entity entity) const
+std::optional<Math::Sphere> GameWorld::boundsOf(entt::entity entity) const
 {
     const auto& registry = m_scene->registry();
     if (!registry.valid(entity))
@@ -764,13 +763,13 @@ std::optional<Math::Sphere> EditorWorld::boundsOf(entt::entity entity) const
     return sphereAround(*box);
 }
 
-std::string EditorWorld::meshName(AssetId mesh) const
+std::string GameWorld::meshName(AssetId mesh) const
 {
     const auto found = m_meshNames.find(mesh);
     return found != m_meshNames.end() ? found->second : std::string{};
 }
 
-std::vector<std::pair<AssetId, std::string>> EditorWorld::meshNames() const
+std::vector<std::pair<AssetId, std::string>> GameWorld::meshNames() const
 {
     std::vector<std::pair<AssetId, std::string>> out(m_meshNames.begin(), m_meshNames.end());
     std::ranges::sort(out, [](const auto& a, const auto& b) { return a.second < b.second; });
@@ -798,7 +797,7 @@ std::filesystem::file_time_type newestIn(const std::filesystem::path& folder)
 }
 } // namespace
 
-void EditorWorld::watchModel(std::string_view source, std::span<const AssetId> meshIds)
+void GameWorld::watchModel(std::string_view source, std::span<const AssetId> meshIds)
 {
     const Result<std::filesystem::path> native = m_deps.assets.files().nativePath(source);
     if (!native)
@@ -816,7 +815,7 @@ void EditorWorld::watchModel(std::string_view source, std::span<const AssetId> m
                         .newest = newestIn(folder)});
 }
 
-std::size_t EditorWorld::reloadChangedModels(Renderer::GpuScene* gpu, bool now)
+std::size_t GameWorld::reloadChangedModels(Renderer::GpuScene* gpu, bool now)
 {
     // Twice a second: a look at a model folder's file times costs little, but not at every frame.
     const auto clock = std::chrono::steady_clock::now();
@@ -867,4 +866,4 @@ std::size_t EditorWorld::reloadChangedModels(Renderer::GpuScene* gpu, bool now)
     }
     return reloaded;
 }
-} // namespace Meow2::Editor
+} // namespace Meow2::Game

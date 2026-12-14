@@ -54,6 +54,13 @@ public:
     /// @return Nothing, or the compile or runtime error (with path and line); the code loaded before stays.
     Result<void> load(AssetId script, std::string_view path, std::string_view text);
 
+    /// @brief Loads a script compiled before (DotNetLibrary::compile(), a packed game) and makes it the script's code.
+    /// @param script The script asset.
+    /// @param path   Its path, for messages.
+    /// @param image  Its assembly.
+    /// @return Nothing, or why it doesn't load (not an assembly, no script class, its constructor's error).
+    Result<void> loadImage(AssetId script, std::string_view path, std::span<const std::byte> image);
+
     /// @brief Makes an instance of a loaded script for an entity.
     /// @param script The script (load()ed).
     /// @param entity The entity it drives (its `Entity`).

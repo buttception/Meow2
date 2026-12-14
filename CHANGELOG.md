@@ -11,8 +11,12 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 ### Added
 - Game packages: a whole game in one `.m2pak` file, with a table saying where each file starts and ends. Files are compressed with zstd one by one and unpacked in memory when the game reads them, never extracted to disk; every package is checked when it's opened, so a damaged or cut-off download is caught. The engine reads files from a package exactly as from a folder. (#293)
 - Editor: `project.pack` packs the project's assets, scenes and shaders into `Builds/<name>.m2pak`; `project.setStartScene` picks the scene a game starts in, and `project.info` shows the project's settings. Running the package and exporting a game come next. (#293)
+- Meow2Player plays games: give it a package with `--package <file>`, or put one `.m2pak` beside it. The window takes the game's name, and the start scene runs with physics, scripts, sound and the game UI, drawn from its main camera and driven by the keyboard, mouse and gamepads. Without a game it opens an empty window and says why. (#PRNUM)
+- `Meow2Packer <project folder>` packs a project from the command line, for builds and tests. (#PRNUM)
 
 ### Changed
+- C# scripts are compiled when a game is packed, one assembly per script, so a packed game starts without compiling anything and never loads the C# compiler; a script that doesn't compile stops the pack with its errors. (#PRNUM)
+- The editor's Play and Meow2Player share one engine `Game` module (the world, the renderer and the play session), so a game behaves the same in both. (#PRNUM)
 - One script language per project: a project's scripts are all Lua or all C#, chosen when it's made and never changed. File → New project asks for it, and an older project asks once when it's opened. New scripts are made only in that language, Play runs only those, and scripts in the other one are listed as errors, never deleted. (#293)
 
 ## [0.13.0] — 2026-12-13

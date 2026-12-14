@@ -7,7 +7,7 @@
 #include "Editing/MaterialPreview.h"
 #include "Editing/TextureChannels.h"
 #include "Project/SceneDocument.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Assets/Texture/Image.h>
@@ -938,7 +938,7 @@ void AssetCommands::registerCommands()
                 return Unexpected<Error>{mesh.error()};
             }
             QJsonArray slotList;
-            for (const EditorWorld::MaterialSlot& slot : m_deps.world.materialSlots(*mesh))
+            for (const GameWorld::MaterialSlot& slot : m_deps.world.materialSlots(*mesh))
             {
                 slotList.append(QJsonObject{{u"slot"_s, static_cast<qint64>(slot.slot)},
                                             {u"name"_s, QString::fromStdString(slot.name)}});

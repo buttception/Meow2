@@ -66,7 +66,10 @@ enum class ScriptLanguage : std::uint8_t
 struct ScriptSource
 {
     std::string path; ///< Virtual path, e.g. "project/Assets/Scripts/Spin.lua".
-    std::string text; ///< The file's contents (UTF-8).
+    std::string text; ///< The file's contents (UTF-8); may be empty when `image` is set.
+    /// @brief The script compiled when the game was packed (a C# assembly, DotNetLibrary::compile()); empty: `text`
+    ///        is compiled. Lua scripts are always run from their text.
+    std::vector<std::byte> image{};
 };
 
 /// @brief Reads a script asset's source; the app says how (the editor through its AssetManager).

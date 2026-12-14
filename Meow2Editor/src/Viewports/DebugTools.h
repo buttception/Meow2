@@ -6,6 +6,7 @@
 
 #include "Commands/EditorCommandRegistry.h"
 #include "Commands/EditorSettings.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Time/FrameTimes.h>
@@ -15,16 +16,14 @@
 
 namespace Meow2::Editor
 {
-class EditorRenderer;
-class EditorWorld;
 
 /// @brief What DebugTools uses. Plain data (references); everything must outlive it.
 struct DebugToolsDeps
 {
     EditorCommandRegistry& commands; ///< Where its commands are registered.
     EditorSettings& settings;        ///< Its config file: the choices are saved there (`editor.debug.*`).
-    const EditorWorld& world;        ///< The scene, for its entity count.
-    EditorRenderer* renderer;        ///< Draws the debug views; null without a GPU (the choices are still kept).
+    const GameWorld& world;          ///< The scene, for its entity count.
+    GameRenderer* renderer;          ///< Draws the debug views; null without a GPU (the choices are still kept).
     Log::Logger& log;                ///< Receives settings that couldn't be saved.
 };
 

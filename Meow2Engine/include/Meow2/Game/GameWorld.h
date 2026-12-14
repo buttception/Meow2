@@ -1,7 +1,8 @@
 #pragma once
 
 /// @file
-/// @brief EditorWorld: the scene the editor shows: its entities and transforms, the GPU meshes they draw, and opening,
+/// @brief GameWorld: the scene the editor shows and the Player plays: its entities and transforms, the GPU meshes they
+/// draw, and opening,
 ///        saving and starting scenes.
 
 #include <Meow2/Assets/AssetManager.h>
@@ -39,7 +40,7 @@
 #include <utility>
 #include <vector>
 
-namespace Meow2::Editor
+namespace Meow2::Game
 {
 /// @brief The light a new scene starts with (`scene.new`): a sun 55° high, behind the default main camera (which
 ///        stands on −Z looking +Z, so the sun's azimuth is about 180°), and an exposure for daylight. The engine's
@@ -51,8 +52,8 @@ inline constexpr Scene::Environment c_newSceneEnvironment{.sunElevation = 55.0F,
                                                           .sunIntensity = 3.0F,
                                                           .exposure = 2.5F};
 
-/// @brief What an EditorWorld uses. Plain data; everything must outlive the world.
-struct EditorWorldDeps
+/// @brief What a GameWorld uses. Plain data; everything must outlive the world.
+struct GameWorldDeps
 {
     UuidGenerator& ids;                         ///< Entity and asset IDs.
     Jobs::JobSystem& jobs;                      ///< Runs the transform hierarchy's update.
@@ -109,7 +110,8 @@ spriteBounds(const Scene::Scene& scene, std::span<const Renderer::SpriteQuad> qu
 [[nodiscard]] std::optional<Math::MinMax> spriteBounds(const Scene::Scene& scene, const Renderer::SpriteList& sprites,
                                                        entt::entity under = entt::null);
 
-/// @brief The editor's scene: a `Scene` with its transform hierarchy and the registry's components, and the GPU meshes
+/// @brief The scene of the editor and the Player: a `Scene` with its transform hierarchy and the registry's components,
+/// and the GPU meshes
 ///        its entities draw.
 ///
 /// newScene() starts an empty one (a main camera and an Environment), openScene() and saveScene() read and write
@@ -120,12 +122,12 @@ spriteBounds(const Scene::Scene& scene, std::span<const Renderer::SpriteQuad> qu
 /// Not thread-safe; the main thread (the transform update runs jobs internally).
 /// @par Lifetime
 /// Opening or starting a scene replaces the Scene: references from scene() don't outlive that.
-class EditorWorld
+class GameWorld
 {
 public:
     /// @brief A world with an empty scene.
     /// @param deps What it uses.
-    explicit EditorWorld(const EditorWorldDeps& deps);
+    explicit GameWorld(const GameWorldDeps& deps);
 
     /// @brief Builds the test scene into the current one: a 12 × 12 m ground slab, five coloured cubes and a main
     ///        camera 8 m back. Its meshes are made on the fly (no model files), so it's for tests, not for saving.
@@ -133,7 +135,7 @@ public:
     /// @return Nothing, or the GPU scene's error.
     Result<void> buildDefaultScene(Renderer::GpuScene* gpu);
 
-    /// @brief Gives an empty GPU scene for a new or opened scene (EditorRenderer::resetScene()), or null without a GPU.
+    /// @brief Gives an empty GPU scene for a new or opened scene (GameRenderer::resetScene()), or null without a GPU.
     using FreshGpu = std::function<Renderer::GpuScene*()>;
 
     /// @brief Replaces the scene with a new one: a main camera looking at the origin, and c_newSceneEnvironment.
@@ -337,8 +339,6 @@ public:
         return m_deps.assets;
     }
 
-    /// @brief The triangles of the scene's meshes, for mesh Colliders (kept whenever a model loads or reloads).
-    /// @return Them.
     /// @brief The material assets on the GPU (MeshRenderer::materials overrides): made by update() for the GPU scene it
     ///        gets, emptied with the scene. Material and texture editors tell it what changed.
     /// @return The library, or null before the first update() with a GPU scene (or without a GPU).
@@ -347,6 +347,8 @@ public:
         return m_materialLibrary.get();
     }
 
+    /// @brief The triangles of the scene's meshes, for mesh Colliders (kept whenever a model loads or reloads).
+    /// @return Them.
     [[nodiscard]] const Physics::CollisionMeshes& collisionMeshes() const
     {
         return m_collisionMeshes;
@@ -444,7 +446,7 @@ private:
     /// @param meshIds Its stable mesh IDs, one per mesh.
     void nameMeshes(std::string_view source, const Assets::ImportedModel& model, std::span<const AssetId> meshIds);
 
-    EditorWorldDeps m_deps;
+    GameWorldDeps m_deps;
     std::unique_ptr<Scene::Scene> m_scene;                                  ///< Behind a pointer: Scene can't move.
     std::unique_ptr<Scene::TransformHierarchy> m_hierarchy;                 ///< Likewise; destroyed before the scene.
     Renderer::RenderMeshes m_meshes;                                        ///< Mesh AssetId → GPU mesh and material.
@@ -480,4 +482,4 @@ private:
     Math::Sphere m_bounds{.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};
     std::uint64_t m_revision = 0; ///< revision().
 };
-} // namespace Meow2::Editor
+} // namespace Meow2::Game

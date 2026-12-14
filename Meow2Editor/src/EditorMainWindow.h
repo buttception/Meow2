@@ -5,8 +5,7 @@
 
 #include "Commands/EditorCommandRegistry.h"
 #include "Commands/EditorSettings.h"
-#include "Viewports/EditorRenderer.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 #include "ViewportWidget.h"
 
 #include <Meow2/Audio/AudioSystem.h>
@@ -73,11 +72,11 @@ struct EditorMainWindowDeps
     EditorSettings& settings;          ///< Shown by the settings window.
     const Log::ConsoleBuffer& console; ///< Shown by the console dock.
     Log::Logger& log;                  ///< Receives commands that fail when the user triggers them.
-    EditorWorld& world;                ///< The scene the viewports show.
+    GameWorld& world;                  ///< The scene the viewports show.
     Input::InputSystem& input;         ///< Fed by the viewports' keyboard and mouse (QtInputSource).
-    SceneDocument& document; ///< The project folder and the scene file: titles, recent files, the Assets dock.
-    SceneEditor& editor;     ///< The selection and the edit commands: the Hierarchy and Inspector docks.
-    EditorRenderer* renderer = nullptr; ///< Draws the viewports; null without a GPU (offscreen platform, tests).
+    SceneDocument& document;          ///< The project folder and the scene file: titles, recent files, the Assets dock.
+    SceneEditor& editor;              ///< The selection and the edit commands: the Hierarchy and Inspector docks.
+    GameRenderer* renderer = nullptr; ///< Draws the viewports; null without a GPU (offscreen platform, tests).
     /// Headless: the viewports' fixed size in pixels (ViewportControllerDeps::headlessSize); unset with a window.
     std::optional<std::pair<std::uint32_t, std::uint32_t>> headlessSize = std::nullopt;
     Physics::PhysicsLibrary* physics = nullptr;       ///< For Play; null: Play is refused (tests without physics).

@@ -4,7 +4,7 @@
 #include "Viewports/CaptureTools.h"
 
 #include "Commands/CommandSchema.h"
-#include "Viewports/EditorRenderer.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Assets/Texture/Image.h>
 
@@ -110,7 +110,7 @@ Renderer::FrameFlow flowFromJson(const QJsonObject& json)
     return flow;
 }
 
-CaptureTools::CaptureTools(EditorCommandRegistry& commands, EditorRenderer* renderer, Log::Logger& log)
+CaptureTools::CaptureTools(EditorCommandRegistry& commands, GameRenderer* renderer, Log::Logger& log)
     : m_commands(commands)
     , m_renderer(renderer)
     , m_log(log)

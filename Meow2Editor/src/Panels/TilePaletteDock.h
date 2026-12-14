@@ -6,7 +6,7 @@
 #include "Commands/EditorCommandRegistry.h"
 #include "Editing/SceneEditor.h"
 #include "Editing/TilePainter.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
@@ -29,7 +29,7 @@ struct TilePaletteDockDeps
 {
     EditorCommandRegistry& commands; ///< Runs `tilePalette.set`.
     const SceneEditor& editor;       ///< The selection: the Tilemap shown.
-    const EditorWorld& world;        ///< The scene.
+    const GameWorld& world;          ///< The scene.
     const TilePainter& painter;      ///< The tool and tile, to show which are chosen.
     /// The full-size picture of a texture (by asset ID): AssetCommands::textureMip(texture, 0). Unset: no tiles are
     /// shown, only the tools.

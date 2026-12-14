@@ -53,6 +53,10 @@ target_sources(Meow2Engine
         src/Core/Time/FrameTimes.cpp
         src/Core/Time/GameLoop.cpp
         src/Core/Time/GameLoopConfig.cpp
+        src/Game/GameInput.cpp
+        src/Game/GameRenderer.cpp
+        src/Game/GameSession.cpp
+        src/Game/GameWorld.cpp
         src/GameUi/UiComponents.cpp
         src/GameUi/UiDraw.cpp
         src/GameUi/UiLayout.cpp
@@ -88,6 +92,7 @@ target_sources(Meow2Engine
         src/Graphics/Rhi/RhiDevice.cpp
         src/Math/CameraRig.cpp
         src/Math/SplinePath.cpp
+        src/Packaging/GamePackage.cpp
         src/Packaging/GamePackager.cpp
         src/Packaging/ProjectFile.cpp
         src/Platform/FileSystem/FileSystem.cpp
@@ -170,6 +175,10 @@ target_sources(Meow2Engine
             include/Meow2/Core/Time/FrameTimes.h
             include/Meow2/Core/Time/GameLoop.h
             include/Meow2/Core/Time/GameLoopConfig.h
+            include/Meow2/Game/GameInput.h
+            include/Meow2/Game/GameRenderer.h
+            include/Meow2/Game/GameSession.h
+            include/Meow2/Game/GameWorld.h
             include/Meow2/GameUi/UiComponents.h
             include/Meow2/GameUi/UiDraw.h
             include/Meow2/GameUi/UiLayout.h
@@ -222,6 +231,7 @@ target_sources(Meow2Engine
             include/Meow2/Math/Spline.h
             include/Meow2/Math/Transform.h
             include/Meow2/Math/Types.h
+            include/Meow2/Packaging/GamePackage.h
             include/Meow2/Packaging/GamePackager.h
             include/Meow2/Packaging/ProjectFile.h
             include/Meow2/Physics/CollisionMeshes.h

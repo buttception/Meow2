@@ -14,8 +14,7 @@
 #include "Viewports/CaptureTools.h"
 #include "Viewports/DebugTools.h"
 #include "Viewports/EditorCamera.h"
-#include "Viewports/EditorRenderer.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 #include "ViewportWidget.h"
 
 #include <Meow2/Core/Log/Logger.h>
@@ -42,11 +41,11 @@ struct ViewportControllerDeps
 {
     EditorCommandRegistry& commands; ///< Where its commands are registered.
     EditorSettings& settings;        ///< The game view's render scale (`editor.gameRenderScale`).
-    EditorWorld& world;              ///< The scene both viewports show.
+    GameWorld& world;                ///< The scene both viewports show.
     SceneEditor& sceneEditor;        ///< The selection: outlined, and set by clicking in the editor viewport.
     Input::InputSystem& input;       ///< Keyboard and mouse, fed by the QtInputSource.
     QtInputSource& inputSource;      ///< Says which viewport has focus.
-    EditorRenderer* renderer;        ///< Draws the viewports; null without a GPU (offscreen platform, tests).
+    GameRenderer* renderer;          ///< Draws the viewports; null without a GPU (offscreen platform, tests).
     ViewportWidget& editorViewport;  ///< The editor viewport's widget.
     ViewportWidget& gameViewport;    ///< The game viewport's widget.
     Log::Logger& log;                ///< Receives drawing failures.
@@ -59,7 +58,7 @@ struct ViewportControllerDeps
 };
 
 /// @brief Runs the two viewports: the editor camera from the input, each viewport's size and visibility, the scene's
-///        transforms, and one frame of both through the EditorRenderer.
+///        transforms, and one frame of both through the GameRenderer.
 ///
 /// The editor viewport shows the EditorCamera; the game viewport shows the scene's main camera (`Scene::Camera`).
 /// A left click (without Alt, which orbits) in the editor viewport picks what's under the cursor on the GPU and
@@ -84,7 +83,7 @@ struct ViewportControllerDeps
 /// - query `viewport.info` (with `uiView` and the UI view's `page`): each viewport's size, visibility, whether it drew,
 /// the camera mode and the render scale.
 /// - query `viewport.screenshot {viewport, maxSize}`: a PNG of a viewport, deferred (an MCP call waits for it):
-///   the renderer copies the next frame of it back (EditorRenderer::requestScreenshot()), and the query
+///   the renderer copies the next frame of it back (GameRenderer::requestScreenshot()), and the query
 ///   `viewport.screenshotResult {serial}` answers `{waiting: true}` until it has come back and been encoded.
 /// **UI view** (Unity's 2D view of a canvas): the editor viewport shows the game screen as a page, the size the game
 /// viewport has (1920 × 1080 without one), with the game UI laid out on it and nothing of the scene. The wheel zooms

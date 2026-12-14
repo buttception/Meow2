@@ -4,8 +4,7 @@
 #include "Viewports/DebugTools.h"
 
 #include "Commands/CommandSchema.h"
-#include "Viewports/EditorRenderer.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Memory/MemTag.h>

@@ -298,3 +298,9 @@ meow2_add_test_suite(
         Scene/ComponentRegistryTests.cpp
         Scene/SceneTests.cpp
         Scene/TransformHierarchyTests.cpp)
+
+# Game: the world, renderer and session the editor's Play and Meow2Player share.
+meow2_add_test_suite(
+    TARGET    Meow2EngineGameTests
+    MODULE    Game
+    SOURCES   Game/GameSessionTests.cpp)

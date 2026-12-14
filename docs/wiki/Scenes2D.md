@@ -90,7 +90,7 @@ The local test project (`F:/Meow2/TestProject`, `Scenes/2D/`) has a scene for ea
 ## How it works
 
 - **The mode is a field of the Environment setting**, not a setting of its own: scene files, Scene settings, the reader's migrations and `scene.setSetting` handle it with no new code. The Environment was already "how the scene is lit and seen", and settings were written for one table.
-- **`Scene::is2D(scene)`** is what everything asks. The editor's `ViewportController` sets the camera's 2D view and the gizmo's planar mode from it each frame. `EditorRenderer` and Meow2Renderer turn the sky pass off and clear to the background (`GpuScene::setSkyPass(false)`).
+- **`Scene::is2D(scene)`** is what everything asks. The editor's `ViewportController` sets the camera's 2D view and the gizmo's planar mode from it each frame. `GameRenderer` and Meow2Renderer turn the sky pass off and clear to the background (`GpuScene::setSkyPass(false)`).
 - **The 2D camera** is a separate state in `EditorCamera`: a centre and a height. It stands 100 m back on −Z, with a far plane at 10 km. A pan converts pixels to world units by the view's height over the viewport's, so the plane follows the cursor exactly.
 
 ## Not yet

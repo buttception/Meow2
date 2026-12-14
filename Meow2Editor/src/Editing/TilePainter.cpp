@@ -111,8 +111,7 @@ std::vector<TileCell> cellsBetween(TileCell from, TileCell to)
 }
 } // namespace
 
-TilePainter::TilePainter(EditorCommandRegistry& commands, const SceneEditor& editor, EditorWorld& world,
-                         Log::Logger& log)
+TilePainter::TilePainter(EditorCommandRegistry& commands, const SceneEditor& editor, GameWorld& world, Log::Logger& log)
     : m_commands(commands)
     , m_editor(editor)
     , m_world(world)

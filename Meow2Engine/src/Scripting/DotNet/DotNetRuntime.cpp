@@ -65,6 +65,19 @@ Result<void> DotNetRuntime::load(AssetId script, std::string_view path, std::str
     return {};
 }
 
+Result<void> DotNetRuntime::loadImage(AssetId script, std::string_view path, std::span<const std::byte> image)
+{
+    std::string error;
+    const Uuid& id = script.uuid();
+    if (m_impl->library.exports.loadImage(
+            m_impl->session, id.high(), id.low(), DotNet::bytes(path), DotNet::length(path.size()),
+            reinterpret_cast<const std::uint8_t*>(image.data()), DotNet::length(image.size()), &error) == 0)
+    {
+        return Unexpected<Error>{managedError(std::move(error), std::format("{}: doesn't load", path))};
+    }
+    return {};
+}
+
 Result<std::uint32_t> DotNetRuntime::instantiate(AssetId script, entt::entity entity)
 {
     std::string error;

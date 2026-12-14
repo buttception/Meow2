@@ -1,8 +1,7 @@
 /// @file
-/// @brief EditorRenderer (EditorRenderer.h).
+/// @brief GameRenderer (GameRenderer.h).
 
-#include "Viewports/EditorRenderer.h"
-
+#include <Meow2/Game/GameRenderer.h>
 #include <Meow2/Graphics/Renderer/RenderGraph.h>
 #include <Meow2/Math/Bounds.h>
 
@@ -14,7 +13,7 @@
 #include <string_view>
 #include <utility>
 
-namespace Meow2::Editor
+namespace Meow2::Game
 {
 namespace
 {
@@ -33,19 +32,18 @@ constexpr std::uint64_t c_pickBytes =
     MEOW2_PICK_HEADER_BYTES + std::uint64_t{MEOW2_PICK_CAPACITY} * MEOW2_PICK_RECORD_BYTES;
 } // namespace
 
-EditorRenderer::EditorRenderer(const EditorRendererDeps& deps, const EditorRendererDesc& desc)
+GameRenderer::GameRenderer(const GameRendererDeps& deps, const GameRendererDesc& desc)
     : m_deps(deps)
     , m_desc(desc)
 {
 }
 
-Result<std::unique_ptr<EditorRenderer>> EditorRenderer::create(const EditorRendererDeps& deps,
-                                                               const EditorRendererDesc& desc)
+Result<std::unique_ptr<GameRenderer>> GameRenderer::create(const GameRendererDeps& deps, const GameRendererDesc& desc)
 {
-    auto renderer = std::make_unique<EditorRenderer>(deps, desc);
+    auto renderer = std::make_unique<GameRenderer>(deps, desc);
     Result<std::unique_ptr<Renderer::RenderDevice>> device =
         Renderer::RenderDevice::create({.backend = desc.backend,
-                                        .appName = "Meow2Editor",
+                                        .appName = desc.appName,
                                         .validation = desc.validation,
                                         .presentation = desc.presentation,
                                         .recordingThreads = deps.jobs.threadCount()},
@@ -119,7 +117,7 @@ Result<std::unique_ptr<EditorRenderer>> EditorRenderer::create(const EditorRende
     return renderer;
 }
 
-Result<void> EditorRenderer::makeOverlayPipelines()
+Result<void> GameRenderer::makeOverlayPipelines()
 {
     // From the debug-view variant, whose vertex output carries the instance index. No depth test: a pick finds every
     // surface under the cursor (sorted on the CPU), and the outline shows a selected object behind others.
@@ -146,40 +144,40 @@ Result<void> EditorRenderer::makeOverlayPipelines()
     return {};
 }
 
-void EditorRenderer::requestPick(ViewportId viewport, std::uint32_t x, std::uint32_t y)
+void GameRenderer::requestPick(ViewportId viewport, std::uint32_t x, std::uint32_t y)
 {
     m_pickRequest = PickRequest{.viewport = viewport, .x = x, .y = y};
 }
 
-std::optional<PickResult> EditorRenderer::takePickResult()
+std::optional<PickResult> GameRenderer::takePickResult()
 {
     return std::exchange(m_pickResult, std::nullopt);
 }
 
-bool EditorRenderer::pickPending() const
+bool GameRenderer::pickPending() const
 {
     return m_pickRequest.has_value() ||
            std::ranges::any_of(m_pickInFlight, [](const std::optional<PickRequest>& slot) { return slot.has_value(); });
 }
 
-void EditorRenderer::requestScreenshot(ViewportId viewport)
+void GameRenderer::requestScreenshot(ViewportId viewport)
 {
     m_shotRequest = viewport;
 }
 
-std::optional<ViewportImage> EditorRenderer::takeScreenshot()
+std::optional<ViewportImage> GameRenderer::takeScreenshot()
 {
     return std::exchange(m_shotResult, std::nullopt);
 }
 
-bool EditorRenderer::screenshotPending() const
+bool GameRenderer::screenshotPending() const
 {
     return m_shotRequest.has_value() || std::ranges::any_of(m_shotInFlight, [](const std::optional<ShotInFlight>& slot)
                                                             { return slot.has_value(); });
 }
 
-Result<void> EditorRenderer::recordScreenshot(const Renderer::RenderGraph& graph, std::uint32_t slot,
-                                              std::vector<Rhi::IRhiCommandList*>& lists)
+Result<void> GameRenderer::recordScreenshot(const Renderer::RenderGraph& graph, std::uint32_t slot,
+                                            std::vector<Rhi::IRhiCommandList*>& lists)
 {
     if (!m_shotRequest || *m_shotRequest >= m_viewports.size() || !m_viewports[*m_shotRequest].drawn)
     {
@@ -237,7 +235,7 @@ Result<void> EditorRenderer::recordScreenshot(const Renderer::RenderGraph& graph
     return {};
 }
 
-void EditorRenderer::readScreenshot(std::uint32_t slot)
+void GameRenderer::readScreenshot(std::uint32_t slot)
 {
     std::optional<ShotInFlight> shot = std::exchange(m_shotInFlight[slot], std::nullopt);
     if (!shot)
@@ -262,53 +260,53 @@ void EditorRenderer::readScreenshot(std::uint32_t slot)
     m_shotResult = std::move(image);
 }
 
-void EditorRenderer::setOutline(ViewportId viewport, bool outline)
+void GameRenderer::setOutline(ViewportId viewport, bool outline)
 {
     m_viewports.at(viewport).outline = outline;
 }
 
-void EditorRenderer::setParallax(ViewportId viewport, bool parallax)
+void GameRenderer::setParallax(ViewportId viewport, bool parallax)
 {
     m_viewports.at(viewport).parallax = parallax;
 }
 
-void EditorRenderer::setHasSelection(bool any)
+void GameRenderer::setHasSelection(bool any)
 {
     m_hasSelection = any;
 }
 
-void EditorRenderer::setSprites(const Renderer::SpriteList& sprites)
+void GameRenderer::setSprites(const Renderer::SpriteList& sprites)
 {
     m_sprites = sprites; // the tilemaps are shared, only the separate sprites are copied
 }
 
-void EditorRenderer::setSelectedSprites(std::span<const std::uint32_t> entities)
+void GameRenderer::setSelectedSprites(std::span<const std::uint32_t> entities)
 {
     m_selectedSprites.assign(entities.begin(), entities.end());
     std::ranges::sort(m_selectedSprites); // looked up per quad when the mask is drawn
 }
 
-void EditorRenderer::setDebugViewport(std::optional<ViewportId> viewport)
+void GameRenderer::setDebugViewport(std::optional<ViewportId> viewport)
 {
     m_debugViewport = viewport;
 }
 
-Renderer::RenderDebugState& EditorRenderer::debugState()
+Renderer::RenderDebugState& GameRenderer::debugState()
 {
     return m_debug->state();
 }
 
-void EditorRenderer::setGrid(bool on)
+void GameRenderer::setGrid(bool on)
 {
     m_gridOn = on;
 }
 
-bool EditorRenderer::debugFailed() const
+bool GameRenderer::debugFailed() const
 {
     return m_debug->failed();
 }
 
-RenderStats EditorRenderer::stats() const
+RenderStats GameRenderer::stats() const
 {
     Rhi::IRhiDevice& device = m_device->device(); // memoryStats() asks the driver: not const
     return RenderStats{.backend = m_device->backend() == Rhi::RhiBackend::D3D12 ? "D3D12" : "Vulkan",
@@ -322,12 +320,12 @@ RenderStats EditorRenderer::stats() const
                        .meshlets = m_scene->usesMeshlets()};
 }
 
-void EditorRenderer::setOverlay(ViewportId viewport, ViewportOverlay overlay)
+void GameRenderer::setOverlay(ViewportId viewport, ViewportOverlay overlay)
 {
     m_viewports.at(viewport).overlay = std::move(overlay);
 }
 
-Renderer::UiPass& EditorRenderer::uiPass(std::uint32_t slot)
+Renderer::UiPass& GameRenderer::uiPass(std::uint32_t slot)
 {
     if (!m_uiPass)
     {
@@ -338,7 +336,7 @@ Renderer::UiPass& EditorRenderer::uiPass(std::uint32_t slot)
     return *m_uiPass;
 }
 
-void EditorRenderer::setUi(ViewportId viewport, std::vector<GameUi::UiQuad> quads)
+void GameRenderer::setUi(ViewportId viewport, std::vector<GameUi::UiQuad> quads)
 {
     m_viewports.at(viewport).ui = std::move(quads);
 }
@@ -356,7 +354,7 @@ bool pickedBefore(const PickHit& a, const PickHit& b)
     return a.depth != b.depth ? a.depth > b.depth : a.instance < b.instance;
 }
 
-void EditorRenderer::readPick(std::uint32_t slot)
+void GameRenderer::readPick(std::uint32_t slot)
 {
     std::optional<PickRequest> request = std::exchange(m_pickInFlight[slot], std::nullopt);
     if (!request)
@@ -429,7 +427,7 @@ std::vector<PickHit> orderPickHits(std::span<const PickHit> records)
     return hits;
 }
 
-bool EditorRenderer::ensureMask(Viewport& viewport)
+bool GameRenderer::ensureMask(Viewport& viewport)
 {
     Rhi::IRhiDevice& device = m_device->device();
     if (viewport.mask.isSet() && viewport.maskWidth == viewport.sceneWidth &&
@@ -457,7 +455,7 @@ bool EditorRenderer::ensureMask(Viewport& viewport)
     return true;
 }
 
-Result<std::unique_ptr<Renderer::GpuScene>> EditorRenderer::makeScene() const
+Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
 {
     Result<std::unique_ptr<Renderer::GpuScene>> scene =
         Renderer::GpuScene::create(*m_device, *m_pipelines,
@@ -478,7 +476,7 @@ Result<std::unique_ptr<Renderer::GpuScene>> EditorRenderer::makeScene() const
     return scene;
 }
 
-Result<void> EditorRenderer::resetScene()
+Result<void> GameRenderer::resetScene()
 {
     Result<std::unique_ptr<Renderer::GpuScene>> fresh = makeScene();
     if (!fresh)
@@ -507,7 +505,7 @@ Result<void> EditorRenderer::resetScene()
     return makeOverlayPipelines();
 }
 
-void EditorRenderer::setEnvironment(const Scene::Environment& environment)
+void GameRenderer::setEnvironment(const Scene::Environment& environment)
 {
     m_sunDirection = Scene::sunDirection(environment);
     m_sunIntensity = environment.sunIntensity;
@@ -520,7 +518,7 @@ void EditorRenderer::setEnvironment(const Scene::Environment& environment)
                           .exposure = m_exposure});
 }
 
-EditorRenderer::~EditorRenderer()
+GameRenderer::~GameRenderer()
 {
     if (m_device && m_device->hasDevice())
     {
@@ -559,8 +557,8 @@ EditorRenderer::~EditorRenderer()
     m_pipelines.reset();
 }
 
-Result<ViewportId> EditorRenderer::addWindowViewport(const Platform::NativeWindowHandle& window, std::uint32_t width,
-                                                     std::uint32_t height, std::string name)
+Result<ViewportId> GameRenderer::addWindowViewport(const Platform::NativeWindowHandle& window, std::uint32_t width,
+                                                   std::uint32_t height, std::string name)
 {
     if (window.type == Platform::NativeWindowType::None)
     {
@@ -595,7 +593,7 @@ Result<ViewportId> EditorRenderer::addWindowViewport(const Platform::NativeWindo
     return static_cast<ViewportId>(m_viewports.size() - 1);
 }
 
-Result<ViewportId> EditorRenderer::addOffscreenViewport(std::uint32_t width, std::uint32_t height, std::string name)
+Result<ViewportId> GameRenderer::addOffscreenViewport(std::uint32_t width, std::uint32_t height, std::string name)
 {
     Viewport viewport;
     viewport.name = std::move(name);
@@ -621,44 +619,44 @@ Result<ViewportId> EditorRenderer::addOffscreenViewport(std::uint32_t width, std
     return static_cast<ViewportId>(m_viewports.size() - 1);
 }
 
-void EditorRenderer::resize(ViewportId viewport, std::uint32_t width, std::uint32_t height)
+void GameRenderer::resize(ViewportId viewport, std::uint32_t width, std::uint32_t height)
 {
     m_viewports.at(viewport).width = width;
     m_viewports.at(viewport).height = height;
 }
 
-void EditorRenderer::setVisible(ViewportId viewport, bool visible)
+void GameRenderer::setVisible(ViewportId viewport, bool visible)
 {
     m_viewports.at(viewport).visible = visible;
 }
 
-void EditorRenderer::setRenderScale(ViewportId viewport, float scale)
+void GameRenderer::setRenderScale(ViewportId viewport, float scale)
 {
     m_viewports.at(viewport).renderScale = std::clamp(scale, 0.25F, 1.0F);
 }
 
-float EditorRenderer::renderScale(ViewportId viewport) const
+float GameRenderer::renderScale(ViewportId viewport) const
 {
     return m_viewports.at(viewport).renderScale;
 }
 
-bool EditorRenderer::wasDrawn(ViewportId viewport) const
+bool GameRenderer::wasDrawn(ViewportId viewport) const
 {
     return m_viewports.at(viewport).drawn;
 }
 
-std::pair<std::uint32_t, std::uint32_t> EditorRenderer::sceneSize(ViewportId viewport) const
+std::pair<std::uint32_t, std::uint32_t> GameRenderer::sceneSize(ViewportId viewport) const
 {
     const Viewport& found = m_viewports.at(viewport);
     return {found.sceneWidth, found.sceneHeight};
 }
 
-Renderer::OffscreenTarget* EditorRenderer::offscreenTarget(ViewportId viewport)
+Renderer::OffscreenTarget* GameRenderer::offscreenTarget(ViewportId viewport)
 {
     return m_viewports.at(viewport).offscreen.get();
 }
 
-bool EditorRenderer::ensureSceneTextures(Viewport& viewport)
+bool GameRenderer::ensureSceneTextures(Viewport& viewport)
 {
     // The scene is drawn at the render scale; the tone map scales it up to the output.
     const auto scaled = [&viewport](std::uint32_t size)
@@ -708,7 +706,7 @@ bool EditorRenderer::ensureSceneTextures(Viewport& viewport)
     return true;
 }
 
-Renderer::ToneMapPass* EditorRenderer::toneMapFor(Rhi::RhiFormat format)
+Renderer::ToneMapPass* GameRenderer::toneMapFor(Rhi::RhiFormat format)
 {
     if (const auto found = m_toneMaps.find(format); found != m_toneMaps.end())
     {
@@ -724,7 +722,7 @@ Renderer::ToneMapPass* EditorRenderer::toneMapFor(Rhi::RhiFormat format)
     return m_toneMaps.emplace(format, std::move(*pass)).first->second.get();
 }
 
-Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportCamera>> cameras)
+Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCamera>> cameras)
 {
     // Which viewports draw: visible, with a size and a camera. None: no frame at all.
     std::vector<ViewportId> drawing;
@@ -1196,4 +1194,4 @@ Result<void> EditorRenderer::renderFrame(std::span<const std::optional<ViewportC
     }
     return device.endFrame(*lists);
 }
-} // namespace Meow2::Editor
+} // namespace Meow2::Game

@@ -135,10 +135,7 @@ add_library(Meow2EditorCore STATIC
     src/Viewports/DebugTools.h
     src/Viewports/EditorCamera.cpp
     src/Viewports/EditorCamera.h
-    src/Viewports/EditorRenderer.cpp
-    src/Viewports/EditorRenderer.h
-    src/Viewports/EditorWorld.cpp
-    src/Viewports/EditorWorld.h
+    src/Viewports/GameTypes.h
     src/Viewports/GameViewportDock.cpp
     src/Viewports/GameViewportDock.h
     src/Viewports/QtInputSource.cpp

@@ -66,7 +66,7 @@ protected:
 };
 } // namespace
 
-HierarchyDock::HierarchyDock(EditorCommandRegistry& commands, const SceneEditor& editor, const EditorWorld& world,
+HierarchyDock::HierarchyDock(EditorCommandRegistry& commands, const SceneEditor& editor, const GameWorld& world,
                              Log::Logger& log, QWidget* parent)
     : QDockWidget(u"Hierarchy"_s, parent)
     , m_commands(commands)

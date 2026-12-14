@@ -4,6 +4,7 @@
 /// @brief CaptureTools: the frame capture (F9) as editor commands, and the captured graph as JSON both ways.
 
 #include "Commands/EditorCommandRegistry.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Graphics/Renderer/FrameCapture.h>
@@ -15,7 +16,6 @@
 
 namespace Meow2::Editor
 {
-class EditorRenderer;
 
 /// @brief A FrameFlow as JSON: `passes` (name, debug, skipped, accesses with resource, state, writes) and
 ///        `resources` (name, texture, width, height, format, kind, debug).
@@ -52,7 +52,7 @@ public:
     /// @param commands Where to register them.
     /// @param renderer The renderer whose frames are captured; null without a GPU.
     /// @param log      Receives failures.
-    CaptureTools(EditorCommandRegistry& commands, EditorRenderer* renderer, Log::Logger& log);
+    CaptureTools(EditorCommandRegistry& commands, GameRenderer* renderer, Log::Logger& log);
 
     /// @brief Removes the commands.
     ~CaptureTools();
@@ -68,7 +68,7 @@ private:
     void registerCommands();
 
     EditorCommandRegistry& m_commands;
-    EditorRenderer* m_renderer;
+    GameRenderer* m_renderer;
     Log::Logger& m_log;
     std::optional<Renderer::CapturedImage> m_image; ///< The last picture.
     std::uint64_t m_imageSerial = 0;                ///< Counts pictures, so a UI knows when to fetch the next.

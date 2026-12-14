@@ -371,7 +371,7 @@ Owner decisions 2026-12-12: text through **stb_truetype** as signed distance fie
 Owner decisions 2026-12-13: **one package file** with a table of offsets, files compressed with **zstd** (submodule approved) and unpacked only at run time; **one script language per project**, chosen when it's made and never changed (older projects ask once on open; scripts in the other language are errors, not deleted); the **.NET runtime shipped beside** a C# game; a **WiX MSI** installer later (WiX needs approval when its PR starts). Planned as four PRs.
 
 - ✅ **PR 1 Package format, zstd and the project language** — #292 / PR #293: `.m2pak` (`Package`, `PackageWriter`, read-only package mounts in the VFS), `ProjectFile` and `packGame`; `project.info`, `project.setScriptLanguage`, `project.setStartScene`, `project.pack`; Play and `script.create` keep to the project's language
-- **PR 2 Player runs a package:** `Meow2Player` mounts a package and runs its start scene with scripts, physics, sound and UI; C# compiled at pack time (to confirm)
+- ✅ **PR 2 Player runs a package** — #294 / PR #PRNUM: a `Game` subsystem (`GameWorld`, `GameRenderer`, `GameSession`) shared by the editor's Play and `Meow2Player`, which opens a package (`--package`, or the one beside it), names its window after the game and runs the start scene with physics, scripts, sound and UI; C# compiled when packing (owner decision 2026-12-13), one assembly per script, so games never load Roslyn; the `Meow2Packer` tool; Lua and C# fixture games played by smoke tests
 - **PR 3 Export:** the editor's export command and window: a folder with `Meow2Player`, the package, the runtime DLLs and .NET for C# games
 - **PR 4 Installer and close:** a WiX MSI with the MSVC runtime; closing PR bumps the version to **0.14.0**
 
@@ -459,3 +459,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-12 — M12 PR 2 gains Unity-style canvas editing (owner request): the UI view, the Rect tool and anchor presets, with the widgets (#288 / PR #289).
 - 2026-12-13 — M12 done (0.13.0): input fields, scroll views, drop-downs, a regex engine and rich text (#290 / PR #291; regex and rich text owner requests).
 - 2026-12-13 — M13 planned as four PRs (owner decisions: one package file, zstd, one script language per project, .NET beside the game, WiX later); PR 1 the package format and the project language (#292 / PR #293).
+- 2026-12-14 — M13 PR 2: Meow2Player runs a package, the shared Game subsystem and C# compiled when packing (#294 / PR #PRNUM).

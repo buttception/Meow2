@@ -5,6 +5,7 @@
 ///        `mesh.slots`), so the windows and MCP agents make and edit materials and textures the same way.
 
 #include "Commands/EditorCommandRegistry.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Assets/Material/MaterialFile.h>
 #include <Meow2/Assets/Texture/CookedTexture.h>
@@ -42,7 +43,6 @@ class DotNetLibrary;
 
 namespace Meow2::Editor
 {
-class EditorWorld;
 class SceneDocument;
 
 /// @brief What AssetCommands works with. Plain data; everything must outlive it.
@@ -51,7 +51,7 @@ struct AssetCommandsDeps
     EditorCommandRegistry& commands; ///< Where its commands are registered.
     SceneDocument& document;         ///< The project folder: paths are checked against it.
     Assets::AssetManager& assets;    ///< The project's `.meta` records: asset IDs.
-    EditorWorld& world;              ///< Its MaterialLibrary hears about edits, so the viewports show them at once.
+    GameWorld& world;                ///< Its MaterialLibrary hears about edits, so the viewports show them at once.
     Jobs::JobSystem& jobs;           ///< Cooks textures for texture.image.
     Log::Logger& log;                ///< What happened.
     Scripting::DotNetLibrary* dotnet =

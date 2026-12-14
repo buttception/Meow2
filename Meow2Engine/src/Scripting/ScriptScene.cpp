@@ -57,6 +57,7 @@ struct ScriptFile
     std::optional<ScriptLanguage> language{}; ///< By its extension; nothing for an unknown one.
     std::string path;                         ///< Its path (the asset ID until it's read).
     std::string text;                         ///< Its source as last read.
+    std::vector<std::byte> image;             ///< Its compiled assembly (a packed C# script), or empty.
     bool loaded = false;                      ///< Its module loaded once (a later failed reload keeps it).
     std::string readError;                    ///< Why it couldn't be read last time ("" when it could).
 };
@@ -212,7 +213,8 @@ struct ScriptScene::Impl
                 {
                     return started;
                 }
-                return dotnet->load(id, record.path, record.text);
+                return record.image.empty() ? dotnet->load(id, record.path, record.text)
+                                            : dotnet->loadImage(id, record.path, record.image);
         }
         return fail(ErrorCode::Unsupported,
                     std::format("{}: this build has no {}", record.path, languageName(*record.language)));
@@ -600,6 +602,7 @@ std::vector<std::string> ScriptScene::build()
                 {
                     record.path = std::move(source->path);
                     record.text = std::move(source->text);
+                    record.image = std::move(source->image);
                     record.language = scriptLanguageOf(record.path);
                     if (!record.language)
                     {
@@ -828,12 +831,13 @@ std::vector<std::string> ScriptScene::reloadChanged()
             continue;
         }
         record.readError.clear();
-        if (!reloadAll && source->text == record.text && source->path == record.path)
+        if (!reloadAll && source->text == record.text && source->image == record.image && source->path == record.path)
         {
             continue;
         }
         record.path = std::move(source->path);
         record.text = std::move(source->text);
+        record.image = std::move(source->image);
         record.language = scriptLanguageOf(record.path);
         if (!record.language)
         {
