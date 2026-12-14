@@ -88,7 +88,13 @@ target_sources(Meow2Engine
         src/Graphics/Rhi/RhiDevice.cpp
         src/Math/CameraRig.cpp
         src/Math/SplinePath.cpp
+        src/Packaging/GamePackager.cpp
+        src/Packaging/ProjectFile.cpp
         src/Platform/FileSystem/FileSystem.cpp
+        src/Platform/FileSystem/Package.cpp
+        src/Platform/FileSystem/PackageFormat.cpp
+        src/Platform/FileSystem/PackageFormat.h
+        src/Platform/FileSystem/PackageWriter.cpp
         src/Platform/Input/InputSystem.cpp
         src/Platform/Input/Sdl/SdlGamepadSource.cpp
         src/Platform/Input/Sdl/SdlInputSource.cpp
@@ -216,6 +222,8 @@ target_sources(Meow2Engine
             include/Meow2/Math/Spline.h
             include/Meow2/Math/Transform.h
             include/Meow2/Math/Types.h
+            include/Meow2/Packaging/GamePackager.h
+            include/Meow2/Packaging/ProjectFile.h
             include/Meow2/Physics/CollisionMeshes.h
             include/Meow2/Physics/PhysicsComponents.h
             include/Meow2/Physics/PhysicsLibrary.h
@@ -228,6 +236,8 @@ target_sources(Meow2Engine
             include/Meow2/Physics2D/PhysicsTypes2D.h
             include/Meow2/Physics2D/PhysicsWorld2D.h
             include/Meow2/Platform/FileSystem/FileSystem.h
+            include/Meow2/Platform/FileSystem/Package.h
+            include/Meow2/Platform/FileSystem/PackageWriter.h
             include/Meow2/Platform/Input/InputEvents.h
             include/Meow2/Platform/Input/InputSystem.h
             include/Meow2/Platform/Input/InputTypes.h
@@ -446,6 +456,7 @@ target_link_libraries(Meow2Engine
         meow2_directxtex
         meow2_meshoptimizer
         meow2_stb_image
+        meow2_zstd
         enkiTS
         Tracy::TracyClient
         spdlog::spdlog

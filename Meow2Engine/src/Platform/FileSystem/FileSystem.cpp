@@ -3,6 +3,8 @@
 
 #include "Meow2/Platform/FileSystem/FileSystem.h"
 
+#include "Meow2/Platform/FileSystem/Package.h"
+
 #include <algorithm>
 #include <format>
 #include <fstream>
@@ -22,9 +24,16 @@ struct DirectoryMount
     std::filesystem::path root; ///< The folder.
 };
 
-/// @brief What a mount reads from. A variant, not a virtual interface (techstack.md §3): packages (M13) and Android
-///        assets (M15) become further alternatives.
-using MountSource = std::variant<DirectoryMount>;
+/// @brief A game package (or one folder of it) mounted under a name.
+struct PackageMount
+{
+    std::shared_ptr<const Package> package; ///< Shared with whoever opened it.
+    std::string folder;                     ///< The package folder mounted, `""` for all of it.
+};
+
+/// @brief What a mount reads from. A variant, not a virtual interface (techstack.md §3): Android assets (M15) become
+///        a further alternative.
+using MountSource = std::variant<DirectoryMount, PackageMount>;
 
 /// @brief One entry of the mount table.
 struct Mount
@@ -41,11 +50,13 @@ struct VirtualPath
     std::string_view relative; ///< The path inside the mount; empty for the mount's root.
 };
 
-/// @brief A virtual path resolved to a native one.
+/// @brief A virtual path resolved to a native file, or to a path inside a package.
 struct Resolved
 {
-    std::filesystem::path native; ///< Where the file is (or would be).
-    MountAccess access;           ///< The mount's access.
+    std::filesystem::path native;           ///< Where the file is (or would be); empty for a package.
+    MountAccess access;                     ///< The mount's access.
+    std::shared_ptr<const Package> package; ///< The package, held for the call, so an unmount can't free it; or null.
+    std::string packagePath;                ///< The path inside the package (`""` for its root).
 };
 
 bool isNameCharacter(char c)
@@ -159,14 +170,24 @@ struct FileSystem::Impl
         {
             return fail(ErrorCode::NotFound, std::format("'{}': nothing is mounted as '{}'", path, parsed->mount));
         }
-        return std::visit(
-            [&](const DirectoryMount& directory) -> Result<Resolved>
-            {
-                return Resolved{.native = parsed->relative.empty() ? directory.root
-                                                                   : directory.root / fromUtf8(parsed->relative),
-                                .access = mount->access};
-            },
-            mount->source);
+        if (const auto* directory = std::get_if<DirectoryMount>(&mount->source))
+        {
+            return Resolved{.native = parsed->relative.empty() ? directory->root
+                                                               : directory->root / fromUtf8(parsed->relative),
+                            .access = mount->access,
+                            .package = nullptr,
+                            .packagePath = {}};
+        }
+        const auto& packaged = std::get<PackageMount>(mount->source);
+        std::string inside = packaged.folder;
+        if (!parsed->relative.empty())
+        {
+            inside += inside.empty() ? std::string{parsed->relative} : std::format("/{}", parsed->relative);
+        }
+        return Resolved{.native = {},
+                        .access = MountAccess::ReadOnly,
+                        .package = packaged.package,
+                        .packagePath = std::move(inside)};
     }
 
     Log::Logger* log = nullptr;      ///< Never null.
@@ -214,6 +235,36 @@ Result<void> FileSystem::mountDirectory(std::string_view name, const std::filesy
     return {};
 }
 
+Result<void> FileSystem::mountPackage(std::string_view name, std::shared_ptr<const Package> package,
+                                      std::string_view folder)
+{
+    if (!isValidMountName(name))
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("mount name '{}' may only have letters, digits, '_' and '-'", name));
+    }
+    if (package == nullptr)
+    {
+        return fail(ErrorCode::InvalidArgument, std::format("can't mount '{}': no package", name));
+    }
+    if (!folder.empty() && (!isValidPackagePath(folder) || !package->isFolder(folder)))
+    {
+        return fail(ErrorCode::NotFound, std::format("can't mount '{}': the package has no folder '{}'", name, folder));
+    }
+    const std::string file = fileNameUtf8(package->file());
+    const std::unique_lock lock{m_impl->mutex};
+    if (std::ranges::find(m_impl->mounts, name, &Mount::name) != m_impl->mounts.end())
+    {
+        return fail(ErrorCode::AlreadyExists, std::format("'{}' is already mounted", name));
+    }
+    m_impl->mounts.push_back({.name = std::string{name},
+                              .access = MountAccess::ReadOnly,
+                              .source = PackageMount{.package = std::move(package), .folder = std::string{folder}}});
+    MEOW2_LOG_INFO(*m_impl->log, "FileSystem: '{}' → {}{}{} (package, read-only)", name, file,
+                   folder.empty() ? "" : "/", folder);
+    return {};
+}
+
 bool FileSystem::unmount(std::string_view name)
 {
     const std::unique_lock lock{m_impl->mutex};
@@ -232,6 +283,15 @@ Result<std::vector<std::byte>> FileSystem::readFile(std::string_view path) const
     if (!resolved)
     {
         return Unexpected<Error>(resolved.error());
+    }
+    if (resolved->package != nullptr)
+    {
+        const PackageEntry* entry = resolved->package->find(resolved->packagePath);
+        if (entry == nullptr)
+        {
+            return fail(ErrorCode::NotFound, std::format("'{}' isn't a file", path));
+        }
+        return resolved->package->read(*entry);
     }
     std::error_code error;
     if (!std::filesystem::is_regular_file(resolved->native, error))
@@ -319,6 +379,11 @@ Result<void> FileSystem::writeText(std::string_view path, std::string_view text)
 bool FileSystem::exists(std::string_view path) const
 {
     const Result<Resolved> resolved = m_impl->resolve(path);
+    if (resolved && resolved->package != nullptr)
+    {
+        return resolved->package->find(resolved->packagePath) != nullptr ||
+               resolved->package->isFolder(resolved->packagePath);
+    }
     std::error_code error;
     return resolved && std::filesystem::exists(resolved->native, error);
 }
@@ -329,6 +394,15 @@ Result<std::uint64_t> FileSystem::fileSize(std::string_view path) const
     if (!resolved)
     {
         return Unexpected<Error>(resolved.error());
+    }
+    if (resolved->package != nullptr)
+    {
+        const PackageEntry* entry = resolved->package->find(resolved->packagePath);
+        if (entry == nullptr)
+        {
+            return fail(ErrorCode::NotFound, std::format("'{}' isn't a file", path));
+        }
+        return entry->size;
     }
     std::error_code error;
     if (!std::filesystem::is_regular_file(resolved->native, error))
@@ -349,6 +423,15 @@ Result<std::vector<DirectoryEntry>> FileSystem::list(std::string_view path) cons
     if (!resolved)
     {
         return Unexpected<Error>(resolved.error());
+    }
+    if (resolved->package != nullptr)
+    {
+        Result<std::vector<DirectoryEntry>> listed = resolved->package->list(resolved->packagePath);
+        if (!listed)
+        {
+            return fail(ErrorCode::NotFound, std::format("'{}' isn't a folder", path));
+        }
+        return listed;
     }
     std::error_code error;
     if (!std::filesystem::is_directory(resolved->native, error))
@@ -375,6 +458,10 @@ Result<std::filesystem::path> FileSystem::nativePath(std::string_view path) cons
     if (!resolved)
     {
         return Unexpected<Error>(resolved.error());
+    }
+    if (resolved->package != nullptr)
+    {
+        return fail(ErrorCode::Unsupported, std::format("'{}' is inside a package: it has no native path", path));
     }
     return resolved->native;
 }

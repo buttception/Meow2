@@ -244,3 +244,30 @@ TEST_F(MainWindowTest, SceneSettingsDockAndAssetIcons)
     EXPECT_FALSE(QFile::exists(u":/icons/Nope.svg"_s));
     EXPECT_TRUE(QFile::exists(u":/icons/Scene.svg"_s)) << "the icon set is built into the editor";
 }
+
+// #292 T12: a project without a script language asks for one (Cancel leaves it unset and asks again next time); once
+//           chosen, it never asks again.
+TEST_F(MainWindowTest, AsksForTheScriptLanguageOnce)
+{
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    int asked = 0;
+    std::optional<Meow2::Scripting::ScriptLanguage> answer;
+    window.setScriptLanguagePrompt(
+        [&](bool newProject)
+        {
+            EXPECT_FALSE(newProject) << "an existing project without a language";
+            ++asked;
+            return answer;
+        });
+    EXPECT_FALSE(window.ensureScriptLanguage()) << "cancelled";
+    EXPECT_EQ(asked, 1);
+    EXPECT_FALSE(m_document->projectLanguage().has_value());
+
+    answer = Meow2::Scripting::ScriptLanguage::CSharp;
+    EXPECT_TRUE(window.ensureScriptLanguage());
+    EXPECT_EQ(asked, 2);
+    EXPECT_EQ(m_document->projectLanguage(), Meow2::Scripting::ScriptLanguage::CSharp);
+
+    EXPECT_TRUE(window.ensureScriptLanguage());
+    EXPECT_EQ(asked, 2) << "chosen: not asked again";
+}

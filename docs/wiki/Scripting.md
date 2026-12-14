@@ -232,6 +232,7 @@ public class Spinner : Script
 
 ## The editor
 
+- **One language per project** (owner decision 2026-12-13): a project's scripts are all Lua or all C#, chosen when it's made and saved in its project file ([Packaging](Packaging.md#one-script-language-per-project)). `script.create` makes scripts only in that language, and Play runs only those: a script in the other one is listed in `play.state`'s errors and runs nothing (`ScriptSceneDeps::projectLanguage`; unset, as in Meow2Renderer and tests, runs every language).
 - **Play** (`play.start`) runs the scene's scripts after building its physics bodies; **Stop** calls `onDestroy` and puts
   the scene back as it was. `play.state` adds `scripts` (instances), `scriptsStopped` and `scriptErrors` (the latest, with
   file and line), so an agent sees what went wrong.

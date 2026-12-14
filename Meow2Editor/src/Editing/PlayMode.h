@@ -21,7 +21,9 @@
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scripting/ScriptScene.h>
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -45,6 +47,9 @@ struct PlayModeDeps
         nullptr;                         ///< Runs C# scripts (started at the first Play with one); null: they fail.
     Audio::AudioSystem* audio = nullptr; ///< Plays the scene's AudioSources and scripts' sounds; null: silence.
     Audio::SoundBank* sounds = nullptr;  ///< The sound assets (shared with the asset commands); null as with audio.
+    /// @brief The open project's script language, asked at each Play (scripts in another are reported and skipped);
+    ///        empty, or returning nothing: every language runs.
+    std::function<std::optional<Scripting::ScriptLanguage>()> projectLanguage{};
 };
 
 /// @brief Play and Stop (owner decision 2026-11-27: Stop restores the scene, like Unity and Unreal).

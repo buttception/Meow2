@@ -8,6 +8,13 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+- Game packages: a whole game in one `.m2pak` file, with a table saying where each file starts and ends. Files are compressed with zstd one by one and unpacked in memory when the game reads them, never extracted to disk; every package is checked when it's opened, so a damaged or cut-off download is caught. The engine reads files from a package exactly as from a folder. (#293)
+- Editor: `project.pack` packs the project's assets, scenes and shaders into `Builds/<name>.m2pak`; `project.setStartScene` picks the scene a game starts in, and `project.info` shows the project's settings. Running the package and exporting a game come next. (#293)
+
+### Changed
+- One script language per project: a project's scripts are all Lua or all C#, chosen when it's made and never changed. File → New project asks for it, and an older project asks once when it's opened. New scripts are made only in that language, Play runs only those, and scripts in the other one are listed as errors, never deleted. (#293)
+
 ## [0.13.0] — 2026-12-13
 
 M12, game UI: a UI drawn over the game, made of entities, with text, images, layout, every common widget including text input, scrolling and drop-downs, rich text, and a regex engine for checking what players type.

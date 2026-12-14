@@ -133,7 +133,11 @@ The editor works on a **project folder**: the scenes, models and their `.meta` f
 
 | Command | Kind | Parameters | What it does |
 |---|---|---|---|
-| `project.open` | action | `path` (full folder path), `discard` | Opens a project, made if the folder doesn't exist and given `Assets/`, `Scenes/` and a project file if missing; starts a new scene in it |
+| `project.open` | action | `path` (full folder path), `discard`, `scriptLanguage` | Opens a project, made if the folder doesn't exist and given `Assets/`, `Scenes/` and a project file if missing; starts a new scene in it. `scriptLanguage` (`lua`, `csharp`) is a new project's language, or an older one's that has none |
+| `project.info` | query | — | The project's folder, name, script language (null until chosen), start scene, and scripts in another language |
+| `project.setScriptLanguage` | action | `language` | Chooses the project's one script language; only once ([Packaging](Packaging.md#one-script-language-per-project)) |
+| `project.setStartScene` | action | `path` | The scene a packed game starts in |
+| `project.pack` | action | `output`, `level` | Packs the project into one game package, `Builds/<name>.m2pak` by default ([Packaging](Packaging.md)) |
 | `scene.new` | action | `discard`, `mode` | A new, untitled scene: a main camera 8 m back on −Z, and daylight: the sun 55° high behind that camera, exposure 2.5 (`c_newSceneEnvironment`; the engine's own defaults read as dusk). `mode: "2d"` starts a [2D scene](Scenes2D.md) instead |
 | `scene.open` | action | `path`, `discard` | Opens a `.m2scene` of the project, with the models it uses |
 | `scene.save` | action | — | Saves to the scene's file; disabled for an untitled scene |
@@ -143,6 +147,7 @@ The editor works on a **project folder**: the scenes, models and their `.meta` f
 | `asset.importModel` | action | `path` | Brings a `.gltf`/`.glb` of the project into the scene (undoable) |
 
 - **Paths are relative to the project** (`Levels/Main.m2scene`, any case of the extension). Absolute paths, drive letters and `..` are refused, so a command can't read or write outside the project (techstack §20).
+- **One script language per project:** File → New project… asks for it; an older project without one asks once when it's opened. `script.create` only makes scripts in it, and Play only runs them.
 - **Nothing is dropped silently:** `scene.new`, `scene.open` and `project.open` fail while there are unsaved changes unless `discard` is true. The window asks the user and then passes it; an agent has to say so.
 - **Opening is all or nothing:** a file that can't be read leaves the current scene, its GPU meshes and its history as they were. Only once the file has been read is the GPU scene emptied (`EditorRenderer::resetScene()`, keeping every viewport's view) and refilled with the scene's models.
 

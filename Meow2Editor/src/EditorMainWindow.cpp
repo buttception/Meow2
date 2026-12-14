@@ -42,6 +42,8 @@
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QInputDialog>
 #include <QJsonArray>
 #include <QKeySequence>
 #include <QMenu>
@@ -50,6 +52,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPolygonF>
+#include <QTimer>
 #include <QToolBar>
 #include <QUrl>
 #include <string>
@@ -220,6 +223,29 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                : answer == QMessageBox::Discard ? UnsavedAnswer::Discard
                                                 : UnsavedAnswer::Cancel;
     };
+    m_askScriptLanguage = [this](bool newProject) -> std::optional<Scripting::ScriptLanguage>
+    {
+        const QStringList names{u"Lua"_s, u"C#"_s};
+        bool chosen = false;
+        const QString answer = QInputDialog::getItem(
+            this, newProject ? u"New project"_s : u"Script language"_s,
+            newProject ? u"Every script of the project is written in one language, and it can't be changed later.\n"
+                         u"Scripts in:"_s
+                       : u"This project has no script language yet. Every script of a project is written in one "
+                         u"language, and it can't be changed later.\nScripts in:"_s,
+            names, 0, false, &chosen);
+        if (!chosen)
+        {
+            return std::nullopt;
+        }
+        return answer == names[1] ? Scripting::ScriptLanguage::CSharp : Scripting::ScriptLanguage::Lua;
+    };
+    // An older project without a language asks once, when the window is up; never in tests or headless runs, which
+    // have no one to answer (agents use project.setScriptLanguage).
+    if (QGuiApplication::platformName() != u"offscreen"_s)
+    {
+        QTimer::singleShot(0, this, [this] { ensureScriptLanguage(); });
+    }
     m_pickSaveAs = [this]
     {
         // Scenes go in the project's Scenes/ folder unless chosen otherwise.
@@ -257,7 +283,11 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                                                          .physics2D = deps.physics2D,
                                                          .dotnet = deps.dotnet,
                                                          .audio = deps.audio,
-                                                         .sounds = deps.sounds});
+                                                         .sounds = deps.sounds,
+                                                         .projectLanguage = [this]
+                                                         {
+                                                             return m_document.projectLanguage();
+                                                         }});
     connect(
         &m_gameDock->renderScaleBox(), &QComboBox::activated, this, [this](int index)
         { run(u"viewport.setRenderScale"_s, {{u"percent"_s, m_gameDock->renderScaleBox().itemData(index).toInt()}}); });
@@ -512,9 +542,18 @@ void EditorMainWindow::createMenusAndToolbar()
                     this, u"New project: choose a folder and a name"_s,
                     QString::fromStdString(m_document.projectFolder().parent_path().string()), QString{}, nullptr,
                     QFileDialog::ShowDirsOnly);
-                if (!folder.isEmpty() && resolveUnsaved())
+                if (folder.isEmpty())
                 {
-                    tryRun(u"project.open"_s, {{u"path"_s, folder}, {u"discard"_s, true}});
+                    return;
+                }
+                const std::optional<Scripting::ScriptLanguage> language =
+                    m_askScriptLanguage ? m_askScriptLanguage(true) : std::nullopt;
+                if (language && resolveUnsaved())
+                {
+                    tryRun(u"project.open"_s,
+                           {{u"path"_s, folder},
+                            {u"discard"_s, true},
+                            {u"scriptLanguage"_s, QString::fromUtf8(Scripting::scriptLanguageId(*language))}});
                 }
             });
     auto* openProject = new QAction(u"Open project…"_s, this);
@@ -523,9 +562,10 @@ void EditorMainWindow::createMenusAndToolbar()
             {
                 const QString folder = QFileDialog::getExistingDirectory(
                     this, u"Open project folder"_s, QString::fromStdString(m_document.projectFolder().string()));
-                if (!folder.isEmpty() && resolveUnsaved())
+                if (!folder.isEmpty() && resolveUnsaved() &&
+                    tryRun(u"project.open"_s, {{u"path"_s, folder}, {u"discard"_s, true}}))
                 {
-                    tryRun(u"project.open"_s, {{u"path"_s, folder}, {u"discard"_s, true}});
+                    ensureScriptLanguage();
                 }
             });
     auto* importModel = new QAction(u"Import model…"_s, this);
@@ -924,6 +964,18 @@ AudioDock& EditorMainWindow::audioDock()
 RenderGraphDock& EditorMainWindow::renderGraphDock()
 {
     return *m_renderGraphDock;
+}
+
+bool EditorMainWindow::ensureScriptLanguage()
+{
+    if (m_document.projectLanguage())
+    {
+        return true;
+    }
+    const std::optional<Scripting::ScriptLanguage> language =
+        m_askScriptLanguage ? m_askScriptLanguage(false) : std::nullopt;
+    return language && tryRun(u"project.setScriptLanguage"_s,
+                              {{u"language"_s, QString::fromUtf8(Scripting::scriptLanguageId(*language))}});
 }
 
 bool EditorMainWindow::tryRun(const QString& command, const QJsonObject& parameters)

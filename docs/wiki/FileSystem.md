@@ -1,9 +1,9 @@
 # File system
 
-Engine code reads and writes files by **virtual path**, like `assets/textures/cat.png`. The first part names a **mount**, and the app decides what each mount is: a folder on disk today, a game package once games are exported (M13), Android's built-in assets later (M15). The same game code then runs from the editor's project folder, an exported game and a phone.
+Engine code reads and writes files by **virtual path**, like `assets/textures/cat.png`. The first part names a **mount**, and the app decides what each mount is: a folder on disk, a game package (`.m2pak`, [Packaging](Packaging.md)), Android's built-in assets later (M15). The same game code then runs from the editor's project folder, an exported game and a phone.
 
 - Header: `#include <Meow2/Platform/FileSystem/FileSystem.h>`. Namespace `Meow2::FileSystem`.
-- Status: ✅ M2 (#99). Folder mounts; packages and Android assets come with M13/M15.
+- Status: ✅ M2 (#99). Folder mounts; package mounts since M13 (#292); Android assets come with M15.
 
 ## Using it
 
@@ -21,12 +21,13 @@ for (const Meow2::FileSystem::DirectoryEntry& entry : *files.list("assets/levels
 | API | What it does |
 |---|---|
 | `mountDirectory(name, folder, access)` | makes a folder available as `name/…`; `NotFound` if it doesn't exist, `AlreadyExists` if the name is taken |
+| `mountPackage(name, package, folder)` | makes an opened game package, or one folder of it, available as `name/…`, read-only ([Packaging](Packaging.md)); `NotFound` if the folder isn't in it |
 | `unmount(name)`, `isMounted(name)` | |
 | `readFile(path)` / `readText(path)` | the whole file as bytes / text (unchanged: no newline or encoding conversion) |
 | `writeFile(path, bytes)` / `writeText(path, text)` | only on `ReadWrite` mounts (`AccessDenied` otherwise); creates folders; **atomic** |
 | `exists(path)`, `fileSize(path)` | |
 | `list(folder)` | entries sorted by name, each with `isDirectory`; the mount name alone lists its root |
-| `nativePath(path)` | the real path, for the editor and external tools |
+| `nativePath(path)` | the real path, for the editor and external tools; `Unsupported` inside a package |
 
 Everything returns a `Result`: `InvalidArgument` for a bad path, `NotFound` for an unknown mount or a missing file, `AccessDenied`/`IoError` for OS failures.
 
@@ -46,19 +47,20 @@ Everything returns a `Result`: `InvalidArgument` for a bad path, `NotFound` for 
 Any thread can read, write and query at the same time; asset loading runs in jobs. The mount table is guarded by a `std::shared_mutex`:
 - a call looks up its mount under a **shared** lock, which many readers can hold at once;
 - it releases the lock **before** any file I/O, so a slow disk never blocks mounting;
-- `mountDirectory`/`unmount` take the lock exclusively.
+- `mountDirectory`/`mountPackage`/`unmount` take the lock exclusively.
+- A package mount holds its package through a `shared_ptr`, copied out under the lock, so an `unmount` during a read can't free it.
 
 Two threads writing the *same* file at once is still a race on the file itself (the last rename wins). `Platform.FileSystemTest.ConcurrentReads` runs 4 threads × 200 reads, and the TSan CI job checks it for races.
 
 ## How it works
 
-- **Mounts are a `std::variant`**, today just `DirectoryMount{root}`. Packages and Android assets will be more alternatives, handled with `std::visit`. There are no virtual calls, matching techstack.md §3: the kinds are known at compile time, but several can be mounted at once.
+- **Mounts are a `std::variant`**: `DirectoryMount{root}` and `PackageMount{package, folder}`. Android assets will be one more alternative. There are no virtual calls, matching techstack.md §3: the kinds are known at compile time, but several can be mounted at once.
 - Virtual paths become native paths through `char8_t` (`std::u8string`). Without that, the Windows standard library would read a `char` path in the ANSI code page and mangle non-ASCII names.
 - OS errors (`std::error_code`) map to engine error codes: missing → `NotFound`, permission → `AccessDenied`, everything else → `IoError`.
 
 ## Not yet
 
-- **Package mounts** (M13) and **Android assets** (M15).
+- **Android assets** (M15).
 - **Overlay mounts** (several sources under one name, later ones winning, for mods and patches).
 - **File watching** for hot reload (shaders in Meow2Renderer, M4).
 - **Async loading:** jobs call the file system directly for now; streaming comes with the asset system.
@@ -68,4 +70,4 @@ See also: techstack.md §1 (portability rules), §3, §15, [Config](Config.md).
 
 ## Implementation summary
 
-- virtual paths `<mount>/…` (no escaping a mount), folder mounts read-only/read-write, atomic writes, thread-safe (shared lock, no lock during I/O), mounts as a `std::variant`; see [docs/wiki/FileSystem.md](docs/wiki/FileSystem.md)
+- virtual paths `<mount>/…` (no escaping a mount), folder mounts read-only/read-write, read-only package mounts, atomic writes, thread-safe (shared lock, no lock during I/O), mounts as a `std::variant`; see [docs/wiki/FileSystem.md](docs/wiki/FileSystem.md)

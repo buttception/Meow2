@@ -627,6 +627,7 @@ TEST_F(PlayModeTest, RunsScripts)
                                          .jobs = m_jobs,
                                          .log = m_log}};
     std::filesystem::create_directories(m_project / "Assets");
+    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
     const QString script =
         ok(m_commands, u"script.create", {{u"path"_s, u"Assets/Mover.lua"_s}}).value(u"id").toString();
     ASSERT_FALSE(script.isEmpty());
@@ -721,6 +722,7 @@ TEST_F(PlayModeTest, ScriptsHearCollisions)
                                          .jobs = m_jobs,
                                          .log = m_log}};
     std::filesystem::create_directories(m_project / "Assets" / "Scripts");
+    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
     const QString script =
         ok(m_commands, u"script.create", {{u"path"_s, u"Assets/Scripts/Lander.lua"_s}}).value(u"id").toString();
     {
@@ -842,6 +844,7 @@ TEST_F(PlayModeTest, UiPressReachesScripts)
                                          .jobs = m_jobs,
                                          .log = m_log}};
     std::filesystem::create_directories(m_project / "Assets");
+    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
     const QString script =
         ok(m_commands, u"script.create", {{u"path"_s, u"Assets/Counter.lua"_s}}).value(u"id").toString();
     {
@@ -927,6 +930,7 @@ TEST_F(PlayModeTest, InputFieldReachesScripts)
                                          .jobs = m_jobs,
                                          .log = m_log}};
     std::filesystem::create_directories(m_project / "Assets");
+    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
     const QString script =
         ok(m_commands, u"script.create", {{u"path"_s, u"Assets/Form.lua"_s}}).value(u"id").toString();
     {

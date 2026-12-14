@@ -150,7 +150,7 @@ ctest --preset windows-msvc-debug -L unit
 | Scene | `Scene` (entities, components) | **EnTT** | §25 (M2) |
 | Platform / Window | `Platform`, `Window` | **SDL3** (§9) | One window; the editor's windows are Qt's |
 | Input | `InputSystem` + input sources | SDL3 sources (engine), Qt source (editor) | §9 |
-| FileSystem | `FileSystem` / VFS | native folders (`std::filesystem`); packages later; Android `AAssetManager` later | virtual paths `<mount>/…`, folder mounts, atomic writes |
+| FileSystem | `FileSystem` / VFS, `Package`, `PackageWriter` | native folders (`std::filesystem`); `.m2pak` game packages (M13), files compressed one by one with **zstd**; Android `AAssetManager` later | virtual paths `<mount>/…`, folder and read-only package mounts, atomic writes |
 | Math | aliases + inline functions (no virtuals) | DirectXMath | §10 |
 | RHI | `IRhiDevice`, `IRhiCommandList`, `IRhiSwapchain`, resources by handle | Vulkan, D3D12 | §11 |
 | Shader | `ShaderCompiler` | DXC (HLSL → DXIL / SPIR-V) | Interface leaves room for a custom shader language (§12) |
@@ -160,7 +160,7 @@ ctest --preset windows-msvc-debug -L unit
 | Physics2D | `PhysicsLibrary2D`, `PhysicsWorld2D` (bodies, shapes incl. chains, layers, one-way platforms, queries, contact and sensor events) | **Box2D** v3.2 (M9) | selected at build time, or `None` (§14) |
 | Scripting | `Script` component, `ScriptScene`, `scriptApi()` (one API description every language binds) | **Lua 5.4** through **sol2** (M10); **C#** on **.NET 10**, hosted through `hostfxr`, compiled in-process by **Roslyn** into collectible load contexts (M10) | languages chosen at build time (`MEOW2_SCRIPTING_<LANG>`), several side by side, picked per script by file extension (owner decision 2026-12-05); Lua sandboxed under `MemTag::Scripting`; C# trusted like game code (not sandboxed), its GC heap untagged |
 | GameUI | `UiCanvas`, `UiRect`, `UiImage`, `UiText`, `UiLayoutGroup`, `UiLayoutElement`, `UiButton`, `UiToggle`, `UiSlider`, `UiProgressBar`, `UiInputField`, `UiScrollRect`, `UiMask`, `UiDropdown`, `UiNavigation`, `UiColorTint` (components), `layoutUi`, `applyUiWidgets`, `UiInteraction`, `buildUiQuads`, `Renderer::UiPass` | in-house (M12): entities with UI components (uGUI-style), anchors and layout groups, laid out and built into quads on the CPU, drawn in one instanced draw after the tone map with per-quad clip rectangles; text from signed-distance-field atlases cooked from `.ttf`/`.otf` font assets through **stb_truetype**, with TextMeshPro-style rich-text tags (bold by dilation, italic by shear) (owner decisions 2026-12-12) | Used by every app (Player from M13) |
-| Packaging | `GamePackager` | in-house | Editor export |
+| Packaging | `ProjectFile`, `packGame` | in-house (M13): the project file (name, the one script language, the start scene) and packing a project into one `.m2pak` | Editor export; §15 |
 | Audio | `AudioSystem`, `SoundBank`, `AudioScene`, `AudioSource`, `AudioListener` | **miniaudio** 0.11.26 (M11) | selected at build time (`MEOW2_AUDIO_BACKEND`, or `None`); mixed on miniaudio's thread, voices changed from the main thread; sounds decoded or streamed (`.meta`); buses master, music, effects, ui, voice, each with fades, ducking and effects (low-pass, high-pass, echo, reverb) saved as scene settings; sound groups (`.m2soundgroup`) and per-play variation from a seeded `Math::Random`; planar (2D) panning in 2D scenes; `MemTag::Audio` |
 
 **Interface policy — build-time selection everywhere, except the graphics API**
@@ -201,10 +201,11 @@ Upgrading one is its own `chore/` PR. **Adding any submodule requires owner perm
 | Lua v5.4.9 | the first scripting language (M10) | MIT | submodule (owner-approved 2026-12-05); built from its sources as its own library (`meow2_lua`) outside the engine's warnings, **compiled as C++**, so a Lua error is a C++ exception that unwinds destructors instead of a `longjmp`; its state allocates under `MemTag::Scripting`. Only included under `src/Scripting/Lua/` |
 | sol2 v3.5.0 | C++ binding for Lua: tables and functions held safely | MIT | submodule (owner-approved 2026-12-05); header-only, on `meow2_lua`'s include path, `SOL_USING_CXX_LUA` and all safety checks on. Only included under `src/Scripting/Lua/` |
 | miniaudio 0.11.26 | sound (M11): decoding (WAV, MP3, FLAC; OGG Vorbis through its `extras/stb_vorbis.c`), mixing, 3D, filters, delay and reverb, the playback device | public domain or MIT-0 | submodule (owner-approved 2026-12-06); one C file of ours (`src/Audio/Miniaudio/MiniaudioLibrary.c`) builds it with stb_vorbis and its Freeverb reverb node (`extras/nodes/ma_reverb_node`) as its own library (`meow2_miniaudio`) outside the engine's warnings, without its resource manager or encoders; device backends loaded at run time; its memory under `MemTag::Audio` through its allocation callbacks. Only included under `src/Audio/Miniaudio/` |
+| zstd v1.6.0 | game package compression (M13, §15) | BSD-3 (or GPLv2) | submodule (owner-approved 2026-12-13); its `lib/` sources built as their own library (`meow2_zstd`, no assembly) outside the engine's warnings, without its CMake project; contexts allocate under `MemTag::Assets` through `ZSTD_customMem`. Only included by `src/Platform/FileSystem/PackageFormat.cpp` |
 | GoogleTest v1.17.0 | unit tests (gmock off) | BSD-3 | submodule |
 | tl::expected v1.3.1 | `Result<T>` until C++23 `std::expected` (only the `std::expected`-compatible API is used) | CC0 | submodule; header-only, own INTERFACE target (its CMakeLists pulls in CTest/Catch2). **Public-header exception:** included by `Meow2/Core/Result.h` |
 | EnTT v3.16.0 | ECS for `Scene` (§25) | MIT | submodule; header-only, own INTERFACE target (`EnTT::EnTT`, linked PUBLIC). **Public-header exception:** `Meow2/Scene/Scene.h` exposes the registry and views. The registry allocates through `Memory::ResourceAllocator` (EnTT doesn't build with `std::pmr::polymorphic_allocator`) |
-| toml++ v3.4.0 | config files | MIT | submodule; header-only, own INTERFACE target, `TOML_EXCEPTIONS=0`; only included by `src/Core/Config/Config.cpp` and `src/Assets/` |
+| toml++ v3.4.0 | config files | MIT | submodule; header-only, own INTERFACE target, `TOML_EXCEPTIONS=0`; only included by `src/Core/Config/Config.cpp`, `src/Assets/` and `src/Packaging/` |
 | enkiTS v1.12 | job system | zlib | submodule; static, C interface/examples off; only included by `src/Core/Jobs/Enkits/` |
 | Tracy v0.14.1 (client only) | CPU/GPU/memory profiler | BSD-3 | submodule; static, on demand, localhost only, no broadcast, its crash handler off; `TRACY_ENABLE` per configuration (Debug/RWDI). The **viewer is not in the repo**: download it from Tracy's GitHub releases, same version as the submodule |
 | **Not submodules** | | | |
@@ -408,9 +409,10 @@ All three:           SDL gamepads ─► SdlGamepadSource ─┘            │
 
 ## 15. Game export
 
-1. The editor cooks assets into a package (format **⚠ OPEN**).
-2. It copies a prebuilt `Meow2Player` (per target platform) plus the package into the output folder.
-3. Player mounts the package via the VFS and loads the start scene.
+1. The editor packs the project into **one package file** (`.m2pak`, owner decision 2026-12-13): a 64-byte header, the files' bytes (16-byte aligned), and a table of contents at the end giving each file's path, offset, sizes and CRC-32. Each file is compressed on its own with **zstd** (formats already compressed are stored) and unpacked in memory when read, never extracted to disk. Every offset, size and path is checked on open. See [Packaging](docs/wiki/Packaging.md).
+2. **One script language per project** (owner decision 2026-12-13): chosen when the project is made, saved in its project file, never changed; older projects ask once on open; scripts in the other language are errors, never deleted, and a project with any can't be packed.
+3. It copies a prebuilt `Meow2Player` (per target platform) plus the package into the output folder, with the .NET runtime beside it for C# games (owner decision); later a WiX MSI installer with the MSVC runtime.
+4. Player mounts the package via the VFS and loads the start scene.
 
 ## 16. Naming conventions
 
@@ -814,3 +816,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-12-12 — §3/§4: game UI (M12 PR 1, owner decisions): UI as entities with components, anchors and layout groups, distance-field text through stb_truetype v1.26 (copied in, owner-approved), `UiPass` after the tone map; `Assets/Font` module.
 - 2026-12-12 — §3: game UI widgets and input (M12 PR 2): widgets point at their parts (fill, handle, checkmark) as uGUI does, `UiInteraction` is the event system (pointer, keys, gamepad, focus by position), events reach scripts as `onClick`/`onValueChanged`; Unity-style canvas editing in the editor (UI view, Rect tool, anchor presets).
 - 2026-12-13 — §2/§3: a Core `Text` module: our own linear-time regex (Pike VM) and UTF-8 helpers, used by input fields and scripts; rich-text tags in `UiText`; input fields, scroll views with masks and drop-downs (M12 PR 3, owner decisions 2026-12-12). M12 done (0.13.0).
+- 2026-12-13 — §3/§4/§15: the game package format (`.m2pak`: one file, a table of offsets at the end, files compressed one by one with zstd v1.6.0, owner-approved) and one script language per project, chosen once (owner decisions, M13 PR 1); toml++ also in `src/Packaging/`.

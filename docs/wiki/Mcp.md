@@ -46,7 +46,7 @@ The tool list is generated from the command registry, so it always matches the e
 - **Annotations:** queries are `readOnlyHint`; nothing is destructive in a way undo can't fix, and nothing reaches outside the editor (`destructiveHint` and `openWorldHint` false).
 - **Results:** a command's JSON result is returned as text and as `structuredContent`. A result with a `png` field (base64) also returns the picture as **image content**, so the model sees it.
 - **Errors:** a command that fails returns a result with `isError` and the error message, so the model can correct its call. A tool that doesn't exist is a JSON-RPC error.
-- **Not offered:** `project.open` and `project.new` (they could point the editor at any folder; agents work in the project the editor was started with) and `mcp.copySetup`.
+- **Not offered:** `project.open` and `project.new` (they could point the editor at any folder; agents work in the project the editor was started with) and `mcp.copySetup`. An agent chooses a project's script language with `project.setScriptLanguage` and packs it with `project.pack` (inside the project only).
 
 Tools made for agents:
 

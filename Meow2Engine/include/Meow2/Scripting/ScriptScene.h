@@ -47,6 +47,21 @@ enum class ScriptLanguage : std::uint8_t
 /// @return True when scripts in it run.
 [[nodiscard]] bool scriptLanguageAvailable(ScriptLanguage language);
 
+/// @brief A language's id in files and commands: `lua` or `csharp` (the project file, MCP).
+/// @param language The language.
+/// @return Its id.
+[[nodiscard]] std::string_view scriptLanguageId(ScriptLanguage language);
+
+/// @brief The language an id names (scriptLanguageId()).
+/// @param id The id, exactly as scriptLanguageId() gives it.
+/// @return The language, or nothing for an unknown id.
+[[nodiscard]] std::optional<ScriptLanguage> scriptLanguageFromId(std::string_view id);
+
+/// @brief A language's name for people: `Lua` or `C#`.
+/// @param language The language.
+/// @return Its name.
+[[nodiscard]] std::string_view scriptLanguageName(ScriptLanguage language);
+
 /// @brief A script's source: its path (for messages: errors say `path:line`) and its text. Plain data.
 struct ScriptSource
 {
@@ -97,12 +112,16 @@ struct ScriptSceneDeps
     ScriptAudio audio{};                        ///< What scripts' sound functions use; none: they do nothing.
     ReadScriptFile readFile{};                  ///< Reads files scripts `require`; unset: require fails.
     DotNetLibrary* dotnet = nullptr;            ///< Runs C# scripts (started at the first one); null: they fail.
+    /// @brief The project's one script language (owner decision 2026-12-13): scripts in another are reported and make
+    ///        no instances. Unset (a project that hasn't chosen yet): every language runs.
+    std::optional<ScriptLanguage> projectLanguage = std::nullopt;
 };
 
 /// @brief Runs a scene's scripts: one instance of each script per entity whose Script lists it.
 ///
 /// - **Languages** are picked per script by its file's extension (scriptLanguageOf()); every language this build has
-///   runs side by side. A script in a language the build doesn't have is reported and skipped.
+///   runs side by side, unless ScriptSceneDeps::projectLanguage names the project's one. A script in a language the
+///   build doesn't have, or not the project's, is reported and skipped.
 /// - **build()** reads every script once, makes the instances in EntityId order (then list order), and calls their
 ///   `onStart`. Then each fixed step calls `onFixedUpdate(dt)` and each frame `onUpdate(dt)`, in the same order;
 ///   shutdown() (and the destructor) calls `onDestroy`. A function a script doesn't have is skipped.

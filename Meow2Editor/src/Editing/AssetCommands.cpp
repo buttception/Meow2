@@ -423,7 +423,8 @@ void AssetCommands::registerCommands()
              u"Creates a script from a template with every lifecycle function and a .meta: Lua for a .lua "
              u"path (onStart, onFixedUpdate, onUpdate, onDestroy), C# for a .cs path (a class named after "
              u"the file, with OnStart, OnFixedUpdate, OnUpdate, OnDestroy). Put its ID in an entity's Script component "
-             u"(component.set Script scripts) to run it on Play. Returns its asset ID."_s,
+             u"(component.set Script scripts) to run it on Play. Returns its asset ID. Only in the project's script "
+             u"language (project.setScriptLanguage chooses it first)."_s,
          .parameters = objectSchema({{.name = u"path"_s,
                                       .schema = propertySchema(u"string"_s, u"Relative to the project folder, ending "
                                                                             u"in .lua or .cs."_s),
@@ -436,6 +437,20 @@ void AssetCommands::registerCommands()
             if (!source)
             {
                 return Unexpected<Error>{source.error()};
+            }
+            // One language per project (owner decision 2026-12-13): it must be chosen before the first script.
+            const std::optional<Scripting::ScriptLanguage> projectLanguage = m_deps.document.projectLanguage();
+            const std::optional<Scripting::ScriptLanguage> language = Scripting::scriptLanguageOf(*source);
+            if (!projectLanguage)
+            {
+                return fail(ErrorCode::InvalidArgument,
+                            "the project has no script language yet: choose it with project.setScriptLanguage");
+            }
+            if (language != projectLanguage)
+            {
+                return fail(ErrorCode::InvalidArgument,
+                            std::format("this project's scripts are {}: '{}' is in another language",
+                                        Scripting::scriptLanguageName(*projectLanguage), path.toStdString()));
             }
             if (m_deps.assets.files().exists(*source))
             {

@@ -89,6 +89,12 @@ meow2_add_test_suite(
         Core/Memory/GlobalNewTests.cpp)
 meow2_track_global_new(Meow2EngineGlobalNewTests)
 
+# Packaging: the project file, the package manifest and packing a project into a game package.
+meow2_add_test_suite(
+    TARGET    Meow2EnginePackagingTests
+    MODULE    Packaging
+    SOURCES   Packaging/PackagingTests.cpp)
+
 # Platform (window) over SDL3. The tests use SDL's "offscreen" video driver, so they run without a desktop; they
 # include SDL themselves only to simulate OS events (e.g. a close request).
 meow2_add_test_suite(
@@ -96,6 +102,7 @@ meow2_add_test_suite(
     MODULE    Platform
     SOURCES
         Platform/FileSystem/FileSystemTests.cpp
+        Platform/FileSystem/PackageTests.cpp
         Platform/Input/InputSystemTests.cpp
         Platform/Input/SdlInputSourceTests.cpp
         Platform/WindowConfigTests.cpp
