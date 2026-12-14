@@ -174,7 +174,9 @@ struct FileSystem::Impl
         {
             return Resolved{.native = parsed->relative.empty() ? directory->root
                                                                : directory->root / fromUtf8(parsed->relative),
-                            .access = mount->access};
+                            .access = mount->access,
+                            .package = nullptr,
+                            .packagePath = {}};
         }
         const auto& packaged = std::get<PackageMount>(mount->source);
         std::string inside = packaged.folder;
@@ -182,7 +184,10 @@ struct FileSystem::Impl
         {
             inside += inside.empty() ? std::string{parsed->relative} : std::format("/{}", parsed->relative);
         }
-        return Resolved{.access = MountAccess::ReadOnly, .package = packaged.package, .packagePath = std::move(inside)};
+        return Resolved{.native = {},
+                        .access = MountAccess::ReadOnly,
+                        .package = packaged.package,
+                        .packagePath = std::move(inside)};
     }
 
     Log::Logger* log = nullptr;      ///< Never null.
