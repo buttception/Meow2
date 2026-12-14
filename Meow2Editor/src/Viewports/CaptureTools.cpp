@@ -110,10 +110,9 @@ Renderer::FrameFlow flowFromJson(const QJsonObject& json)
     return flow;
 }
 
-CaptureTools::CaptureTools(EditorCommandRegistry& commands, GameRenderer* renderer, Log::Logger& log)
+CaptureTools::CaptureTools(EditorCommandRegistry& commands, GameRenderer* renderer)
     : m_commands(commands)
     , m_renderer(renderer)
-    , m_log(log)
 {
     registerCommands();
 }

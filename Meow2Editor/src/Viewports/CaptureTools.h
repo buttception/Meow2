@@ -6,7 +6,6 @@
 #include "Commands/EditorCommandRegistry.h"
 #include "Viewports/GameTypes.h"
 
-#include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Graphics/Renderer/FrameCapture.h>
 #include <Meow2/Graphics/Renderer/FrameFlow.h>
 
@@ -51,8 +50,7 @@ public:
     /// @brief Registers the commands.
     /// @param commands Where to register them.
     /// @param renderer The renderer whose frames are captured; null without a GPU.
-    /// @param log      Receives failures.
-    CaptureTools(EditorCommandRegistry& commands, GameRenderer* renderer, Log::Logger& log);
+    CaptureTools(EditorCommandRegistry& commands, GameRenderer* renderer);
 
     /// @brief Removes the commands.
     ~CaptureTools();
@@ -69,7 +67,6 @@ private:
 
     EditorCommandRegistry& m_commands;
     GameRenderer* m_renderer;
-    Log::Logger& m_log;
     std::optional<Renderer::CapturedImage> m_image; ///< The last picture.
     std::uint64_t m_imageSerial = 0;                ///< Counts pictures, so a UI knows when to fetch the next.
 };

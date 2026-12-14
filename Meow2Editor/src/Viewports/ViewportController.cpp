@@ -83,7 +83,7 @@ ViewportController::ViewportController(const ViewportControllerDeps& deps)
                     .world = deps.world,
                     .renderer = deps.renderer,
                     .log = deps.log})
-    , m_captureTools(deps.commands, deps.renderer, deps.log)
+    , m_captureTools(deps.commands, deps.renderer)
 {
     registerDefaultIcons(m_icons); // the camera; other invisible kinds add theirs here
     registerCommands();
