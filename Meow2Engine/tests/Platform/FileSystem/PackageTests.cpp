@@ -139,16 +139,18 @@ TEST_F(PackageTest, RoundTrip)
 
     // Reads on several threads at once (each read has its own stream).
     std::vector<std::thread> threads;
-    std::vector<bool> ok(8, false);
+    // One char per thread, not std::vector<bool>: its elements share bytes, so threads setting their own would race.
+    std::vector<char> ok(8, 0);
     for (std::size_t t = 0; t < ok.size(); ++t)
     {
-        threads.emplace_back([&, t] { ok[t] = (*package)->read("scenes/level1.m2scene").value() == bytesOf(m_text); });
+        threads.emplace_back([&, t]
+                             { ok[t] = (*package)->read("scenes/level1.m2scene").value() == bytesOf(m_text) ? 1 : 0; });
     }
     for (std::thread& thread : threads)
     {
         thread.join();
     }
-    EXPECT_EQ(ok, std::vector<bool>(8, true));
+    EXPECT_EQ(ok, std::vector<char>(8, 1));
 }
 
 // T2: folders are listed like a directory: each name once, sorted, files and folders told apart.
