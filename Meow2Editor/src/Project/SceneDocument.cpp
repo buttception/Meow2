@@ -293,12 +293,13 @@ Result<std::string> SceneDocument::virtualPath(const QString& path, std::initial
     }
     const std::string text = toUtf8(path);
     const std::filesystem::path relative{reinterpret_cast<const char8_t*>(text.c_str())};
-    // Inside the project only (techstack §20): no drive, no leading slash, no step up.
+    // Inside the project only (techstack §20): no drive, no leading slash, no step up. A ':' is refused everywhere, as
+    // the file system does: elsewhere than on Windows "C:/Game" would be a folder named "C:".
     if (text.empty())
     {
         return fail(ErrorCode::InvalidArgument, "no path given (a file outside the project folder has none)");
     }
-    if (relative.has_root_name() || relative.has_root_directory() ||
+    if (text.find(':') != std::string::npos || relative.has_root_name() || relative.has_root_directory() ||
         std::ranges::any_of(relative, [](const std::filesystem::path& part) { return part == ".."; }))
     {
         return fail(ErrorCode::InvalidArgument,

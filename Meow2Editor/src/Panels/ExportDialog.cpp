@@ -100,11 +100,11 @@ ExportDialog::ExportDialog(EditorCommandRegistry& commands, QWidget* parent)
     connect(m_browse, &QPushButton::clicked, this,
             [this]
             {
-                const QString parent =
+                const QString chosen =
                     QFileDialog::getExistingDirectory(this, u"Export into"_s, QFileInfo{m_folder->text()}.path());
-                if (!parent.isEmpty()) // the game gets a folder of its own in the chosen one
+                if (!chosen.isEmpty()) // the game gets a folder of its own in the chosen one
                 {
-                    m_folder->setText(QDir::toNativeSeparators(QDir{parent}.filePath(m_name->text())));
+                    m_folder->setText(QDir::toNativeSeparators(QDir{chosen}.filePath(m_name->text())));
                     m_folderTyped = true;
                 }
             });
