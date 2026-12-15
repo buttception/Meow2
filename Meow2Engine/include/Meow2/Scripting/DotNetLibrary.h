@@ -23,11 +23,11 @@ class DotNetRuntime;
 
 /// @brief Starts the .NET runtime in this process for C# scripts, and keeps the host that compiles them.
 ///
-/// .NET is hosted through `hostfxr` (found from `DOTNET_ROOT`, the `dotnet` on the PATH, or the default install
-/// folder), with the managed host `Meow2.Scripting.dll` from @p folder: it generates the C# bindings of scriptApi()
-/// and compiles scripts with Roslyn. A runtime can only be loaded once per process and never unloaded, so this class
-/// is the one owner of that state (techstack.md §18, "third-party libraries with process-global state"), created by
-/// the composition root and passed to ScriptScene and describeScript().
+/// .NET is hosted through `hostfxr` (found by findDotNetRuntime(): a runtime inside @p folder, as in an exported
+/// game, else the PC's), with the managed host `Meow2.Scripting.dll` from @p folder: it generates the C# bindings of
+/// scriptApi() and compiles scripts with Roslyn. A runtime can only be loaded once per process and never unloaded, so
+/// this class is the one owner of that state (techstack.md §18, "third-party libraries with process-global state"),
+/// created by the composition root and passed to ScriptScene and describeScript().
 ///
 /// - **Packed games** (M13): a game packed with packGame() carries its scripts compiled, and the API's bindings as an
 ///   assembly; given that assembly (`packedApi`), the host loads it instead of generating and compiling it, and
@@ -77,6 +77,10 @@ public:
     /// @brief Whether Roslyn (the C# compiler) is loaded in this process: never, for a packed game's scripts.
     /// @return False before start() too.
     [[nodiscard]] bool compilerLoaded() const;
+
+    /// @brief The .NET folder the runtime was started from: the game's own `dotnet/`, or the PC's install.
+    /// @return The folder; empty until start() succeeded.
+    [[nodiscard]] const std::filesystem::path& runtimeFolder() const;
 
     /// @brief Where the managed host is next to the running executable: `<exe folder>/dotnet`.
     /// @return The folder.

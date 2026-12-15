@@ -213,8 +213,8 @@ the executables.
 - **Linux:** Microsoft's packages or `dotnet-install.sh` (the CI uses GitHub's `actions/setup-dotnet`).
 - **Without it** configure warns and builds without C# (`.cs` scripts are then reported and skipped); in CI (`CI` set)
   it's an error, so CI never skips C# by accident.
-- **Running** C# scripts needs the .NET 10 runtime, which the SDK brings. The apps find it through `DOTNET_ROOT`, `PATH`
-  or the standard install folder. A machine without it runs everything except C# scripts, which say why.
+- **Running** C# scripts needs the .NET 10 runtime, which the SDK brings. The apps find it beside
+  themselves (exported games), or through `DOTNET_ROOT`, `PATH` or the standard install folder. A machine without it runs everything except C# scripts, which say why.
 
 ## Linux packages
 

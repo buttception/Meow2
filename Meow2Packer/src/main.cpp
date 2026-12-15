@@ -1,12 +1,14 @@
 /// @file
 /// @brief Meow2Packer entry point (composition root): packs a project folder into a game package (`.m2pak`) with the
-///        engine's cooked shaders, compiling C# scripts on the way (techstack.md §15).
+///        engine's cooked shaders, compiling C# scripts on the way, or exports it as a game folder (techstack.md §15).
 ///
 /// @code
 /// Meow2Packer <project folder> [--output <file>] [--level <1..22>]
+/// Meow2Packer <project folder> --export <folder> [--name <game>] [--level <1..22>]
 /// @endcode
 /// The project folder holds one `.m2project`; the package goes to `--output`, by default `Builds/<name>.m2pak` in the
-/// project folder. The cooked shaders come from `cooked/` next to the exe. Exit code 0 when packed, 1 when refused
+/// project folder. `--export` makes the whole game folder instead, as the editor's File → Export game does: the
+/// Meow2Player next to this exe (or a more optimised one), the package and what they need. The cooked shaders come from `cooked/` next to the exe. Exit code 0 when packed, 1 when refused
 /// (the reason on stderr: a missing start scene, C# that doesn't compile with `path:line`), 2 for bad arguments.
 
 #include <Meow2/Core/CpuFeatures.h>
@@ -15,7 +17,10 @@
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Memory/LeakCheck.h>
 #include <Meow2/Core/Process.h>
+#include <Meow2/Core/Version.h>
+#include <Meow2/Packaging/GameExporter.h>
 #include <Meow2/Packaging/GamePackager.h>
+#include <Meow2/Packaging/PlayerBuild.h>
 #include <Meow2/Packaging/ProjectFile.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Scripting/DotNetLibrary.h>
@@ -25,10 +30,12 @@
 #include <cstdio>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace
 {
@@ -39,6 +46,8 @@ struct Options
 {
     fs::path project; ///< The project folder.
     fs::path output;  ///< The package; empty: `Builds/<name>.m2pak` in the project.
+    fs::path exportFolder; ///< The game folder to export to; empty: only pack.
+    std::string name;      ///< The exported game's name; empty: the project's.
     int level = Meow2::FileSystem::c_defaultPackageCompressionLevel; ///< zstd's level.
 };
 
@@ -52,6 +61,14 @@ std::optional<Options> parseArguments(int argc, char** argv)
         if (argument == "--output" && i + 1 < argc)
         {
             options.output = argv[++i];
+        }
+        else if (argument == "--export" && i + 1 < argc)
+        {
+            options.exportFolder = argv[++i];
+        }
+        else if (argument == "--name" && i + 1 < argc)
+        {
+            options.name = argv[++i];
         }
         else if (argument == "--level" && i + 1 < argc)
         {
@@ -71,7 +88,7 @@ std::optional<Options> parseArguments(int argc, char** argv)
             return std::nullopt;
         }
     }
-    if (options.project.empty())
+    if (options.project.empty() || (!options.output.empty() && !options.exportFolder.empty()))
     {
         return std::nullopt;
     }
@@ -108,6 +125,43 @@ int refuse(const Meow2::Error& error)
     std::fprintf(stderr, "Meow2Packer: %s\n", error.message.c_str());
     return 1;
 }
+
+/// @brief Exports the project as a game folder, waiting until it's done.
+int exportGame(Meow2::FileSystem::FileSystem& files, Meow2::Packaging::GamePackageDesc package, const Options& options,
+               const std::string& projectName, Meow2::Log::Logger& log)
+{
+    Meow2::Result<Meow2::Packaging::PlayerChoice> player =
+        Meow2::Packaging::findPlayer(Meow2::executablePath().parent_path(), Meow2::getVersionString());
+    if (!player)
+    {
+        return refuse(player.error());
+    }
+    Meow2::Result<std::unique_ptr<Meow2::Packaging::GameExport>> started =
+        Meow2::Packaging::GameExport::start(files,
+                                            {.package = std::move(package),
+                                             .projectRoot = options.project,
+                                             .name = options.name.empty() ? projectName : options.name,
+                                             .folder = options.exportFolder,
+                                             .player = std::move(*player),
+                                             .threadCount = 0},
+                                            log);
+    if (!started)
+    {
+        return refuse(started.error());
+    }
+    const Meow2::Result<Meow2::Packaging::GameExportReport>& report = (*started)->wait();
+    if (!report)
+    {
+        return refuse(report.error());
+    }
+    std::printf("Exported %s: %llu bytes\n", report->executable.string().c_str(),
+                static_cast<unsigned long long>(report->size));
+    if (!report->warning.empty())
+    {
+        std::printf("Note: %s\n", report->warning.c_str());
+    }
+    return 0;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -119,7 +173,8 @@ int main(int argc, char** argv)
     const std::optional<Options> options = parseArguments(argc, argv);
     if (!options)
     {
-        std::fputs("usage: Meow2Packer <project folder> [--output <file>] [--level <1..22>]\n", stderr);
+        std::fputs("usage: Meow2Packer <project folder> [--output <file> | --export <folder> [--name <game>]] "
+                   "[--level <1..22>]\n", stderr);
         return 2;
     }
 
@@ -153,21 +208,25 @@ int main(int argc, char** argv)
     // The .NET host compiles C# scripts; started only if the project has them (packGame asks it).
     Meow2::Scripting::DotNetLibrary dotnet{log, Meow2::Scripting::DotNetLibrary::defaultFolder()};
 
+    Meow2::Packaging::GamePackageDesc desc{.projectFolder = "project",
+                                           .projectFile = projectFile->filename().string(),
+                                           .cookedFolder = haveCooked ? "cooked" : "",
+                                           .output = {},
+                                           .compressionLevel = options->level,
+                                           .dotnet = &dotnet};
+    if (!options->exportFolder.empty())
+    {
+        return exportGame(files, std::move(desc), *options, projectFile->stem().string(), log);
+    }
     fs::path output = options->output;
     if (output.empty())
     {
         std::string name = projectFile->stem().string();
         output = options->project / "Builds" / (name + ".m2pak");
     }
-    const Meow2::Result<Meow2::Packaging::GamePackageReport> report = Meow2::Packaging::packGame(
-        files,
-        {.projectFolder = "project",
-         .projectFile = projectFile->filename().string(),
-         .cookedFolder = haveCooked ? "cooked" : "",
-         .output = output,
-         .compressionLevel = options->level,
-         .dotnet = &dotnet},
-        &jobs, log);
+    desc.output = output;
+    const Meow2::Result<Meow2::Packaging::GamePackageReport> report =
+        Meow2::Packaging::packGame(files, desc, &jobs, log);
     if (!report)
     {
         return refuse(report.error());

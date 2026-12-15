@@ -16,6 +16,7 @@
 #include "Mcp/EditorArguments.h"
 #include "Mcp/McpHttpServer.h"
 #include "Mcp/McpProtocol.h"
+#include "Project/ExportCommands.h"
 #include "Project/SceneDocument.h"
 #include "Viewports/GameTypes.h"
 #include "Viewports/ViewportController.h"
@@ -327,6 +328,13 @@ int main(int argc, char** argv)
                                            .log = appLog,
                                            .dotnet = &dotnet}};
 
+    // project.export and the Export window: after the document, so a running export is cancelled before it goes.
+    Meow2::Editor::ExportCommands exportCommands{{.commands = commands,
+                                                  .document = document,
+                                                  .files = files,
+                                                  .log = appLog,
+                                                  .playerFolder = Meow2::executablePath().parent_path()}};
+
     // The edit commands (entity.*, component.*, selection.*) the Hierarchy and Inspector docks run.
     Meow2::Editor::SceneEditor editor{{.commands = commands, .world = world, .components = components, .log = appLog}};
     Meow2::Editor::TilemapCommands tilemaps{commands, world};
@@ -377,8 +385,9 @@ int main(int argc, char** argv)
          .serverVersion = QString::fromLatin1(Meow2::getVersionString()),
          .instructions = c_mcpInstructions,
          .token = mcpToken,
-         // project.open could point the editor at any folder; agents work in the project it was started with.
-         .hidden = {u"project.open"_s, u"project.new"_s, u"mcp.copySetup"_s}},
+         // project.open could point the editor at any folder; agents work in the project it was started with, and
+         // export into it (project.export).
+         .hidden = {u"project.open"_s, u"project.new"_s, u"project.exportTo"_s, u"mcp.copySetup"_s}},
         appLog};
     Meow2::Editor::McpHttpServer mcpServer{mcpProtocol, appLog};
     QString mcpSetup;

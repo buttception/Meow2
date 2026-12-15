@@ -95,6 +95,7 @@ struct GamePackageDesc
     /// @brief Compiles a C# project's scripts (started if needed); null: a C# project can't be packed. Lua projects
     ///        don't use it.
     Scripting::DotNetLibrary* dotnet = nullptr;
+    std::string gameName{}; ///< The game's name in the manifest (its window title); empty: the project's.
 };
 
 /// @brief What a package holds. Plain data.

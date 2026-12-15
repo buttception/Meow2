@@ -11,7 +11,6 @@
 #include <Meow2/Assets/Sound/SoundSettings.h>
 #include <Meow2/Core/Assert.h>
 #include <Meow2/Core/Process.h>
-#include <Meow2/Packaging/GamePackager.h>
 
 #include <algorithm>
 #include <cctype>
@@ -306,7 +305,8 @@ Result<std::string> SceneDocument::virtualPath(const QString& path, std::initial
                     std::format("'{}' isn't a path inside the project (relative, without ..)", text));
     }
     const std::string extension = lowerExtension(relative);
-    if (std::ranges::none_of(extensions, [&extension](const char* wanted) { return extension == wanted; }))
+    if (extensions.size() != 0 &&
+        std::ranges::none_of(extensions, [&extension](const char* wanted) { return extension == wanted; }))
     {
         std::string allowed;
         for (const char* wanted : extensions)
@@ -317,6 +317,19 @@ Result<std::string> SceneDocument::virtualPath(const QString& path, std::initial
     }
     const std::u8string generic = relative.lexically_normal().generic_u8string();
     return m_mount + "/" + std::string{reinterpret_cast<const char*>(generic.data()), generic.size()};
+}
+
+Packaging::GamePackageDesc SceneDocument::packageDesc() const
+{
+    return {.projectFolder = m_mount,
+            .projectFile = m_projectFile,
+            .cookedFolder = m_deps.files.isMounted(c_cookedMount) ? std::string{c_cookedMount} : std::string{},
+            .dotnet = m_deps.dotnet};
+}
+
+bool SceneDocument::playing() const
+{
+    return m_deps.world.playing();
 }
 
 Result<void> SceneDocument::checkUnsaved(const QJsonObject& parameters) const
@@ -574,13 +587,9 @@ void SceneDocument::registerCommands()
             {
                 return Unexpected<Error>{checked.error()};
             }
-            const Packaging::GamePackageDesc desc{
-                .projectFolder = m_mount,
-                .projectFile = m_projectFile,
-                .cookedFolder = m_deps.files.isMounted(c_cookedMount) ? std::string{c_cookedMount} : std::string{},
-                .output = nativePath(output),
-                .compressionLevel = parameters.value(u"level").toInt(FileSystem::c_defaultPackageCompressionLevel),
-                .dotnet = m_deps.dotnet};
+            Packaging::GamePackageDesc desc = packageDesc();
+            desc.output = nativePath(output);
+            desc.compressionLevel = parameters.value(u"level").toInt(FileSystem::c_defaultPackageCompressionLevel);
             Result<Packaging::GamePackageReport> report =
                 Packaging::packGame(m_deps.files, desc, &m_deps.world.jobs(), m_deps.log);
             if (!report)

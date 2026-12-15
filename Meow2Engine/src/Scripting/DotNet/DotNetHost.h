@@ -102,6 +102,7 @@ struct DotNetLibrary::Impl
     DotNet::NativeApi api{};                ///< What the host calls back.
     DotNet::Exports exports{};              ///< The host's entry points.
     std::intptr_t host = 0;                 ///< The managed Host, once started.
+    std::filesystem::path runtimeFolder{};  ///< The .NET folder it was started from.
 
     /// @brief Finds hostfxr, starts the runtime, gets the entry points and creates the host.
     Result<void> startHost();

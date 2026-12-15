@@ -112,6 +112,18 @@ void showErrorDialog(const std::string& title, const std::string& message)
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), message.c_str(), nullptr);
 }
 
+std::string Platform::clipboardText() const
+{
+    // SDL allocates the copy, so SDL frees it. Never null: an empty string on an error.
+    const std::unique_ptr<char, decltype(&SDL_free)> text{SDL_GetClipboardText(), &SDL_free};
+    return text != nullptr ? std::string{text.get()} : std::string{};
+}
+
+bool Platform::setClipboardText(std::string_view text)
+{
+    return SDL_SetClipboardText(std::string{text}.c_str()); // SDL copies it, and needs a terminating zero
+}
+
 Platform::Platform(std::unique_ptr<Impl> impl)
     : m_impl(std::move(impl))
 {

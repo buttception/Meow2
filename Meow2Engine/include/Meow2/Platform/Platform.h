@@ -109,6 +109,15 @@ public:
     /// @return Every display; empty only if the OS reports none. The offscreen driver reports one, primary.
     [[nodiscard]] std::vector<DisplayInfo> displays() const;
 
+    /// @brief The desktop clipboard's text, for pasting into the game's input fields.
+    /// @return UTF-8; empty when there's no text in it.
+    [[nodiscard]] std::string clipboardText() const;
+
+    /// @brief Puts text on the desktop clipboard (copying or cutting from an input field).
+    /// @param text UTF-8.
+    /// @return False when the desktop refused it.
+    bool setClipboardText(std::string_view text);
+
     /// @brief Backend state, defined by the backend (`src/Platform/Sdl/`).
     struct Impl;
 

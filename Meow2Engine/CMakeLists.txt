@@ -92,8 +92,11 @@ target_sources(Meow2Engine
         src/Graphics/Rhi/RhiDevice.cpp
         src/Math/CameraRig.cpp
         src/Math/SplinePath.cpp
+        src/Packaging/GameExporter.cpp
         src/Packaging/GamePackage.cpp
         src/Packaging/GamePackager.cpp
+        src/Packaging/PackagePlan.h
+        src/Packaging/PlayerBuild.cpp
         src/Packaging/ProjectFile.cpp
         src/Platform/FileSystem/FileSystem.cpp
         src/Platform/FileSystem/Package.cpp
@@ -231,8 +234,10 @@ target_sources(Meow2Engine
             include/Meow2/Math/Spline.h
             include/Meow2/Math/Transform.h
             include/Meow2/Math/Types.h
+            include/Meow2/Packaging/GameExporter.h
             include/Meow2/Packaging/GamePackage.h
             include/Meow2/Packaging/GamePackager.h
+            include/Meow2/Packaging/PlayerBuild.h
             include/Meow2/Packaging/ProjectFile.h
             include/Meow2/Physics/CollisionMeshes.h
             include/Meow2/Physics/PhysicsComponents.h
@@ -262,6 +267,7 @@ target_sources(Meow2Engine
             include/Meow2/Scene/Environment.h
             include/Meow2/Scene/Scene.h
             include/Meow2/Scene/TransformHierarchy.h
+            include/Meow2/Scripting/DotNetRuntimeFiles.h
             include/Meow2/Scripting/ScriptApi.h
             include/Meow2/Scripting/ScriptComponents.h
             include/Meow2/Scripting/ScriptScene.h
@@ -425,6 +431,7 @@ target_sources(Meow2Engine PRIVATE
     src/Scripting/DotNet/DotNetHost.h
     src/Scripting/DotNet/DotNetRuntime.cpp
     src/Scripting/DotNet/DotNetRuntime.h
+    src/Scripting/DotNet/DotNetRuntimeFiles.cpp
     src/Scripting/DotNet/DotNetValues.cpp
     src/Scripting/DotNet/DotNetValues.h)
 target_compile_definitions(Meow2Engine PRIVATE MEOW2_SCRIPTING_DOTNET=$<BOOL:${MEOW2_SCRIPTING_DOTNET}>)

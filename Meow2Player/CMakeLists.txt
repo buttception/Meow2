@@ -63,3 +63,28 @@ endif()
 # A file that isn't a package: refused with the reason, and the empty window still opens and closes cleanly.
 meow2_add_smoke_test(Smoke.Player.RefusesBrokenPackage Meow2Player "No game to run: .*Ran 3 frames"
     ARGS --package "${meow2PlayerFixtures}/Broken.m2pak" ${meow2SmokeArgs})
+
+# Exported games (#296): the same projects exported by Meow2Packer --export as the editor does, then started from their
+# own folder: the game's own executable finds its package, font and (C#) the .NET runtime beside it. The C# game must
+# run on that runtime, not on the one installed here.
+set(meow2PlayerExports "${CMAKE_CURRENT_BINARY_DIR}/exports/$<CONFIG>")
+foreach(game IN LISTS meow2PlayerGames)
+    add_test(NAME Player.Export.${game}
+        COMMAND Meow2Packer "${meow2PlayerFixtures}/${game}" --export "${meow2PlayerExports}/${game}"
+                --name "My ${game}" --level 3)
+    set_tests_properties(Player.Export.${game} PROPERTIES LABELS "smoke" FIXTURES_SETUP PlayerExport${game})
+    if(game STREQUAL "CSharpGame")
+        set(meow2ExpectScripts "Scripts: 1 running, 0 stopped.*C# compiler loaded: no.*C# runtime: .*/CSharpGame/dotnet")
+    else()
+        set(meow2ExpectScripts "Scripts: 1 running, 0 stopped")
+    endif()
+    list(JOIN meow2GameArgs "|" meow2JoinedArgs)
+    add_test(NAME Smoke.Player.RunsExported${game}
+        COMMAND ${CMAKE_COMMAND}
+            "-DMEOW2_EXE=${meow2PlayerExports}/${game}/My ${game}$<TARGET_FILE_SUFFIX:Meow2Player>"
+            "-DMEOW2_EXPECT=Game: My ${game} .*${meow2ExpectScripts}"
+            "-DMEOW2_ARGS=${meow2JoinedArgs}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/RunAndMatch.cmake")
+    set_tests_properties(Smoke.Player.RunsExported${game} PROPERTIES
+        LABELS "smoke" FIXTURES_REQUIRED PlayerExport${game})
+endforeach()

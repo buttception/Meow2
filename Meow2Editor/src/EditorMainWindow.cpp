@@ -12,6 +12,7 @@
 #include "Panels/AudioDock.h"
 #include "Panels/ConsoleDock.h"
 #include "Panels/DebugDock.h"
+#include "Panels/ExportDialog.h"
 #include "Panels/HierarchyDock.h"
 #include "Panels/InspectorDock.h"
 #include "Panels/MaterialEditorDock.h"
@@ -115,6 +116,7 @@ QIcon transportIcon(TransportShape off, TransportShape on)
 /// @brief `view.showPanel`'s panel names.
 constexpr QLatin1StringView c_consolePanel{"console"};
 constexpr QLatin1StringView c_settingsPanel{"settings"};
+constexpr QLatin1StringView c_exportPanel{"export"};
 constexpr QLatin1StringView c_gamePanel{"game"};
 constexpr QLatin1StringView c_assetsPanel{"assets"};
 constexpr QLatin1StringView c_audioPanel{"audio"};
@@ -136,6 +138,7 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     , m_viewport(new ViewportWidget(this)) // Qt parent–child: the window deletes them
     , m_console(new ConsoleDock(deps.console, deps.settings.value(u"editor.console.followNewest"_s).toBool(), this))
     , m_settingsDialog(new SettingsDialog(deps.commands, deps.settings, this))
+    , m_exportDialog(new ExportDialog(deps.commands, this))
     , m_gameDock(new GameViewportDock(this))
     , m_inputSource(new QtInputSource(deps.input, this))
     , m_settings(deps.settings)
@@ -319,6 +322,10 @@ void EditorMainWindow::tick(float deltaSeconds)
         m_tilePaletteDock->refresh();
     }
     m_renderGraphDock->refresh();
+    if (m_exportDialog->isVisible())
+    {
+        m_exportDialog->refresh();
+    }
     // The open texture and material windows show edits made elsewhere (undo, an agent).
     for (const AssetEditor& editor : std::as_const(m_assetEditors))
     {
@@ -453,6 +460,11 @@ ViewportWidget& EditorMainWindow::viewport()
 ConsoleDock& EditorMainWindow::console()
 {
     return *m_console;
+}
+
+ExportDialog& EditorMainWindow::exportDialog()
+{
+    return *m_exportDialog;
 }
 
 SettingsDialog& EditorMainWindow::settingsDialog()
@@ -676,6 +688,9 @@ void EditorMainWindow::createMenusAndToolbar()
         addCommandAction(u"Settings…"_s, u"view.showPanel"_s, {{u"panel"_s, c_settingsPanel}, {u"visible"_s, true}});
     settings->setShortcut(QKeySequence{u"Ctrl+,"_s}); // QKeySequence::Preferences has no binding on Windows
 
+    QAction* exportGame =
+        addCommandAction(u"Export game…"_s, u"view.showPanel"_s, {{u"panel"_s, c_exportPanel}, {u"visible"_s, true}});
+
     // The console toggle is checkable, so its parameter depends on the new state: it isn't a fixed command action.
     m_consoleAction = new QAction(u"Console"_s, this);
     m_consoleAction->setCheckable(true);
@@ -779,6 +794,7 @@ void EditorMainWindow::createMenusAndToolbar()
     file->addAction(newProject);
     file->addAction(openProject);
     file->addAction(importModel);
+    file->addAction(exportGame);
     file->addSeparator();
     file->addAction(sceneSettings);
     file->addAction(settings);
@@ -864,14 +880,14 @@ void EditorMainWindow::createMenusAndToolbar()
 void EditorMainWindow::registerViewCommands()
 {
     QJsonObject panel = propertySchema(u"string"_s, u"Which panel."_s);
-    panel.insert(u"enum", QJsonArray{c_assetsPanel, c_audioPanel, c_consolePanel, c_debugPanel, c_gamePanel,
-                                     c_hierarchyPanel, c_inspectorPanel, c_renderGraphPanel, c_sceneSettingsPanel,
-                                     c_settingsPanel, c_statsPanel, c_tilePalettePanel});
+    panel.insert(u"enum", QJsonArray{c_assetsPanel, c_audioPanel, c_consolePanel, c_debugPanel, c_exportPanel,
+                                     c_gamePanel, c_hierarchyPanel, c_inspectorPanel, c_renderGraphPanel,
+                                     c_sceneSettingsPanel, c_settingsPanel, c_statsPanel, c_tilePalettePanel});
     [[maybe_unused]] const Result<void> added = m_commands.add(
         {.name = u"view.showPanel"_s,
          .description =
              u"Shows or hides a panel: the Assets, Audio, console, Debug, game view, Hierarchy, Inspector, Render "
-             u"graph, Scene settings, Stats or Tile palette dock, or the settings window."_s,
+             u"graph, Scene settings, Stats or Tile palette dock, or the Export game or settings window."_s,
          .parameters = objectSchema({{.name = u"panel"_s, .schema = panel, .required = true},
                                      {.name = u"visible"_s,
                                       .schema = propertySchema(u"boolean"_s, u"Shown or hidden."_s),
@@ -894,11 +910,16 @@ void EditorMainWindow::registerViewCommands()
                               : name == c_statsPanel         ? static_cast<QWidget*>(m_statsDock)
                               : name == c_audioPanel         ? static_cast<QWidget*>(m_audioDock)
                               : name == c_renderGraphPanel   ? static_cast<QWidget*>(m_renderGraphDock)
+                              : name == c_exportPanel        ? static_cast<QWidget*>(m_exportDialog)
                               : name == c_tilePalettePanel   ? static_cast<QWidget*>(m_tilePaletteDock)
                                                              : static_cast<QWidget*>(m_settingsDialog);
             if (widget == m_settingsDialog && visible)
             {
                 m_settingsDialog->refresh(); // an agent may have changed a setting since it was last open
+            }
+            if (widget == m_exportDialog && visible)
+            {
+                m_exportDialog->prepare();
             }
             widget->setVisible(visible);
             if (visible)

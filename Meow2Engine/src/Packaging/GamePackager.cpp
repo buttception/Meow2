@@ -9,6 +9,7 @@
 #include "Meow2/Packaging/ProjectFile.h"
 #include "Meow2/Platform/FileSystem/FileSystem.h"
 #include "Meow2/Scripting/DotNetLibrary.h"
+#include "Packaging/PackagePlan.h"
 
 #include <toml++/toml.h>
 
@@ -25,13 +26,6 @@ namespace Meow2::Packaging
 {
 namespace
 {
-/// @brief A file to pack: where it's read from and where it goes in the package.
-struct SourceFile
-{
-    std::string virtualPath; ///< Read from here.
-    std::string packagePath; ///< Stored under this path.
-};
-
 /// @brief Files read and compressed together before they're written: big enough to keep every job thread busy, small
 ///        enough that a large project isn't held in memory at once.
 constexpr std::uint64_t c_batchBytes = 64ULL << 20;
@@ -109,13 +103,6 @@ Result<AssetId> metaId(std::string_view text, std::string_view metaPath)
     }
     return AssetId::fromUuid(*uuid);
 }
-
-/// @brief A file made while packing (a compiled script), stored as it is given.
-struct MadeFile
-{
-    std::string packagePath;      ///< Stored under this path.
-    std::vector<std::byte> bytes; ///< Its contents.
-};
 
 /// @brief Compiles a C# project's scripts for the package and takes their sources out of `sources`.
 /// @return The assemblies to store (the API's first), or every compile error.
@@ -228,8 +215,7 @@ std::string writePackageManifest(const PackageManifest& manifest)
                        tomlQuoted(manifest.startScene), tomlQuoted(manifest.projectFile));
 }
 
-Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePackageDesc& desc, Jobs::JobSystem* jobs,
-                                   Log::Logger& log)
+Result<PackagePlan> planGamePackage(FileSystem::FileSystem& files, const GamePackageDesc& desc)
 {
     // The project file first: everything else depends on what it says.
     const std::string projectFilePath = joined(desc.projectFolder, desc.projectFile);
@@ -314,6 +300,18 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
         made = std::move(*compiled);
     }
 
+    return PackagePlan{.desc = desc,
+                       .project = std::move(*project),
+                       .projectText = std::move(*projectText),
+                       .sources = std::move(sources),
+                       .made = std::move(made)};
+}
+
+Result<GamePackageReport> writeGamePackage(FileSystem::FileSystem& files, const PackagePlan& plan,
+                                           Jobs::JobSystem* jobs, Log::Logger& log, PackageProgress& progress)
+{
+    const GamePackageDesc& desc = plan.desc;
+    const std::vector<SourceFile>& sources = plan.sources;
     std::error_code error;
     if (desc.output.has_parent_path())
     {
@@ -324,10 +322,10 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
     {
         return Unexpected<Error>{writer.error()};
     }
-    const PackageManifest manifest{.name = project->name,
+    const PackageManifest manifest{.name = desc.gameName.empty() ? plan.project.name : desc.gameName,
                                    .engineVersion = c_versionString,
-                                   .scriptLanguage = *project->scriptLanguage,
-                                   .startScene = project->startScene,
+                                   .scriptLanguage = *plan.project.scriptLanguage,
+                                   .startScene = plan.project.startScene,
                                    .projectFile = desc.projectFile};
     const std::string manifestText = writePackageManifest(manifest);
     if (Result<void> added = writer->add(std::string{c_packageManifestPath}, std::as_bytes(std::span{manifestText}),
@@ -336,17 +334,18 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
     {
         return Unexpected<Error>{added.error()};
     }
-    if (Result<void> added = writer->add(joined(c_packageProjectFolder, desc.projectFile),
-                                         std::as_bytes(std::span{*projectText}), FileSystem::PackageCompression::None);
+    if (Result<void> added =
+            writer->add(joined(c_packageProjectFolder, desc.projectFile), std::as_bytes(std::span{plan.projectText}),
+                        FileSystem::PackageCompression::None);
         !added)
     {
         return Unexpected<Error>{added.error()};
     }
 
-    for (MadeFile& file : made)
+    for (const MadeFile& file : plan.made)
     {
-        if (Result<void> added = writer->add(std::move(file.packagePath), file.bytes,
-                                             FileSystem::PackageCompression::Zstd, desc.compressionLevel);
+        if (Result<void> added =
+                writer->add(file.packagePath, file.bytes, FileSystem::PackageCompression::Zstd, desc.compressionLevel);
             !added)
         {
             return Unexpected<Error>{added.error()};
@@ -356,6 +355,10 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
     // In batches: read the files, compress them in parallel (zstd's high levels are slow), then write them in order.
     for (std::size_t first = 0; first < sources.size();)
     {
+        if (progress.cancelled)
+        {
+            return fail(ErrorCode::Cancelled, "cancelled");
+        }
         std::vector<std::vector<std::byte>> contents;
         std::uint64_t batchBytes = 0;
         std::size_t last = first;
@@ -374,7 +377,7 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
         std::vector<std::optional<Error>> failures(contents.size());
         const auto prepare = [&](std::uint32_t begin, std::uint32_t end, std::uint32_t /*thread*/)
         {
-            for (std::uint32_t i = begin; i < end; ++i)
+            for (std::uint32_t i = begin; i < end && !progress.cancelled; ++i)
             {
                 const SourceFile& source = sources[first + i];
                 const auto compression = std::ranges::find(c_storedExtensions, lowerExtension(source.packagePath)) !=
@@ -392,6 +395,7 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
                     failures[i] = file.error();
                 }
                 contents[i] = {}; // freed as soon as it's compressed
+                ++progress.filesDone;
             }
         };
         const auto count = static_cast<std::uint32_t>(contents.size());
@@ -402,6 +406,10 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
         else
         {
             prepare(0, count, 0);
+        }
+        if (progress.cancelled)
+        {
+            return fail(ErrorCode::Cancelled, "cancelled"); // some of the batch was never compressed
         }
         for (std::size_t i = 0; i < prepared.size(); ++i)
         {
@@ -428,11 +436,23 @@ Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePack
                                    .size = summary->size,
                                    .storedSize = summary->storedSize,
                                    .packageSize = summary->packageSize,
-                                   .compiledScripts = made.empty() ? 0 : made.size() - 1};
+                                   .compiledScripts = plan.made.empty() ? 0 : plan.made.size() - 1};
     MEOW2_LOG_INFO(
-        log, "Packed {} ({} files, {} compressed): {} bytes into {} ({:.0f} %)", project->name, report.files,
+        log, "Packed {} ({} files, {} compressed): {} bytes into {} ({:.0f} %)", manifest.name, report.files,
         report.compressedFiles, report.size, report.packageSize,
         report.size == 0 ? 100.0 : 100.0 * static_cast<double>(report.packageSize) / static_cast<double>(report.size));
     return report;
+}
+
+Result<GamePackageReport> packGame(FileSystem::FileSystem& files, const GamePackageDesc& desc, Jobs::JobSystem* jobs,
+                                   Log::Logger& log)
+{
+    Result<PackagePlan> plan = planGamePackage(files, desc);
+    if (!plan)
+    {
+        return Unexpected<Error>{plan.error()};
+    }
+    PackageProgress progress;
+    return writeGamePackage(files, *plan, jobs, log, progress);
 }
 } // namespace Meow2::Packaging

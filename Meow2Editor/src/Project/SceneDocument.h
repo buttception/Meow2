@@ -12,6 +12,7 @@
 #include <Meow2/Core/Config/Config.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Packaging/GamePackager.h>
 #include <Meow2/Packaging/ProjectFile.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 
@@ -117,6 +118,14 @@ public:
     /// @brief The project's scripts written in another language than its own (none while it has no language).
     /// @return Project-relative paths, sorted.
     [[nodiscard]] QStringList scriptsInOtherLanguage() const;
+
+    /// @brief What packing the project takes: its files, the cooked shaders and the C# compiler.
+    /// @return For packGame() or GameExport::start(); the output and the level are the caller's.
+    [[nodiscard]] Packaging::GamePackageDesc packageDesc() const;
+
+    /// @brief Whether the scene is being simulated (Play).
+    /// @return True from Play until Stop.
+    [[nodiscard]] bool playing() const;
 
     /// @brief The scene's file, relative to the project.
     /// @return The path, or empty for an untitled scene.

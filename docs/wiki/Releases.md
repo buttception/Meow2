@@ -63,7 +63,7 @@ The last command does the same check as the release workflow. Run it from a plai
 - **Install rules:**
   - each app calls `meow2_install_app(<target>)` (`cmake/Meow2Packaging.cmake`): the exe and its PDB go into the zip's top folder;
   - the editor then runs `qt_generate_deploy_app_script(… DEPLOY_TOOL_OPTIONS --include-plugins qoffscreen …)`;
-  - `meow2_package()` at the end of the top-level `CMakeLists.txt` adds the runtime (`InstallRequiredSystemLibraries` with the UCRT), the documents and the CPack settings (ZIP, file name, one top-level folder).
+  - `meow2_package()` at the end of the top-level `CMakeLists.txt` adds the runtime (`InstallRequiredSystemLibraries` with the UCRT), the documents and the CPack settings (ZIP, file name, one top-level folder). It also copies the runtime to `redist/` beside an optimised build's exes, where the editor's [game export](Packaging.md#exporting-a-game) finds it.
   - Install rules run in the order they're declared, so the editor is installed before Qt's script looks at it.
 - **PDBs in Release:** every configuration compiles with `/Zi`, and Release links with `/DEBUG /OPT:REF /OPT:ICF` (top-level `CMakeLists.txt`). `/DEBUG` writes the PDB; `/OPT:REF,ICF` keep removing unused and duplicate code, which `/DEBUG` would otherwise switch off, so Release is as small and fast as before. The PDB isn't loaded at run time; it only matters when someone opens a crash dump.
 - **Release notes:** `cmake/ReleaseNotes.cmake` cuts one version's section out of `CHANGELOG.md`, keeping blank lines and Markdown. It fails if the section is missing or empty, so a version can't be released without notes (tests: `Build.ReleaseNotes.*`).

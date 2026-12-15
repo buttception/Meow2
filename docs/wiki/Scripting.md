@@ -12,7 +12,8 @@ Lua came first (M10 PR 1, #276; physics, properties and `require` in PR 2, #278)
 - Options: `MEOW2_SCRIPTING_LUA` (ON); off, `.lua` scripts are reported and skipped. `MEOW2_SCRIPTING_DOTNET` (ON,
   off in the sanitizer presets): needs the .NET 10 SDK to build ([Building](Building.md)); off, `.cs` scripts are
   reported and skipped
-- Running C# needs the .NET 10 runtime on the machine (the SDK brings it; players install the .NET 10 Runtime)
+- Running C# needs the .NET 10 runtime: on the machine (the SDK brings it), or beside the game, where an
+  [exported C# game](Packaging.md#exporting-a-game) has its own, so players install nothing
 
 ## Writing a script
 
@@ -276,8 +277,8 @@ public class Spinner : Script
   functions and queries are API functions like the rest; `ScriptScene::dispatchPhysicsEvents()` turns the worlds' contact
   and sensor events into callbacks (the body's user data is its entity), flipping the normal for the second body.
 - **.NET** (`src/Scripting/DotNet/`):
-  - **Hosting:** `DotNetLibrary` (created by the app, like the physics library) finds `hostfxr` (`DOTNET_ROOT`, `PATH`,
-    the usual install folders), starts the runtime from `dotnet/Meow2.Scripting.runtimeconfig.json` at the first C#
+  - **Hosting:** `DotNetLibrary` (created by the app, like the physics library) finds `hostfxr` (its own `dotnet/` folder
+    first, for an exported game; then `DOTNET_ROOT`, `PATH`, the usual install folders), starts the runtime from `dotnet/Meow2.Scripting.runtimeconfig.json` at the first C#
     script, and gets the managed host's exports as `[UnmanagedCallersOnly]` function pointers. A runtime can't be
     unloaded, so it stays for the process; Play and Stop make and drop *sessions* in it.
   - **The managed host** (`Meow2.Scripting.dll`, built by `dotnet build` as the `meow2_scripting_dotnet` target)
