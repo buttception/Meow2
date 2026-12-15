@@ -38,7 +38,7 @@ QJsonObject ok(Meow2::Editor::EditorCommandRegistry& commands, QStringView name,
 }
 
 /// @brief The entity with an ID.
-entt::entity entityOf(Meow2::Editor::EditorWorld& world, const QString& id)
+entt::entity entityOf(Meow2::Editor::GameWorld& world, const QString& id)
 {
     const Meow2::Result<Meow2::Uuid> uuid = Meow2::Uuid::parse(id.toStdString());
     if (!uuid)

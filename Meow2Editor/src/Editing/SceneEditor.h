@@ -5,7 +5,7 @@
 ///        Hierarchy and Inspector docks (and MCP) read the scene through.
 
 #include "Commands/EditorCommandRegistry.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Core/Log/Logger.h>
@@ -24,7 +24,7 @@ namespace Meow2::Editor
 struct SceneEditorDeps
 {
     EditorCommandRegistry& commands;            ///< Where its commands are registered.
-    EditorWorld& world;                         ///< The scene being edited.
+    GameWorld& world;                           ///< The scene being edited.
     const Scene::ComponentRegistry& components; ///< What components exist and how their fields read and write.
     Log::Logger& log;                           ///< What went wrong.
 };

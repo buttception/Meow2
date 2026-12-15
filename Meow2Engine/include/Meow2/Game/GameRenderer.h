@@ -1,7 +1,8 @@
 #pragma once
 
 /// @file
-/// @brief EditorRenderer: the GPU device, the shared GPU scene, and one view per editor viewport.
+/// @brief GameRenderer: the GPU device, the shared GPU scene, and one view per viewport (the editor's and game
+///        viewports, the Player's window).
 
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Core/Events/EventBus.h>
@@ -35,9 +36,9 @@
 #include <string>
 #include <vector>
 
-namespace Meow2::Editor
+namespace Meow2::Game
 {
-/// @brief Identifies a viewport of an EditorRenderer, in the order they were added (0, 1, ...).
+/// @brief Identifies a viewport of a GameRenderer, in the order they were added (0, 1, ...).
 using ViewportId = std::uint32_t;
 
 /// @brief The GPU and its scene, for the Stats dock. Plain data.
@@ -54,8 +55,8 @@ struct RenderStats
     bool meshlets = false;              ///< Drawn through the meshlet path (mesh shaders), else the indirect one.
 };
 
-/// @brief What an EditorRenderer uses. Plain data (references); everything must outlive it.
-struct EditorRendererDeps
+/// @brief What a GameRenderer uses. Plain data (references); everything must outlive it.
+struct GameRendererDeps
 {
     Assets::AssetManager& assets; ///< Loads the cooked shaders (mount `cooked`).
     Events::EventBus& events;     ///< Shader reloads rebuild the pipelines.
@@ -63,14 +64,15 @@ struct EditorRendererDeps
     Log::Logger& log;             ///< The RHI's messages and the renderer's.
 };
 
-/// @brief How an EditorRenderer starts. Plain data.
-struct EditorRendererDesc
+/// @brief How a GameRenderer starts. Plain data.
+struct GameRendererDesc
 {
     Rhi::RhiBackend backend = Rhi::RhiBackend::Vulkan; ///< The graphics API (`rhi.backend`).
     bool validation = false;                           ///< The API's validation layer (`rhi.validation`).
     bool presentation = true;                          ///< False for tests: offscreen viewports only, no swapchains.
     std::uint32_t instanceCapacity = 65536;            ///< The GPU scene's most instances.
     bool readBackOffscreen = false;                    ///< Copy offscreen viewports to the CPU each frame (tests).
+    std::string appName = "Meow2";                     ///< The app's name, as graphics debuggers and drivers see it.
 };
 
 /// @brief Where one viewport is seen from this frame. Plain data.
@@ -132,7 +134,8 @@ struct ViewportOverlay
     std::vector<Renderer::DebugTriangle> screenTriangles{}; ///< In viewport pixels (the view-axis gizmo).
 };
 
-/// @brief The editor's renderer: one device, one GpuScene shared by every viewport, and a view per viewport.
+/// @brief The renderer of the editor and the Player: one device, one GpuScene shared by every viewport, and a view per
+/// viewport.
 ///
 /// Each viewport has a target (a swapchain on a Qt widget's native window, or an offscreen texture in tests), a
 /// GpuScene view (its own culling, G-buffer and shadow maps, `GpuScene::addView()`), and an HDR colour and depth
@@ -153,27 +156,27 @@ struct ViewportOverlay
 /// @par Thread safety
 /// Not thread-safe; the GUI thread. The graph's passes record on jobs.
 /// @par Lifetime
-/// Everything in EditorRendererDeps must outlive it; native windows must outlive their viewports.
-class EditorRenderer
+/// Everything in GameRendererDeps must outlive it; native windows must outlive their viewports.
+class GameRenderer
 {
 public:
     /// @brief Creates the device, the pipelines, the sky, the tone map and the GPU scene.
     /// @param deps What it uses.
     /// @param desc How it starts.
     /// @return The renderer, or the first error (no GPU, no cooked shaders).
-    [[nodiscard]] static Result<std::unique_ptr<EditorRenderer>> create(const EditorRendererDeps& deps,
-                                                                        const EditorRendererDesc& desc);
+    [[nodiscard]] static Result<std::unique_ptr<GameRenderer>> create(const GameRendererDeps& deps,
+                                                                      const GameRendererDesc& desc);
 
     /// @brief Use create().
     /// @param deps What it uses.
     /// @param desc How it starts.
-    EditorRenderer(const EditorRendererDeps& deps, const EditorRendererDesc& desc);
+    GameRenderer(const GameRendererDeps& deps, const GameRendererDesc& desc);
 
     /// @brief Waits for the GPU, then destroys every viewport before the device.
-    ~EditorRenderer();
+    ~GameRenderer();
 
-    EditorRenderer(const EditorRenderer&) = delete;            ///< Not copyable: owns the device.
-    EditorRenderer& operator=(const EditorRenderer&) = delete; ///< Not copyable: owns the device.
+    GameRenderer(const GameRenderer&) = delete;            ///< Not copyable: owns the device.
+    GameRenderer& operator=(const GameRenderer&) = delete; ///< Not copyable: owns the device.
 
     /// @brief Adds a viewport drawn into a native window (a swapchain on it).
     /// @param window The window; NativeWindowType::None isn't accepted.
@@ -264,7 +267,7 @@ public:
     /// @param overlay  The shapes; empty draws none.
     void setOverlay(ViewportId viewport, ViewportOverlay overlay);
 
-    /// @brief The game UI to draw over a viewport each frame until changed (EditorWorld::buildUi()), after the tone
+    /// @brief The game UI to draw over a viewport each frame until changed (GameWorld::buildUi()), after the tone
     ///        map, in the viewport's pixels.
     /// @param viewport The viewport.
     /// @param quads    The quads; empty draws none.
@@ -274,13 +277,13 @@ public:
     /// @param any True if some InstanceDesc has `selected`.
     void setHasSelection(bool any);
 
-    /// @brief The sprites to draw (EditorWorld::sprites()), copied; each viewport culls and sorts them for its own
+    /// @brief The sprites to draw (GameWorld::sprites()), copied; each viewport culls and sorts them for its own
     /// camera and
     ///        draws them after the scene, tested against its depth.
     /// @param sprites The sprites and tilemaps.
     void setSprites(const Renderer::SpriteList& sprites);
 
-    /// @brief The selected sprites and Tilemaps (EditorWorld::selectedSprites()): drawn into the outline's mask, so
+    /// @brief The selected sprites and Tilemaps (GameWorld::selectedSprites()): drawn into the outline's mask, so
     ///        they get the orange edge too, around their quads.
     /// @param entities Their entities (entt::entity's values); empty for none.
     void setSelectedSprites(std::span<const std::uint32_t> entities);
@@ -346,6 +349,8 @@ public:
     /// @param environment The scene's Environment.
     void setEnvironment(const Scene::Environment& environment);
 
+    /// @brief The GPU scene every viewport draws: the world's instances, meshes and materials go into it.
+    /// @return It; resetScene() replaces it, so don't keep the reference across that call.
     [[nodiscard]] Renderer::GpuScene& scene()
     {
         return *m_scene;
@@ -426,8 +431,8 @@ private:
     /// @return The pass, or null if its pipeline couldn't be built.
     Renderer::ToneMapPass* toneMapFor(Rhi::RhiFormat format);
 
-    EditorRendererDeps m_deps;
-    EditorRendererDesc m_desc;
+    GameRendererDeps m_deps;
+    GameRendererDesc m_desc;
     std::unique_ptr<Renderer::RenderDevice> m_device;
     std::unique_ptr<Renderer::PipelineLibrary> m_pipelines;
     std::unique_ptr<Renderer::SkyAtmosphere> m_sky;
@@ -491,4 +496,4 @@ private:
     std::array<std::optional<ShotInFlight>, Rhi::c_maxFramesInFlight> m_shotInFlight{}; ///< Copied per slot.
     std::optional<ViewportImage> m_shotResult;                                          ///< Come back, not taken yet.
 };
-} // namespace Meow2::Editor
+} // namespace Meow2::Game

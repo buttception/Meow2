@@ -6,8 +6,7 @@
 
 #include "Commands/EditorCommandRegistry.h"
 #include "Commands/UndoStack.h"
-#include "Viewports/EditorRenderer.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Core/Config/Config.h>
@@ -22,6 +21,11 @@
 #include <QStringList>
 #include <string>
 #include <vector>
+
+namespace Meow2::Scripting
+{
+class DotNetLibrary;
+} // namespace Meow2::Scripting
 
 namespace Meow2::Editor
 {
@@ -42,11 +46,13 @@ struct SceneDocumentDeps
     EditorCommandRegistry& commands; ///< Where its commands are registered.
     UndoStack& history;              ///< Its clean mark is "saved"; cleared when another scene opens.
     Config::Config& config;          ///< The project folder and recent scenes.
-    EditorWorld& world;              ///< The scene being edited.
-    EditorRenderer* renderer;        ///< Its GPU scene is emptied when another scene opens; null without a GPU.
+    GameWorld& world;                ///< The scene being edited.
+    GameRenderer* renderer;          ///< Its GPU scene is emptied when another scene opens; null without a GPU.
     FileSystem::FileSystem& files;   ///< The project folder's mount.
     Assets::AssetManager& assets;    ///< Scans the project's `.meta` files.
     Log::Logger& log;                ///< What happened.
+    Scripting::DotNetLibrary* dotnet =
+        nullptr; ///< Compiles a C# project's scripts when it's packed; null: it can't be.
 };
 
 /// @brief The document side of the editor: which project folder is open, which scene file is being edited, whether
@@ -173,7 +179,7 @@ private:
     /// @brief Fails when there are unsaved changes and `discard` isn't set.
     [[nodiscard]] Result<void> checkUnsaved(const QJsonObject& parameters) const;
     /// @brief Starts a new, untitled scene.
-    /// @param mode A 3D scene, or a 2D one (EditorWorld::newScene()).
+    /// @param mode A 3D scene, or a 2D one (GameWorld::newScene()).
     void startNewScene(Scene::SceneMode mode = Scene::SceneMode::ThreeD);
     /// @brief Opens a scene file of the project (already checked).
     [[nodiscard]] Result<void> openScene(const QString& path);

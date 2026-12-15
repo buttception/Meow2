@@ -1,0 +1,383 @@
+/// @file
+/// @brief GameSession (GameSession.h): the editor's Play and the Player's game, built and stepped the same way.
+
+#include <Meow2/Assets/AssetManager.h>
+#include <Meow2/Assets/Texture/Image.h>
+#include <Meow2/Audio/AudioScene.h>
+#include <Meow2/Audio/AudioSystem.h>
+#include <Meow2/Audio/SoundBank.h>
+#include <Meow2/Game/GameSession.h>
+#include <Meow2/Graphics/Renderer/SceneModel.h>
+#include <Meow2/Graphics/Renderer/Sprites.h>
+#include <Meow2/Physics/PhysicsComponents.h>
+#include <Meow2/Physics/PhysicsScene.h>
+#include <Meow2/Physics/PhysicsWorld.h>
+#include <Meow2/Physics2D/PhysicsComponents2D.h>
+#include <Meow2/Physics2D/PhysicsWorld2D.h>
+#include <Meow2/Platform/FileSystem/FileSystem.h>
+#include <Meow2/Platform/Input/InputSystem.h>
+#include <Meow2/Scene/Camera.h>
+
+#include <algorithm>
+#include <format>
+#include <utility>
+
+namespace Meow2::Game
+{
+namespace
+{
+/// @brief How often a playing scene's script files are checked for changes, in seconds.
+constexpr double c_scriptReloadSeconds = 0.5;
+
+/// @brief The most cells a tilemap's side has for physics (the editor's tilemap commands keep maps within it too).
+constexpr std::int32_t c_maxTileSide = 4096;
+} // namespace
+
+Physics2D::TileGrid tileGridOf(const Renderer::Tilemap& map)
+{
+    Physics2D::TileGrid grid{.width = std::clamp(map.width, 0, c_maxTileSide),
+                             .height = std::clamp(map.height, 0, c_maxTileSide),
+                             .cellSize = map.cellSize,
+                             .solid = {}};
+    grid.solid.resize(static_cast<std::size_t>(grid.width) * static_cast<std::size_t>(grid.height));
+    for (std::int32_t row = 0; row < grid.height; ++row)
+    {
+        for (std::int32_t column = 0; column < grid.width; ++column)
+        {
+            grid.solid[static_cast<std::size_t>(row) * static_cast<std::size_t>(grid.width) +
+                       static_cast<std::size_t>(column)] = Renderer::tileAt(map, column, row) >= 0 ? 1 : 0;
+        }
+    }
+    return grid;
+}
+
+/// @brief The session's parts. Members are destroyed in reverse order: the scripts first (their onDestroy still
+///        sees bodies and sounds), then the sound, then the 2D and 3D physics, each scene before its world.
+struct GameSession::Parts
+{
+    std::unique_ptr<Physics::PhysicsWorld> physicsWorld;       ///< With physics.
+    std::unique_ptr<Physics::PhysicsScene> physicsScene;       ///< With physics; goes before its world.
+    std::unique_ptr<Physics2D::PhysicsWorld2D> physicsWorld2D; ///< With 2D bodies.
+    std::unique_ptr<Physics2D::PhysicsScene2D> physicsScene2D; ///< With 2D bodies; goes before its world.
+    std::unique_ptr<Audio::AudioScene> audioScene;             ///< With sound.
+    std::unique_ptr<Scripting::ScriptScene> scripts;           ///< Always (a scene without scripts runs none).
+};
+
+GameSession::GameSession(Passkey /*passkey*/, const GameSessionDeps& deps)
+    : m_deps(deps)
+    , m_parts(std::make_unique<Parts>())
+{
+}
+
+GameSession::~GameSession()
+{
+    // The scripts' onDestroy runs on the played scene, before anything goes.
+    m_parts->scripts.reset();
+    m_parts->audioScene.reset(); // its voices stop (after the scripts, whose onDestroy may still play one)
+    if (m_deps.audio != nullptr)
+    {
+        m_deps.audio->setPaused(false);
+    }
+    m_parts->physicsScene2D.reset();
+    m_parts->physicsWorld2D.reset();
+    m_parts->physicsScene.reset();
+    m_parts->physicsWorld.reset();
+    m_deps.world.setPlaying(false);
+}
+
+Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& deps)
+{
+    auto session = std::make_unique<GameSession>(Passkey{}, deps);
+    Parts& parts = *session->m_parts;
+    GameWorld& world = deps.world;
+    std::vector<std::string>& warnings = session->m_warnings;
+    if (deps.physics != nullptr)
+    {
+        Result<std::unique_ptr<Physics::PhysicsWorld>> physicsWorld =
+            Physics::PhysicsWorld::create({.library = *deps.physics, .jobs = deps.jobs, .log = deps.log}, {});
+        if (!physicsWorld)
+        {
+            return Unexpected<Error>{physicsWorld.error()};
+        }
+        parts.physicsWorld = std::move(*physicsWorld);
+        parts.physicsScene = std::make_unique<Physics::PhysicsScene>(Physics::PhysicsSceneDeps{
+            .scene = world.scene(),
+            .transforms = world.hierarchy(),
+            .world = *parts.physicsWorld,
+            .meshes = world.collisionMeshes(),
+            // A mesh Collider uses what the entity shows (the renderer's MeshRenderer: Physics doesn't know about it).
+            .meshOf = [](const Scene::Scene& scene, entt::entity entity) -> std::optional<AssetId>
+            {
+                const auto* renderer = scene.registry().try_get<Renderer::MeshRenderer>(entity);
+                return renderer != nullptr ? std::optional<AssetId>{renderer->mesh} : std::nullopt;
+            },
+            .log = deps.log,
+            // Height-field Colliders: a grayscale texture of the project, decoded once per build.
+            .heightMapOf = [&world](AssetId texture) -> std::optional<Physics::HeightMap>
+            {
+                Assets::AssetManager& assets = world.assets();
+                const std::optional<Assets::AssetRecord> record = assets.find(texture);
+                Result<std::vector<std::byte>> bytes =
+                    record ? assets.files().readFile(record->sourcePath)
+                           : Result<std::vector<std::byte>>{fail(ErrorCode::NotFound, "no such texture")};
+                Result<Assets::Image> image =
+                    bytes ? Assets::decodeImage(*bytes) : Result<Assets::Image>{Unexpected<Error>{bytes.error()}};
+                if (!image)
+                {
+                    return std::nullopt;
+                }
+                return Physics::heightMapFromImage(*image);
+            }});
+        warnings = parts.physicsScene->build();
+    }
+    // 2D bodies (RigidBody2D, Collider2D) in their own world, when the scene has any.
+    auto& registry = world.scene().registry();
+    if (deps.physics2D != nullptr &&
+        (!registry.view<Physics2D::RigidBody2D>().empty() || !registry.view<Physics2D::Collider2D>().empty()))
+    {
+        Result<std::unique_ptr<Physics2D::PhysicsWorld2D>> world2D =
+            Physics2D::PhysicsWorld2D::create({.library = *deps.physics2D, .jobs = deps.jobs, .log = deps.log}, {});
+        if (world2D)
+        {
+            parts.physicsWorld2D = std::move(*world2D);
+            parts.physicsScene2D = std::make_unique<Physics2D::PhysicsScene2D>(Physics2D::PhysicsScene2DDeps{
+                .scene = world.scene(),
+                .transforms = world.hierarchy(),
+                .world = *parts.physicsWorld2D,
+                .log = deps.log,
+                // Tilemap colliders: the renderer's Tilemap, its non-empty cells solid.
+                .tilesOf = [](const Scene::Scene& scene, entt::entity entity) -> std::optional<Physics2D::TileGrid>
+                {
+                    const auto* map = scene.registry().try_get<Renderer::Tilemap>(entity);
+                    if (map == nullptr)
+                    {
+                        return std::nullopt;
+                    }
+                    return tileGridOf(*map);
+                }});
+            std::vector<std::string> warnings2D = parts.physicsScene2D->build();
+            warnings.insert(warnings.end(), warnings2D.begin(), warnings2D.end());
+        }
+        else
+        {
+            warnings.push_back(std::format("2D physics: {}", world2D.error().message));
+        }
+    }
+    // Sound before the scripts, which use it; the files are read again, so edits since the last Play are heard.
+    if (deps.audio != nullptr && deps.sounds != nullptr)
+    {
+        deps.sounds->clear();
+        parts.audioScene = std::make_unique<Audio::AudioScene>(Audio::AudioSceneDeps{
+            .scene = world.scene(), .audio = *deps.audio, .sounds = *deps.sounds, .log = deps.log});
+        parts.audioScene->start();
+    }
+    // Scripts last, so their onStart sees the bodies; a script that can't load is a warning, not a refusal to play.
+    parts.scripts = std::make_unique<Scripting::ScriptScene>(Scripting::ScriptSceneDeps{
+        .scene = world.scene(),
+        .transforms = world.hierarchy(),
+        .components = world.components(),
+        .log = deps.log,
+        .sourceOf = [&world, folder = deps.compiledScripts](AssetId script) -> Result<Scripting::ScriptSource>
+        {
+            Assets::AssetManager& assets = world.assets();
+            const std::optional<Assets::AssetRecord> record = assets.find(script);
+            if (!record)
+            {
+                return fail(ErrorCode::NotFound, std::format("no script asset {}", script.uuid()));
+            }
+            // A script compiled when the game was packed: its assembly, and no source to read (packs leave it out).
+            if (!folder.empty() && record->sourcePath.ends_with(".cs"))
+            {
+                const std::string compiled = std::format("{}/{}.dll", folder, script.uuid());
+                if (assets.files().exists(compiled))
+                {
+                    Result<std::vector<std::byte>> image = assets.files().readFile(compiled);
+                    if (!image)
+                    {
+                        return Unexpected<Error>{image.error()};
+                    }
+                    return Scripting::ScriptSource{.path = record->sourcePath, .text = {}, .image = std::move(*image)};
+                }
+            }
+            Result<std::string> text = assets.files().readText(record->sourcePath);
+            if (!text)
+            {
+                return Unexpected<Error>{text.error()};
+            }
+            return Scripting::ScriptSource{.path = record->sourcePath, .text = std::move(*text), .image = {}};
+        },
+        .input = deps.input,
+        .physics = Scripting::ScriptPhysics{.scene = parts.physicsScene.get(),
+                                            .world = parts.physicsWorld.get(),
+                                            .scene2D = parts.physicsScene2D.get(),
+                                            .world2D = parts.physicsWorld2D.get()},
+        .audio = Scripting::ScriptAudio{.scene = parts.audioScene.get(), .system = deps.audio},
+        // Scripts come from the project, and a required path never leaves its requiring file's mount (LuaRuntime),
+        // so everything read here is the project's.
+        .readFile = [&world](std::string_view path) -> Result<std::string>
+        { return world.assets().files().readText(path); },
+        .dotnet = deps.dotnet,
+        .projectLanguage = deps.projectLanguage});
+    std::vector<std::string> scriptWarnings = parts.scripts->build();
+    warnings.insert(warnings.end(), scriptWarnings.begin(), scriptWarnings.end());
+    world.setPlaying(true);
+    MEOW2_LOG_INFO(deps.log, "Playing: {} bodies, {} 2D bodies, {} script instances", session->bodies(),
+                   session->bodies2D(), session->scriptInstances());
+    return session;
+}
+
+std::size_t GameSession::bodies() const
+{
+    return m_parts->physicsScene ? m_parts->physicsScene->bodyCount() : 0;
+}
+
+std::size_t GameSession::bodies2D() const
+{
+    return m_parts->physicsScene2D ? m_parts->physicsScene2D->bodyCount() : 0;
+}
+
+std::size_t GameSession::scriptInstances() const
+{
+    return m_parts->scripts->instanceCount();
+}
+
+std::size_t GameSession::stoppedScripts() const
+{
+    return m_parts->scripts->stoppedCount();
+}
+
+std::vector<std::string> GameSession::scriptErrors() const
+{
+    const std::span<const std::string> errors = m_parts->scripts->errors();
+    return {errors.begin(), errors.end()};
+}
+
+void GameSession::setPaused(bool paused)
+{
+    if (m_paused != paused)
+    {
+        m_paused = paused;
+        if (m_deps.audio != nullptr)
+        {
+            m_deps.audio->setPaused(paused);
+        }
+    }
+}
+
+void GameSession::fixedUpdate(float seconds)
+{
+    if (m_paused)
+    {
+        return;
+    }
+    if (m_deps.input != nullptr)
+    {
+        feedPlayerInput();
+    }
+    m_parts->scripts->fixedUpdate(seconds); // gameplay before the physics step, as Unity's FixedUpdate
+    if (m_parts->physicsScene)
+    {
+        m_parts->physicsScene->step(seconds);
+    }
+    if (m_parts->physicsScene2D)
+    {
+        m_parts->physicsScene2D->step(seconds);
+    }
+    m_parts->scripts->dispatchPhysicsEvents(); // the contacts of this step, before the next one replaces them
+    m_seconds += static_cast<double>(seconds);
+}
+
+void GameSession::update(float seconds)
+{
+    if (m_paused)
+    {
+        // Paused, the UI's clicks are dropped: they'd all arrive at once on resuming.
+        static_cast<void>(m_deps.world.takeUiEvents());
+        return;
+    }
+    // The game UI's clicks and value changes of this frame, before onUpdate, as Unity's EventSystem runs first.
+    const std::vector<GameUi::UiEvent> uiEvents = m_deps.world.takeUiEvents();
+    for (const GameUi::UiEvent& event : uiEvents)
+    {
+        // An input field's Ctrl+C and Ctrl+X: the game UI has no clipboard of its own, so the app's is used.
+        if (event.kind == GameUi::UiEventKind::Copy && m_deps.copyText)
+        {
+            m_deps.copyText(event.text);
+        }
+    }
+    m_parts->scripts->dispatchUiEvents(uiEvents);
+    m_parts->scripts->update(seconds);
+    if (m_parts->audioScene)
+    {
+        m_parts->audioScene->update(); // after the scripts: sources and the listener where this frame left them
+    }
+    if (!m_deps.reloadScripts)
+    {
+        return;
+    }
+    // Hot reload: reading every script file twice a second is cheap next to a frame, and needs no file watcher.
+    m_sinceReload += static_cast<double>(seconds);
+    if (m_sinceReload >= c_scriptReloadSeconds)
+    {
+        m_sinceReload = 0.0;
+        static_cast<void>(m_parts->scripts->reloadChanged()); // what went wrong is logged, and listed by scriptErrors()
+    }
+}
+
+void GameSession::feedPlayerInput()
+{
+    using Input::Key;
+    const Input::InputSystem& input = *m_deps.input;
+    // Relative to the main camera: W walks where it looks (on the ground), D to its right.
+    Scene::Scene& scene = m_deps.world.scene();
+    DirectX::XMVECTOR forward = DirectX::XMVectorSet(0.0F, 0.0F, 1.0F, 0.0F);
+    DirectX::XMVECTOR right = DirectX::XMVectorSet(1.0F, 0.0F, 0.0F, 0.0F);
+    for (const auto [entity, camera] : scene.registry().view<Scene::Camera>().each())
+    {
+        const auto* worldTransform = scene.registry().try_get<Scene::WorldTransform>(entity);
+        if (!camera.main || worldTransform == nullptr)
+        {
+            continue;
+        }
+        const DirectX::XMMATRIX matrix = DirectX::XMLoadFloat4x4(&worldTransform->matrix);
+        forward = DirectX::XMVector3TransformNormal(forward, matrix);
+        right = DirectX::XMVector3TransformNormal(right, matrix);
+        break;
+    }
+    const auto flat = [](DirectX::XMVECTOR v)
+    {
+        return DirectX::XMVector3Normalize(DirectX::XMVectorSetY(v, 0.0F));
+    };
+    forward = flat(forward);
+    right = flat(right);
+    const float ahead = (input.isDown(Key::W) ? 1.0F : 0.0F) - (input.isDown(Key::S) ? 1.0F : 0.0F);
+    const float aside = (input.isDown(Key::D) ? 1.0F : 0.0F) - (input.isDown(Key::A) ? 1.0F : 0.0F);
+    Math::Vec3 move;
+    DirectX::XMStoreFloat3(
+        &move, DirectX::XMVectorAdd(DirectX::XMVectorScale(forward, ahead), DirectX::XMVectorScale(right, aside)));
+    const bool jump = input.fixedWasPressed(Key::Space);
+    if (m_parts->physicsScene)
+    {
+        for (const auto [entity, controller] : scene.registry().view<Physics::CharacterController>().each())
+        {
+            if (controller.playerInput)
+            {
+                m_parts->physicsScene->setCharacterInput(entity, move, jump);
+            }
+        }
+    }
+    // 2D characters walk along X: A or Left, D or Right.
+    if (m_parts->physicsScene2D)
+    {
+        const float walk = (input.isDown(Key::D) || input.isDown(Key::Right) ? 1.0F : 0.0F) -
+                           (input.isDown(Key::A) || input.isDown(Key::Left) ? 1.0F : 0.0F);
+        for (const auto [entity, controller] : scene.registry().view<Physics2D::CharacterController2D>().each())
+        {
+            if (controller.playerInput)
+            {
+                m_parts->physicsScene2D->setCharacterInput(entity, walk, jump);
+            }
+        }
+    }
+}
+} // namespace Meow2::Game

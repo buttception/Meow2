@@ -38,6 +38,7 @@
 | `Meow2Editor` | exe | Qt (≥ 6.8, tested with 6.12) editor: scene editing, asset import, game export. **Fully drivable through an MCP server** (§20), so AI agents can build in it | `Meow2Engine`, Qt6 |
 | `Meow2Player` | exe | Standalone game runtime the editor bundles on export. Uses the built-in UI. No ImGui, no Qt. | `Meow2Engine` |
 | `Meow2ShaderCompiler` | exe | Build tool: cooks `shaders/` (§12). Not shipped | `Meow2Engine` |
+| `Meow2Packer` | exe | Build tool: packs a project folder into a game package from the command line (§15), compiling C# scripts. Not shipped | `Meow2Engine` |
 | `*Tests` | exe | One GoogleTest executable per module (e.g. `Meow2EngineCoreTests`), registered with CTest | `Meow2Engine`, `GTest::gtest_main` |
 
 The rendering code (RHI, render graph, passes) lives in `Meow2Engine`. `Meow2Renderer` only drives and displays it.
@@ -84,6 +85,7 @@ Engine code is grouped by **subsystem**, then **module**, then (in `src/` only) 
 | `Audio` | files directly in `Audio/` (`AudioSystem`, `SoundBank`, `AudioScene`, the components) | one per library (`Miniaudio`, `None`) |
 | `GameUi` | files directly in `GameUi/` | — |
 | `Packaging` | files directly in `Packaging/` | — |
+| `Game` | files directly in `Game/` (`GameWorld`, `GameRenderer`, `GameSession`: playing a scene, shared by the editor and Meow2Player) | — |
 
 Examples:
 
@@ -160,7 +162,8 @@ ctest --preset windows-msvc-debug -L unit
 | Physics2D | `PhysicsLibrary2D`, `PhysicsWorld2D` (bodies, shapes incl. chains, layers, one-way platforms, queries, contact and sensor events) | **Box2D** v3.2 (M9) | selected at build time, or `None` (§14) |
 | Scripting | `Script` component, `ScriptScene`, `scriptApi()` (one API description every language binds) | **Lua 5.4** through **sol2** (M10); **C#** on **.NET 10**, hosted through `hostfxr`, compiled in-process by **Roslyn** into collectible load contexts (M10) | languages chosen at build time (`MEOW2_SCRIPTING_<LANG>`), several side by side, picked per script by file extension (owner decision 2026-12-05); Lua sandboxed under `MemTag::Scripting`; C# trusted like game code (not sandboxed), its GC heap untagged |
 | GameUI | `UiCanvas`, `UiRect`, `UiImage`, `UiText`, `UiLayoutGroup`, `UiLayoutElement`, `UiButton`, `UiToggle`, `UiSlider`, `UiProgressBar`, `UiInputField`, `UiScrollRect`, `UiMask`, `UiDropdown`, `UiNavigation`, `UiColorTint` (components), `layoutUi`, `applyUiWidgets`, `UiInteraction`, `buildUiQuads`, `Renderer::UiPass` | in-house (M12): entities with UI components (uGUI-style), anchors and layout groups, laid out and built into quads on the CPU, drawn in one instanced draw after the tone map with per-quad clip rectangles; text from signed-distance-field atlases cooked from `.ttf`/`.otf` font assets through **stb_truetype**, with TextMeshPro-style rich-text tags (bold by dilation, italic by shear) (owner decisions 2026-12-12) | Used by every app (Player from M13) |
-| Packaging | `ProjectFile`, `packGame` | in-house (M13): the project file (name, the one script language, the start scene) and packing a project into one `.m2pak` | Editor export; §15 |
+| Packaging | `ProjectFile`, `packGame`, `openGame` | in-house (M13): the project file (name, the one script language, the start scene), packing a project into one `.m2pak` (C# scripts compiled then, one assembly per script) and opening one to run it | Editor export, `Meow2Packer`, `Meow2Player`; §15 |
+| Game | `GameWorld`, `GameRenderer`, `GameSession` | in-house (M13): a scene with its models, GPU scene, physics, scripts, sound and UI, played the same by the editor's Play and Meow2Player | above every other module, so none of them depends on all the others |
 | Audio | `AudioSystem`, `SoundBank`, `AudioScene`, `AudioSource`, `AudioListener` | **miniaudio** 0.11.26 (M11) | selected at build time (`MEOW2_AUDIO_BACKEND`, or `None`); mixed on miniaudio's thread, voices changed from the main thread; sounds decoded or streamed (`.meta`); buses master, music, effects, ui, voice, each with fades, ducking and effects (low-pass, high-pass, echo, reverb) saved as scene settings; sound groups (`.m2soundgroup`) and per-play variation from a seeded `Math::Random`; planar (2D) panning in 2D scenes; `MemTag::Audio` |
 
 **Interface policy — build-time selection everywhere, except the graphics API**
@@ -217,7 +220,7 @@ Upgrading one is its own `chore/` PR. **Adding any submodule requires owner perm
 | Vulkan SDK | validation layers, tools | — | LunarG installer (dev machines only) |
 | DXC v1.9.2609 | shader compiler (§12) | NCSA/MIT (`dxcompiler`); Microsoft licence (`dxil`) | not a submodule: `cmake/Meow2Dxc.cmake` downloads the pinned release at configure time into the build folder and checks its SHA-256. Development only for now: not in the release zip, because the release's licence refers to a distributables list it doesn't contain. `Meow2Player` never ships it |
 | .NET 10 SDK and runtime | C# scripts (M10): the SDK builds the managed host, the runtime runs it | MIT | installer (`winget install Microsoft.DotNet.SDK.10`, owner-approved 2026-12-06), `actions/setup-dotnet` in Linux CI; found at run time through `hostfxr` (`DOTNET_ROOT`, `PATH`, the standard folders). Not shipped: players install the .NET 10 Runtime to run C# scripts. Not in the sanitizer presets |
-| Roslyn (Microsoft.CodeAnalysis.CSharp 5.12.0) | compiles C# scripts at run time, in-process | MIT | NuGet package (owner-approved 2026-12-06), restored by `dotnet build` of `src/Scripting/DotNet/Managed/` into the build folder and copied into `dotnet/` next to the exes and into the release zip. Only referenced by the managed host |
+| Roslyn (Microsoft.CodeAnalysis.CSharp 5.12.0) | compiles C# scripts at run time, in-process | MIT | NuGet package (owner-approved 2026-12-06), restored by `dotnet build` of `src/Scripting/DotNet/Managed/` into the build folder and copied into `dotnet/` next to the exes and into the release zip. Only referenced by the managed host, and only loaded to compile: packed games run scripts compiled when packing (§15) and never load it |
 | Doxygen ≥ 1.9.8 | API documentation (`docs` target, §16.1) | GPL-2.0 (tool only, not linked) | `winget install DimitriVanHeesch.Doxygen` (Windows), `apt install doxygen` (Linux CI). Optional locally: the `docs` target and test are skipped if it's missing; required in CI |
 
 Clone with: `git clone --recurse-submodules`. glTF sample assets are **not** submodules — they are fetched on demand (§13).
@@ -412,7 +415,7 @@ All three:           SDL gamepads ─► SdlGamepadSource ─┘            │
 1. The editor packs the project into **one package file** (`.m2pak`, owner decision 2026-12-13): a 64-byte header, the files' bytes (16-byte aligned), and a table of contents at the end giving each file's path, offset, sizes and CRC-32. Each file is compressed on its own with **zstd** (formats already compressed are stored) and unpacked in memory when read, never extracted to disk. Every offset, size and path is checked on open. See [Packaging](docs/wiki/Packaging.md).
 2. **One script language per project** (owner decision 2026-12-13): chosen when the project is made, saved in its project file, never changed; older projects ask once on open; scripts in the other language are errors, never deleted, and a project with any can't be packed.
 3. It copies a prebuilt `Meow2Player` (per target platform) plus the package into the output folder, with the .NET runtime beside it for C# games (owner decision); later a WiX MSI installer with the MSVC runtime.
-4. Player mounts the package via the VFS and loads the start scene.
+4. Player mounts the package via the VFS and loads the start scene. C# scripts are compiled when packing (one assembly per script, beside the API assembly they reference, checked by a hash of the API), so a game never compiles at run time.
 
 ## 16. Naming conventions
 
@@ -817,3 +820,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-12-12 — §3: game UI widgets and input (M12 PR 2): widgets point at their parts (fill, handle, checkmark) as uGUI does, `UiInteraction` is the event system (pointer, keys, gamepad, focus by position), events reach scripts as `onClick`/`onValueChanged`; Unity-style canvas editing in the editor (UI view, Rect tool, anchor presets).
 - 2026-12-13 — §2/§3: a Core `Text` module: our own linear-time regex (Pike VM) and UTF-8 helpers, used by input fields and scripts; rich-text tags in `UiText`; input fields, scroll views with masks and drop-downs (M12 PR 3, owner decisions 2026-12-12). M12 done (0.13.0).
 - 2026-12-13 — §3/§4/§15: the game package format (`.m2pak`: one file, a table of offsets at the end, files compressed one by one with zstd v1.6.0, owner-approved) and one script language per project, chosen once (owner decisions, M13 PR 1); toml++ also in `src/Packaging/`.
+- 2026-12-14 — §2/§3/§4/§15: a `Game` subsystem (`GameWorld`, `GameRenderer`, `GameSession`) shared by the editor's Play and Meow2Player; `Meow2Player` runs packages; `Meow2Packer` tool; C# compiled when packing, so games never load Roslyn (M13 PR 2).

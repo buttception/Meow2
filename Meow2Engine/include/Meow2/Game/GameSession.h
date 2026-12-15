@@ -1,0 +1,196 @@
+#pragma once
+
+/// @file
+/// @brief GameSession: a scene being played: its physics (3D and 2D), scripts, sound and player input. What the
+///        editor's Play runs and what Meow2Player runs for a whole game.
+
+#include <Meow2/Core/Jobs/JobSystem.h>
+#include <Meow2/Core/Log/Logger.h>
+#include <Meow2/Core/Result.h>
+#include <Meow2/Game/GameWorld.h>
+#include <Meow2/Physics2D/PhysicsScene2D.h>
+#include <Meow2/Scripting/ScriptScene.h>
+
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Meow2::Audio
+{
+class AudioSystem;
+class SoundBank;
+} // namespace Meow2::Audio
+
+namespace Meow2::Input
+{
+class InputSystem;
+} // namespace Meow2::Input
+
+namespace Meow2::Physics
+{
+class PhysicsLibrary;
+} // namespace Meow2::Physics
+
+namespace Meow2::Physics2D
+{
+class PhysicsLibrary2D;
+} // namespace Meow2::Physics2D
+
+namespace Meow2::Renderer
+{
+struct Tilemap;
+} // namespace Meow2::Renderer
+
+namespace Meow2::Game
+{
+/// @brief A tilemap's cells as a grid for 2D physics: a cell is solid when it holds a tile. At most 4096 cells a side.
+/// @param map The tilemap.
+/// @return The grid, width × height cells, row by row.
+[[nodiscard]] Physics2D::TileGrid tileGridOf(const Renderer::Tilemap& map);
+
+/// @brief What a GameSession uses. Plain data; everything must outlive the session.
+struct GameSessionDeps
+{
+    GameWorld& world;      ///< The scene that plays.
+    Jobs::JobSystem& jobs; ///< Runs the physics steps.
+    Log::Logger& log;      ///< Receives what couldn't be built or run.
+    /// @brief The physics library; null: the scene's RigidBody and Collider components don't simulate.
+    Physics::PhysicsLibrary* physics = nullptr;
+    /// @brief 2D physics (RigidBody2D, Collider2D, Joint2D, CharacterController2D); null: they don't move.
+    Physics2D::PhysicsLibrary2D* physics2D = nullptr;
+    /// @brief Drives `playerInput` characters (W, A, S, D and Space; in 2D A and D or the arrows, and Space) and
+    ///        scripts' input; null: nothing does.
+    Input::InputSystem* input = nullptr;
+    Scripting::DotNetLibrary* dotnet = nullptr; ///< Runs C# scripts; null: they fail to load.
+    Audio::AudioSystem* audio = nullptr;        ///< Plays AudioSources and scripts' sounds; null: silence.
+    Audio::SoundBank* sounds = nullptr;         ///< The sound assets; null: silence, as without `audio`.
+    /// @brief The project's script language: scripts in the other one are reported and not run. Empty: every language
+    ///        runs.
+    std::optional<Scripting::ScriptLanguage> projectLanguage{};
+    /// @brief Where scripts compiled when the game was packed are (`<folder>/<script id>.dll`, a virtual path); empty:
+    ///        every script is compiled from its source. A C# script with an assembly there isn't compiled, so its
+    ///        source needn't exist (packed games leave it out).
+    std::string compiledScripts{};
+    /// @brief Whether changed script files are reloaded while playing (checked twice a second): the editor's hot
+    ///        reload. A packed game doesn't change.
+    bool reloadScripts = true;
+    /// @brief Receives text a game UI input field copies or cuts (Ctrl+C, Ctrl+X): the app's clipboard. Null: dropped.
+    std::function<void(std::string_view text)> copyText{};
+};
+
+/// @brief A scene being played: made by start(), it builds the scene's physics (3D and 2D), plays its sound and runs
+///        its scripts until it's destroyed.
+///
+/// - **start():** a PhysicsWorld and PhysicsScene from the RigidBody, Collider, Joint and CharacterController
+///   components, a 2D world when the scene has 2D bodies, an AudioScene that plays the `playOnStart` sources, then
+///   the scripts (each `onStart`, after the bodies exist). What can't be built is a warning (warnings()), not a
+///   refusal: a game with a broken script still runs.
+/// - **fixedUpdate():** player input to `playerInput` characters, the scripts' `onFixedUpdate`, the physics steps, then
+///   the steps' contact and sensor events to the scripts.
+/// - **update():** the game UI's events (clicks, value changes) to the scripts, `onUpdate`, the sound sources and
+///   listener moved where the frame left them, and (with `reloadScripts`) changed scripts reloaded.
+/// - **Paused** (setPaused()): nothing steps or runs, the voices pause, and the UI's events are dropped.
+/// - **Destroyed:** the scripts' `onDestroy` first (while the bodies and sounds still exist), then the voices stop and
+///   the physics goes. The scene itself stays as the session left it: the editor puts it back from its snapshot.
+/// @par Thread safety
+/// Not thread-safe; the main thread (the physics steps run jobs internally).
+/// @par Lifetime
+/// The world's scene must not be replaced while a session plays it: the bodies and scripts point into it.
+class GameSession
+{
+public:
+    /// @brief Starts playing the world's current scene.
+    /// @param deps What it uses.
+    /// @return The session, or why not (the physics library can't make a world).
+    [[nodiscard]] static Result<std::unique_ptr<GameSession>> start(const GameSessionDeps& deps);
+
+    /// @brief Ends playing: the scripts' `onDestroy`, the voices stopped, the physics gone.
+    ~GameSession();
+
+    GameSession(const GameSession&) = delete;            ///< Not copyable: owns the scene's physics and scripts.
+    GameSession& operator=(const GameSession&) = delete; ///< Not copyable.
+
+    /// @brief One fixed step of the game (nothing while paused).
+    /// @param seconds The step (the game loop's fixed step).
+    void fixedUpdate(float seconds);
+
+    /// @brief One frame of the game (nothing but dropping the UI's events while paused).
+    /// @param seconds The frame's time (the game loop's clamped delta).
+    void update(float seconds);
+
+    /// @brief Pauses or resumes: nothing steps or runs, and the voices pause.
+    /// @param paused True to pause.
+    void setPaused(bool paused);
+
+    /// @brief Whether it's paused.
+    /// @return True after setPaused(true).
+    [[nodiscard]] bool paused() const
+    {
+        return m_paused;
+    }
+
+    /// @brief How long it has played, not counting pauses.
+    /// @return Seconds of fixed steps.
+    [[nodiscard]] double seconds() const
+    {
+        return m_seconds;
+    }
+
+    /// @brief How many 3D bodies play.
+    /// @return The count; 0 without physics.
+    [[nodiscard]] std::size_t bodies() const;
+
+    /// @brief How many 2D bodies play.
+    /// @return The count; 0 without 2D bodies.
+    [[nodiscard]] std::size_t bodies2D() const;
+
+    /// @brief How many script instances run.
+    /// @return The count.
+    [[nodiscard]] std::size_t scriptInstances() const;
+
+    /// @brief How many script instances stopped after an error.
+    /// @return The count.
+    [[nodiscard]] std::size_t stoppedScripts() const;
+
+    /// @brief What couldn't be built at start(): physics, sound and scripts.
+    /// @return One message per problem.
+    [[nodiscard]] const std::vector<std::string>& warnings() const
+    {
+        return m_warnings;
+    }
+
+    /// @brief The scripts' errors so far, with file and line.
+    /// @return One message per error.
+    [[nodiscard]] std::vector<std::string> scriptErrors() const;
+
+private:
+    /// @brief Only start() can make one: the constructor needs a value of this private type.
+    struct Passkey
+    {
+    };
+
+public:
+    /// @brief An empty session; use start().
+    /// @param passkey Proves the caller is start().
+    /// @param deps    What it uses.
+    GameSession(Passkey passkey, const GameSessionDeps& deps);
+
+private:
+    /// @brief The parts of the session (physics, sound, scripts); private to GameSession.cpp.
+    struct Parts;
+
+    /// @brief Hands the keyboard (W, A, S, D relative to the main camera, Space) to the `playerInput` characters.
+    void feedPlayerInput();
+
+    GameSessionDeps m_deps;
+    std::unique_ptr<Parts> m_parts;      ///< Physics, sound and scripts.
+    std::vector<std::string> m_warnings; ///< From start().
+    double m_seconds = 0.0;              ///< Played so far.
+    double m_sinceReload = 0.0;          ///< Seconds since the scripts were last checked for changes.
+    bool m_paused = false;               ///< setPaused().
+};
+} // namespace Meow2::Game

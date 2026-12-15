@@ -8,6 +8,7 @@
 #include "Editing/ColliderLines.h"
 #include "Viewports/QtInputSource.h"
 
+#include <Meow2/Game/GameInput.h>
 #include <Meow2/GameUi/UiDraw.h>
 #include <Meow2/GameUi/UiRectEdit.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
@@ -82,7 +83,7 @@ ViewportController::ViewportController(const ViewportControllerDeps& deps)
                     .world = deps.world,
                     .renderer = deps.renderer,
                     .log = deps.log})
-    , m_captureTools(deps.commands, deps.renderer, deps.log)
+    , m_captureTools(deps.commands, deps.renderer)
 {
     registerDefaultIcons(m_icons); // the camera; other invisible kinds add theirs here
     registerCommands();
@@ -287,79 +288,24 @@ std::pair<float, float> ViewportController::cursorPixels() const
 
 GameUi::UiPointerInput ViewportController::gameUiPointer(std::uint32_t width, std::uint32_t height)
 {
-    using Input::MouseButton;
     m_gameUiEdges.clear();
     if (m_deps.inputSource.activeViewport() != &m_deps.gameViewport)
     {
         return {};
     }
-    const Input::InputSystem& input = m_deps.input;
-    const auto ratio = static_cast<float>(m_deps.gameViewport.devicePixelRatioF());
-    for (const Input::MouseButtonEdge& edge : input.mouseButtonEdges())
-    {
-        if (edge.button == MouseButton::Left)
-        {
-            m_gameUiEdges.push_back({.x = edge.position.x * ratio, .y = edge.position.y * ratio, .down = edge.down});
-        }
-    }
-    const Input::Vec2 at = input.mousePosition();
-    const float x = at.x * ratio;
-    const float y = at.y * ratio;
-    return {.inside = x >= 0.0F && y >= 0.0F && x < static_cast<float>(width) && y < static_cast<float>(height),
-            .x = x,
-            .y = y,
-            .down = input.isDown(MouseButton::Left),
-            .pressed = input.wasPressed(MouseButton::Left),
-            .released = input.wasReleased(MouseButton::Left),
-            .edges = m_gameUiEdges,
-            .wheelX = input.wheelDelta().x,
-            .wheelY = input.wheelDelta().y};
+    return Game::uiPointerInput(m_deps.input, static_cast<float>(m_deps.gameViewport.devicePixelRatioF()), width,
+                                height, m_gameUiEdges);
 }
 
 GameUi::UiNavigationInput ViewportController::gameUiNavigation()
 {
-    using Input::GamepadButton;
-    using Input::Key;
     if (m_deps.inputSource.activeViewport() != &m_deps.gameViewport)
     {
         return {};
     }
-    const Input::InputSystem& input = m_deps.input;
-    bool left = input.wasPressed(Key::Left);
-    bool right = input.wasPressed(Key::Right);
-    bool up = input.wasPressed(Key::Up);
-    bool down = input.wasPressed(Key::Down);
-    bool submit = input.wasPressed(Key::Return) || input.wasPressed(Key::KeypadEnter);
-    bool cancel = input.wasPressed(Key::Escape);
-    for (const Input::GamepadId pad : input.connectedGamepads())
-    {
-        left = left || input.wasPressed(pad, GamepadButton::DpadLeft);
-        right = right || input.wasPressed(pad, GamepadButton::DpadRight);
-        up = up || input.wasPressed(pad, GamepadButton::DpadUp);
-        down = down || input.wasPressed(pad, GamepadButton::DpadDown);
-        submit = submit || input.wasPressed(pad, GamepadButton::South);
-        cancel = cancel || input.wasPressed(pad, GamepadButton::East);
-    }
-    const bool ctrl = input.isDown(Key::LeftCtrl) || input.isDown(Key::RightCtrl);
-    const bool paste = ctrl && input.wasPressed(Key::V);
-    m_gameUiClipboard = paste ? QGuiApplication::clipboard()->text().toStdString() : std::string{};
-    // Typed characters come from the text input events, so Ctrl+letter shortcuts (which type nothing) don't add text.
-    return {.moveX = (right ? 1 : 0) - (left ? 1 : 0),
-            .moveY = (up ? 1 : 0) - (down ? 1 : 0),
-            .submit = submit,
-            .cancel = cancel,
-            .text = input.typedText(),
-            .backspace = input.wasPressed(Key::Backspace),
-            .deleteKey = input.wasPressed(Key::Delete),
-            .home = input.wasPressed(Key::Home),
-            .end = input.wasPressed(Key::End),
-            .shift = input.isDown(Key::LeftShift) || input.isDown(Key::RightShift),
-            .word = ctrl,
-            .selectAll = ctrl && input.wasPressed(Key::A),
-            .copy = ctrl && input.wasPressed(Key::C),
-            .cut = ctrl && input.wasPressed(Key::X),
-            .paste = paste,
-            .clipboard = m_gameUiClipboard};
+    m_gameUiClipboard =
+        Game::uiPasteRequested(m_deps.input) ? QGuiApplication::clipboard()->text().toStdString() : std::string{};
+    return Game::uiNavigationInput(m_deps.input, m_gameUiClipboard);
 }
 
 std::optional<entt::entity> ViewportController::gizmoTarget() const
@@ -948,7 +894,7 @@ void ViewportController::tick(float deltaSeconds)
         m_press.reset(); // a press that started in the viewport and ended elsewhere isn't a click
     }
 
-    EditorRenderer* const renderer = m_deps.renderer;
+    GameRenderer* const renderer = m_deps.renderer;
     // Models edited on disk (a texture repainted, a model re-exported) are reloaded while the editor runs.
     m_deps.world.reloadChangedModels(renderer != nullptr ? &renderer->scene() : nullptr);
     const std::vector<EntityId> selection = m_deps.sceneEditor.selection();

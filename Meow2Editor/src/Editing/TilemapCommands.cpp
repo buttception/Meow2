@@ -22,28 +22,9 @@ using namespace Qt::StringLiterals;
 namespace
 {
 /// @brief The largest map a resize makes, cells a side: big enough for any level, small enough that a typo can't
-///        ask for billions of cells. The collision grid is capped at it too, since `width` and `height` are also
-///        free fields in the Inspector.
+///        ask for billions of cells. The collision grid is capped at the same size (Game::tileGridOf()).
 constexpr std::int32_t c_maxSide = 4096;
 } // namespace
-
-Physics2D::TileGrid tileGridOf(const Renderer::Tilemap& map)
-{
-    Physics2D::TileGrid grid{.width = std::clamp(map.width, 0, c_maxSide),
-                             .height = std::clamp(map.height, 0, c_maxSide),
-                             .cellSize = map.cellSize,
-                             .solid = {}};
-    grid.solid.resize(static_cast<std::size_t>(grid.width) * static_cast<std::size_t>(grid.height));
-    for (std::int32_t row = 0; row < grid.height; ++row)
-    {
-        for (std::int32_t column = 0; column < grid.width; ++column)
-        {
-            grid.solid[static_cast<std::size_t>(row) * static_cast<std::size_t>(grid.width) +
-                       static_cast<std::size_t>(column)] = Renderer::tileAt(map, column, row) >= 0 ? 1 : 0;
-        }
-    }
-    return grid;
-}
 
 namespace
 {
@@ -69,7 +50,7 @@ QJsonObject integerSchema(const QString& description, int minimum, int maximum)
 }
 } // namespace
 
-TilemapCommands::TilemapCommands(EditorCommandRegistry& commands, EditorWorld& world)
+TilemapCommands::TilemapCommands(EditorCommandRegistry& commands, GameWorld& world)
     : m_commands(commands)
     , m_world(world)
 {

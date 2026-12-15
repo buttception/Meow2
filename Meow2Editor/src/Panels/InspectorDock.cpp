@@ -98,7 +98,7 @@ bool sameRotation(const Math::Quat& a, const Math::Quat& b)
 }
 } // namespace
 
-InspectorDock::InspectorDock(EditorCommandRegistry& commands, const SceneEditor& editor, const EditorWorld& world,
+InspectorDock::InspectorDock(EditorCommandRegistry& commands, const SceneEditor& editor, const GameWorld& world,
                              Log::Logger& log, QWidget* parent)
     : QDockWidget(u"Inspector"_s, parent)
     , m_commands(commands)
@@ -725,7 +725,7 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
             {
                 if (const auto* renderer = m_world.scene().registry().try_get<Renderer::MeshRenderer>(*entity))
                 {
-                    for (const EditorWorld::MaterialSlot& slot : m_world.materialSlots(renderer->mesh))
+                    for (const GameWorld::MaterialSlot& slot : m_world.materialSlots(renderer->mesh))
                     {
                         slotList.emplace_back(static_cast<int>(slot.slot), QString::fromStdString(slot.name));
                     }

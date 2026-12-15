@@ -4,7 +4,7 @@
 /// @brief TilemapCommands: the `tilemap.*` commands that change a Tilemap's tiles and size, each one undo step.
 
 #include "Commands/EditorCommandRegistry.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Graphics/Renderer/Sprites.h>
 #include <Meow2/Physics2D/PhysicsScene2D.h>
@@ -14,11 +14,6 @@
 
 namespace Meow2::Editor
 {
-/// @brief A tilemap's non-empty cells as a grid of solid cells, for its `tilemap` Collider2D.
-/// @param map The map.
-/// @return Its grid: width, height, cell size and a flag per cell.
-[[nodiscard]] Physics2D::TileGrid tileGridOf(const Renderer::Tilemap& map);
-
 /// @brief Registers the tilemap commands, for the paint tools (TilePainter), the Inspector and AI agents
 ///        (techstack §20):
 ///
@@ -43,7 +38,7 @@ public:
     /// @brief Registers the commands.
     /// @param commands Where.
     /// @param world    The scene whose Tilemaps they change.
-    TilemapCommands(EditorCommandRegistry& commands, EditorWorld& world);
+    TilemapCommands(EditorCommandRegistry& commands, GameWorld& world);
 
     /// @brief Removes the commands.
     ~TilemapCommands();
@@ -53,7 +48,7 @@ public:
 
 private:
     EditorCommandRegistry& m_commands;
-    EditorWorld& m_world;
+    GameWorld& m_world;
     std::vector<QString> m_names; ///< The commands it registered.
 };
 } // namespace Meow2::Editor

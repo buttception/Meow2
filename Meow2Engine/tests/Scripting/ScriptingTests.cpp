@@ -1325,6 +1325,61 @@ public class Failing : Script
     EXPECT_FLOAT_EQ(position(bad).x, 0.0F);
 }
 
+// #294 T5: a script compiled ahead of time (as packGame does) runs from its assembly in a host made from the packed API
+//          image, with no source; its errors still say path and line; an API image of another engine is refused.
+TEST_F(CSharpScriptTest, RunsPrecompiled)
+{
+    const std::string path = "game/Scripts/Packed.cs";
+    const std::string text = R"(
+public class Packed : Script
+{
+    public double Speed = 2;
+    public void OnUpdate(float dt)
+    {
+        double[] p = Entity.Position();
+        Entity.SetPosition(p[0] + Speed * dt, p[1], p[2]);
+        if (Entity.Name() == "Bad")
+        {
+            string? nothing = null;
+            _ = nothing!.Length;
+        }
+    }
+}
+)";
+    const AssetId id = m_ids.next<IdKind::Asset>();
+    // The packer's side: compile the script and take the API's assembly.
+    Result<std::vector<std::byte>> image = m_dotnet->compile(id, path, text);
+    ASSERT_TRUE(image) << image.error().message;
+    Result<std::vector<std::byte>> api = m_dotnet->apiImage();
+    ASSERT_TRUE(api) << api.error().message;
+    EXPECT_FALSE(m_dotnet->compile(id, path, "public class Broken : Script { int x = ; }"))
+        << "a script that doesn't compile is an error";
+
+    // The game's side: a host on the packed API, and the script as an assembly only.
+    m_dotnet.reset();
+    m_dotnet = std::make_unique<DotNetLibrary>(m_log, DotNetLibrary::defaultFolder(), *api);
+    m_sources[id] = ScriptSource{.path = path, .text = {}, .image = *image};
+    const entt::entity good = make("Good", {id});
+    make("Bad", {id}); // throws in onUpdate
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    scene->update(0.5F);
+    scene->update(0.5F);
+    EXPECT_FLOAT_EQ(position(good).x, 2.0F);
+    EXPECT_EQ(scene->stoppedCount(), 1U);
+    ASSERT_EQ(scene->errors().size(), 1U);
+    EXPECT_NE(scene->errors()[0].find("game/Scripts/Packed.cs:12: NullReferenceException"), std::string::npos)
+        << scene->errors()[0];
+    scene.reset();
+
+    // An API assembly that isn't this engine's (here: not an assembly at all) is refused when the host starts.
+    std::vector<std::byte> stale = *api;
+    stale.resize(stale.size() / 2);
+    DotNetLibrary other{m_log, DotNetLibrary::defaultFolder(), std::move(stale)};
+    EXPECT_FALSE(other.start());
+}
+
 // #280 T7: a changed script keeps its instances' field values and uses the new code, a stopped one starts again;
 //          an edit that doesn't compile keeps the old code running.
 TEST_F(CSharpScriptTest, HotReloadKeepsState)

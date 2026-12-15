@@ -5,19 +5,15 @@
 
 #include "Commands/EditorCommandRegistry.h"
 #include "Commands/UndoStack.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
-#include <Meow2/Audio/AudioScene.h>
 #include <Meow2/Audio/AudioSystem.h>
 #include <Meow2/Audio/SoundBank.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
+#include <Meow2/Game/GameSession.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
-#include <Meow2/Physics/PhysicsScene.h>
-#include <Meow2/Physics/PhysicsWorld.h>
 #include <Meow2/Physics2D/PhysicsLibrary2D.h>
-#include <Meow2/Physics2D/PhysicsScene2D.h>
-#include <Meow2/Physics2D/PhysicsWorld2D.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scripting/ScriptScene.h>
 
@@ -34,7 +30,7 @@ struct PlayModeDeps
 {
     EditorCommandRegistry& commands;  ///< Where `play.*` are registered.
     UndoStack& history;               ///< Paused while playing.
-    EditorWorld& world;               ///< The scene that plays.
+    GameWorld& world;                 ///< The scene that plays.
     Jobs::JobSystem& jobs;            ///< Runs the physics step.
     Physics::PhysicsLibrary* physics; ///< The physics library; null: Play is refused (no physics in this run).
     Log::Logger& log;                 ///< Receives what couldn't be simulated.
@@ -54,11 +50,11 @@ struct PlayModeDeps
 
 /// @brief Play and Stop (owner decision 2026-11-27: Stop restores the scene, like Unity and Unreal).
 ///
-/// - **Play** (`play.start`, Ctrl+P): the scene is written to text (EditorWorld::snapshot()), a PhysicsWorld and a
+/// - **Play** (`play.start`, Ctrl+P): the scene is written to text (GameWorld::snapshot()), a PhysicsWorld and a
 ///   PhysicsScene are made from its RigidBody and Collider components, and from then on every fixed step
 ///   (fixedUpdate(), called by the game loop) steps the physics, which moves the dynamic bodies' entities.
 /// - **While playing:** the undo history is paused (nothing recorded, nothing undone: whatever happens is thrown
-///   away), and the scene file commands are off (EditorWorld::playing()). Selecting, moving the camera, inspecting and
+///   away), and the scene file commands are off (GameWorld::playing()). Selecting, moving the camera, inspecting and
 ///   even editing still work; edits are dropped at Stop like everything else.
 /// - **Scripts** (Script components, M10): made when Play starts (after the physics bodies), each `onStart` called;
 ///   then `onFixedUpdate` before each physics step and `onUpdate` every frame (update()); a changed script file is
@@ -99,21 +95,21 @@ public:
     /// @return True between start() and stop().
     [[nodiscard]] bool playing() const
     {
-        return m_physicsScene != nullptr;
+        return m_session != nullptr;
     }
 
     /// @brief How many 2D bodies are playing (RigidBody2D and Collider2D).
     /// @return The count; 0 when not playing, or without 2D physics.
     [[nodiscard]] std::size_t bodies2D() const
     {
-        return m_physicsScene2D != nullptr ? m_physicsScene2D->bodyCount() : 0;
+        return m_session != nullptr ? m_session->bodies2D() : 0;
     }
 
     /// @brief Whether playing is paused: the scene stays as it is, still playing (Stop still restores it).
     /// @return True between pause() and resume() or stop().
     [[nodiscard]] bool paused() const
     {
-        return playing() && m_paused;
+        return playing() && m_session->paused();
     }
 
     /// @brief Pauses or resumes playing.
@@ -133,20 +129,11 @@ public:
 private:
     /// @brief Registers `play.start`, `play.stop`, `play.pause`, `play.resume` and `play.state`.
     void registerCommands();
-    /// @brief Hands the keyboard (W, A, S, D relative to the game camera, Space) to the `playerInput` characters.
-    void feedPlayerInput();
 
     PlayModeDeps m_deps;
-    std::string m_snapshot;                                      ///< The scene as it was at Play.
-    std::unique_ptr<Physics::PhysicsWorld> m_physicsWorld;       ///< While playing.
-    std::unique_ptr<Physics::PhysicsScene> m_physicsScene;       ///< While playing; goes before the world.
-    std::unique_ptr<Physics2D::PhysicsWorld2D> m_physicsWorld2D; ///< While playing, with 2D physics.
-    std::unique_ptr<Physics2D::PhysicsScene2D> m_physicsScene2D; ///< While playing; goes before its world.
-    std::unique_ptr<Audio::AudioScene> m_audioScene;             ///< While playing, with sound; goes after scripts.
-    std::unique_ptr<Scripting::ScriptScene> m_scripts;           ///< While playing; goes before the physics.
-    std::vector<std::string> m_warnings;                         ///< From the last build.
-    double m_seconds = 0.0;                                      ///< Played so far.
-    double m_sinceReload = 0.0; ///< Seconds since the scripts were last checked for changes.
-    bool m_paused = false;      ///< Paused while playing; cleared by start() and stop().
+    std::string m_snapshot;                       ///< The scene as it was at Play.
+    std::unique_ptr<Game::GameSession> m_session; ///< The physics, sound and scripts while playing.
+    std::vector<std::string> m_warnings;          ///< From the last start, kept for play.state after Stop.
+    double m_seconds = 0.0;                       ///< How long the last Play ran (kept after Stop).
 };
 } // namespace Meow2::Editor

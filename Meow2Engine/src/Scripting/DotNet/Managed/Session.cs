@@ -72,17 +72,24 @@ namespace Meow2.Scripting.Hosting
         /// <returns>Null, or why it didn't load.</returns>
         public string? Load(UInt128 id, string path, string text)
         {
-            string name = $"Meow2.Script.{id:x32}.{++m_generation}";
-            CompileResult compiled = Host.Compiler.Compile(name, path, text, new[] { Host.ApiReference });
-            if (compiled.Image == null)
-            {
-                return compiled.Error;
-            }
-            var context = new ScriptLoadContext(name, collectible: true, Host.ApiAssembly);
+            CompileResult compiled = Host.Tools().Compile($"Meow2.Script.{id:x32}.{m_generation + 1}", path, text);
+            return compiled.Image == null ? compiled.Error : LoadImage(id, path, compiled.Image);
+        }
+
+        /// <summary>Loads a compiled script and makes it the script's code: its instances move to it (Load without
+        ///     compiling; a packed game's scripts).</summary>
+        /// <param name="id">The script's AssetId.</param>
+        /// <param name="path">Its path, for messages.</param>
+        /// <param name="image">Its assembly (compiled against this host's API).</param>
+        /// <returns>Null, or why it didn't load.</returns>
+        public string? LoadImage(UInt128 id, string path, byte[] image)
+        {
+            var context = new ScriptLoadContext($"Meow2.Script.{id:x32}.{++m_generation}", collectible: true,
+                                                Host.ApiAssembly);
             LoadedScript loaded;
             try
             {
-                Assembly assembly = context.LoadFromStream(new MemoryStream(compiled.Image));
+                Assembly assembly = context.LoadFromStream(new MemoryStream(image));
                 Type? type = Host.ScriptType(assembly, path, out string? error);
                 if (type == null)
                 {

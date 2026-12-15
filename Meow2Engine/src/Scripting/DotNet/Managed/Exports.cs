@@ -296,6 +296,139 @@ namespace Meow2.Scripting.Hosting
             }
         }
 
+        /// <summary>Creates a host on an API assembly compiled before (Host.CreateFromImage): nothing is compiled, and
+        ///     Roslyn isn't loaded.</summary>
+        /// <param name="api">A NativeApi.</param>
+        /// <param name="description">The encoded API table.</param>
+        /// <param name="length">Its bytes.</param>
+        /// <param name="image">The API assembly.</param>
+        /// <param name="imageLength">Its bytes.</param>
+        /// <param name="sink">Receives the error.</param>
+        /// <returns>The host's handle, or 0.</returns>
+        [UnmanagedCallersOnly]
+        public static IntPtr CreateHostFromImage(IntPtr api, byte* description, int length, byte* image,
+                                                 int imageLength, IntPtr sink)
+        {
+            NativeApi native = *(NativeApi*)api;
+            try
+            {
+                Host? host = Host.CreateFromImage(native, new ReadOnlySpan<byte>(description, length),
+                                                  new ReadOnlySpan<byte>(image, imageLength).ToArray(), out string? error);
+                if (host == null)
+                {
+                    Native.Write(native, sink, error ?? "the host couldn't start");
+                    return IntPtr.Zero;
+                }
+                return GCHandle.ToIntPtr(GCHandle.Alloc(host));
+            }
+            catch (Exception exception)
+            {
+                Native.Write(native, sink, exception.ToString());
+                return IntPtr.Zero;
+            }
+        }
+
+        /// <summary>Loads a compiled script (Session.LoadImage).</summary>
+        /// <param name="session">The session.</param>
+        /// <param name="high">The script's AssetId, high half.</param>
+        /// <param name="low">Its low half.</param>
+        /// <param name="path">Its path (UTF-8).</param>
+        /// <param name="pathLength">The path's bytes.</param>
+        /// <param name="image">Its assembly.</param>
+        /// <param name="imageLength">The assembly's bytes.</param>
+        /// <param name="sink">Receives the error.</param>
+        /// <returns>1 when it loaded, 0 otherwise.</returns>
+        [UnmanagedCallersOnly]
+        public static int LoadImage(IntPtr session, ulong high, ulong low, byte* path, int pathLength, byte* image,
+                                    int imageLength, IntPtr sink)
+        {
+            var target = Target<Session>(session);
+            string scriptPath = Text(path, pathLength);
+            try
+            {
+                string? error = target.LoadImage(Id(high, low), scriptPath,
+                                                 new ReadOnlySpan<byte>(image, imageLength).ToArray());
+                if (error == null)
+                {
+                    return 1;
+                }
+                Native.Write(target.Host.Api, sink, error);
+            }
+            catch (Exception exception)
+            {
+                Native.Write(target.Host.Api, sink, Host.Describe(exception, scriptPath));
+            }
+            return 0;
+        }
+
+        /// <summary>Compiles a script to an assembly without loading it, for a packed game (LoadImage loads it
+        ///     there).</summary>
+        /// <param name="host">The host.</param>
+        /// <param name="high">The script's AssetId, high half.</param>
+        /// <param name="low">Its low half.</param>
+        /// <param name="path">Its path as the game will name it (UTF-8), kept for line numbers.</param>
+        /// <param name="pathLength">The path's bytes.</param>
+        /// <param name="text">Its source (UTF-8).</param>
+        /// <param name="textLength">The source's bytes.</param>
+        /// <param name="sink">Receives the assembly, or the errors.</param>
+        /// <returns>1 with the assembly, 0 with the errors.</returns>
+        [UnmanagedCallersOnly]
+        public static int CompileScript(IntPtr host, ulong high, ulong low, byte* path, int pathLength, byte* text,
+                                        int textLength, IntPtr sink)
+        {
+            var target = Target<Host>(host);
+            string scriptPath = Text(path, pathLength);
+            try
+            {
+                CompileResult compiled = target.Tools().Compile($"Meow2.Script.{Id(high, low):x32}", scriptPath,
+                                                                Text(text, textLength));
+                if (compiled.Image == null)
+                {
+                    Native.Write(target.Api, sink, compiled.Error ?? $"{scriptPath}: doesn't compile");
+                    return 0;
+                }
+                Native.Write(target.Api, sink, compiled.Image);
+                return 1;
+            }
+            catch (Exception exception)
+            {
+                Native.Write(target.Api, sink, $"{scriptPath}: {exception.Message}");
+                return 0;
+            }
+        }
+
+        /// <summary>The host's API assembly (what CreateHostFromImage takes).</summary>
+        /// <param name="host">The host.</param>
+        /// <param name="sink">Receives the assembly.</param>
+        [UnmanagedCallersOnly]
+        public static void ApiImage(IntPtr host, IntPtr sink)
+        {
+            try
+            {
+                var target = Target<Host>(host);
+                Native.Write(target.Api, sink, target.ApiImage);
+            }
+            catch (Exception)
+            {
+                // As DestroyHost: nothing written.
+            }
+        }
+
+        /// <summary>Whether Roslyn's assemblies are loaded in the process.</summary>
+        /// <returns>1 if they are.</returns>
+        [UnmanagedCallersOnly]
+        public static int CompilerLoaded()
+        {
+            try
+            {
+                return Host.CompilerLoaded() ? 1 : 0;
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
+
         /// <summary>How much managed memory is in use (the whole process's GC heap).</summary>
         /// <returns>Bytes.</returns>
         [UnmanagedCallersOnly]

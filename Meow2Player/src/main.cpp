@@ -1,22 +1,45 @@
 /// @file
-/// @brief Meow2Player entry point (composition root). Sets up logging, crash dumps and settings,
-///        prints its name and the engine version (checked by the smoke tests) and opens its window.
+/// @brief Meow2Player entry point (composition root): runs a game package (`.m2pak`, techstack.md §15).
+///
+/// Sets up logging, crash dumps and settings, prints its name and the engine version (checked by the smoke tests),
+/// opens the package given by `--package <file>` (else the one `.m2pak` next to the exe) and plays its start scene
+/// with physics, scripts, sound and the game UI, drawn from the scene's main camera. Without a package, or with one
+/// it can't open, it says why and shows an empty window. `player.render = false` (or the offscreen video driver)
+/// runs the game without drawing (smoke tests).
 
+#include <Meow2/Assets/AssetManager.h>
+#include <Meow2/Audio/AudioComponents.h>
+#include <Meow2/Audio/AudioSystem.h>
+#include <Meow2/Audio/SoundBank.h>
 #include <Meow2/Core/Config/Config.h>
 #include <Meow2/Core/CpuFeatures.h>
 #include <Meow2/Core/Crash/CrashHandler.h>
 #include <Meow2/Core/Events/EventBus.h>
+#include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/AssertLogging.h>
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Memory/LeakCheck.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/Core/Process.h>
 #include <Meow2/Core/Profiling/Profile.h>
 #include <Meow2/Core/Time/FrameClock.h>
 #include <Meow2/Core/Time/GameLoop.h>
 #include <Meow2/Core/Time/GameLoopConfig.h>
 #include <Meow2/Core/Version.h>
+#include <Meow2/Game/GameInput.h>
+#include <Meow2/Game/GameRenderer.h>
+#include <Meow2/Game/GameSession.h>
+#include <Meow2/Game/GameWorld.h>
+#include <Meow2/GameUi/UiComponents.h>
+#include <Meow2/Graphics/Renderer/SceneModel.h>
+#include <Meow2/Packaging/GamePackage.h>
+#include <Meow2/Physics/PhysicsComponents.h>
+#include <Meow2/Physics/PhysicsLibrary.h>
+#include <Meow2/Physics2D/PhysicsComponents2D.h>
+#include <Meow2/Physics2D/PhysicsLibrary2D.h>
+#include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Platform/Input/SdlGamepadSource.h>
 #include <Meow2/Platform/Input/SdlInputSource.h>
@@ -24,11 +47,52 @@
 #include <Meow2/Platform/Window/Window.h>
 #include <Meow2/Platform/Window/WindowConfig.h>
 #include <Meow2/Platform/Window/WindowEvents.h>
+#include <Meow2/Scene/Camera.h>
+#include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scripting/DotNetLibrary.h>
+#include <Meow2/Scripting/ScriptApi.h>
+#include <Meow2/Scripting/ScriptComponents.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace
+{
+/// @brief The package named by `--package <file>`, if any.
+std::optional<std::filesystem::path> packageArgument(int argc, char** argv)
+{
+    for (int i = 1; i + 1 < argc; ++i)
+    {
+        if (std::string_view{argv[i]} == "--package")
+        {
+            return std::filesystem::path{argv[i + 1]};
+        }
+    }
+    return std::nullopt;
+}
+
+/// @brief A whole file's bytes; empty when it can't be read.
+std::vector<std::byte> readFileBytes(const std::filesystem::path& path)
+{
+    std::ifstream file{path, std::ios::binary};
+    const std::vector<char> chars{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+    std::vector<std::byte> bytes(chars.size());
+    std::transform(chars.begin(), chars.end(), bytes.begin(), [](char c) { return static_cast<std::byte>(c); });
+    return bytes;
+}
+} // namespace
 
 int main(int argc, char** argv)
 {
@@ -50,6 +114,9 @@ int main(int argc, char** argv)
         logSystem.filePath().empty() ? logDirectory / "Meow2Player_crash.dmp" : logSystem.filePath();
     dumpPath.replace_extension(".dmp"); // a crash writes Meow2Player_<date>_<time>.dmp next to the log
     const Meow2::Crash::CrashHandler crashHandler{{.dumpPath = dumpPath}, engineLog};
+    // The scripts' API table is built once, on first use, and freed after main returns: built here, before the
+    // leak check takes its baseline, so it isn't reported as a leak.
+    static_cast<void>(Meow2::Scripting::scriptApi());
     // Last of the infrastructure: everything created after it is gone when it checks for leaks at the end of main.
     const Meow2::Memory::ScopedLeakCheck leakCheck{Meow2::Memory::globalTracker(), engineLog};
     // Settings (techstack.md §3): Meow2Player.toml next to the exe (or --config <path>), --set key=value overrides.
@@ -95,6 +162,151 @@ int main(int argc, char** argv)
         MEOW2_LOG_WARN(appLog, "Gamepads unavailable: {}", gamepads.error());
     }
 
+    // The game (techstack.md §15): a package's project mounted at game/, its cooked shaders at cooked/.
+    const std::filesystem::path exeFolder = Meow2::executablePath().parent_path();
+    Meow2::UuidGenerator ids;
+    Meow2::FileSystem::FileSystem files{engineLog};
+    Meow2::Assets::AssetManager assets{files, ids, engineLog};
+    // What scene files hold: every component the engine knows.
+    Meow2::Scene::ComponentRegistry components;
+    Meow2::Scene::registerSceneComponents(components);
+    Meow2::Renderer::registerRenderComponents(components);
+    Meow2::Physics::registerPhysicsComponents(components);
+    Meow2::Physics2D::registerPhysics2DComponents(components);
+    Meow2::Scripting::registerScriptComponents(components);
+    Meow2::Audio::registerAudioComponents(components);
+    Meow2::GameUi::registerUiComponents(components);
+    std::optional<Meow2::Packaging::OpenedGame> game;
+    {
+        const std::optional<std::filesystem::path> named = packageArgument(argc, argv);
+        Meow2::Result<std::filesystem::path> packagePath =
+            named ? Meow2::Result<std::filesystem::path>{*named} : Meow2::Packaging::findGamePackage(exeFolder);
+        Meow2::Result<Meow2::Packaging::OpenedGame> opened =
+            packagePath
+                ? Meow2::Packaging::openGame(files, *packagePath, engineLog)
+                : Meow2::Result<Meow2::Packaging::OpenedGame>{Meow2::Unexpected<Meow2::Error>{packagePath.error()}};
+        if (opened)
+        {
+            game = std::move(*opened);
+        }
+        else
+        {
+            // Not fatal: the window stays open and empty, and says why (in the log and on stdout).
+            MEOW2_LOG_ERROR(appLog, "No game to run: {}", opened.error());
+            std::printf("No game to run: %s\n", opened.error().message.c_str());
+        }
+    }
+    if (game)
+    {
+        window->setTitle(game->manifest.name);
+        std::printf("Game: %s (%s scripts)\n", game->manifest.name.c_str(),
+                    std::string{Meow2::Scripting::scriptLanguageName(game->manifest.scriptLanguage)}.c_str());
+    }
+    // Process-wide library state for physics; .NET for C# scripts, with the compiled scripts' API from the package, so
+    // the compiler is never loaded.
+    Meow2::Physics::PhysicsLibrary physics{engineLog};
+    Meow2::Physics2D::PhysicsLibrary2D physics2D{engineLog};
+    Meow2::Scripting::DotNetLibrary dotnet{engineLog, Meow2::Scripting::DotNetLibrary::defaultFolder(),
+                                           game ? game->apiImage : std::vector<std::byte>{}};
+    // Sound: the default device, or a silent output on the offscreen driver (tests) or with audio.output = "silent".
+    const bool offscreen = window->nativeHandle().type == Meow2::Platform::NativeWindowType::None;
+    std::unique_ptr<Meow2::Audio::AudioSystem> audio;
+    std::unique_ptr<Meow2::Audio::SoundBank> sounds;
+    if (game && Meow2::Audio::audioAvailable())
+    {
+        const bool silent = offscreen || config.getString("audio.output", "device") == "silent";
+        Meow2::Result<std::unique_ptr<Meow2::Audio::AudioSystem>> made = Meow2::Audio::AudioSystem::create(
+            engineLog, {.output = silent ? Meow2::Audio::AudioOutput::Silent : Meow2::Audio::AudioOutput::Device});
+        if (made)
+        {
+            audio = std::move(*made);
+            sounds = std::make_unique<Meow2::Audio::SoundBank>(*audio, assets, engineLog);
+        }
+        else
+        {
+            MEOW2_LOG_WARN(appLog, "No sound: {}", made.error());
+        }
+    }
+    // The game UI's default font, from fonts/ next to the exe.
+    const std::vector<std::byte> uiFont =
+        readFileBytes(exeFolder / "fonts" / "BarlowSemiCondensed" / "BarlowSemiCondensed-Regular.ttf");
+    if (uiFont.empty())
+    {
+        MEOW2_LOG_WARN(appLog, "Game UI font not found next to the exe");
+    }
+    Meow2::Game::GameWorld world{
+        {.ids = ids, .jobs = jobs, .components = components, .assets = assets, .log = engineLog, .uiFont = uiFont}};
+    // Drawn into the window, unless there's nothing to draw into (the offscreen driver) or player.render = false.
+    std::unique_ptr<Meow2::Game::GameRenderer> renderer;
+    std::optional<Meow2::Game::ViewportId> viewport;
+    if (game && !offscreen && config.getBool("player.render", true))
+    {
+        const std::string backend = config.getString("rhi.backend", "vulkan");
+        Meow2::Result<std::unique_ptr<Meow2::Game::GameRenderer>> made = Meow2::Game::GameRenderer::create(
+            {.assets = assets, .events = events, .jobs = jobs, .log = engineLog},
+            {.backend = backend == "d3d12" ? Meow2::Rhi::RhiBackend::D3D12 : Meow2::Rhi::RhiBackend::Vulkan,
+             .validation = config.getBool("rhi.validation", false),
+             .appName = "Meow2Player"});
+        Meow2::Result<Meow2::Game::ViewportId> added =
+            made ? (*made)->addWindowViewport(window->nativeHandle(), static_cast<std::uint32_t>(window->pixelWidth()),
+                                              static_cast<std::uint32_t>(window->pixelHeight()), "Game")
+                 : Meow2::Result<Meow2::Game::ViewportId>{Meow2::Unexpected<Meow2::Error>{made.error()}};
+        if (added)
+        {
+            renderer = std::move(*made);
+            viewport = *added;
+            renderer->setParallax(*viewport, true); // the game's view moves parallax layers with its camera
+        }
+        else
+        {
+            MEOW2_LOG_ERROR(appLog, "The game can't be drawn: {}", added.error());
+        }
+    }
+    // The start scene, then the session that plays it: physics, scripts (compiled at pack time), sound.
+    std::unique_ptr<Meow2::Game::GameSession> session;
+    if (game)
+    {
+        if (const Meow2::Result<std::size_t> scanned = assets.scan(Meow2::Packaging::c_gameMount); !scanned)
+        {
+            MEOW2_LOG_ERROR(appLog, "The game's assets can't be read: {}", scanned.error());
+        }
+        const auto freshGpu = [&renderer]() -> Meow2::Renderer::GpuScene*
+        {
+            if (renderer == nullptr || !renderer->resetScene())
+            {
+                return nullptr;
+            }
+            return &renderer->scene();
+        };
+        Meow2::Result<Meow2::Assets::SceneReadReport> opened = world.openScene(game->startScene, freshGpu);
+        Meow2::Result<std::unique_ptr<Meow2::Game::GameSession>> started =
+            opened ? Meow2::Game::GameSession::start({.world = world,
+                                                      .jobs = jobs,
+                                                      .log = engineLog,
+                                                      .physics = &physics,
+                                                      .physics2D = &physics2D,
+                                                      .input = &input,
+                                                      .dotnet = &dotnet,
+                                                      .audio = audio.get(),
+                                                      .sounds = sounds.get(),
+                                                      .projectLanguage = game->manifest.scriptLanguage,
+                                                      .compiledScripts = game->compiledScripts,
+                                                      .reloadScripts = false,
+                                                      .copyText = {}})
+                   : Meow2::Result<std::unique_ptr<Meow2::Game::GameSession>>{
+                         Meow2::Unexpected<Meow2::Error>{opened.error()}};
+        if (started)
+        {
+            session = std::move(*started);
+        }
+        else
+        {
+            MEOW2_LOG_ERROR(appLog, "The game can't start: {}", started.error());
+            std::printf("The game can't start: %s\n", started.error().message.c_str());
+        }
+    }
+    std::vector<Meow2::GameUi::UiPointerEdge> uiEdges; // this frame's clicks, read by the game UI
+
     // Closing the window (or Ctrl+C, logoff) ends the loop. Declared after the window and the bus: destroyed first.
     bool running = true;
     const Meow2::Events::Subscription onClose = events.subscribe<Meow2::Platform::WindowCloseRequested>(
@@ -117,8 +329,8 @@ int main(int argc, char** argv)
             }
         });
 
-    // The game loop (techstack.md §23): events, fixedUpdate × n, update, render. Nothing to simulate or draw yet.
-    // app.quitAfterFrames ends a smoke run.
+    // The game loop (techstack.md §23): events, fixedUpdate × n (physics, scripts), update (scripts, UI, sound),
+    // render. app.quitAfterFrames ends a smoke run.
     const std::int64_t quitAfterFrames = config.getInt("app.quitAfterFrames", 0);
     Meow2::Time::FrameClock clock;
     Meow2::Time::GameLoop loop{
@@ -134,18 +346,78 @@ int main(int argc, char** argv)
              input.beginFrame();
          },
          // Gameplay's fixed step goes before endFixedStep(), which ends this step's latched presses.
-         .fixedUpdate = [&input](double) { input.endFixedStep(); },
-         .update =
-             [](double)
+         .fixedUpdate =
+             [&input, &session](double seconds)
          {
-             MEOW2_PROFILE_MEMORY(Meow2::Memory::globalTracker());
-         }}}; // memory plots in Tracy
+             if (session)
+             {
+                 session->fixedUpdate(static_cast<float>(seconds));
+             }
+             input.endFixedStep();
+         },
+         .update =
+             [&](double seconds)
+         {
+             const auto width = static_cast<std::uint32_t>(std::max(window->pixelWidth(), 1));
+             const auto height = static_cast<std::uint32_t>(std::max(window->pixelHeight(), 1));
+             if (session)
+             {
+                 // The UI is clicked on the layout the last frame drew, so what's clicked is what was seen. The SDL
+                 // window reports the mouse in its units: scaled to pixels.
+                 const float ratio =
+                     static_cast<float>(width) / std::max(static_cast<float>(window->bounds().width), 1.0F);
+                 world.interactUi(Meow2::Game::uiPointerInput(input, ratio, width, height, uiEdges),
+                                  Meow2::Game::uiNavigationInput(input, {}), static_cast<float>(seconds));
+                 session->update(static_cast<float>(seconds));
+             }
+             world.update(renderer ? &renderer->scene() : nullptr);
+             std::vector<Meow2::GameUi::UiQuad> ui = world.buildUi(width, height);
+             if (renderer && viewport)
+             {
+                 renderer->setEnvironment(world.environment().value_or(Meow2::Scene::Environment{}));
+                 renderer->setSprites(world.sprites());
+                 renderer->resize(*viewport, width, height);
+                 renderer->setVisible(*viewport, !window->minimized());
+                 renderer->setUi(*viewport, std::move(ui));
+                 std::array<std::optional<Meow2::Game::ViewportCamera>, 1> cameras{};
+                 Meow2::Scene::Scene& scene = world.scene();
+                 if (const std::optional<entt::entity> main = Meow2::Scene::findMainCamera(scene))
+                 {
+                     if (const std::optional<Meow2::Math::Transform> transform =
+                             Meow2::Scene::cameraTransform(scene, *main))
+                     {
+                         cameras.at(*viewport) = Meow2::Game::ViewportCamera{
+                             .transform = *transform, .lens = scene.registry().get<Meow2::Scene::Camera>(*main).lens};
+                     }
+                 }
+                 if (const Meow2::Result<void> drawn = renderer->renderFrame(cameras); !drawn)
+                 {
+                     MEOW2_LOG_ERROR(appLog, "Drawing the game failed: {}", drawn.error());
+                 }
+             }
+             MEOW2_PROFILE_MEMORY(Meow2::Memory::globalTracker()); // memory plots in Tracy
+         }}};
     while (running && (quitAfterFrames <= 0 || static_cast<std::int64_t>(clock.frameCount()) < quitAfterFrames))
     {
         loop.tick();
     }
     // Printed too, not only logged: the smoke tests read stdout, and Release logs to the file only.
     std::printf("Ran %llu frames\n", static_cast<unsigned long long>(clock.frameCount()));
+    if (session)
+    {
+        // What the smoke tests check: the scripts ran without stopping, and a C# game never loaded the compiler.
+        std::printf("Scripts: %zu running, %zu stopped\n", session->scriptInstances() - session->stoppedScripts(),
+                    session->stoppedScripts());
+        for (const std::string& error : session->scriptErrors())
+        {
+            std::printf("Script error: %s\n", error.c_str());
+        }
+        std::printf("C# compiler loaded: %s\n", dotnet.compilerLoaded() ? "yes" : "no");
+        if (dotnet.compilerLoaded())
+        {
+            MEOW2_LOG_WARN(appLog, "The C# compiler was loaded: a packed game should run its compiled scripts");
+        }
+    }
     MEOW2_LOG_INFO(appLog, "Ran {} frames ({} fixed steps) in {:.2f} s", clock.frameCount(), loop.fixedStepCount(),
                    clock.totalSeconds());
 

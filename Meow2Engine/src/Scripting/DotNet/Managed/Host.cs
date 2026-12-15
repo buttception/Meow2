@@ -9,7 +9,6 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
-using Microsoft.CodeAnalysis;
 
 [assembly: InternalsVisibleTo("Meow2.Api")]
 
@@ -38,24 +37,30 @@ namespace Meow2.Scripting.Hosting
         };
     }
 
-    /// <summary>The compiler and the generated API; one per DotNetLibrary.</summary>
+    /// <summary>The generated API and, when something is compiled, the compiler; one per DotNetLibrary.</summary>
+    /// <remarks>
+    /// Roslyn is reached only through <see cref="Tools"/>, a method of its own, so a host made from a precompiled API
+    /// (a packed game) never loads Roslyn's assemblies: the runtime loads an assembly when a method that uses one of
+    /// its types is first compiled, and nothing on that path uses them.
+    /// </remarks>
     internal sealed class Host
     {
-        private Host(NativeApi api, Compiler compiler, List<ApiFunction> functions, Assembly apiAssembly,
-                     MetadataReference apiReference)
+        /// <summary>The key of the assembly attribute holding the hash of the API table an API assembly was made
+        ///     from.</summary>
+        private const string c_hashKey = "Meow2.ApiHash";
+
+        private CompileTools? m_tools;
+
+        private Host(NativeApi api, List<ApiFunction> functions, Assembly apiAssembly, byte[] apiImage)
         {
             Api = api;
-            Compiler = compiler;
             Functions = functions;
             ApiAssembly = apiAssembly;
-            ApiReference = apiReference;
+            ApiImage = apiImage;
         }
 
         /// <summary>The native functions (CallApi, Write).</summary>
         public NativeApi Api { get; }
-
-        /// <summary>Compiles scripts.</summary>
-        public Compiler Compiler { get; }
 
         /// <summary>The engine's API table.</summary>
         public List<ApiFunction> Functions { get; }
@@ -63,8 +68,16 @@ namespace Meow2.Scripting.Hosting
         /// <summary>The generated bindings, loaded.</summary>
         public Assembly ApiAssembly { get; }
 
-        /// <summary>The generated bindings, for compiling scripts against.</summary>
-        public MetadataReference ApiReference { get; }
+        /// <summary>The generated bindings' assembly, as bytes (what a packed game ships).</summary>
+        public byte[] ApiImage { get; }
+
+        /// <summary>Whether Roslyn's assemblies are loaded in this process (a packed game's host never loads them).</summary>
+        public static bool CompilerLoaded() => AppDomain.CurrentDomain.GetAssemblies()
+            .Any(a => a.GetName().Name?.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal) == true);
+
+        /// <summary>The API table's hash, as the API assembly records it.</summary>
+        private static string Hash(ReadOnlySpan<byte> description) =>
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(description));
 
         /// <summary>Generates and compiles the API's bindings.</summary>
         /// <param name="api">The native functions.</param>
@@ -74,19 +87,57 @@ namespace Meow2.Scripting.Hosting
         public static Host? Create(NativeApi api, ReadOnlySpan<byte> description, out string? error)
         {
             List<ApiFunction> functions = ApiGenerator.Read(description);
-            var compiler = new Compiler();
-            CompileResult compiled = compiler.Compile("Meow2.Api", "<Meow2 API>", ApiGenerator.Generate(functions),
-                                                      Array.Empty<MetadataReference>(), usings: false);
-            if (compiled.Image == null)
+            var tools = new CompileTools();
+            byte[]? image = tools.CompileApi(ApiGenerator.Generate(functions),
+                                             $"[assembly: System.Reflection.AssemblyMetadata(\"{c_hashKey}\", " +
+                                                 $"\"{Hash(description)}\")]\n",
+                                             out error);
+            if (image == null)
             {
-                error = "the generated C# API doesn't compile:\n" + compiled.Error;
                 return null;
             }
             var context = new ScriptLoadContext("Meow2.Api", collectible: false, api: null);
-            Assembly assembly = context.LoadFromStream(new MemoryStream(compiled.Image));
-            error = null;
-            return new Host(api, compiler, functions, assembly, MetadataReference.CreateFromImage(compiled.Image));
+            Assembly assembly = context.LoadFromStream(new MemoryStream(image));
+            var host = new Host(api, functions, assembly, image);
+            host.m_tools = tools.WithApi(image);
+            return host;
         }
+
+        /// <summary>A host on an API assembly compiled before (by a packer): nothing is compiled.</summary>
+        /// <param name="api">The native functions.</param>
+        /// <param name="description">The engine's API table, encoded.</param>
+        /// <param name="image">The API assembly (ApiImage of a host made by Create()).</param>
+        /// <param name="error">Why not: it isn't an API assembly, or it was made from another API table (another
+        ///     engine version).</param>
+        /// <returns>The host, or null.</returns>
+        public static Host? CreateFromImage(NativeApi api, ReadOnlySpan<byte> description, byte[] image,
+                                            out string? error)
+        {
+            List<ApiFunction> functions = ApiGenerator.Read(description);
+            var context = new ScriptLoadContext("Meow2.Api", collectible: false, api: null);
+            Assembly assembly;
+            try
+            {
+                assembly = context.LoadFromStream(new MemoryStream(image));
+            }
+            catch (BadImageFormatException)
+            {
+                error = "the packed C# API isn't an assembly";
+                return null;
+            }
+            string? hash = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(a => a.Key == c_hashKey)?.Value;
+            if (hash != Hash(description))
+            {
+                error = "the packed C# scripts were compiled by another engine version; pack the game again";
+                return null;
+            }
+            error = null;
+            return new Host(api, functions, assembly, image);
+        }
+
+        /// <summary>The compiler, made on first use (with Roslyn: never call it in a packed game).</summary>
+        public CompileTools Tools() => m_tools ??= new CompileTools().WithApi(ApiImage);
 
         /// <summary>The script class of a compiled script: the one deriving from Meow2.Script, preferably named after
         ///     the file.</summary>
@@ -163,7 +214,7 @@ namespace Meow2.Scripting.Hosting
         /// <returns>The properties sorted by name, or null.</returns>
         public List<(string Name, object? Value)>? Describe(string path, string text, out string? error)
         {
-            CompileResult compiled = Compiler.Compile("Meow2.Describe", path, text, new[] { ApiReference });
+            CompileResult compiled = Tools().Compile("Meow2.Describe", path, text);
             if (compiled.Image == null)
             {
                 error = compiled.Error;

@@ -1,9 +1,8 @@
 /// @file
-/// @brief Tests for EditorRenderer on a real GPU: two offscreen viewports of one scene, the render scale, a hidden
+/// @brief Tests for GameRenderer on a real GPU: two offscreen viewports of one scene, the render scale, a hidden
 ///        viewport, picking and the selection outline (label gpu; `MEOW2_GPU_TESTS=ON`).
 
-#include "Viewports/EditorRenderer.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Assets/Texture/Image.h>
@@ -43,14 +42,14 @@ namespace Math = Meow2::Math;
 using Meow2::Editor::ViewportCamera;
 using Meow2::Editor::ViewportId;
 
-/// @brief A headless EditorRenderer with the test scene, and an editor and a game viewport drawing offscreen.
+/// @brief A headless GameRenderer with the test scene, and an editor and a game viewport drawing offscreen.
 class EditorRendererTest : public ::testing::Test
 {
 protected:
     void SetUp() override
     {
         ASSERT_TRUE(m_files.mountDirectory("cooked", MEOW2_COOKED_DIR).has_value());
-        Meow2::Result<std::unique_ptr<Meow2::Editor::EditorRenderer>> renderer = Meow2::Editor::EditorRenderer::create(
+        Meow2::Result<std::unique_ptr<Meow2::Editor::GameRenderer>> renderer = Meow2::Editor::GameRenderer::create(
             {.assets = m_assets, .events = m_events, .jobs = m_jobs, .log = m_log},
             {.validation = true, .presentation = presents(), .instanceCapacity = 64, .readBackOffscreen = true});
         ASSERT_TRUE(renderer) << renderer.error().message;
@@ -147,9 +146,9 @@ protected:
         Meow2::Renderer::registerRenderComponents(registry);
         return registry;
     }();
-    Meow2::Editor::EditorWorld m_world{
+    Meow2::Editor::GameWorld m_world{
         {.ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = m_assets, .log = m_log}};
-    std::unique_ptr<Meow2::Editor::EditorRenderer> m_renderer;
+    std::unique_ptr<Meow2::Editor::GameRenderer> m_renderer;
     ViewportId m_editor = 0;
     ViewportId m_game = 0;
     std::vector<Meow2::EntityId> m_selection; ///< Outlined (in viewports with setOutline()).
@@ -290,7 +289,7 @@ TEST_F(EditorRendererTest, OpensASavedScene)
 namespace
 {
 /// @brief The name of the entity a picked instance was drawn for, or "" for none.
-std::string nameOf(Meow2::Editor::EditorWorld& world, std::uint32_t instance)
+std::string nameOf(Meow2::Editor::GameWorld& world, std::uint32_t instance)
 {
     const entt::entity entity = world.instanceEntity(instance);
     if (entity == entt::null || !world.scene().registry().valid(entity))
@@ -677,7 +676,7 @@ TEST_F(EditorRendererTest, PicksSpritesAndDrawsThemPerViewport)
     for (int frame = 0; frame < 4 && !picked; ++frame)
     {
         m_renderer->setSprites(
-            Meow2::Renderer::SpriteList{.sprites = sprites, .tilemaps = {}}); // EditorWorld::update() would, each frame
+            Meow2::Renderer::SpriteList{.sprites = sprites, .tilemaps = {}}); // GameWorld::update() would, each frame
         runFrame(camera);
         picked = m_renderer->takePickResult();
     }

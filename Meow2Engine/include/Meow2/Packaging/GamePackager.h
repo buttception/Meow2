@@ -25,6 +25,11 @@ namespace Meow2::FileSystem
 class FileSystem;
 } // namespace Meow2::FileSystem
 
+namespace Meow2::Scripting
+{
+class DotNetLibrary;
+} // namespace Meow2::Scripting
+
 namespace Meow2::Jobs
 {
 class JobSystem;
@@ -43,6 +48,16 @@ inline constexpr std::string_view c_packageManifestPath = "package.toml";
 inline constexpr std::string_view c_packageProjectFolder = "project";
 /// @brief The package folder holding the engine's cooked shaders.
 inline constexpr std::string_view c_packageCookedFolder = "cooked";
+/// @brief The package folder holding C# scripts compiled when the game was packed: `<script AssetId>.dll` per script
+///        and c_packageApiAssembly.
+inline constexpr std::string_view c_packageScriptsFolder = "cooked/scripts";
+/// @brief The generated C# API's assembly in c_packageScriptsFolder (the API the scripts were compiled against).
+inline constexpr std::string_view c_packageApiAssembly = "Meow2.Api.dll";
+/// @brief The mount a game's project folder is mounted at when it runs (openGame()); C# scripts are compiled with
+///        their paths under it, so errors and stack traces name the files as the game knows them.
+inline constexpr std::string_view c_gameMount = "game";
+/// @brief The mount a game's cooked folder (shaders, compiled scripts) is mounted at when it runs.
+inline constexpr std::string_view c_gameCookedMount = "cooked";
 /// @brief The manifest format this engine writes, and the newest it reads.
 inline constexpr std::int64_t c_packageManifestVersion = 1;
 
@@ -77,6 +92,9 @@ struct GamePackageDesc
     std::string cookedFolder{};     ///< The engine's cooked shaders, as a virtual folder; empty: none.
     std::filesystem::path output{}; ///< The package to write; its folder is made if missing. Replaced when it exists.
     int compressionLevel = FileSystem::c_defaultPackageCompressionLevel; ///< zstd's level, 1 to 22.
+    /// @brief Compiles a C# project's scripts (started if needed); null: a C# project can't be packed. Lua projects
+    ///        don't use it.
+    Scripting::DotNetLibrary* dotnet = nullptr;
 };
 
 /// @brief What a package holds. Plain data.
@@ -87,6 +105,7 @@ struct GamePackageReport
     std::uint64_t size = 0;          ///< Their bytes.
     std::uint64_t storedSize = 0;    ///< Their bytes in the package.
     std::uint64_t packageSize = 0;   ///< The package file's size.
+    std::size_t compiledScripts = 0; ///< C# scripts compiled into assemblies (their sources left out).
 };
 
 /// @brief Packs a project into one game package.
@@ -94,11 +113,15 @@ struct GamePackageReport
 /// - **What goes in:** `package.toml` (PackageManifest); under `project/` the project file and everything in the
 ///   project's `Assets/` and `Scenes/` folders (not `Previews/`, `Builds/` or anything else beside them, not files
 ///   whose names start with `.` or end in `.tmp`); under `cooked/` the cooked shaders.
+/// - **C# scripts** are compiled here (`desc.dotnet`), each to its own assembly with its line numbers embedded, under
+///   c_packageScriptsFolder with the generated API's assembly; their `.cs` sources stay out of the package (their
+///   `.meta` files go in, so the game knows them). A game then runs them without compiling, and without Roslyn.
 /// - **Compression:** every file is compressed with zstd at `compressionLevel`, on the job system in parallel, except
 ///   formats that are compressed already (PNG, JPEG, OGG, MP3, FLAC), which are stored; a file that doesn't shrink is
 ///   stored too.
 /// - **Refused** (nothing written): a project file that can't be read, no script language, no start scene or one not
-///   in the project's `Assets/` or `Scenes/`, or scripts in the other language (all of them listed).
+///   in the project's `Assets/` or `Scenes/`, scripts in the other language (all of them listed), C# scripts that
+///   don't compile (every error, as `path:line: error CSxxxx: message`), or a C# project with no `desc.dotnet`.
 /// @param files Reads the project and the cooked shaders.
 /// @param desc  What to pack.
 /// @param jobs  Compresses files in parallel; null compresses on the calling thread.

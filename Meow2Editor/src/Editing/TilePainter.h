@@ -5,7 +5,7 @@
 
 #include "Commands/EditorCommandRegistry.h"
 #include "Editing/SceneEditor.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Graphics/Renderer/DebugLines.h>
@@ -93,7 +93,7 @@ public:
     /// @param editor   The selection.
     /// @param world    The scene.
     /// @param log      Commands that fail.
-    TilePainter(EditorCommandRegistry& commands, const SceneEditor& editor, EditorWorld& world, Log::Logger& log);
+    TilePainter(EditorCommandRegistry& commands, const SceneEditor& editor, GameWorld& world, Log::Logger& log);
 
     /// @brief Ends a stroke under way and removes the commands.
     ~TilePainter();
@@ -156,7 +156,7 @@ private:
 
     EditorCommandRegistry& m_commands;
     const SceneEditor& m_editor;
-    EditorWorld& m_world;
+    GameWorld& m_world;
     Log::Logger& m_log;
     TileTool m_tool = TileTool::Select;
     std::int32_t m_tile = 0;

@@ -579,7 +579,8 @@ void SceneDocument::registerCommands()
                 .projectFile = m_projectFile,
                 .cookedFolder = m_deps.files.isMounted(c_cookedMount) ? std::string{c_cookedMount} : std::string{},
                 .output = nativePath(output),
-                .compressionLevel = parameters.value(u"level").toInt(FileSystem::c_defaultPackageCompressionLevel)};
+                .compressionLevel = parameters.value(u"level").toInt(FileSystem::c_defaultPackageCompressionLevel),
+                .dotnet = m_deps.dotnet};
             Result<Packaging::GamePackageReport> report =
                 Packaging::packGame(m_deps.files, desc, &m_deps.world.jobs(), m_deps.log);
             if (!report)

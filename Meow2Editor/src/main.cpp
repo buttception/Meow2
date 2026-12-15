@@ -17,8 +17,7 @@
 #include "Mcp/McpHttpServer.h"
 #include "Mcp/McpProtocol.h"
 #include "Project/SceneDocument.h"
-#include "Viewports/EditorRenderer.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 #include "Viewports/ViewportController.h"
 #include "WindowPlacement.h"
 
@@ -108,7 +107,7 @@ std::string randomToken()
 /// @return The size, or nothing when not headless.
 std::optional<std::pair<std::uint32_t, std::uint32_t>> headlessSize(const Meow2::Editor::EditorArguments& arguments,
                                                                     const Meow2::Config::Config& config,
-                                                                    const Meow2::Editor::EditorRenderer* renderer)
+                                                                    const Meow2::Editor::GameRenderer* renderer)
 {
     if (!arguments.headless || renderer == nullptr)
     {
@@ -296,14 +295,14 @@ int main(int argc, char** argv)
             MEOW2_LOG_WARN(engineLog, "Game UI font not found: {}", file.fileName().toStdString());
         }
     }
-    Meow2::Editor::EditorWorld world{
+    Meow2::Editor::GameWorld world{
         {.ids = ids, .jobs = jobs, .components = components, .assets = assets, .log = engineLog, .uiFont = uiFont}};
-    std::unique_ptr<Meow2::Editor::EditorRenderer> renderer;
+    std::unique_ptr<Meow2::Editor::GameRenderer> renderer;
     if ((arguments->headless || QGuiApplication::platformName() != u"offscreen") &&
         config.getBool("editor.render", true))
     {
         const std::string backend = config.getString("rhi.backend", "vulkan");
-        Meow2::Result<std::unique_ptr<Meow2::Editor::EditorRenderer>> made = Meow2::Editor::EditorRenderer::create(
+        Meow2::Result<std::unique_ptr<Meow2::Editor::GameRenderer>> made = Meow2::Editor::GameRenderer::create(
             {.assets = assets, .events = events, .jobs = jobs, .log = engineLog},
             {.backend = backend == "d3d12" ? Meow2::Rhi::RhiBackend::D3D12 : Meow2::Rhi::RhiBackend::Vulkan,
              .validation = config.getBool("rhi.validation", false),
@@ -325,7 +324,8 @@ int main(int argc, char** argv)
                                            .renderer = renderer.get(),
                                            .files = files,
                                            .assets = assets,
-                                           .log = appLog}};
+                                           .log = appLog,
+                                           .dotnet = &dotnet}};
 
     // The edit commands (entity.*, component.*, selection.*) the Hierarchy and Inspector docks run.
     Meow2::Editor::SceneEditor editor{{.commands = commands, .world = world, .components = components, .log = appLog}};

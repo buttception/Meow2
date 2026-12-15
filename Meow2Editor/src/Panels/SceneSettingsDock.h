@@ -4,7 +4,7 @@
 /// @brief SceneSettingsDock: the open scene's settings (its Environment: the sun and the exposure).
 
 #include "Commands/EditorCommandRegistry.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Core/Log/Logger.h>
 
@@ -33,7 +33,7 @@ public:
     /// @param world    Its revision says when to rebuild.
     /// @param log      Receives failed commands.
     /// @param parent   The main window.
-    SceneSettingsDock(EditorCommandRegistry& commands, const EditorWorld& world, Log::Logger& log,
+    SceneSettingsDock(EditorCommandRegistry& commands, const GameWorld& world, Log::Logger& log,
                       QWidget* parent = nullptr);
 
     /// @brief Rebuilds the fields if the scene changed since the last time.
@@ -46,7 +46,7 @@ private:
     void run(const QString& command, const QJsonObject& parameters);
 
     EditorCommandRegistry& m_commands;
-    const EditorWorld& m_world;
+    const GameWorld& m_world;
     Log::Logger& m_log;
     std::uint64_t m_shownRevision = ~std::uint64_t{0}; ///< The world revision the fields show.
 };

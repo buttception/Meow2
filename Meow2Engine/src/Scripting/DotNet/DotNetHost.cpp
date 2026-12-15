@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstring>
 #include <format>
 #include <string_view>
 #include <system_error>
@@ -268,6 +269,11 @@ Result<void> DotNetLibrary::Impl::startHost()
     get(exports.release, "Release");
     get(exports.describe, "Describe");
     get(exports.usedBytes, "UsedBytes");
+    get(exports.createHostFromImage, "CreateHostFromImage");
+    get(exports.loadImage, "LoadImage");
+    get(exports.compileScript, "CompileScript");
+    get(exports.apiImage, "ApiImage");
+    get(exports.compilerLoaded, "CompilerLoaded");
     if (!missing.empty())
     {
         return fail(ErrorCode::Unsupported, std::format("the C# host lacks entry points:{}", missing));
@@ -277,7 +283,12 @@ Result<void> DotNetLibrary::Impl::startHost()
     api.write = &DotNet::writeToSink;
     const std::string description = DotNet::encodeApi(scriptApi());
     std::string hostError;
-    host = exports.createHost(&api, DotNet::bytes(description), DotNet::length(description.size()), &hostError);
+    // A packed game's API assembly is loaded as it is: nothing compiled, Roslyn never loaded.
+    host = packedApi.empty()
+               ? exports.createHost(&api, DotNet::bytes(description), DotNet::length(description.size()), &hostError)
+               : exports.createHostFromImage(&api, DotNet::bytes(description), DotNet::length(description.size()),
+                                             reinterpret_cast<const std::uint8_t*>(packedApi.data()),
+                                             DotNet::length(packedApi.size()), &hostError);
     if (host == 0)
     {
         return fail(ErrorCode::Unsupported, std::format("the C# host didn't start: {}", hostError));
@@ -293,9 +304,57 @@ bool dotNetAvailable() noexcept
     return MEOW2_SCRIPTING_DOTNET != 0;
 }
 
-DotNetLibrary::DotNetLibrary(Log::Logger& log, std::filesystem::path folder)
-    : m_impl(std::make_unique<Impl>(Impl{.log = log, .folder = std::move(folder)}))
+DotNetLibrary::DotNetLibrary(Log::Logger& log, std::filesystem::path folder, std::vector<std::byte> packedApi)
+    : m_impl(std::make_unique<Impl>(Impl{.log = log, .folder = std::move(folder), .packedApi = std::move(packedApi)}))
 {
+}
+
+namespace
+{
+/// @brief Bytes a managed entry point wrote to a sink, as a byte vector.
+std::vector<std::byte> toBytes(const std::string& written)
+{
+    std::vector<std::byte> bytes(written.size());
+    std::memcpy(bytes.data(), written.data(), written.size());
+    return bytes;
+}
+} // namespace
+
+Result<std::vector<std::byte>> DotNetLibrary::compile(AssetId script, std::string_view path, std::string_view text)
+{
+    if (Result<void> started = start(); !started)
+    {
+        return Unexpected<Error>{started.error()};
+    }
+    std::string written;
+    const Uuid& id = script.uuid();
+    if (m_impl->exports.compileScript(m_impl->host, id.high(), id.low(), DotNet::bytes(path),
+                                      DotNet::length(path.size()), DotNet::bytes(text), DotNet::length(text.size()),
+                                      &written) == 0)
+    {
+        return fail(ErrorCode::InvalidArgument, std::move(written));
+    }
+    return toBytes(written);
+}
+
+Result<std::vector<std::byte>> DotNetLibrary::apiImage()
+{
+    if (Result<void> started = start(); !started)
+    {
+        return Unexpected<Error>{started.error()};
+    }
+    std::string written;
+    m_impl->exports.apiImage(m_impl->host, &written);
+    if (written.empty())
+    {
+        return fail(ErrorCode::Unsupported, "the C# host has no API assembly");
+    }
+    return toBytes(written);
+}
+
+bool DotNetLibrary::compilerLoaded() const
+{
+    return m_impl->host != 0 && m_impl->exports.compilerLoaded() != 0;
 }
 
 DotNetLibrary::~DotNetLibrary()

@@ -51,14 +51,20 @@ namespace Meow2.Scripting.Hosting
         /// <param name="text">The source.</param>
         /// <param name="extra">More references (the API, for scripts).</param>
         /// <param name="usings">Whether to add the global usings.</param>
+        /// <param name="attributes">More source compiled beside it (assembly attributes), or null.</param>
         /// <returns>The image, or the first errors as `path:line: error CSxxxx: message` lines.</returns>
         public CompileResult Compile(string assemblyName, string path, string text, IEnumerable<MetadataReference> extra,
-                                     bool usings = true)
+                                     bool usings = true, string? attributes = null)
         {
             var trees = new List<SyntaxTree>
             {
                 CSharpSyntaxTree.ParseText(SourceText.From(text, Encoding.UTF8), m_parse, path),
             };
+            if (attributes != null)
+            {
+                trees.Add(CSharpSyntaxTree.ParseText(SourceText.From(attributes, Encoding.UTF8), m_parse,
+                                                     "<assembly attributes>"));
+            }
             if (usings)
             {
                 trees.Add(CSharpSyntaxTree.ParseText(SourceText.From(c_globalUsings, Encoding.UTF8), m_parse,
@@ -97,5 +103,43 @@ namespace Meow2.Scripting.Hosting
             string where = span.IsValid ? $"{span.Path}:{span.StartLinePosition.Line + 1}: " : "";
             return $"{where}error {diagnostic.Id}: {diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture)}";
         }
+    }
+
+    /// <summary>The compiler and the API to compile scripts against: everything that needs Roslyn, so only code that
+    ///     compiles loads it (Host.Tools()).</summary>
+    internal sealed class CompileTools
+    {
+        private readonly Compiler m_compiler = new();
+        private MetadataReference? m_api;
+
+        /// <summary>Compiles the generated API.</summary>
+        /// <param name="source">The generated bindings.</param>
+        /// <param name="attributes">Assembly attributes to add (the API table's hash).</param>
+        /// <param name="error">Why it didn't compile (a bug).</param>
+        /// <returns>The assembly's image, or null.</returns>
+        public byte[]? CompileApi(string source, string attributes, out string? error)
+        {
+            CompileResult compiled = m_compiler.Compile("Meow2.Api", "<Meow2 API>", source,
+                                                        Array.Empty<MetadataReference>(), usings: false, attributes);
+            error = compiled.Image == null ? "the generated C# API doesn't compile:\n" + compiled.Error : null;
+            return compiled.Image;
+        }
+
+        /// <summary>Sets the API scripts are compiled against.</summary>
+        /// <param name="image">The API assembly.</param>
+        /// <returns>This.</returns>
+        public CompileTools WithApi(byte[] image)
+        {
+            m_api = MetadataReference.CreateFromImage(image);
+            return this;
+        }
+
+        /// <summary>Compiles a script against the API.</summary>
+        /// <param name="assemblyName">The assembly's name.</param>
+        /// <param name="path">The script's path (kept for line numbers).</param>
+        /// <param name="text">Its source.</param>
+        /// <returns>The image, or the errors.</returns>
+        public CompileResult Compile(string assemblyName, string path, string text) =>
+            m_compiler.Compile(assemblyName, path, text, new[] { m_api! });
     }
 }

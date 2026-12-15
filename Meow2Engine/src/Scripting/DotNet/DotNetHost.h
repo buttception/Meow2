@@ -53,6 +53,17 @@ struct Exports
                              const std::uint8_t* text, std::int32_t textLength,
                              void* sink) = nullptr; ///< A script's properties; 0 with the error.
     std::int64_t (*usedBytes)() = nullptr;          ///< The GC heap's bytes.
+    std::intptr_t (*createHostFromImage)(const NativeApi* api, const std::uint8_t* description, std::int32_t length,
+                                         const std::uint8_t* image, std::int32_t imageLength,
+                                         void* sink) = nullptr; ///< A host on a packed API; 0 with the error.
+    std::int32_t (*loadImage)(std::intptr_t session, std::uint64_t high, std::uint64_t low, const std::uint8_t* path,
+                              std::int32_t pathLength, const std::uint8_t* image, std::int32_t imageLength,
+                              void* sink) = nullptr; ///< Loads a compiled script; 0 with the error.
+    std::int32_t (*compileScript)(std::intptr_t host, std::uint64_t high, std::uint64_t low, const std::uint8_t* path,
+                                  std::int32_t pathLength, const std::uint8_t* text, std::int32_t textLength,
+                                  void* sink) = nullptr;        ///< A script's assembly; 0 with the errors.
+    void (*apiImage)(std::intptr_t host, void* sink) = nullptr; ///< The API's assembly.
+    std::int32_t (*compilerLoaded)() = nullptr;                 ///< 1 when Roslyn is loaded.
 };
 
 /// @brief Appends bytes to a `std::string` sink; what NativeApi::write points at.
@@ -85,6 +96,7 @@ struct DotNetLibrary::Impl
 {
     Log::Logger& log;                       ///< Receives what happens.
     std::filesystem::path folder;           ///< Where Meow2.Scripting.dll is.
+    std::vector<std::byte> packedApi{};     ///< A packed game's API assembly; empty: generated at start.
     std::optional<Result<void>> started{};  ///< The first start()'s result.
     std::optional<SharedLibrary> hostfxr{}; ///< Kept loaded (the runtime never unloads).
     DotNet::NativeApi api{};                ///< What the host calls back.

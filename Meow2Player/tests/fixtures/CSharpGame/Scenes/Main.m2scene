@@ -1,0 +1,152 @@
+# Meow2 scene. Entities are sorted by ID and each is one block, so edits to different entities merge.
+format = "meow2.scene"
+version = 1
+
+[components]
+Camera = 1
+Collider = 2
+Environment = 2
+LocalTransform = 1
+Parent = 1
+RigidBody = 1
+Script = 2
+UiCanvas = 1
+UiRect = 1
+UiText = 1
+
+[settings.Environment]
+sunElevation = 55.0
+sunAzimuth = 200.0
+sunColor = [1.0, 1.0, 1.0, 1.0]
+sunIntensity = 3.0
+exposure = 2.5
+mode = "3d"
+background = [0.19, 0.3, 0.47, 1.0]
+
+[[entity]]
+id = "01a274d2-ba00-8000-8063-879b5a4467a8"
+name = "Main camera"
+
+[entity.Camera]
+projection = "perspective"
+verticalFov = 1.0471976
+orthographicHeight = 10.0
+nearZ = 0.1
+farZ = 1000.0
+main = true
+
+[entity.LocalTransform]
+position = [0.0, 2.5, -8.0]
+rotation = [0.15086421, -0.0, -0.0, 0.9885545]
+scale = [1.0, 1.0, 1.0]
+mobility = "auto"
+
+[[entity]]
+id = "01a274d2-f219-8000-8063-879b5a4467a8"
+name = "Ball"
+
+[entity.Collider]
+shape = "sphere"
+center = [0.0, 0.0, 0.0]
+size = [1.0, 1.0, 1.0]
+radius = 0.5
+height = 2.0
+friction = 0.5
+restitution = 0.0
+sensor = false
+heightMap = ""
+
+[entity.LocalTransform]
+position = [0.0, 5.0, 0.0]
+rotation = [0.0, 0.0, 0.0, 1.0]
+scale = [1.0, 1.0, 1.0]
+mobility = "auto"
+
+[entity.RigidBody]
+motion = "dynamic"
+mass = 0.0
+linearDamping = 0.05
+angularDamping = 0.05
+gravityScale = 1.0
+continuous = false
+allowSleep = true
+
+[entity.Script]
+scripts = ["01a274d2-cb6c-8000-80a3-879b5a4467a8"]
+properties = []
+
+[[entity]]
+id = "01a274d2-f69f-8000-8063-879b5a4467a8"
+name = "Hud"
+
+[entity.LocalTransform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0, 1.0]
+scale = [1.0, 1.0, 1.0]
+mobility = "auto"
+
+[entity.UiCanvas]
+scaleMode = "scaleWithScreen"
+referenceWidth = 1920.0
+referenceHeight = 1080.0
+match = 0.5
+scale = 1.0
+sortOrder = 0
+
+[entity.UiRect]
+anchorMinX = 0.0
+anchorMinY = 0.0
+anchorMaxX = 1.0
+anchorMaxY = 1.0
+pivotX = 0.5
+pivotY = 0.5
+x = 0.0
+y = 0.0
+width = 0.0
+height = 0.0
+order = 0
+visible = true
+
+[[entity]]
+id = "01a274d2-f774-8000-8063-879b5a4467a8"
+name = "Height"
+
+[entity.LocalTransform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0, 1.0]
+scale = [1.0, 1.0, 1.0]
+mobility = "auto"
+
+[entity.Parent]
+entity = "01a274d2-f69f-8000-8063-879b5a4467a8"
+
+[entity.UiRect]
+anchorMinX = 0.5
+anchorMinY = 0.5
+anchorMaxX = 0.5
+anchorMaxY = 0.5
+pivotX = 0.5
+pivotY = 0.5
+x = 0.0
+y = 0.0
+width = 400.0
+height = 80.0
+order = 0
+visible = true
+
+[entity.UiText]
+font = ""
+text = "Height"
+size = 32.0
+color = [1.0, 1.0, 1.0, 1.0]
+alignX = "left"
+alignY = "top"
+wrap = true
+overflow = "overflow"
+lineSpacing = 1.0
+outlineWidth = 0.0
+outlineColor = [0.0, 0.0, 0.0, 1.0]
+shadowX = 0.0
+shadowY = 0.0
+shadowColor = [0.0, 0.0, 0.0, 0.5]
+richText = true

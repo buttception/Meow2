@@ -6,7 +6,7 @@
 
 #include "Commands/EditorCommandRegistry.h"
 #include "Editing/SceneEditor.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Core/Log/Logger.h>
@@ -61,8 +61,8 @@ public:
     /// @param world    The scene's revision.
     /// @param log      Commands that fail.
     /// @param parent   Qt owner, usually the main window.
-    InspectorDock(EditorCommandRegistry& commands, const SceneEditor& editor, const EditorWorld& world,
-                  Log::Logger& log, QWidget* parent = nullptr);
+    InspectorDock(EditorCommandRegistry& commands, const SceneEditor& editor, const GameWorld& world, Log::Logger& log,
+                  QWidget* parent = nullptr);
 
     /// @brief Rebuilds the editors if the selection or the scene changed.
     void refresh();
@@ -114,7 +114,7 @@ private:
 
     EditorCommandRegistry& m_commands;
     const SceneEditor& m_editor;
-    const EditorWorld& m_world;
+    const GameWorld& m_world;
     Log::Logger& m_log;
     QWidget* m_content = nullptr;                      ///< Rebuilt by build(); owned by the scroll area.
     QVBoxLayout* m_layout = nullptr;                   ///< m_content's layout.

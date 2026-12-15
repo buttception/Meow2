@@ -5,7 +5,7 @@
 
 #include "Commands/EditorCommandRegistry.h"
 #include "Editing/SceneEditor.h"
-#include "Viewports/EditorWorld.h"
+#include "Viewports/GameTypes.h"
 
 #include <Meow2/Core/Log/Logger.h>
 
@@ -38,8 +38,8 @@ public:
     /// @param world    The scene's revision.
     /// @param log      Commands that fail.
     /// @param parent   Qt owner, usually the main window.
-    HierarchyDock(EditorCommandRegistry& commands, const SceneEditor& editor, const EditorWorld& world,
-                  Log::Logger& log, QWidget* parent = nullptr);
+    HierarchyDock(EditorCommandRegistry& commands, const SceneEditor& editor, const GameWorld& world, Log::Logger& log,
+                  QWidget* parent = nullptr);
 
     /// @brief Rebuilds the tree if the scene changed, and shows the scene editor's selection.
     void refresh();
@@ -66,7 +66,7 @@ private:
 
     EditorCommandRegistry& m_commands;
     const SceneEditor& m_editor;
-    const EditorWorld& m_world;
+    const GameWorld& m_world;
     Log::Logger& m_log;
     QTreeWidget* m_tree;                               ///< Owned by Qt (parent–child).
     std::uint64_t m_shownRevision = ~std::uint64_t{0}; ///< The world revision the tree shows.
