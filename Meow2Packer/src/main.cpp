@@ -8,8 +8,9 @@
 /// @endcode
 /// The project folder holds one `.m2project`; the package goes to `--output`, by default `Builds/<name>.m2pak` in the
 /// project folder. `--export` makes the whole game folder instead, as the editor's File → Export game does: the
-/// Meow2Player next to this exe (or a more optimised one), the package and what they need. The cooked shaders come from `cooked/` next to the exe. Exit code 0 when packed, 1 when refused
-/// (the reason on stderr: a missing start scene, C# that doesn't compile with `path:line`), 2 for bad arguments.
+/// Meow2Player next to this exe (or a more optimised one), the package and what they need. The cooked shaders come from
+/// `cooked/` next to the exe. Exit code 0 when packed, 1 when refused (the reason on stderr: a missing start scene, C#
+/// that doesn't compile with `path:line`), 2 for bad arguments.
 
 #include <Meow2/Core/CpuFeatures.h>
 #include <Meow2/Core/Jobs/JobSystem.h>

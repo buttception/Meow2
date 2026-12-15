@@ -94,38 +94,34 @@ std::string utf8(const std::filesystem::path& path)
 std::vector<std::filesystem::path> playerFolders(const std::filesystem::path& appFolder)
 {
     std::vector<std::filesystem::path> folders{appFolder};
-    const auto addChildren = [&folders](const std::filesystem::path& parent, const std::filesystem::path& inside)
+    // Ninja makes one folder per preset, build/<preset>/bin/; Visual Studio one per configuration in it,
+    // build/<preset>/bin/<Configuration>/. Find the app's own preset folder whichever it is.
+    std::filesystem::path preset = appFolder.parent_path();
+    if (appFolder.filename() != "bin")
     {
-        std::error_code error;
-        std::vector<std::filesystem::path> found;
-        for (auto entry = std::filesystem::directory_iterator{parent, error};
-             !error && entry != std::filesystem::directory_iterator{}; entry.increment(error))
+        preset = preset.parent_path();
+    }
+    std::error_code error;
+    if (!std::filesystem::exists(preset / "CMakeCache.txt", error))
+    {
+        return folders; // not a build tree: the folders around the app are the user's own
+    }
+    std::vector<std::filesystem::path> found;
+    for (auto entry = std::filesystem::directory_iterator{preset.parent_path(), error};
+         !error && entry != std::filesystem::directory_iterator{}; entry.increment(error))
+    {
+        for (const char* inside : {"bin", "bin/Debug", "bin/RelWithDebInfo", "bin/Release"})
         {
             std::error_code ignored;
-            const std::filesystem::path folder = inside.empty() ? entry->path() : entry->path() / inside;
-            if (folder != folders.front() && std::filesystem::exists(folder / playerFileName(), ignored))
+            const std::filesystem::path folder = (entry->path() / inside).make_preferred();
+            if (folder != appFolder && std::filesystem::exists(folder / playerFileName(), ignored))
             {
                 found.push_back(folder);
             }
         }
-        std::ranges::sort(found); // the same choice every time, whatever order the disk lists them in
-        folders.insert(folders.end(), found.begin(), found.end());
-    };
-    // Only in a build tree: elsewhere the folders around the app are the user's own. Ninja makes one folder per
-    // preset, build/<preset>/bin/; Visual Studio one per configuration, build/<preset>/bin/<Configuration>/.
-    const auto inBuildTree = [](const std::filesystem::path& folder)
-    {
-        std::error_code ignored;
-        return folder.filename() == "bin" && std::filesystem::exists(folder.parent_path() / "CMakeCache.txt", ignored);
-    };
-    if (inBuildTree(appFolder))
-    {
-        addChildren(appFolder.parent_path().parent_path(), "bin");
     }
-    else if (inBuildTree(appFolder.parent_path()))
-    {
-        addChildren(appFolder.parent_path(), {});
-    }
+    std::ranges::sort(found); // the same choice every time, whatever order the disk lists them in
+    folders.insert(folders.end(), found.begin(), found.end());
     return folders;
 }
 } // namespace

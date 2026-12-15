@@ -360,6 +360,12 @@ TEST(PlayerBuild, FindsTheBestPlayer)
     writeNative(root / "vs/build/bin/Release" / exe, fakePlayer("Release", "1.0+gaaa"));
     EXPECT_EQ(Meow2::Packaging::findPlayer(root / "vs/build/bin/Debug", "1.0+gaaa")->build.configuration, "Release");
 
+    // A Visual Studio editor finds a player built with a Ninja preset beside it.
+    fs::remove(root / "vs/build/bin/Release" / exe);
+    writeNative(root / "vs/windows-msvc-release/bin" / exe, fakePlayer("Release", "1.0+gaaa"));
+    EXPECT_EQ(Meow2::Packaging::findPlayer(root / "vs/build/bin/Debug", "1.0+gaaa")->build.executable,
+              root / "vs/windows-msvc-release/bin" / exe);
+
     // Outside a build tree only the app's own folder counts: the folders around it are the user's.
     writeNative(root / "zip/bin" / exe, fakePlayer("Debug", "1.0+gaaa"));
     writeNative(root / "other/bin" / exe, fakePlayer("Release", "1.0+gaaa"));
