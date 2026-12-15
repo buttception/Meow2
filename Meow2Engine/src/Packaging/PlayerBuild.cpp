@@ -107,6 +107,8 @@ std::vector<std::filesystem::path> playerFolders(const std::filesystem::path& ap
         return folders; // not a build tree: the folders around the app are the user's own
     }
     std::vector<std::filesystem::path> found;
+    // Made once, not in the condition below: MSVC's optimiser loses track of a temporary path there and never frees it.
+    const std::filesystem::path player = playerFileName();
     for (auto entry = std::filesystem::directory_iterator{preset.parent_path(), error};
          !error && entry != std::filesystem::directory_iterator{}; entry.increment(error))
     {
@@ -114,7 +116,7 @@ std::vector<std::filesystem::path> playerFolders(const std::filesystem::path& ap
         {
             std::error_code ignored;
             const std::filesystem::path folder = (entry->path() / inside).make_preferred();
-            if (folder != appFolder && std::filesystem::exists(folder / playerFileName(), ignored))
+            if (folder != appFolder && std::filesystem::exists(folder / player, ignored))
             {
                 found.push_back(folder);
             }

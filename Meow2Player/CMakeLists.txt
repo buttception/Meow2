@@ -45,7 +45,8 @@ endif()
 foreach(game IN LISTS meow2PlayerGames)
     add_test(NAME Player.Pack.${game}
         COMMAND Meow2Packer "${meow2PlayerFixtures}/${game}" --output "${meow2PlayerPackages}/${game}.m2pak")
-    set_tests_properties(Player.Pack.${game} PROPERTIES LABELS "smoke" FIXTURES_SETUP Player${game})
+    set_tests_properties(Player.Pack.${game} PROPERTIES LABELS "smoke" FIXTURES_SETUP Player${game}
+        FAIL_REGULAR_EXPRESSION "Memory leaks")
 endforeach()
 set(meow2GameArgs
     --config "${CMAKE_CURRENT_BINARY_DIR}/smoke/$<CONFIG>/Meow2Player.toml"
@@ -72,7 +73,8 @@ foreach(game IN LISTS meow2PlayerGames)
     add_test(NAME Player.Export.${game}
         COMMAND Meow2Packer "${meow2PlayerFixtures}/${game}" --export "${meow2PlayerExports}/${game}"
                 --name "My ${game}" --level 3)
-    set_tests_properties(Player.Export.${game} PROPERTIES LABELS "smoke" FIXTURES_SETUP PlayerExport${game})
+    set_tests_properties(Player.Export.${game} PROPERTIES LABELS "smoke" FIXTURES_SETUP PlayerExport${game}
+        FAIL_REGULAR_EXPRESSION "Memory leaks")
     if(game STREQUAL "CSharpGame")
         set(meow2ExpectScripts "Scripts: 1 running, 0 stopped.*C# compiler loaded: no.*C# runtime: .*/CSharpGame/dotnet")
     else()

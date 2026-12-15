@@ -78,13 +78,15 @@ std::optional<std::filesystem::path> newestVersion(const std::filesystem::path& 
     std::error_code error;
     std::optional<std::filesystem::path> best;
     std::vector<int> bestVersion;
+    // Made once, not in the condition below: MSVC's optimiser loses track of a temporary path there and never frees it.
+    const std::filesystem::path neededFile{needed};
     for (auto entry = std::filesystem::directory_iterator{folder, error};
          !error && entry != std::filesystem::directory_iterator{}; entry.increment(error))
     {
         const std::vector<int> version = versionOf(entry->path().filename().string());
         std::error_code ignored;
         if (version.empty() || (major && version.front() != *major) ||
-            !std::filesystem::exists(entry->path() / needed, ignored))
+            !std::filesystem::exists(entry->path() / neededFile, ignored))
         {
             continue;
         }

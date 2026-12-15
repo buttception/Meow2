@@ -330,7 +330,7 @@ Result<void> checkGameName(std::string_view name)
     {
         return fail(ErrorCode::InvalidArgument, "a game's name has 1 to 100 characters");
     }
-    constexpr std::string_view c_forbidden = "<>:\"/\\|?*";
+    static constexpr std::string_view c_forbidden = "<>:\"/\\|?*";
     if (std::ranges::any_of(
             name, [](char c)
             { return static_cast<unsigned char>(c) < 0x20 || c_forbidden.find(c) != std::string_view::npos; }))
