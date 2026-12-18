@@ -28,6 +28,7 @@
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
+#include <Meow2/Scripting/DotNetRuntimeFiles.h>
 #include <Meow2/Scripting/ScriptApi.h>
 #include <Meow2/Scripting/ScriptComponents.h>
 #include <Meow2/Scripting/ScriptScene.h>
@@ -38,6 +39,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <memory_resource>
@@ -45,6 +47,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace
@@ -2282,4 +2285,46 @@ public class Form : Script
     ASSERT_EQ(scene->errors().size(), 0U) << scene->errors()[0];
     EXPECT_EQ(m_scene.registry().get<GameUi::UiInputField>(field).text, "Ann+Home+x|a/b/c|Home at Ann x");
     EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(field).name, "True False");
+}
+
+// #296 T7: a .NET runtime in the host's own folder (an exported game's) wins over the PC's; within a folder the newest
+//          hostfxr and the newest framework of the right major version are taken.
+TEST(DotNetRuntime, FindsTheOneBesideTheHostFirst)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / std::format("meow2-dotnet-{}", Meow2::c_configName);
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+#if MEOW2_PLATFORM_WINDOWS
+    const fs::path hostFxr = "hostfxr.dll";
+#else
+    const fs::path hostFxr = "libhostfxr.so";
+#endif
+    const auto touch = [&root](const fs::path& path)
+    {
+        fs::create_directories((root / path).parent_path());
+        std::ofstream{root / path} << "x";
+    };
+    EXPECT_EQ(Meow2::Scripting::dotNetRuntimeIn(root).error().code, Meow2::ErrorCode::NotFound);
+    touch("host/fxr/9.0.1" / hostFxr);
+    touch("shared/Microsoft.NETCore.App/9.0.1/System.Private.CoreLib.dll");
+    EXPECT_EQ(Meow2::Scripting::dotNetRuntimeIn(root).error().code, Meow2::ErrorCode::NotFound) << "too old";
+
+    touch("host/fxr/10.0.9" / hostFxr);
+    touch("host/fxr/10.0.12" / hostFxr);
+    touch("shared/Microsoft.NETCore.App/10.0.9/System.Private.CoreLib.dll");
+    touch("shared/Microsoft.NETCore.App/10.0.12/System.Private.CoreLib.dll");
+    touch("shared/Microsoft.NETCore.App/11.0.0/System.Private.CoreLib.dll");
+    fs::create_directories(root / "shared/Microsoft.NETCore.App/10.0.20"); // left empty by an uninstall
+    const Meow2::Result<Meow2::Scripting::DotNetRuntimeFiles> found = Meow2::Scripting::findDotNetRuntime(root);
+    ASSERT_TRUE(found.has_value()) << std::format("{}", found.error());
+    EXPECT_EQ(found->root, root);
+    EXPECT_EQ(found->version, "10.0.12");
+    EXPECT_EQ(found->hostFxr, root / "host/fxr/10.0.12" / hostFxr);
+    EXPECT_EQ(found->framework, root / "shared/Microsoft.NETCore.App/10.0.12");
+
+    // Without one there, whatever is found is the PC's.
+    const Meow2::Result<Meow2::Scripting::DotNetRuntimeFiles> installed =
+        Meow2::Scripting::findDotNetRuntime(root / "nothing");
+    EXPECT_TRUE(!installed.has_value() || installed->root != root);
 }

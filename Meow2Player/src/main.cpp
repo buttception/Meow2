@@ -35,6 +35,7 @@
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Packaging/GamePackage.h>
+#include <Meow2/Packaging/PlayerBuild.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics2D/PhysicsComponents2D.h>
@@ -132,6 +133,8 @@ int main(int argc, char** argv)
 
     std::printf("Meow2Player (Meow2 Engine %s, %s/%s/%s)\n", Meow2::getVersionString(), Meow2::c_platformName,
                 Meow2::c_compilerName, Meow2::c_configName);
+    // Which build this is, readable from the file too: the editor picks the player to export a game with by it.
+    std::printf("%s\n", Meow2::Packaging::playerBuildMarker());
     MEOW2_LOG_INFO(appLog, "Meow2Player started: engine {}, {} / {} / {}", Meow2::getVersionString(),
                    Meow2::c_platformName, Meow2::c_compilerName, Meow2::c_configName);
     MEOW2_LOG_INFO(appLog, "Log file: {}", logSystem.filePath().string());
@@ -292,7 +295,11 @@ int main(int argc, char** argv)
                                                       .projectLanguage = game->manifest.scriptLanguage,
                                                       .compiledScripts = game->compiledScripts,
                                                       .reloadScripts = false,
-                                                      .copyText = {}})
+                                                      .copyText =
+                                                          [&platform](std::string_view text)
+                                                      {
+                                                          platform->setClipboardText(text);
+                                                      }})
                    : Meow2::Result<std::unique_ptr<Meow2::Game::GameSession>>{
                          Meow2::Unexpected<Meow2::Error>{opened.error()}};
         if (started)
@@ -366,8 +373,10 @@ int main(int argc, char** argv)
                  // window reports the mouse in its units: scaled to pixels.
                  const float ratio =
                      static_cast<float>(width) / std::max(static_cast<float>(window->bounds().width), 1.0F);
+                 const std::string pasted =
+                     Meow2::Game::uiPasteRequested(input) ? platform->clipboardText() : std::string{};
                  world.interactUi(Meow2::Game::uiPointerInput(input, ratio, width, height, uiEdges),
-                                  Meow2::Game::uiNavigationInput(input, {}), static_cast<float>(seconds));
+                                  Meow2::Game::uiNavigationInput(input, pasted), static_cast<float>(seconds));
                  session->update(static_cast<float>(seconds));
              }
              world.update(renderer ? &renderer->scene() : nullptr);
@@ -413,6 +422,10 @@ int main(int argc, char** argv)
             std::printf("Script error: %s\n", error.c_str());
         }
         std::printf("C# compiler loaded: %s\n", dotnet.compilerLoaded() ? "yes" : "no");
+        if (!dotnet.runtimeFolder().empty())
+        {
+            std::printf("C# runtime: %s\n", dotnet.runtimeFolder().generic_string().c_str());
+        }
         if (dotnet.compilerLoaded())
         {
             MEOW2_LOG_WARN(appLog, "The C# compiler was loaded: a packed game should run its compiled scripts");

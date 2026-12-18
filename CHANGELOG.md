@@ -13,9 +13,12 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Editor: `project.pack` packs the project's assets, scenes and shaders into `Builds/<name>.m2pak`; `project.setStartScene` picks the scene a game starts in, and `project.info` shows the project's settings. Running the package and exporting a game come next. (#293)
 - Meow2Player plays games: give it a package with `--package <file>`, or put one `.m2pak` beside it. The window takes the game's name, and the start scene runs with physics, scripts, sound and the game UI, drawn from its main camera and driven by the keyboard, mouse and gamepads. Without a game it opens an empty window and says why. (#295)
 - `Meow2Packer <project folder>` packs a project from the command line, for builds and tests. (#295)
+- Editor: File → Export game… makes a folder with the whole game, to zip and send to someone who has nothing installed: the game's own `.exe`, its package, the runtime files and, for a C# game, .NET beside it. It runs in the background with a progress bar and can be cancelled; exporting again keeps the game's settings and logs. The window warns when only a Debug player is there to ship. Agents use `project.export` and `project.exportState`; `Meow2Packer --export` does it from the command line. (#297)
+- Meow2Player: copy and paste in the game's input fields, through the system clipboard. (#297)
 
 ### Changed
 - C# scripts are compiled when a game is packed, one assembly per script, so a packed game starts without compiling anything and never loads the C# compiler; a script that doesn't compile stops the pack with its errors. (#295)
+- C# games look for .NET in their own `dotnet/` folder before the PC's. (#297)
 - The editor's Play and Meow2Player share one engine `Game` module (the world, the renderer and the play session), so a game behaves the same in both. (#295)
 - One script language per project: a project's scripts are all Lua or all C#, chosen when it's made and never changed. File → New project asks for it, and an older project asks once when it's opened. New scripts are made only in that language, Play runs only those, and scripts in the other one are listed as errors, never deleted. (#293)
 

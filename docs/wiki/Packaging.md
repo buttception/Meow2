@@ -2,7 +2,45 @@
 
 A game ships as **one package file** (`.m2pak`): a header, every file's bytes, and a table that says where each file starts and ends (owner decision 2026-12-13). Files are compressed with **zstd** one by one and unpacked in memory when they're read, so nothing is ever extracted to disk. The [file system](FileSystem.md) mounts a package like a folder, so code that reads files doesn't know the difference.
 
-This page covers M13 PR 1 (the format, packing a project, the project's one script language) and PR 2 (C# compiled when packing, `Meow2Packer`, opening a package to run it). `Meow2Player`, which runs packages, is on the [Game](Game.md) page. The editor's export command comes next ([milestones.md](../../milestones.md) M13).
+This page covers exporting a game, packing a project, the package format and the project's one script language. `Meow2Player`, which runs packages, is on the [Game](Game.md) page. An installer comes next ([milestones.md](../../milestones.md) M13).
+
+## Exporting a game
+
+**File → Export game…** in the editor makes a folder that holds the whole game. Zip it and send it: the other PC needs nothing installed, not even .NET for a C# game.
+
+1. The project needs a start scene (`project.setStartScene`) and its scenes saved: the game gets the files on disk.
+2. Choose the game's **name** (its executable and window title), its **folder** (`Builds/<name>` in the project at first) and how hard to **compress** (*Fast* while trying things out, *Small* for a game to give away).
+3. **Export.** It runs in the background with a progress bar, so the editor stays usable; **Cancel** leaves nothing behind. Errors, such as a C# script that doesn't compile, are shown in the window.
+
+```
+Cat Game/
+  Cat Game.exe      the player, renamed
+  Cat Game.m2pak    the game's files, compressed
+  fonts/            the UI font
+  D3D12/            the Direct3D 12 runtime
+  *.dll             the C++ runtime (RelWithDebInfo and Release players)
+  dotnet/           C# games only: the script host and the .NET runtime, about 77 MB
+```
+
+**Use a Release player for a game you give away.** The export ships the best `Meow2Player` it finds that was built from the same engine version as the editor: Release, then RelWithDebInfo, then Debug, next to the editor or in the other presets' build folders. With only a Debug one the window warns: that game runs slowly and needs Debug DLLs that only PCs with Visual Studio have. Build the Release preset once and export again:
+
+```
+cmake --workflow --preset windows-msvc-release
+```
+
+**Exporting again** into the same folder replaces the game and keeps what it wrote there (`Meow2Player.toml`, `logs/`). A folder with other files in it is refused, and so are the project's own folders. Close the game first: Windows doesn't replace a running one.
+
+Agents over [MCP](Mcp.md) use the same commands, inside the project only:
+
+| Command | Kind | Parameters | What it does |
+|---|---|---|---|
+| `project.exportInfo` | query | — | The default name and folder, the player that would be shipped, a warning if it isn't one to give away, unsaved changes |
+| `project.export` | action | `name`, `output` (relative to the project), `level` | Starts an export and returns at once |
+| `project.exportState` | query | — | `none`, `packing` (`filesDone` of `files`), `copying`, `finished` (`executable`, `bytes`, `dotnetVersion`, `warning`) or `failed` (`error`) |
+| `project.cancelExport` | action | — | Stops it |
+| `project.exportTo` | action | `name`, `folder` (a full path), `level` | The window's command: any folder. Not offered over MCP |
+
+From the command line: `Meow2Packer <project folder> --export <folder> [--name <game>] [--level <1..22>]`. From C++: `Packaging::GameExport::start()`.
 
 ## Packing a project
 
@@ -23,6 +61,7 @@ From the command line (builds, tests), **`Meow2Packer`** packs a project folder 
 
 ```
 Meow2Packer <project folder> [--output <file>] [--level <1..22>]
+Meow2Packer <project folder> --export <folder> [--name <game>] [--level <1..22>]
 ```
 
 The package goes to `Builds/<name>.m2pak` in the project unless `--output` says otherwise. It exits with 0 when packed, 1 when the project is refused (the reason on stderr, e.g. C# errors with `path:line`) and 2 for bad arguments.
@@ -49,7 +88,7 @@ In the editor, C# scripts are compiled from source by Roslyn whenever they're lo
 
 - `packGame` compiles each script into its own assembly with the same path its errors name at run time (`game/Assets/Scripts/Coin.cs`), stored as `cooked/scripts/<AssetId>.dll`, and stores the API assembly the scripts reference as `Meow2.Api.dll`. One assembly per script keeps the editor's rule that each script is compiled and loaded on its own, so the same script behaves the same in both (rather than one `GameScripts.dll` for all of them).
 - The API assembly carries a hash of the API's description (an `AssemblyMetadata("Meow2.ApiHash", …)` attribute). The Player's .NET host loads it instead of compiling the API, and refuses one whose hash doesn't match its engine's: such a game must be packed again.
-- The host reaches Roslyn only through one lazily created object, so a game that only loads compiled scripts never loads the compiler's assemblies. The Player says at exit whether it did, and the smoke test checks it didn't. (The shipped `dotnet/` folder still holds Roslyn: trimming it is the export PR's job.)
+- The host reaches Roslyn only through one lazily created object, so a game that only loads compiled scripts never loads the compiler's assemblies. The Player says at exit whether it did, and the smoke test checks it didn't. An exported game doesn't ship it.
 
 ## Running a package
 
@@ -73,7 +112,7 @@ startScene = "Scenes/Main.m2scene"
 - **Older projects** (made before 0.14, no `scriptLanguage`) ask once when they're opened, in the editor's window; the answer is saved. Cancel leaves the project without a language and asks next time. Agents use `project.setScriptLanguage`.
 - **`script.create`** makes scripts only in the project's language, and none until it's chosen.
 - **Play** runs only scripts in the project's language (`ScriptSceneDeps::projectLanguage`); a script in the other one is listed as an error, not run, and never deleted. `project.info` lists them (`scriptsInOtherLanguage`).
-- The engine still builds both languages for the editor; a game will need only its own (PR 2 and 3).
+- The engine still builds both languages for the editor; a game uses only its own, and a Lua game ships nothing of .NET.
 
 ## The format
 
@@ -118,6 +157,10 @@ A package mount is read-only (`writeFile` is `AccessDenied`) and has no native p
 - **Why zstd:** it unpacks at well over 1 GB/s whatever the level, so a slow, small level-19 pack costs nothing at load time. Alternatives: LZ4 unpacks a little faster but packs larger; zlib/deflate is slower to unpack and larger; Oodle is commercial.
 - **Why one file with a table** rather than a zip: a zip's table is at the end too, but it carries decades of variants (Zip64, data descriptors, encodings) that a reader must handle or refuse. Our table holds exactly what the engine needs, every field fixed size, checked as a whole by one CRC.
 - **Why compile C# when packing:** Roslyn and the API's source cost seconds at start-up and tens of megabytes; a game's scripts don't change after packing, so the player pays for neither. A compile error is found when packing, not by a player.
+- **Export** (`GameExport`): `start()` checks everything and compiles the C# on the calling thread (the .NET host is the main thread's), then a thread of its own compresses, with its own job system at half the PC's threads, and copies. It builds in a hidden folder beside the target (`.<name>.exporting`) and renames that into place at the end, so a failed or cancelled export never damages the last good one.
+- **Finding the player** (`findPlayer`): every `Meow2Player` contains a marker, `[meow2-player|<configuration>|<version>]`, that the editor reads from the file without starting it. Build folders beside the editor's are only searched in a source tree (where a `CMakeCache.txt` is).
+- **.NET beside the game:** a .NET installation is only files: `host/fxr/<version>/hostfxr.dll` and `shared/Microsoft.NETCore.App/<version>/`. The export copies those two from the .NET 10 the editor runs on, and the player looks in its own `dotnet/` folder before the PC's ([Scripting](Scripting.md#c-scripts)). The host's `deps.json` isn't copied: it lists the C# compiler, and .NET refuses to start a host with listed files missing.
+- **The C++ runtime:** optimised builds put Visual C++'s redistributable DLLs in `redist/` beside the executables, where the export takes them from. Debug DLLs may not be redistributed, so a Debug export has none.
 - **Not yet:** memory-mapping the package (the 16-byte alignment is there for it), streaming a file in pieces, signing or encrypting a package, patches.
 
 ## Tests
@@ -139,4 +182,13 @@ A package mount is read-only (`writeFile` is `AccessDenied`) and has no native p
 | `Scripting.LuaScriptTest.OnlyTheProjectLanguage` | a script in the other language is reported and runs nothing; language ids round-trip |
 | `Editor.SceneDocumentTest.ScriptLanguageIsChosenOnce` | set once, saved, never changed; new and older projects; scripts in the other language listed |
 | `Editor.SceneDocumentTest.PacksTheProject` | `project.setStartScene` and `project.pack`, refusals, paths kept inside the project |
+| `Packaging.GameExportTest.ExportsALuaGame` | what the folder holds, and nothing of the editor, the debug layer or .NET; the package opens under the game's name |
+| `Packaging.GameExportTest.ReplacesOnlyItsOwnExport` | exporting again, under another name too, keeps the game's settings and logs; a folder with other files is refused untouched |
+| `Packaging.GameExportTest.RefusesBadInput` | bad names, folders over the project or the player, no player, no start scene; nothing written |
+| `Packaging.GameExportTest.CancelLeavesNothing` | cancelling or destroying a running export leaves the last one as it was |
+| `Packaging.GameExportTest.ShipsDotNetForCSharp` | a C# game gets the host and the runtime, not the compiler; a script that doesn't compile stops it |
+| `Packaging.PlayerBuild.FindsTheBestPlayer` | Release before RelWithDebInfo before Debug, of the same version; warnings; only build trees are searched |
+| `Scripting.DotNetRuntime.FindsTheOneBesideTheHostFirst` | a runtime beside the host wins over the PC's; the newest of the right major version |
+| `Player.Export.*`, `Smoke.Player.RunsExported*` | the fixture games exported and started from their own folder; the C# one on the .NET beside it |
+| `Editor.ExportTest.*` | `project.export` and its state, only inside the project; a missing player; the window exports, shows how it ended and shows errors |
 | `Editor.MainWindowTest.AsksForTheScriptLanguageOnce` | the window asks an older project once; Cancel asks again next time |

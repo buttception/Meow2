@@ -95,6 +95,8 @@ add_library(Meow2EditorCore STATIC
     src/Panels/ConsoleDock.h
     src/Panels/DebugDock.cpp
     src/Panels/DebugDock.h
+    src/Panels/ExportDialog.cpp
+    src/Panels/ExportDialog.h
     src/Panels/FieldWidgets.h
     src/Panels/FittingScrollArea.cpp
     src/Panels/FittingScrollArea.h
@@ -125,6 +127,8 @@ add_library(Meow2EditorCore STATIC
     src/Panels/TreeBranches.h
     src/Panels/WheelGuard.cpp
     src/Panels/WheelGuard.h
+    src/Project/ExportCommands.cpp
+    src/Project/ExportCommands.h
     src/Project/SceneDocument.cpp
     src/Project/SceneDocument.h
     src/ViewportWidget.cpp

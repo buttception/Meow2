@@ -48,6 +48,7 @@ class GameViewportDock;
 class QtInputSource;
 class SceneDocument;
 class RenderGraphDock;
+class ExportDialog;
 class SettingsDialog;
 class StatsDock;
 class AudioDock;
@@ -151,6 +152,10 @@ public:
     /// @brief The console dock.
     /// @return The dock, owned by this window.
     [[nodiscard]] ConsoleDock& console();
+
+    /// @brief The Export game window (hidden until opened).
+    /// @return The window, owned by this one.
+    [[nodiscard]] ExportDialog& exportDialog();
 
     /// @brief The settings window (hidden until opened).
     /// @return The window, owned by this one.
@@ -304,6 +309,7 @@ private:
     ViewportWidget* m_viewport;       ///< Owned by Qt (parent–child), never null.
     ConsoleDock* m_console;           ///< Owned by Qt, never null.
     SettingsDialog* m_settingsDialog; ///< Owned by Qt, never null.
+    ExportDialog* m_exportDialog;     ///< Owned by Qt, never null.
     GameViewportDock* m_gameDock;     ///< Owned by Qt, never null.
     QtInputSource* m_inputSource;     ///< Owned by Qt, never null.
     EditorSettings& m_settings;

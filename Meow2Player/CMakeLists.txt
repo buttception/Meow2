@@ -42,10 +42,18 @@ set(meow2PlayerGames LuaGame)
 if(MEOW2_SCRIPTING_DOTNET)
     list(APPEND meow2PlayerGames CSharpGame)
 endif()
+# Fails a test when the packer reports a leak. Not for C# off Windows: there the app's operator new also serves the .NET
+# runtime's own libraries, whose memory lives until the process ends and would be reported.
+function(meow2_packer_must_not_leak test game)
+    if(WIN32 OR NOT game STREQUAL "CSharpGame")
+        set_tests_properties(${test} PROPERTIES FAIL_REGULAR_EXPRESSION "Memory leaks")
+    endif()
+endfunction()
 foreach(game IN LISTS meow2PlayerGames)
     add_test(NAME Player.Pack.${game}
         COMMAND Meow2Packer "${meow2PlayerFixtures}/${game}" --output "${meow2PlayerPackages}/${game}.m2pak")
     set_tests_properties(Player.Pack.${game} PROPERTIES LABELS "smoke" FIXTURES_SETUP Player${game})
+    meow2_packer_must_not_leak(Player.Pack.${game} ${game})
 endforeach()
 set(meow2GameArgs
     --config "${CMAKE_CURRENT_BINARY_DIR}/smoke/$<CONFIG>/Meow2Player.toml"
@@ -63,3 +71,29 @@ endif()
 # A file that isn't a package: refused with the reason, and the empty window still opens and closes cleanly.
 meow2_add_smoke_test(Smoke.Player.RefusesBrokenPackage Meow2Player "No game to run: .*Ran 3 frames"
     ARGS --package "${meow2PlayerFixtures}/Broken.m2pak" ${meow2SmokeArgs})
+
+# Exported games (#296): the same projects exported by Meow2Packer --export as the editor does, then started from their
+# own folder: the game's own executable finds its package, font and (C#) the .NET runtime beside it. The C# game must
+# run on that runtime, not on the one installed here.
+set(meow2PlayerExports "${CMAKE_CURRENT_BINARY_DIR}/exports/$<CONFIG>")
+foreach(game IN LISTS meow2PlayerGames)
+    add_test(NAME Player.Export.${game}
+        COMMAND Meow2Packer "${meow2PlayerFixtures}/${game}" --export "${meow2PlayerExports}/${game}"
+                --name "My ${game}" --level 3)
+    set_tests_properties(Player.Export.${game} PROPERTIES LABELS "smoke" FIXTURES_SETUP PlayerExport${game})
+    meow2_packer_must_not_leak(Player.Export.${game} ${game})
+    if(game STREQUAL "CSharpGame")
+        set(meow2ExpectScripts "Scripts: 1 running, 0 stopped.*C# compiler loaded: no.*C# runtime: .*/CSharpGame/dotnet")
+    else()
+        set(meow2ExpectScripts "Scripts: 1 running, 0 stopped")
+    endif()
+    list(JOIN meow2GameArgs "|" meow2JoinedArgs)
+    add_test(NAME Smoke.Player.RunsExported${game}
+        COMMAND ${CMAKE_COMMAND}
+            "-DMEOW2_EXE=${meow2PlayerExports}/${game}/My ${game}$<TARGET_FILE_SUFFIX:Meow2Player>"
+            "-DMEOW2_EXPECT=Game: My ${game} .*${meow2ExpectScripts}"
+            "-DMEOW2_ARGS=${meow2JoinedArgs}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/RunAndMatch.cmake")
+    set_tests_properties(Smoke.Player.RunsExported${game} PROPERTIES
+        LABELS "smoke" FIXTURES_REQUIRED PlayerExport${game})
+endforeach()

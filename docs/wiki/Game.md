@@ -27,7 +27,7 @@ auto session = Meow2::Game::GameSession::start({.world = world, .jobs = jobs, .l
 
 - **`compiledScripts`**: a virtual folder of C# scripts compiled when the game was packed (`<AssetId>.dll`, [Packaging](Packaging.md#c-scripts-are-compiled-when-packing)). A `.cs` script found there runs from its assembly and its source is never read; elsewhere (the editor) scripts are compiled from source.
 - **`reloadScripts`**: the editor reloads scripts edited while playing; a packed game has nothing to reload.
-- **`copyText`**: where an input field's Ctrl+C goes. The editor gives Qt's clipboard; the Player has none yet.
+- **`copyText`**: where an input field's Ctrl+C goes. The editor gives Qt's clipboard, the Player the system's (`Platform::setClipboardText`, and `clipboardText` for Ctrl+V).
 - The caller ends each fixed step's input (`InputSystem::endFixedStep()`), because the editor and the Player step input differently.
 
 ## Meow2Player
@@ -38,7 +38,8 @@ auto session = Meow2::Game::GameSession::start({.world = world, .jobs = jobs, .l
 2. The window takes the game's name. The start scene is opened, and a `GameSession` plays it with physics, scripts, sound and the game UI, drawn from the scene's main camera.
 3. Without a package, or with one it can't open, it says why (in the log and on stdout) and shows an empty window, so a player sees a reason rather than nothing.
 4. `player.render = false`, or the offscreen video driver, runs the game without drawing: the smoke tests play packed games that way.
-5. At exit it prints how many scripts ran and stopped, and whether the C# compiler was loaded (it must not be: a packed game runs compiled scripts).
+5. At exit it prints how many scripts ran and stopped, and whether the C# compiler was loaded (it must not be: a packed game runs compiled scripts); for a C# game also which .NET folder it ran on.
+6. The editor's [export](Packaging.md#exporting-a-game) ships it renamed to the game, next to the package.
 
 Settings: `--package <file>`, `player.render` (default true), `rhi.backend` (`vulkan` or `d3d12`), `rhi.validation`, `audio.output` (`device` or `silent`), plus the usual window and loop settings ([Window](Window.md), [GameLoop](GameLoop.md)).
 

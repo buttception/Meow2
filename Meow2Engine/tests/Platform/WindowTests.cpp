@@ -102,6 +102,15 @@ TEST_F(WindowTest, ListsDisplays)
     EXPECT_EQ(primaries, 1U) << "exactly one primary display";
 }
 
+// #296 T10: text put on the clipboard comes back, accents and all (the game UI's copy and paste in the Player).
+TEST_F(WindowTest, ClipboardRoundTrip)
+{
+    EXPECT_TRUE(m_platform->setClipboardText("Katze \xC3\xA4\nzwei"));
+    EXPECT_EQ(m_platform->clipboardText(), "Katze \xC3\xA4\nzwei");
+    EXPECT_TRUE(m_platform->setClipboardText(""));
+    EXPECT_EQ(m_platform->clipboardText(), "");
+}
+
 TEST_F(WindowTest, UnfocusableWindowIsNotFocusable)
 {
     const Window normal = createWindow({.width = 320, .height = 200, .hidden = true});
