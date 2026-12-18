@@ -71,7 +71,8 @@ std::optional<float> averageLuminance(std::span<const std::uint32_t> histogram)
         {
             continue; // bin 0 is black: no logarithm, and nothing to see there
         }
-        const double middle = c_exposureMinLog + (static_cast<double>(bin) - 0.5) / c_exposureBinsPerStop;
+        const double middle = static_cast<double>(c_exposureMinLog) +
+                              (static_cast<double>(bin) - 0.5) / static_cast<double>(c_exposureBinsPerStop);
         sum += middle * inside;
         weight += inside;
     }
