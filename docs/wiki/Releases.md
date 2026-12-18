@@ -78,6 +78,6 @@ The last command does the same check as the release workflow. Run it from a plai
 ## Not yet
 
 - Linux and Android packages (M15).
-- An installer (MSI) or code signing.
+- An installer for the engine itself, or code signing. (Exported games can have one: [Packaging](Packaging.md#the-windows-installer).)
 
 See also: techstack.md §21, [Building](Building.md), [CI](CI.md).

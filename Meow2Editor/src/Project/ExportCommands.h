@@ -14,6 +14,11 @@
 #include <QJsonObject>
 #include <QString>
 
+namespace Meow2
+{
+class UuidGenerator;
+} // namespace Meow2
+
 namespace Meow2::FileSystem
 {
 class FileSystem;
@@ -27,22 +32,22 @@ class SceneDocument;
 struct ExportCommandsDeps
 {
     EditorCommandRegistry& commands;    ///< Where its commands are registered.
-    const SceneDocument& document;      ///< The project: what is packed, and the folder paths are checked against.
+    SceneDocument& document;            ///< The project: what is packed, and the folder paths are checked against.
     FileSystem::FileSystem& files;      ///< Reads the project while it's packed.
+    UuidGenerator& ids;                 ///< Makes the game's ID with its first installer.
     Log::Logger& log;                   ///< What happened.
     std::filesystem::path playerFolder; ///< The editor's own folder: where a player is looked for (findPlayer()).
 };
 
 /// @brief Exports the project, one export at a time, in the background.
 ///
-/// | Command | Kind | Parameters | What it does |
-/// |---|---|---|---|
-/// | `project.export` | action | `name`, `output`, `level` | Starts an export into a folder of the project |
-/// | `project.exportTo` | action | `name`, `folder`, `level` | The same into any folder; the window's, not offered to
-/// agents, which stay inside the project (techstack §20) |
-/// | `project.exportState` | query | — | How far it is, then what it made or why it failed |
-/// | `project.cancelExport` | action | — | Stops it; nothing is left behind |
-/// | `project.exportInfo` | query | — | The default name and folder, and the player that would be shipped |
+/// - `project.export` (action: `name`, `output`, `level`, `installer`): starts an export into a folder of the project.
+/// - `project.exportTo` (action: `name`, `folder`, `level`, `installer`): the same into any folder; the window's, not
+///   offered to agents, which stay inside the project (techstack §20).
+/// - `project.exportState` (query): how far it is, then what it made or why it failed.
+/// - `project.cancelExport` (action): stops it; nothing is left behind.
+/// - `project.exportInfo` (query): the defaults, the player that would be shipped, and whether this PC can build
+///   installers.
 ///
 /// An export takes seconds to minutes, so the action only starts it and the caller asks `project.exportState` until
 /// it says `finished` or `failed`. Nothing here is undoable: it writes files, not the scene.

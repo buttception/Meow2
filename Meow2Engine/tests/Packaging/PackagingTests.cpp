@@ -134,6 +134,24 @@ TEST(ProjectFile, ReadsAndWrites)
               std::string::npos);
 }
 
+// #298 T3: the game's version, publisher and ID are kept, and bad ones refused.
+TEST(ProjectFile, KeepsGameDetails)
+{
+    Meow2::UuidGenerator ids;
+    const ProjectFile full{.name = "Cat",
+                           .gameVersion = "1.20.300",
+                           .publisher = "Cats \"R\" Us",
+                           .gameId = ids.next<Meow2::IdKind::Game>()};
+    EXPECT_EQ(Meow2::Packaging::parseProjectFile(Meow2::Packaging::writeProjectFile(full)).value(), full);
+    const std::string head = "format = \"meow2-project\"\nversion = 1\n";
+    const std::string otherKind = std::format("gameId = \"{}\"\n", ids.next(Meow2::IdKind::Asset));
+    for (const std::string& bad : {std::string{"gameVersion = \"1.2\"\n"}, std::string{"publisher = \"a\\nb\"\n"},
+                                   std::string{"gameId = \"cat\"\n"}, otherKind})
+    {
+        EXPECT_EQ(Meow2::Packaging::parseProjectFile(head + bad).error().code, ErrorCode::ParseError) << bad;
+    }
+}
+
 // T7: a project packs into one package with a manifest, its Assets/, Scenes/ and project file and the cooked shaders,
 //     skipping what isn't the game; files read back through a package mount.
 TEST_F(GamePackagerTest, PacksAProject)

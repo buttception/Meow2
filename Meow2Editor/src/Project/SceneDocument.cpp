@@ -262,6 +262,25 @@ Result<void> SceneDocument::saveProjectFile()
     return m_deps.files.writeText(std::format("{}/{}", m_mount, m_projectFile), Packaging::writeProjectFile(m_project));
 }
 
+Result<Packaging::InstallerDetails> SceneDocument::installerDetails(UuidGenerator& ids)
+{
+    if (!m_project.gameId.isValid())
+    {
+        m_project.gameId = ids.next<IdKind::Game>();
+        if (Result<void> saved = saveProjectFile(); !saved)
+        {
+            m_project.gameId = {}; // an installer whose ID is forgotten could never be updated
+            return Unexpected<Error>{saved.error()};
+        }
+    }
+    Packaging::InstallerDetails details{.publisher = m_project.publisher, .id = m_project.gameId};
+    if (!m_project.gameVersion.empty())
+    {
+        details.version = m_project.gameVersion;
+    }
+    return details;
+}
+
 QStringList SceneDocument::scriptsInOtherLanguage() const
 {
     QStringList found;
@@ -483,8 +502,9 @@ void SceneDocument::registerCommands()
         });
 
     add({.name = u"project.info"_s,
-         .description = u"The open project: its folder, name, script language (null until chosen), the scene a packed "
-                        u"game starts in, and any scripts written in a language other than the project's."_s,
+         .description =
+             u"The open project: its folder, name, script language (null until chosen), the scene a packed "
+             u"game starts in, its version and publisher, and any scripts written in a language other than the project's."_s,
          .kind = CommandKind::Query},
         [this](const QJsonObject&) -> Result<CommandOutcome>
         {
@@ -497,6 +517,9 @@ void SceneDocument::registerCommands()
                          ? QJsonValue{QString::fromUtf8(Scripting::scriptLanguageId(*m_project.scriptLanguage))}
                          : QJsonValue{QJsonValue::Null}},
                     {u"startScene"_s, QString::fromStdString(m_project.startScene)},
+                    {u"gameVersion"_s, m_project.gameVersion.empty() ? QString{Packaging::c_defaultGameVersion.data()}
+                                                                     : QString::fromStdString(m_project.gameVersion)},
+                    {u"publisher"_s, QString::fromStdString(m_project.publisher)},
                     {u"scriptsInOtherLanguage"_s, QJsonArray::fromStringList(scriptsInOtherLanguage())}}};
         });
 
@@ -560,6 +583,48 @@ void SceneDocument::registerCommands()
             if (Result<void> saved = saveProjectFile(); !saved)
             {
                 m_project.startScene = previous;
+                return Unexpected<Error>{saved.error()};
+            }
+            return CommandOutcome{};
+        });
+
+    add({.name = u"project.setGameDetails"_s,
+         .description = u"Sets what the game's installer says: its version and who publishes it. Raise the version for "
+                        u"every release: an installer only replaces the same or an older one. Nothing to undo."_s,
+         .parameters = objectSchema(
+             {{.name = u"version"_s,
+               .schema = propertySchema(u"string"_s, u"Three numbers, e.g. 1.2.0; at most 255.255.65535."_s),
+               .required = false},
+              {.name = u"publisher"_s,
+               .schema = propertySchema(u"string"_s, u"Who makes the game; empty: the game's name is shown."_s),
+               .required = false}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            Packaging::ProjectFile changed = m_project;
+            if (parameters.contains(u"version"))
+            {
+                changed.gameVersion = toUtf8(parameters.value(u"version").toString());
+                if (Result<void> checked = Packaging::checkGameVersion(changed.gameVersion); !checked)
+                {
+                    return Unexpected<Error>{checked.error()};
+                }
+            }
+            if (parameters.contains(u"publisher"))
+            {
+                changed.publisher = toUtf8(parameters.value(u"publisher").toString());
+                if (Result<void> checked = Packaging::checkPublisher(changed.publisher); !checked)
+                {
+                    return Unexpected<Error>{checked.error()};
+                }
+            }
+            if (changed == m_project)
+            {
+                return CommandOutcome{};
+            }
+            std::swap(m_project, changed);
+            if (Result<void> saved = saveProjectFile(); !saved)
+            {
+                std::swap(m_project, changed);
                 return Unexpected<Error>{saved.error()};
             }
             return CommandOutcome{};

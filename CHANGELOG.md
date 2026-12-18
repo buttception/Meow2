@@ -8,12 +8,17 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-18
+
+M13, export: a project becomes a game that runs on another PC, as a folder to zip or a Windows installer, with everything in one compressed package file.
+
 ### Added
 - Game packages: a whole game in one `.m2pak` file, with a table saying where each file starts and ends. Files are compressed with zstd one by one and unpacked in memory when the game reads them, never extracted to disk; every package is checked when it's opened, so a damaged or cut-off download is caught. The engine reads files from a package exactly as from a folder. (#293)
-- Editor: `project.pack` packs the project's assets, scenes and shaders into `Builds/<name>.m2pak`; `project.setStartScene` picks the scene a game starts in, and `project.info` shows the project's settings. Running the package and exporting a game come next. (#293)
+- Editor: `project.pack` packs the project's assets, scenes and shaders into `Builds/<name>.m2pak`; `project.setStartScene` picks the scene a game starts in, and `project.info` shows the project's settings. (#293)
 - Meow2Player plays games: give it a package with `--package <file>`, or put one `.m2pak` beside it. The window takes the game's name, and the start scene runs with physics, scripts, sound and the game UI, drawn from its main camera and driven by the keyboard, mouse and gamepads. Without a game it opens an empty window and says why. (#295)
 - `Meow2Packer <project folder>` packs a project from the command line, for builds and tests. (#295)
 - Editor: File → Export game… makes a folder with the whole game, to zip and send to someone who has nothing installed: the game's own `.exe`, its package, the runtime files and, for a C# game, .NET beside it. It runs in the background with a progress bar and can be cancelled; exporting again keeps the game's settings and logs. The window warns when only a Debug player is there to ship. Agents use `project.export` and `project.exportState`; `Meow2Packer --export` does it from the command line. (#297)
+- Windows installers: tick "Also build a Windows installer" in File → Export game… for one `.msi` that installs the game without an administrator, with Start menu and desktop shortcuts, an uninstaller, and updates that replace the older version. The game's version and publisher are kept in the project (`project.setGameDetails`); agents use `installer` on `project.export`, build servers `Meow2Packer --installer`. The PC that exports needs the WiX Toolset; players need nothing. (#299)
 - Meow2Player: copy and paste in the game's input fields, through the system clipboard. (#297)
 
 ### Changed

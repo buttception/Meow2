@@ -76,6 +76,11 @@ meow2_add_smoke_test(Smoke.Player.RefusesBrokenPackage Meow2Player "No game to r
 # own folder: the game's own executable finds its package, font and (C#) the .NET runtime beside it. The C# game must
 # run on that runtime, not on the one installed here.
 set(meow2PlayerExports "${CMAKE_CURRENT_BINARY_DIR}/exports/$<CONFIG>")
+# An installer needs the ID that ties a game's versions together; the packer says how to add one, and writes nothing.
+add_test(NAME Player.Export.InstallerNeedsGameId
+    COMMAND Meow2Packer "${meow2PlayerFixtures}/LuaGame" --export "${meow2PlayerExports}/NoId" --installer)
+set_tests_properties(Player.Export.InstallerNeedsGameId PROPERTIES LABELS "smoke"
+    PASS_REGULAR_EXPRESSION "add this line to LuaGame.m2project: gameId = ")
 foreach(game IN LISTS meow2PlayerGames)
     add_test(NAME Player.Export.${game}
         COMMAND Meow2Packer "${meow2PlayerFixtures}/${game}" --export "${meow2PlayerExports}/${game}"

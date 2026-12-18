@@ -368,9 +368,12 @@ struct GameExport::Impl
     GameExportDesc desc;
     PackagePlan plan;
     std::vector<CopyItem> copies;
-    fs::path folder;     ///< The target, canonical.
-    fs::path staging;    ///< Beside it: `.<name>.exporting`.
-    fs::path executable; ///< The game's executable, relative to the folder.
+    fs::path folder;          ///< The target, canonical.
+    fs::path staging;         ///< Beside it: `.<name>.exporting`.
+    fs::path executable;      ///< The game's executable, relative to the folder.
+    fs::path installerTool;   ///< WiX; empty without an installer.
+    fs::path installerWork;   ///< WiX's temporary files, and the installer until it's moved out: `.<name>.installer`.
+    fs::path installerOutput; ///< The finished `.msi`.
     std::string dotnetVersion;
 
     PackageProgress progress;
@@ -383,9 +386,13 @@ struct GameExport::Impl
     void run()
     {
         Result<GameExportReport> made = write();
+        std::error_code ignored;
+        if (!installerWork.empty())
+        {
+            fs::remove_all(installerWork, ignored);
+        }
         if (!made)
         {
-            std::error_code ignored;
             fs::remove_all(staging, ignored);
             MEOW2_LOG_WARN(log, "Export of {} stopped: {}", desc.name, made.error());
         }
@@ -402,7 +409,8 @@ struct GameExport::Impl
                                 .package = {},
                                 .size = 0,
                                 .dotnetVersion = dotnetVersion,
-                                .warning = desc.player.warning};
+                                .warning = desc.player.warning,
+                                .installer = {}};
         {
             // Its own job system: the app's belongs to the main thread, which keeps drawing frames with it.
             const std::uint32_t half = std::max(std::thread::hardware_concurrency() / 2, 1U);
@@ -438,6 +446,22 @@ struct GameExport::Impl
             fs::permissions(to, fs::perms::owner_write, fs::perm_options::add, error);
             report.size += fs::file_size(to, error);
         }
+        const fs::path installer = installerWork / "game.msi";
+        if (desc.installer)
+        {
+            stage = GameExportStage::Installer;
+            if (Result<void> built = buildInstaller({.tool = installerTool,
+                                                     .name = desc.name,
+                                                     .gameFolder = staging,
+                                                     .details = *desc.installer,
+                                                     .workFolder = installerWork,
+                                                     .output = installer},
+                                                    progress.cancelled);
+                !built)
+            {
+                return Unexpected<Error>{built.error()};
+            }
+        }
         if (progress.cancelled)
         {
             return fail(ErrorCode::Cancelled, "cancelled");
@@ -445,6 +469,19 @@ struct GameExport::Impl
         if (Result<void> placed = replaceTarget(staging, folder, log); !placed)
         {
             return Unexpected<Error>{placed.error()};
+        }
+        if (desc.installer)
+        {
+            std::error_code error;
+            fs::rename(installer, installerOutput, error); // replaces an earlier one
+            if (error)
+            {
+                return fail(ErrorCode::IoError,
+                            std::format("the game is in {}, but its installer can't be written to {}: {}. Is it open?",
+                                        textOf(folder), textOf(installerOutput), error.message()));
+            }
+            report.installer = installerOutput;
+            MEOW2_LOG_INFO(log, "Installer: {}", textOf(installerOutput));
         }
         MEOW2_LOG_INFO(log, "Exported {} to {}: {} bytes, {} player{}", desc.name, textOf(folder), report.size,
                        desc.player.build.configuration,
@@ -466,6 +503,32 @@ Result<std::unique_ptr<GameExport>> GameExport::start(FileSystem::FileSystem& fi
         return Unexpected<Error>{target.error()};
     }
     auto impl = std::make_unique<Impl>(files, log);
+    if (desc.installer)
+    {
+        if (Result<void> checked = checkGameVersion(desc.installer->version); !checked)
+        {
+            return Unexpected<Error>{checked.error()};
+        }
+        if (Result<void> checked = checkPublisher(desc.installer->publisher); !checked)
+        {
+            return Unexpected<Error>{checked.error()};
+        }
+        if (!desc.installer->id.isValid())
+        {
+            return fail(ErrorCode::InvalidArgument, "an installer needs the project's gameId");
+        }
+        Result<fs::path> tool = findInstallerTool();
+        if (!tool)
+        {
+            return Unexpected<Error>{tool.error()};
+        }
+        impl->installerTool = std::move(*tool);
+        impl->installerOutput =
+            folder.parent_path() / pathOf(std::format("{} {}.msi", desc.name, desc.installer->version));
+        impl->installerWork = folder.parent_path() / ".";
+        impl->installerWork += folder.filename();
+        impl->installerWork += ".installer";
+    }
     impl->desc = desc;
     impl->folder = folder;
     impl->staging = folder.parent_path() / ".";
@@ -492,6 +555,10 @@ Result<std::unique_ptr<GameExport>> GameExport::start(FileSystem::FileSystem& fi
     // Left by an export that was killed. Only ever made here, so it can go.
     std::error_code error;
     fs::remove_all(impl->staging, error);
+    if (!impl->installerWork.empty())
+    {
+        fs::remove_all(impl->installerWork, error);
+    }
     fs::create_directories(impl->staging, error);
     if (error)
     {

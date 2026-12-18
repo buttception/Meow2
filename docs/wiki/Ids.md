@@ -2,7 +2,7 @@
 
 Things that are **saved and referenced across runs** (entities, assets, scenes, prefabs) get a 128-bit ID. IDs sort by creation time, say what kind of thing they name, are valid standard UUIDs, and can be made on any machine and any thread without coordination.
 
-- Headers: `#include <Meow2/Core/Id/Uuid.h>` (`Uuid`, `IdKind`, `EntityId`, `AssetId`, `SceneId`, `PrefabId`), `#include <Meow2/Core/Id/UuidGenerator.h>`.
+- Headers: `#include <Meow2/Core/Id/Uuid.h>` (`Uuid`, `IdKind`, `EntityId`, `AssetId`, `SceneId`, `PrefabId`, `GameId`), `#include <Meow2/Core/Id/UuidGenerator.h>`.
 - Namespace: `Meow2`.
 - Status: ✅ M2 (#93). The first users are the scene (entities) and the asset registry.
 - **Not for runtime-only objects:** entities use `entt::entity` handles while a scene runs (techstack.md §25), GPU resources use RHI handles (§11). IDs are for what's written to disk.
@@ -82,4 +82,4 @@ See also: techstack.md §24, [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562).
 
 ## Implementation summary
 
-- `Meow2::Uuid`, `IdKind`, `TypedId<K>` (`EntityId`, `AssetId`, `SceneId`, `PrefabId`; `fromUuid()` checks the kind) in `Meow2/Core/Id/Uuid.h`, with `parse()`/`toString()`, `std::hash` and `std::formatter`; `UuidGenerator` (`Meow2/Core/Id/UuidGenerator.h`): random or given node, `next(kind)`, `next<K>()`, `next(kind, unixMs)`, one atomic CAS per ID.
+- `Meow2::Uuid`, `IdKind`, `TypedId<K>` (`EntityId`, `AssetId`, `SceneId`, `PrefabId`, `GameId`; `fromUuid()` checks the kind) in `Meow2/Core/Id/Uuid.h`, with `parse()`/`toString()`, `std::hash` and `std::formatter`; `UuidGenerator` (`Meow2/Core/Id/UuidGenerator.h`): random or given node, `next(kind)`, `next<K>()`, `next(kind, unixMs)`, one atomic CAS per ID.

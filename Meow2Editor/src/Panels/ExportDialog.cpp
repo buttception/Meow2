@@ -3,6 +3,7 @@
 
 #include "Panels/ExportDialog.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -31,6 +32,9 @@ ExportDialog::ExportDialog(EditorCommandRegistry& commands, QWidget* parent)
     , m_folder(new QLineEdit(this))
     , m_browse(new QPushButton(u"Browse…"_s, this))
     , m_compression(new QComboBox(this))
+    , m_installer(new QCheckBox(u"Also build a Windows installer (.msi)"_s, this))
+    , m_version(new QLineEdit(this))
+    , m_publisher(new QLineEdit(this))
     , m_note(new QLabel(this))
     , m_progress(new QProgressBar(this))
     , m_status(new QLabel(this))
@@ -44,6 +48,9 @@ ExportDialog::ExportDialog(EditorCommandRegistry& commands, QWidget* parent)
     m_folder->setObjectName(u"folder"_s);
     m_browse->setObjectName(u"browse"_s);
     m_compression->setObjectName(u"compression"_s);
+    m_installer->setObjectName(u"installer"_s);
+    m_version->setObjectName(u"version"_s);
+    m_publisher->setObjectName(u"publisher"_s);
     m_note->setObjectName(u"note"_s);
     m_progress->setObjectName(u"progress"_s);
     m_status->setObjectName(u"status"_s);
@@ -54,6 +61,9 @@ ExportDialog::ExportDialog(EditorCommandRegistry& commands, QWidget* parent)
     m_folder->setToolTip(u"The folder that becomes the game. An earlier export there is replaced, keeping its "
                          u"settings and logs."_s);
     m_folder->setMinimumWidth(360);
+    m_version->setToolTip(u"Three numbers, e.g. 1.2.0. Raise it for every release: an installer replaces the game a "
+                          u"player has only if that one isn't newer."_s);
+    m_publisher->setToolTip(u"Who makes the game, as Windows lists it. Empty: the game's name."_s);
     m_compression->addItem(u"Fast"_s, 3);
     m_compression->addItem(u"Small"_s, 19);
     m_compression->addItem(u"Smallest (slow)"_s, 22);
@@ -73,6 +83,9 @@ ExportDialog::ExportDialog(EditorCommandRegistry& commands, QWidget* parent)
     folderRow->addWidget(m_browse);
     form->addRow(u"Folder"_s, folderRow);
     form->addRow(u"Compression"_s, m_compression);
+    form->addRow(u"Installer"_s, m_installer);
+    form->addRow(u"Version"_s, m_version);
+    form->addRow(u"Publisher"_s, m_publisher);
     layout->addLayout(form);
     layout->addWidget(m_note);
     layout->addWidget(m_progress);
@@ -108,6 +121,7 @@ ExportDialog::ExportDialog(EditorCommandRegistry& commands, QWidget* parent)
                     m_folderTyped = true;
                 }
             });
+    connect(m_installer, &QCheckBox::toggled, this, [this] { updateInstallerFields(); });
     connect(m_export, &QPushButton::clicked, this, [this] { start(); });
     connect(m_cancel, &QPushButton::clicked, this,
             [this] { [[maybe_unused]] const auto ignored = m_commands.execute(u"project.cancelExport"); });
@@ -141,6 +155,19 @@ void ExportDialog::prepare()
         m_name->setText(info.value(u"name").toString());
         m_folder->setText(folder);
     }
+    // From the project every time: an agent may have changed them since.
+    m_version->setText(info.value(u"version").toString());
+    m_publisher->setText(info.value(u"publisher").toString());
+    const QString problem = info.value(u"installerProblem").toString();
+    m_canInstall = problem.isEmpty();
+    m_installer->setToolTip(m_canInstall ? u"One file that installs the game for the player, with shortcuts and an "
+                                           u"uninstaller, beside the game's folder."_s
+                                         : problem);
+    if (!m_canInstall)
+    {
+        m_installer->setChecked(false);
+    }
+    updateInstallerFields();
     QStringList notes;
     if (const QString warning = info.value(u"warning").toString(); !warning.isEmpty())
     {
@@ -159,10 +186,19 @@ void ExportDialog::prepare()
 
 void ExportDialog::start()
 {
-    const Result<QJsonValue> started =
-        m_commands.execute(u"project.exportTo", {{u"name"_s, m_name->text().trimmed()},
-                                                 {u"folder"_s, m_folder->text().trimmed()},
-                                                 {u"level"_s, m_compression->currentData().toInt()}});
+    Result<QJsonValue> started;
+    if (m_installer->isChecked())
+    {
+        started = m_commands.execute(u"project.setGameDetails", {{u"version"_s, m_version->text().trimmed()},
+                                                                 {u"publisher"_s, m_publisher->text().trimmed()}});
+    }
+    if (started)
+    {
+        started = m_commands.execute(u"project.exportTo", {{u"name"_s, m_name->text().trimmed()},
+                                                           {u"folder"_s, m_folder->text().trimmed()},
+                                                           {u"level"_s, m_compression->currentData().toInt()},
+                                                           {u"installer"_s, m_installer->isChecked()}});
+    }
     m_startFailed = !started;
     m_shownState.clear();
     if (!started)
@@ -183,7 +219,7 @@ void ExportDialog::refresh()
     }
     const QJsonObject state = answer->toObject();
     const QString stage = state.value(u"state").toString();
-    const bool running = stage == u"packing" || stage == u"copying";
+    const bool running = stage == u"packing" || stage == u"copying" || stage == u"installer";
     if (running)
     {
         m_startFailed = false; // another export is under way (an agent's): show that
@@ -206,6 +242,10 @@ void ExportDialog::refresh()
     {
         m_status->setText(u"Copying the player…"_s);
     }
+    else if (stage == u"installer")
+    {
+        m_status->setText(u"Building the installer…"_s);
+    }
     else if (stage == u"failed")
     {
         m_status->setText(state.value(u"cancelled").toBool() ? u"Cancelled: nothing was written."_s
@@ -213,8 +253,13 @@ void ExportDialog::refresh()
     }
     else if (stage == u"finished")
     {
-        m_status->setText(u"Exported to %1 (%2). Zip the folder to give the game to someone."_s.arg(
-            state.value(u"folder").toString(), locale().formattedDataSize(state.value(u"bytes").toInteger())));
+        const QString installer = state.value(u"installer").toString();
+        m_status->setText(
+            u"Exported to %1 (%2). "_s.arg(state.value(u"folder").toString(),
+                                           locale().formattedDataSize(state.value(u"bytes").toInteger())) +
+            (installer.isEmpty() ? u"Zip the folder to give the game to someone."_s
+                                 : u"The installer is %1 (%2)."_s.arg(
+                                       installer, locale().formattedDataSize(QFileInfo{installer}.size()))));
     }
     else
     {
@@ -222,8 +267,19 @@ void ExportDialog::refresh()
     }
 }
 
+void ExportDialog::updateInstallerFields()
+{
+    m_installer->setEnabled(m_canInstall && !m_running);
+    for (QLineEdit* edit : {m_version, m_publisher})
+    {
+        edit->setEnabled(m_installer->isChecked() && !m_running);
+    }
+}
+
 void ExportDialog::showRunning(bool running)
 {
+    m_running = running;
+    updateInstallerFields();
     for (QWidget* widget : {static_cast<QWidget*>(m_name), static_cast<QWidget*>(m_folder),
                             static_cast<QWidget*>(m_browse), static_cast<QWidget*>(m_compression)})
     {

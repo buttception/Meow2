@@ -14,12 +14,14 @@
 #include "Meow2/Core/Log/Logger.h"
 #include "Meow2/Core/Result.h"
 #include "Meow2/Packaging/GamePackager.h"
+#include "Meow2/Packaging/Installer.h"
 #include "Meow2/Packaging/PlayerBuild.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -41,15 +43,18 @@ struct GameExportDesc
     std::filesystem::path folder{};      ///< The game folder to make, e.g. `Builds/Cat Game`; its parents are made.
     PlayerChoice player{};               ///< The player to ship (findPlayer()).
     std::uint32_t threadCount = 0;       ///< Threads to compress with; 0: half the PC's, so the editor stays smooth.
+    /// @brief Set: also build a Windows installer, `<name> <version>.msi` beside the folder (Installer.h).
+    std::optional<InstallerDetails> installer{};
 };
 
 /// @brief What an export is doing.
 enum class GameExportStage : std::uint8_t
 {
-    Packing,  ///< Compressing the project's files into the package.
-    Copying,  ///< Copying the player, its DLLs and .NET.
-    Finished, ///< Done; wait() has the report.
-    Failed    ///< Stopped by an error or cancel(); wait() has it.
+    Packing,   ///< Compressing the project's files into the package.
+    Copying,   ///< Copying the player, its DLLs and .NET.
+    Installer, ///< Building the installer.
+    Finished,  ///< Done; wait() has the report.
+    Failed     ///< Stopped by an error or cancel(); wait() has it.
 };
 
 /// @brief How far an export is. Plain data.
@@ -69,6 +74,7 @@ struct GameExportReport
     std::uint64_t size = 0;             ///< Bytes of everything the export wrote.
     std::string dotnetVersion{};        ///< The .NET runtime shipped with it; empty for a Lua game.
     std::string warning{};              ///< PlayerChoice::warning: why it isn't one to give away yet; empty: it is.
+    std::filesystem::path installer{};  ///< The `.msi`; empty when none was asked for.
 };
 
 /// @brief One export, running on a thread of its own.
@@ -78,7 +84,8 @@ struct GameExportReport
 ///   game `dotnet/`: the managed host and the .NET runtime, without the C# compiler (scripts are compiled here).
 /// - **All or nothing:** it's built in a staging folder beside the target, which takes the target's place only when
 ///   everything worked. A folder exported before is replaced, keeping what the game wrote there (settings, logs); any
-///   other folder that isn't empty is refused.
+///   other folder that isn't empty is refused. An installer is built before that, from the staging folder, so it
+///   holds the game and nothing a game wrote.
 /// @par Thread safety
 /// start(), wait() and the destructor belong to one thread (the main thread: start() compiles C#, which is the .NET
 /// host's thread). progress(), finished() and cancel() may be called from any thread.
@@ -97,7 +104,8 @@ public:
     /// @param log   Receives what happened.
     /// @return The running export. Refused, with nothing written: what packGame() refuses, a bad name, a target
     ///         folder that isn't an earlier export, or overlaps the project's files or the player's folder, a missing
-    ///         player or UI font, a C# game without a .NET runtime to ship.
+    ///         player or UI font, a C# game without a .NET runtime to ship; for an installer,
+    ///         bad details or no WiX.
     [[nodiscard]] static Result<std::unique_ptr<GameExport>> start(FileSystem::FileSystem& files,
                                                                    const GameExportDesc& desc, Log::Logger& log);
 
