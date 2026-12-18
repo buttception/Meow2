@@ -6,6 +6,7 @@
 #include <Meow2/Assets/Texture/CookedTexture.h>
 #include <Meow2/Assets/Texture/Image.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Graphics/Renderer/LightGrid.h>
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
 #include <Meow2/Graphics/Renderer/RenderDevice.h>
 #include <Meow2/Graphics/Renderer/RenderGraph.h>
@@ -323,6 +324,40 @@ public:
         m_lighting = lighting;
     }
 
+    /// @brief Changes only SceneLighting::exposure, from the next setView(): with automatic exposure each view has its
+    ///        own.
+    /// @param exposure Scales the final colour before the tone curve.
+    void setExposure(float exposure)
+    {
+        m_lighting.exposure = exposure;
+    }
+
+    /// @brief Sets the point and spot lights, from the next setView(). Each view keeps the ones it sees, the nearest
+    ///        MEOW2_MAX_LIGHTS of them, and works out which touch each tile of the screen on the GPU; forward,
+    ///        deferred and blended surfaces are all lit from those tiles.
+    /// @param lights The lights; copied.
+    void setLights(std::span<const LightDesc> lights)
+    {
+        m_lights.assign(lights.begin(), lights.end());
+    }
+
+    /// @brief How many point and spot lights a view drew with, as of its last setView().
+    /// @param viewId The view.
+    /// @return The lights in view.
+    [[nodiscard]] std::uint32_t lightsInView(ViewId viewId = c_mainView) const;
+
+    /// @brief How many lights a view saw but left out, being past MEOW2_MAX_LIGHTS, as of its last setView().
+    /// @param viewId The view.
+    /// @return The lights left out (the farthest ones).
+    [[nodiscard]] std::uint32_t lightsDropped(ViewId viewId = c_mainView) const;
+
+    /// @brief How many point and spot lights setLights() gave.
+    /// @return The lights, before culling.
+    [[nodiscard]] std::uint32_t lightCount() const
+    {
+        return static_cast<std::uint32_t>(m_lights.size());
+    }
+
     /// @brief Lights the scene with a sky and draws it behind the scene, or goes back to the flat sky and ground
     ///        colours of SceneLighting.
     /// @param sky The sky, or null for none. Must outlive the scene, or be unset first; its addPasses() goes before
@@ -513,6 +548,12 @@ public:
     /// @return The resource the view's last addPasses() imported.
     [[nodiscard]] GraphResource depthResource(ViewId view = c_mainView) const;
 
+    /// @brief A view's light tiles, for tests: a bit per light in view, in (lights + 31) / 32 uints per tile of
+    ///        MEOW2_LIGHT_TILE_SIZE pixels, row after row. Left readable by shaders after a frame.
+    /// @param view Which view.
+    /// @return The buffer; unset before a frame with lights. Changes as it grows and with the backend.
+    [[nodiscard]] Rhi::BufferHandle lightTileBuffer(ViewId view = c_mainView) const;
+
     /// @brief Where the surviving draw counts land, for tests and statistics.
     /// @return A buffer holding one `uint` per draw list (MEOW2_DRAW_LIST_*), the back-culled list first. Changes when
     ///         the backend does.
@@ -636,6 +677,15 @@ private:
         std::array<std::array<Rhi::BufferHandle, c_maxShadowCascades>, Rhi::c_maxFramesInFlight> shadowFrameBuffers{};
         std::uint32_t staticShadowDirty = ~0U; ///< A bit per cascade whose cached map must be drawn again.
         std::uint32_t staticShadowRedraws = 0; ///< staticShadowRedraws().
+        LightGrid lightGrid;                   ///< Its point and spot lights, from the last setView().
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> lightBuffers{}; ///< LightData, then the depth bins.
+        Rhi::BufferHandle lightTileBuffer;                                      ///< A bit per light, per tile.
+        std::uint64_t lightTileBytes = 0;                                       ///< Its size.
+        Rhi::ResourceState lightTileState = Rhi::ResourceState::Undefined;
+        GraphResource lightTileResource;
+        std::uint32_t lightGroupsX = 0; ///< Compute groups that cover the tiles.
+        std::uint32_t lightGroupsY = 0; ///< Ditto, down.
+        bool frameLights = false;       ///< Whether its last setView() found lights (and the buffers for them).
     };
 
     /// @brief One slot of the instance buffers, as the CPU keeps it.
@@ -647,6 +697,12 @@ private:
         bool dirty = false;                        ///< Uploaded at the next frame.
         bool settling = false; ///< Moved last upload: sent once more so its previous transform catches up.
     };
+
+    /// @brief Uploads a view's lights and bins and fills in where shaders find them; none leave the light fields 0.
+    void writeLights(View& view, std::uint32_t frameSlot, const Math::Frustum& frustum,
+                     Shader::FrameConstants& constants);
+    /// @brief Adds the pass that marks each tile's lights, before anything that shades.
+    void addLightCullingPass(View& view, RenderGraph& graph, std::uint32_t frameSlot);
 
     /// @brief The view with that id. @pre It exists (asserted).
     [[nodiscard]] View& view(ViewId id);
@@ -747,8 +803,9 @@ private:
     PipelineLibrary& m_pipelines;
     GpuSceneDesc m_desc;
     std::optional<PipelineId> m_cullPipeline;
-    std::optional<PipelineId> m_taskArgsPipeline; ///< csTaskArgs; only with mesh shaders.
-    std::optional<PipelineId> m_scatterPipeline;  ///< csScatter.
+    std::optional<PipelineId> m_taskArgsPipeline;   ///< csTaskArgs; only with mesh shaders.
+    std::optional<PipelineId> m_scatterPipeline;    ///< csScatter.
+    std::optional<PipelineId> m_cullLightsPipeline; ///< csCullLights.
     std::array<std::optional<PipelineId>, MEOW2_DRAW_LIST_COUNT> m_drawPipelines{}; ///< One per draw list.
     std::optional<PipelineId> m_blendPipeline;
     std::array<std::optional<PipelineId>, MEOW2_DRAW_LIST_COUNT>
@@ -804,6 +861,7 @@ private:
     std::vector<SamplerRecord> m_samplers;
     std::vector<std::uint32_t> m_blended; ///< Slots with blended materials, drawn sorted.
     SceneLighting m_lighting{};
+    std::vector<LightDesc> m_lights;                 ///< setLights().
     const SkyAtmosphere* m_sky = nullptr;            ///< Optional: lights the scene and is drawn behind it.
     bool m_skyPass = true;                           ///< Whether the sky's pass is added (setSkyPass()).
     bool m_deferred = false;                         ///< setDeferred().

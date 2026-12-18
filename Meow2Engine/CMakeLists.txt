@@ -65,6 +65,7 @@ target_sources(Meow2Engine
         src/GameUi/UiTextLayout.cpp
         src/GameUi/UiWidgets.cpp
         src/Core/Version.cpp
+        src/Graphics/Renderer/AutoExposure.cpp
         src/Graphics/Renderer/FontLibrary.cpp
         src/Graphics/Renderer/FrameCapture.cpp
         src/Graphics/Renderer/FrameFlow.cpp
@@ -82,6 +83,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/RenderDevice.cpp
         src/Graphics/Renderer/RenderGraph.cpp
         src/Graphics/Renderer/SceneModel.cpp
+        src/Graphics/Renderer/LightGrid.cpp
         src/Graphics/Renderer/ShadowCascades.cpp
         src/Graphics/Renderer/SkyAtmosphere.cpp
         src/Graphics/Renderer/SpritePass.cpp
@@ -195,6 +197,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/FrameFlow.h
             include/Meow2/Graphics/Renderer/FramePacket.h
             include/Meow2/Graphics/Renderer/DebugLines.h
+            include/Meow2/Graphics/Renderer/AutoExposure.h
             include/Meow2/Graphics/Renderer/DepthPositionView.h
             include/Meow2/Graphics/Renderer/FrameResources.h
             include/Meow2/Graphics/Renderer/GpuScene.h
@@ -206,6 +209,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/RenderDevice.h
             include/Meow2/Graphics/Renderer/RenderGraph.h
             include/Meow2/Graphics/Renderer/SceneModel.h
+            include/Meow2/Graphics/Renderer/LightGrid.h
             include/Meow2/Graphics/Renderer/ShadowCascades.h
             include/Meow2/Graphics/Renderer/SkyAtmosphere.h
             include/Meow2/Graphics/Renderer/SpritePass.h
@@ -267,6 +271,7 @@ target_sources(Meow2Engine
             include/Meow2/Scene/Camera.h
             include/Meow2/Scene/ComponentRegistry.h
             include/Meow2/Scene/Environment.h
+            include/Meow2/Scene/Light.h
             include/Meow2/Scene/Scene.h
             include/Meow2/Scene/TransformHierarchy.h
             include/Meow2/Scripting/DotNetRuntimeFiles.h

@@ -59,6 +59,8 @@ add_library(Meow2EditorCore STATIC
     src/Editing/FontCommands.cpp
     src/Editing/Gizmo.cpp
     src/Editing/Gizmo.h
+    src/Editing/LightIcons.cpp
+    src/Editing/LightIcons.h
     src/Editing/MaterialPreview.cpp
     src/Editing/MaterialPreview.h
     src/Editing/PlayMode.cpp

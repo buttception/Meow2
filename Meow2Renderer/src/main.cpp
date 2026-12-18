@@ -32,6 +32,7 @@
 #include <Meow2/Core/Time/GameLoopConfig.h>
 #include <Meow2/Core/Version.h>
 #include <Meow2/GameUi/UiComponents.h>
+#include <Meow2/Graphics/Renderer/AutoExposure.h>
 #include <Meow2/Graphics/Renderer/DebugLines.h>
 #include <Meow2/Graphics/Renderer/DepthPositionView.h>
 #include <Meow2/Graphics/Renderer/FontLibrary.h>
@@ -313,6 +314,7 @@ int main(int argc, char** argv)
     std::unique_ptr<Meow2::RendererApp::FrameInspector> inspector;    // render-graph view, pass view, frame capture
     std::unique_ptr<Meow2::Renderer::InfiniteGrid> grid;              // the ground grid (renderer.grid)
     std::unique_ptr<Meow2::Renderer::DebugLines> debugLines;          // the frozen camera's frustum
+    std::unique_ptr<Meow2::Renderer::AutoExposure> autoExposure;      // used when the scene asks for it
     std::unique_ptr<Meow2::Renderer::SpritePass> spritePass;          // the scene's sprites
     std::unique_ptr<Meow2::Renderer::UiPass> uiPass;                  // the scene's game UI, after the tone map
     std::unique_ptr<Meow2::Renderer::DepthPositionView> positionView; // the Position debug view's texture
@@ -447,6 +449,8 @@ int main(int argc, char** argv)
                                                                assetId("01a24c62-5a10-8000-80a8-ab5e98d7d172"), appLog);
             positionView = std::make_unique<Meow2::Renderer::DepthPositionView>(
                 *renderDevice, *pipelines, assetId("01a1b5e2-3c1d-8000-80a4-7b19d2e6c05e"), appLog);
+            autoExposure = std::make_unique<Meow2::Renderer::AutoExposure>(
+                *renderDevice, *pipelines, assetId("01a1b5e2-3c21-8000-80a4-7b19d2e6c062"), appLog);
             screenshot = std::make_unique<Meow2::RendererApp::FrameScreenshot>(*renderDevice, appLog);
             renderDebug = std::make_unique<Meow2::Renderer::RenderDebug>(
                 *pipelines, assetId("01a1b5e2-3c17-8000-80a4-7b19d2e6c058"), appLog);
@@ -647,9 +651,9 @@ int main(int argc, char** argv)
     };
     const auto renderFrame =
         [&renderDevice, &swapchain, &window, &appLog, &view, &viewDeps, &ui, &sky, &sun, &jobs, &depthTexture,
-         &sceneColor, &toneMap, &renderDebug, &inspector, &grid, &debugLines, &spritePass, &uiPass, &positionView,
-         &screenshot, &logDirectory, &makeDepth, &renderDoc, &clock, &pendingSwap, &pendingScene, &sceneError,
-         &sceneStatus, &scenesWindow, &consoleWindow, &settingsWindow, &config, &orbit, &fly, &cameraState,
+         &sceneColor, &toneMap, &renderDebug, &inspector, &grid, &debugLines, &autoExposure, &spritePass, &uiPass,
+         &positionView, &screenshot, &logDirectory, &makeDepth, &renderDoc, &clock, &pendingSwap, &pendingScene,
+         &sceneError, &sceneStatus, &scenesWindow, &consoleWindow, &settingsWindow, &config, &orbit, &fly, &cameraState,
          &startCamera, &cameraScene, &posedAnimation, &input, &frameTimes, &showUi, &sampleRoot, &switchScene,
          captureFrame, captureAtFrame, swapAtFrame, switchSceneAtFrame, screenshotAtFrame, screenshotPath,
          cubeCount = static_cast<std::uint32_t>(
@@ -972,8 +976,22 @@ int main(int argc, char** argv)
                                       config.getInt("renderer.shadowResolution", 2048), 256, 8192))},
                      .maxDistance = static_cast<float>(
                          std::clamp(config.getFloat("renderer.shadowDistance", 200.0), 1.0, 100000.0))});
+                // What the picture is drawn with: the slider, times what automatic exposure measured.
+                float exposure = sun.exposure;
+                const bool adapting =
+                    sun.environment.autoExposure && sun.mode == Meow2::Scene::SceneMode::ThreeD && autoExposure;
+                if (adapting)
+                {
+                    autoExposure->beginFrame(device.frameSlot(), Meow2::Renderer::autoExposureSettings(sun.environment),
+                                             clock.deltaSecondsFloat());
+                    exposure *= autoExposure->exposure();
+                }
+                else if (autoExposure)
+                {
+                    autoExposure->reset(); // turned on again: start from what's seen then
+                }
                 view->gpu().setLighting(
-                    {.sunDirection = sunDirection, .sunIntensity = sun.intensity, .exposure = sun.exposure});
+                    {.sunDirection = sunDirection, .sunIntensity = sun.intensity, .exposure = exposure});
                 if (sky)
                 {
                     // Scenes are in metres; the atmosphere in kilometres, measured from the ground at y = 0.
@@ -999,7 +1017,7 @@ int main(int argc, char** argv)
                     view->gpu().setSkyPass(false);
                     if (!renderDebug || !renderDebug->active())
                     {
-                        const float unexpose = sun.exposure > 0.0F ? 1.0F / sun.exposure : 1.0F;
+                        const float unexpose = exposure > 0.0F ? 1.0F / exposure : 1.0F;
                         clear = {sun.background.r * unexpose, sun.background.g * unexpose, sun.background.b * unexpose,
                                  1.0F};
                     }
@@ -1007,6 +1025,11 @@ int main(int argc, char** argv)
                 view->gpu().setView(device.frameSlot(), frame, frustum);
                 const Meow2::Renderer::GraphResource hdr =
                     view->gpu().addPasses(graph, device.frameSlot(), nullptr, sceneColor, depthTexture, clear);
+                if (adapting && !(renderDebug && renderDebug->active()))
+                {
+                    autoExposure->addPasses(graph, device.frameSlot(), hdr, sceneColor, swapchain->width(),
+                                            swapchain->height(), exposure);
+                }
                 if (grid && Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_gridSetting))
                 {
                     grid->addPasses(graph, device.frameSlot(), frame, hdr, sceneColor, view->gpu().depthResource(),
@@ -1025,7 +1048,7 @@ int main(int argc, char** argv)
                         Meow2::Renderer::sortSprites(sprites, camera.position,
                                                      Meow2::Math::rotate(camera.rotation, Meow2::Math::c_forward));
                         spritePass->addPass(graph, device.frameSlot(), frame.viewProjection, sprites,
-                                            sun.exposure > 0.0F ? 1.0F / sun.exposure : 1.0F, hdr, sceneColor,
+                                            exposure > 0.0F ? 1.0F / exposure : 1.0F, hdr, sceneColor,
                                             view->gpu().depthResource(), depthTexture);
                     }
                 }

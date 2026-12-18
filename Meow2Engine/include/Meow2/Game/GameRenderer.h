@@ -9,6 +9,7 @@
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Graphics/Renderer/AutoExposure.h>
 #include <Meow2/Graphics/Renderer/DebugLines.h>
 #include <Meow2/Graphics/Renderer/DepthPositionView.h>
 #include <Meow2/Graphics/Renderer/FrameCapture.h>
@@ -28,6 +29,7 @@
 #include <Meow2/Scene/Environment.h>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -52,6 +54,7 @@ struct RenderStats
     std::uint32_t meshes = 0;           ///< GPU meshes.
     std::uint32_t materials = 0;        ///< Materials.
     std::uint32_t textures = 0;         ///< Textures.
+    std::uint32_t lights = 0;           ///< Point and spot lights that are on (before culling).
     bool meshlets = false;              ///< Drawn through the meshlet path (mesh shaders), else the indirect one.
 };
 
@@ -388,6 +391,8 @@ private:
         std::uint32_t maskWidth = 0;                                  ///< The mask's size.
         std::uint32_t maskHeight = 0;
         ViewportOverlay overlay;                                  ///< setOverlay().
+        std::unique_ptr<Renderer::AutoExposure> autoExposure;     ///< Made when the scene first asks for it.
+        float exposure = 1.0F;                                    ///< What its frame is drawn with, all included.
         std::vector<GameUi::UiQuad> ui;                           ///< setUi().
         std::unique_ptr<Renderer::DebugLines> debugLines;         ///< Draws its world shapes; made on first use.
         std::unique_ptr<Renderer::DebugLines> screenLines;        ///< Draws its screen shapes; made with debugLines.
@@ -444,7 +449,9 @@ private:
     bool m_twoD = false;                                ///< A 2D scene (setEnvironment()): no sky, the background.
     Math::Color m_background{0.19F, 0.3F, 0.47F, 1.0F}; ///< A 2D scene's background (setEnvironment()).
     float m_exposure = 1.0F;                            ///< Before the tone curve.
-    std::vector<Viewport> m_viewports;                  ///< By ViewportId.
+    std::optional<Renderer::AutoExposureSettings> m_autoExposure; ///< Set: each viewport adapts (3D scenes).
+    std::chrono::steady_clock::time_point m_lastFrame = std::chrono::steady_clock::now(); ///< renderFrame()'s last run.
+    std::vector<Viewport> m_viewports;                                                    ///< By ViewportId.
 
     Renderer::DrawPipelines m_pickPipelines{}; ///< psPick, in the current GPU scene.
     Renderer::DrawPipelines m_maskPipelines{}; ///< psSelectionMask, in the current GPU scene.
@@ -467,6 +474,7 @@ private:
     std::vector<std::uint32_t> m_selectedSprites;                ///< setSelectedSprites(), sorted.
     std::vector<Renderer::SpriteQuad> m_sortedSprites;           ///< What a view sees, sorted for its camera (reused).
     std::optional<ViewportId> m_debugViewport;                   ///< setDebugViewport().
+    bool m_warnedLights = false;                                 ///< Said that a view has too many lights.
     bool m_gridOn = false;                                       ///< setGrid().
     std::unique_ptr<Renderer::FrameCapture> m_capture;           ///< The frame capture (F9).
 

@@ -382,13 +382,18 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 **Depends on:** M6, M7
 
 - ✅ **Materials and textures** (owner request 2026-11-28, pulled forward) — #246 / PR #247: `.m2material` files and material instances (Unreal-style, on the PBR shader), per-slot overrides on MeshRenderer, texture import settings, a material editor and texture viewer window per asset; a node graph later
-- **More shadows** (cascaded sun shadows with a static cache are in M6, #203): shadow casters through the meshlet path, hardware comparison samplers, point and spot light shadows (with lights in the editor), virtual shadow maps if needed
+- **Lights and shadows** (owner request 2026-12-18), planned as four PRs:
+  - ✅ **PR 1 Lights, tiled rendering and automatic exposure** — #300 / PR #301: the `Light` component (point, spot) in the editor, scripts, MCP and glTF files; tiled light culling for deferred, forward (Forward+) and blended surfaces; exposure from a luminance histogram
+  - **PR 2 Shadow maps with soft penumbras**: spot and point light shadows in one atlas, static casters cached; penumbras that widen with distance (PCSS), for the sun too
+  - **PR 3 Ray-traced shadows**: optional, on both backends, with a denoiser (approval needed) and the shadow maps as the fallback; motion vectors
+  - **PR 4 DDGI**: our own probe-based indirect light
+  - Later: FSR and DLSS behind one upscaler step (approval needed)
+- **More shadows** (cascaded sun shadows with a static cache are in M6, #203): shadow casters through the meshlet path, hardware comparison samplers, virtual shadow maps if needed
 - **Inferred mobility**: static or movable from the components (rigid bodies, animation, scripts that write transforms, a movable parent), a runtime demotion when a "static" object moves anyway (logged in Debug), an optional override; used by every cache (shadows, ray-tracing BVH, baked data)
 - Animation: skinning, morph targets, an animation system (Renderer's M6 player only poses nodes)
 - **Live2D-style 2D animation**, our own (owner decisions 2026-11-29 and 2026-12-05, moved here from M9): layered 2D meshes that deform with parameters (breathing, blinking, head turns) and bones, edited in the editor; no Cubism SDK
 - Compression: Draco and meshopt meshes, Basis Universal textures
 - `KHR_materials_*` extensions (clearcoat, transmission, sheen, …)
-- **Automatic exposure** (eye adaptation; owner request 2026-11-26): the exposure follows the scene's brightness over time, from a luminance histogram, with the scene's exposure as a compensation
 - **Virtual texturing** (megatexture-style), only if a game needs it (owner question 2026-11-29): huge unique textures split into tiles and streamed in at the detail the camera needs, through a feedback pass, a page table and a tile cache; for 3D terrain and large hand-painted 2D worlds. 2D level streaming (M9) comes first
 - HZB occlusion culling, HDR output, async compute, ray tracing (PIX and Nsight for the ray-tracing pipeline)
 
@@ -464,3 +469,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-14 — M13 PR 2: Meow2Player runs a package, the shared Game subsystem and C# compiled when packing (#294 / PR #295).
 - 2026-12-15 — M13 PR 3: the editor exports a game folder that runs with nothing installed (#296 / PR #297).
 - 2026-12-18 — M13 done (0.14.0): Windows installers for exported games, built with WiX (#298 / PR #299).
+- 2026-12-18 — M14: lights and shadows planned as four PRs (owner decisions: tiled deferred and Forward+, automatic exposure, soft penumbras, ray-traced shadows, DDGI; FSR and DLSS later); PR 1 done (#300 / PR #301).

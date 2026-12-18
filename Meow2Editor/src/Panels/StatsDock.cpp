@@ -168,12 +168,13 @@ void StatsDock::show(const QJsonObject& stats)
         }
         m_gpu->setText(gpu);
         m_scene->setText(
-            u"Entities %1   Instances %2\nMeshes %3   Materials %4   Textures %5\nDrawn through the %6 path"_s
+            u"Entities %1   Instances %2\nMeshes %3   Materials %4   Textures %5\nLights %6   Drawn through the %7 path"_s
                 .arg(static_cast<qint64>(stats.value(u"entities").toDouble()))
                 .arg(static_cast<qint64>(stats.value(u"instances").toDouble()))
                 .arg(static_cast<qint64>(stats.value(u"meshes").toDouble()))
                 .arg(static_cast<qint64>(stats.value(u"materials").toDouble()))
                 .arg(static_cast<qint64>(stats.value(u"textures").toDouble()))
+                .arg(static_cast<qint64>(stats.value(u"lights").toDouble()))
                 .arg(stats.value(u"drawPath").toString()));
     }
     else

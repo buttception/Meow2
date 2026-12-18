@@ -10,6 +10,7 @@
 #include <Meow2/Math/Camera.h>
 #include <Meow2/Math/Color.h>
 #include <Meow2/Math/Types.h>
+#include <Meow2/Scene/Light.h>
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
@@ -83,6 +84,14 @@ struct EnumNames<Mobility>
 {
     /// @brief By value.
     static constexpr std::array<std::string_view, 3> c_names{"auto", "static", "movable"};
+};
+
+/// @brief Names of LightType's values.
+template <>
+struct EnumNames<LightType>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 2> c_names{"point", "spot"};
 };
 
 /// @brief One field of a component: its name in files, its type, and functions that read and write it in a

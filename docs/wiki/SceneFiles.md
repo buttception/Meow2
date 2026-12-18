@@ -24,6 +24,7 @@ sunAzimuth = 30.0
 sunColor = [1.0, 1.0, 1.0, 1.0]
 sunIntensity = 3.0
 exposure = 1.0
+autoExposure = false
 
 [[entity]]
 id = "019a7c2e-41d0-8000-8140-3f2a9c11d5e1"

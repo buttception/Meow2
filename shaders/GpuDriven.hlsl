@@ -91,6 +91,55 @@ void csScatter(uint3 id : SV_DispatchThreadID)
     infos.Store<InstanceInfo>(update.slot * sizeof(InstanceInfo), info);
 }
 
+/// Marks the point and spot lights that touch each screen tile: one thread per tile tests every light's sphere against
+/// the tile's four side planes and writes a bit per light. Depth isn't tested here: each pixel also looks up its depth
+/// bin (Lighting.hlsli), which is finer than a tile's depth range and works for blended surfaces too.
+/// g_push.frameBuffer: the frame's FrameConstants; g_push.userData: the writable tile masks.
+[numthreads(8, 8, 1)]
+void csCullLights(uint3 id : SV_DispatchThreadID)
+{
+    const FrameConstants frame = frameConstants();
+    const uint2 size = uint2(frame.viewport.xy);
+    if (any(id.xy * MEOW2_LIGHT_TILE_SIZE >= size))
+    {
+        return;
+    }
+    // The tile's edges in clip space (x right, y up), and the planes through them: a point is inside the left one when
+    // clip.x >= left × clip.w, which is linear in the position, so each plane is a combination of the matrix's columns.
+    // That holds for perspective and orthographic cameras alike.
+    const float2 low = float2(id.xy * MEOW2_LIGHT_TILE_SIZE) * frame.viewport.zw * 2.0 - 1.0;
+    const float2 high = float2((id.xy + 1) * MEOW2_LIGHT_TILE_SIZE) * frame.viewport.zw * 2.0 - 1.0;
+    const float4x4 columns = transpose(MEOW2_ROWS(frame, viewProjectionRelative));
+    float4 planes[4] = {columns[0] - low.x * columns[3], high.x * columns[3] - columns[0],
+                        columns[1] + high.y * columns[3], -low.y * columns[3] - columns[1]};
+    [unroll]
+    for (uint p = 0; p < 4; ++p)
+    {
+        planes[p] /= length(planes[p].xyz);
+    }
+
+    RWByteAddressBuffer tiles = ResourceDescriptorHeap[g_push.userData];
+    const uint tile = (id.y * frame.lightTilesWide + id.x) * frame.lightTileWords;
+    for (uint word = 0; word < frame.lightTileWords; ++word)
+    {
+        uint mask = 0;
+        const uint end = min(frame.lightCount, word * 32 + 32);
+        for (uint i = word * 32; i < end; ++i)
+        {
+            const LightData light = loadElement<LightData>(frame.lightBuffer, i);
+            // A spot's sphere is fitted round its cone; its radius is in color.w.
+            const float4 center = float4(light.bounds.xyz - frame.cameraPosition.xyz, 1.0);
+            const float nearest = min(min(dot(planes[0], center), dot(planes[1], center)),
+                                      min(dot(planes[2], center), dot(planes[3], center)));
+            if (nearest >= -light.color.w)
+            {
+                mask |= 1u << (i & 31);
+            }
+        }
+        tiles.Store((tile + word) * 4, mask);
+    }
+}
+
 /// How much an instance's world matrix scales each local axis: the lengths of its first three rows.
 float3 axisScales(Instance instance)
 {
@@ -625,10 +674,11 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
     surface.emissive = emissive;
     surface.normal = normal;
     surface.position = input.worldPosition;
+    surface.pixel = uint2(input.position.xy);
     const LightTerms terms = lightSurface(frame, surface);
     const float3 view = terms.view;
-    const float3 color = (terms.sunDiffuse + terms.sunSpecular + terms.ambientDiffuse + terms.ambientSpecular + emissive) *
-                         frame.sunColor.w; // exposure, in linear light: the tone curve is its own pass (ToneMap.hlsl)
+    // Exposed, in linear light: the tone curve is its own pass (ToneMap.hlsl).
+    const float3 color = sumLight(frame, surface, terms);
 #if DEBUG_VIEW == 1
     // Debug views: one property instead of the shaded colour. Written as display values; the debug tone-map pass shows
     // them without the tone curve. Lighting views keep the exposure, like the scene.
@@ -698,12 +748,37 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
                                                                   visibilitySmithGgx(terms.nDotL, terms.nDotV, terms.alpha)) *
                                    terms.sun * terms.nDotL +
                                terms.skyDiffuse * occlusion;
-            return float4(lit * frame.sunColor.w, 1.0);
+            LightTerms local = terms;
+            addLocalLights(frame, surface, float3(1.0, 1.0, 1.0), float3(0.04, 0.04, 0.04), local);
+            return float4((lit + local.localDiffuse + local.localSpecular) * frame.sunColor.w, 1.0);
         }
         case MEOW2_DEBUG_VIEW_DIFFUSE:
-            return float4((terms.sunDiffuse + terms.ambientDiffuse) * frame.sunColor.w, 1.0);
+            return float4((terms.sunDiffuse + terms.ambientDiffuse + terms.localDiffuse) * frame.sunColor.w, 1.0);
         case MEOW2_DEBUG_VIEW_SPECULAR:
-            return float4((terms.sunSpecular + terms.ambientSpecular) * frame.sunColor.w, 1.0);
+            return float4((terms.sunSpecular + terms.ambientSpecular + terms.localSpecular) * frame.sunColor.w, 1.0);
+        case MEOW2_DEBUG_VIEW_LIGHTS:
+        {
+            // What addLocalLights() loops over at this pixel: the tile's lights within its depth bin's range.
+            uint count = 0;
+            if (frame.lightCount != 0)
+            {
+                const uint range = lightBinRange(frame, surface.position);
+                const uint first = range & 0xFFFF;
+                const uint last = range >> 16;
+                for (uint word = first / 32; first <= last && word <= last / 32; ++word)
+                {
+                    count += countbits(lightMask(frame, surface.pixel, word, first, last));
+                }
+            }
+            // Grey for none, then blue (1) through green (8) and yellow to red (24 or more).
+            const float3 steps[4] = {float3(0.1, 0.3, 1.0), float3(0.1, 0.8, 0.3), float3(1.0, 0.9, 0.2),
+                                     float3(1.0, 0.15, 0.1)};
+            const float heat = saturate((float(count) - 1.0) / 23.0) * 3.0;
+            const uint step = min(uint(heat), 2u);
+            const float3 shown =
+                count == 0 ? float3(0.15, 0.15, 0.15) : lerp(steps[step], steps[step + 1], heat - float(step));
+            return float4(shown * (0.5 + 0.5 * saturate(dot(normal, view))), 1.0);
+        }
         case MEOW2_DEBUG_VIEW_CASCADES:
         {
             if (frame.shadowBuffer == 0)

@@ -190,7 +190,7 @@ TEST(BindlessLayout, InstanceRecordsMatchTheShaders)
     EXPECT_EQ(sizeof(InstanceUpdate), 112U);
     EXPECT_EQ(offsetof(InstanceUpdate, world0), 16U);
     EXPECT_EQ(offsetof(InstanceUpdate, previous0), 64U);
-    EXPECT_EQ(sizeof(FrameConstants), 480U);
+    EXPECT_EQ(sizeof(FrameConstants), 512U);
     EXPECT_EQ(offsetof(FrameConstants, viewProjectionRelative), 416U);
     EXPECT_EQ(offsetof(CullConstants, instanceInfoBuffer), offsetof(CullConstants, mobility) + 4U);
 }

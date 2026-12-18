@@ -4,10 +4,12 @@
 
 #include "Editing/CameraIcons.h"
 #include "Editing/EntityIcons.h"
+#include "Editing/LightIcons.h"
 #include "EditorTestRig.h"
 
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Scene/Camera.h>
+#include <Meow2/Scene/Light.h>
 
 #include <gtest/gtest.h>
 
@@ -136,6 +138,80 @@ TEST(CameraIcons, ClickPicksTheNearest)
     EXPECT_FALSE(Meow2::Editor::pickIcon(view, {}, c_width / 2.0F, c_height / 2.0F)) << "no icons";
 }
 
+// #300: a light's icon shows which kind it is and whether it's on, and its reach in metres when selected.
+TEST(LightIcons, ShowKindStateAndReach)
+{
+    namespace Scene = Meow2::Scene;
+    const auto farthest = [](const Meow2::Editor::IconShape& shape)
+    {
+        float reached = 0.0F;
+        for (const auto& [a, b] : shape.selectedLines)
+        {
+            reached = std::max({reached, distance(a, {}), distance(b, {})});
+        }
+        return reached;
+    };
+    const Meow2::Editor::IconShape point = Meow2::Editor::lightIconShape({.range = 7.0F});
+    EXPECT_NEAR(farthest(point), 7.0F, 1e-3F);
+    EXPECT_FALSE(point.fills.empty()) << "on";
+    EXPECT_TRUE(Meow2::Editor::lightIconShape({.enabled = false}).fills.empty()) << "off";
+
+    const Meow2::Editor::IconShape spot = Meow2::Editor::lightIconShape(
+        {.type = Scene::LightType::Spot, .range = 7.0F, .innerAngle = 10.0F, .outerAngle = 30.0F});
+    EXPECT_NEAR(farthest(spot), 7.0F, 1e-3F);
+    for (const auto& [a, b] : spot.selectedLines)
+    {
+        EXPECT_GE(std::min(a.z, b.z), 0.0F) << "a cone along +Z";
+        EXPECT_LE(std::hypot(b.x, b.y), 3.5F + 1e-3F) << "as wide as the outer angle: 7 m x sin 30";
+    }
+}
+
+// #300: light.create makes both kinds, in one undoable step; the Inspector's fields are the Light's.
+TEST_F(EntityIconsTest, LightCommands)
+{
+    namespace Scene = Meow2::Scene;
+    ASSERT_TRUE(m_world.buildDefaultScene(nullptr));
+    Scene::Scene& scene = m_world.scene();
+    const auto lights = [&scene]
+    {
+        return scene.registry().view<Scene::Light>().size();
+    };
+    const auto create = [this](const QJsonObject& parameters)
+    {
+        return m_commands.execute(u"light.create", parameters);
+    };
+    const auto entityOf = [&scene](const QString& id)
+    {
+        return *scene.find(Meow2::EntityId{*Meow2::Uuid::parse(id.toStdString())});
+    };
+
+    const QString spot = create({{u"kind"_s, u"spot"_s}}).value().toObject().value(u"id").toString();
+    m_world.update(nullptr);
+    const entt::entity entity = entityOf(spot);
+    EXPECT_EQ(scene.registry().get<Scene::Light>(entity).type, Scene::LightType::Spot);
+    const Math::Mat4& matrix = scene.registry().get<Scene::WorldTransform>(entity).matrix;
+    EXPECT_NEAR(matrix._32, -1.0F, 1e-5F) << "shines down";
+    EXPECT_FLOAT_EQ(matrix._42, 3.0F);
+
+    const auto child = create({{u"kind"_s, u"point"_s}, {u"name"_s, u"Bulb"_s}, {u"parent"_s, spot}});
+    ASSERT_TRUE(child);
+    EXPECT_EQ(lights(), 2U);
+    ASSERT_TRUE(m_commands.execute(
+        u"component.setField",
+        {{u"id"_s, spot}, {u"component"_s, u"Light"_s}, {u"field"_s, u"intensity"_s}, {u"value"_s, 25.0}}));
+    EXPECT_FLOAT_EQ(scene.registry().get<Scene::Light>(entity).intensity, 25.0F);
+
+    for (int i = 0; i < 3; ++i)
+    {
+        ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    }
+    EXPECT_EQ(lights(), 0U);
+    ASSERT_TRUE(m_commands.execute(u"edit.redo"));
+    EXPECT_EQ(lights(), 1U);
+    EXPECT_FALSE(create({{u"kind"_s, u"laser"_s}}));
+    EXPECT_FALSE(create({{u"kind"_s, u"point"_s}, {u"parent"_s, u"nonsense"_s}}));
+}
+
 // The scene's cameras get icons with nothing added to them; another kind of invisible object is one add() away.
 TEST_F(EntityIconsTest, EveryCameraGetsOneAndKindsCanBeAdded)
 {
@@ -144,7 +220,7 @@ TEST_F(EntityIconsTest, EveryCameraGetsOneAndKindsCanBeAdded)
     Meow2::Scene::Scene& scene = m_world.scene();
     Meow2::Editor::EntityIcons icons;
     Meow2::Editor::registerDefaultIcons(icons);
-    EXPECT_EQ(icons.kinds(), std::vector<std::string>{"Camera"});
+    EXPECT_EQ(icons.kinds(), (std::vector<std::string>{"Camera", "Light"}));
 
     const std::size_t cameras = scene.registry().view<Meow2::Scene::Camera>().size();
     ASSERT_GT(cameras, 0U) << "the default scene has a main camera";

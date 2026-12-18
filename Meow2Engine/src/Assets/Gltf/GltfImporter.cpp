@@ -444,6 +444,24 @@ ImportedCamera importCamera(const cgltf_camera& camera)
     return out;
 }
 
+/// @brief A point or spot light in the engine's terms (ImportedLight says what's kept as it is).
+ImportedLight importLight(const cgltf_light& light)
+{
+    // A light without a range is infinite in glTF. Ours ends where it would add next to nothing to the picture.
+    constexpr float c_faintest = 0.02F;
+    constexpr float c_longestRange = 1000.0F;
+    ImportedLight out;
+    out.name = light.name != nullptr ? light.name : "";
+    out.spot = light.type == cgltf_light_type_spot;
+    out.color = Math::Color{light.color[0], light.color[1], light.color[2], 1.0F};
+    out.intensity = std::max(light.intensity, 0.0F);
+    out.range =
+        light.range > 0.0F ? light.range : std::clamp(std::sqrt(out.intensity / c_faintest), 0.1F, c_longestRange);
+    out.innerAngle = light.spot_inner_cone_angle;
+    out.outerAngle = light.spot_outer_cone_angle;
+    return out;
+}
+
 /// @brief An animation's translation, rotation and scale channels on nodes of the imported scene, in left-handed space.
 ///        Weights (morph targets) and channels on other nodes are skipped.
 /// @return The animation, or nothing if no channel is left.
@@ -649,6 +667,10 @@ Result<ImportedModel> importGltf(const FileSystem::FileSystem& files, std::strin
     ImportedModel model;
     for (std::size_t i = 0; i < data->extensions_required_count; ++i)
     {
+        if (std::string_view{data->extensions_required[i]} == "KHR_lights_punctual")
+        {
+            continue; // imported below
+        }
         model.warnings.push_back(std::format("requires {}, which is ignored", data->extensions_required[i]));
     }
 
@@ -769,6 +791,7 @@ Result<ImportedModel> importGltf(const FileSystem::FileSystem& files, std::strin
     // Our index of each of the file's nodes in the imported scene (-1: not in it), for cameras and animations.
     std::vector<std::int32_t> nodeIndexOf(data->nodes_count, -1);
     std::vector<std::int32_t> cameraIndexOf(data->cameras_count, -1);
+    std::vector<std::int32_t> lightIndexOf(data->lights_count, -1);
     for (auto root = roots.rbegin(); root != roots.rend(); ++root)
     {
         stack.emplace_back(*root, -1);
@@ -803,6 +826,22 @@ Result<ImportedModel> importGltf(const FileSystem::FileSystem& files, std::strin
                 model.cameras.push_back(importCamera(*node->camera));
             }
             out.camera = cameraIndexOf[fileCamera];
+        }
+        if (node->light != nullptr &&
+            (node->light->type == cgltf_light_type_point || node->light->type == cgltf_light_type_spot))
+        {
+            const auto fileLight = static_cast<std::size_t>(node->light - data->lights);
+            if (lightIndexOf[fileLight] < 0)
+            {
+                lightIndexOf[fileLight] = static_cast<std::int32_t>(model.lights.size());
+                model.lights.push_back(importLight(*node->light));
+            }
+            out.light = lightIndexOf[fileLight];
+        }
+        else if (node->light != nullptr)
+        {
+            model.warnings.push_back(std::format(
+                "node '{}': its directional light is skipped; the sun is set in the scene's settings", out.name));
         }
         const auto index = static_cast<std::int32_t>(model.nodes.size());
         nodeIndexOf[static_cast<std::size_t>(node - data->nodes)] = index;

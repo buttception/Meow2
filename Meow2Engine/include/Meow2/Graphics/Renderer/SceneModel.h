@@ -120,6 +120,11 @@ std::vector<entt::entity> instantiateModel(Scene::Scene& scene, Scene::Transform
                                            const Assets::ImportedModel& model, std::span<const AssetId> meshIds,
                                            entt::entity parent = entt::null);
 
+/// @brief Every enabled Light with a WorldTransform, for GpuScene::setLights(). The transform's scale is ignored.
+/// @param scene The scene, after TransformHierarchy::update(). Not changed (see gatherInstances()).
+/// @param out   Cleared, then filled.
+void gatherLights(Scene::Scene& scene, std::vector<LightDesc>& out);
+
 /// @brief One InstanceDesc per part of every entity with a MeshRenderer and a WorldTransform, in a stable order (the
 ///        component storage's), so GpuScene::setInstances() keeps each part in the same slot from call to call.
 /// @param scene  The scene, after TransformHierarchy::update(). Not changed (non-const: EnTT views of const

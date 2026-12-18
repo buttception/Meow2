@@ -19,6 +19,7 @@ struct Surface
     float3 emissive;  ///< Emitted light, linear.
     float3 normal;    ///< Unit shading normal, facing the viewer's side.
     float3 position;  ///< In the instances' space (camera relative).
+    uint2 pixel;      ///< The pixel it's seen at: picks the tile its point and spot lights are listed in.
 };
 
 /// The parts of a pixel's light, before exposure; the sum (plus emissive) is its colour. Debug views show them apart.
@@ -28,6 +29,8 @@ struct LightTerms
     float3 sunSpecular;    ///< Sunlight reflected off it.
     float3 ambientDiffuse; ///< Light from the surroundings, entering.
     float3 ambientSpecular; ///< Light from the surroundings, reflected.
+    float3 localDiffuse;   ///< Light from point and spot lights, entering.
+    float3 localSpecular;  ///< Light from point and spot lights, reflected.
     float3 sun;            ///< The sun's light reaching the ground (after the atmosphere).
     float3 skyDiffuse;     ///< The surroundings' diffuse light in the normal's direction, before the surface's colour.
     float3 view;           ///< Unit vector towards the camera.
@@ -178,6 +181,95 @@ float sunShadow(FrameConstants frame, float3 position, float3 normal)
     return shadow;
 }
 
+/// The first and last light (low and high 16 bits) that reach a point's slice of view depth.
+uint lightBinRange(FrameConstants frame, float3 position)
+{
+    const float viewZ = mul(float4(position, 1.0), MEOW2_ROWS(frame, view)).z;
+    const float bin = viewZ * frame.lightBinScale;
+    if (bin >= float(MEOW2_LIGHT_BINS))
+    {
+        return MEOW2_LIGHT_BIN_EMPTY; // past the farthest light's reach
+    }
+    return heapBuffer(frame.lightBuffer).Load(MEOW2_LIGHT_BIN_OFFSET + uint(max(bin, 0.0)) * 4);
+}
+
+/// A tile's lights among 32 × word onwards, without those outside the range a depth bin gives.
+uint lightMask(FrameConstants frame, uint2 pixel, uint word, uint first, uint last)
+{
+    const uint2 tile = pixel / MEOW2_LIGHT_TILE_SIZE;
+    const uint index = (tile.y * frame.lightTilesWide + tile.x) * frame.lightTileWords + word;
+    uint mask = heapBuffer(frame.lightTiles).Load(index * 4);
+    const uint base = word * 32;
+    if (first > base)
+    {
+        mask &= 0xFFFFFFFFu << (first - base);
+    }
+    if (last < base + 31)
+    {
+        mask &= 0xFFFFFFFFu >> (base + 31 - last);
+    }
+    return mask;
+}
+
+/// A light's brightness at a distance (squared): the inverse square law, faded smoothly to nothing at the light's range
+/// (Karis 2013), so culling by range can't show.
+float lightFalloff(float distance2, float range)
+{
+    const float ratio = distance2 / (range * range);
+    const float window = saturate(1.0 - ratio * ratio);
+    return window * window / max(distance2, 1e-4); // closer than 1 cm counts as 1 cm: no infinite light
+}
+
+/// Adds the point and spot lights that reach a surface: the sun's maths, each with its own direction and falloff.
+void addLocalLights(FrameConstants frame, Surface surface, float3 diffuseColor, float3 f0, inout LightTerms terms)
+{
+    terms.localDiffuse = 0.0;
+    terms.localSpecular = 0.0;
+    if (frame.lightCount == 0)
+    {
+        return;
+    }
+    const uint range = lightBinRange(frame, surface.position);
+    const uint first = range & 0xFFFF;
+    const uint last = range >> 16;
+    if (first > last)
+    {
+        return;
+    }
+    for (uint word = first / 32; word <= last / 32; ++word)
+    {
+        uint mask = lightMask(frame, surface.pixel, word, first, last);
+        while (mask != 0)
+        {
+            const uint bit = firstbitlow(mask);
+            mask &= mask - 1; // drops that bit
+            const LightData light = loadElement<LightData>(frame.lightBuffer, word * 32 + bit);
+            const float3 toLight = light.position.xyz - surface.position;
+            const float distance2 = dot(toLight, toLight);
+            const float3 direction = toLight / sqrt(max(distance2, 1e-8));
+            const float nDotL = saturate(dot(surface.normal, direction));
+            float brightness = lightFalloff(distance2, light.position.w) * nDotL;
+            if (light.direction.w > -1.5)
+            {
+                const float cone =
+                    saturate((dot(-direction, light.direction.xyz) - light.direction.w) * light.bounds.w);
+                brightness *= cone * cone;
+            }
+            if (brightness <= 0.0)
+            {
+                continue;
+            }
+            const float3 halfway = normalize(terms.view + direction);
+            const float nDotH = saturate(dot(surface.normal, halfway));
+            const float3 fresnel = fresnelSchlick(f0, saturate(dot(terms.view, halfway)));
+            const float3 arriving = light.color.rgb * brightness;
+            terms.localDiffuse += (1.0 - fresnel) * diffuseColor / c_pi * arriving;
+            terms.localSpecular += fresnel * distributionGgx(nDotH, terms.alpha) *
+                                   visibilitySmithGgx(nDotL, terms.nDotV, terms.alpha) * arriving;
+        }
+    }
+}
+
 /// Lights a surface: Cook-Torrance, Lambert diffuse for the light that enters the surface, GGX specular for what
 /// reflects off it. Metals have no diffuse and tint their reflection; dielectrics reflect 4 % at normal incidence.
 LightTerms lightSurface(FrameConstants frame, Surface surface)
@@ -211,6 +303,7 @@ LightTerms lightSurface(FrameConstants frame, Surface surface)
     terms.sun *= sunShadow(frame, surface.position, normal); // the sun's cascaded shadow maps
     terms.sunDiffuse = diffuse * terms.sun * terms.nDotL;
     terms.sunSpecular = specular * terms.sun * terms.nDotL;
+    addLocalLights(frame, surface, diffuseColor, f0, terms);
 
     // Ambient light from the surroundings. With a sky: image-based lighting, the split-sum approximation (Karis 2013)
     // - diffuse from the sky's spherical harmonics, specular from its environment map blurred for this roughness,
@@ -236,14 +329,19 @@ LightTerms lightSurface(FrameConstants frame, Surface surface)
     return terms;
 }
 
+/// Every light term and the emitted light, times the exposure.
+float3 sumLight(FrameConstants frame, Surface surface, LightTerms terms)
+{
+    const float3 color = terms.sunDiffuse + terms.sunSpecular + terms.ambientDiffuse + terms.ambientSpecular +
+                         surface.emissive + terms.localDiffuse + terms.localSpecular;
+    return color * frame.sunColor.w;
+}
+
 /// A surface's colour as the scene shows it: every light term and the emitted light, times the exposure. In linear
 /// light: the tone curve comes later, in its own pass (ToneMap.hlsl).
 float3 shadeSurface(FrameConstants frame, Surface surface)
 {
-    const LightTerms terms = lightSurface(frame, surface);
-    const float3 color =
-        terms.sunDiffuse + terms.sunSpecular + terms.ambientDiffuse + terms.ambientSpecular + surface.emissive;
-    return color * frame.sunColor.w;
+    return sumLight(frame, surface, lightSurface(frame, surface));
 }
 
 /// The position a pixel's depth stands for: the pixel's centre and its depth, back through the inverse of the

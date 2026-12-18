@@ -9,6 +9,7 @@
 #include <Meow2/Scene/Camera.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Environment.h>
+#include <Meow2/Scene/Light.h>
 
 #include <gtest/gtest.h>
 
@@ -187,7 +188,7 @@ TEST_F(SceneFileTest, EntitiesSortedAndOneBlockEach)
     }
     ASSERT_EQ(ids.size(), 2U);
     EXPECT_TRUE(std::ranges::is_sorted(ids)) << "IDs grow with creation time, so the text sorts the same way";
-    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 2\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
+    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 3\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
               std::string::npos)
         << text;
     EXPECT_NE(text.find("[entity.LocalTransform]\nposition = [1.5, 0.0, 0.25]\nrotation = [0.0, 0.0, 0.0, 1.0]\n"
@@ -394,7 +395,7 @@ TEST_F(SceneFileTest, TwoDSceneSetting)
     Scene::setEnvironment(*original.scene, environment);
     const std::string text = write(original);
     EXPECT_NE(text.find("mode = \"2d\""), std::string::npos) << text;
-    EXPECT_NE(text.find("Environment = 2"), std::string::npos) << text;
+    EXPECT_NE(text.find("Environment = 3"), std::string::npos) << text;
 
     const std::unique_ptr<World> loaded = load(text);
     EXPECT_TRUE(Scene::is2D(*loaded->scene));
@@ -405,5 +406,45 @@ TEST_F(SceneFileTest, TwoDSceneSetting)
     ASSERT_TRUE(Scene::hasEnvironment(*old->scene));
     EXPECT_FALSE(Scene::is2D(*old->scene)) << "an older file is a 3D scene";
     EXPECT_FLOAT_EQ(Scene::environment(*old->scene).sunElevation, 40.0F);
+}
+
+// #300: a Light's fields round-trip, and automatic exposure is a scene setting that's off in files from before it.
+TEST_F(SceneFileTest, LightsAndAutomaticExposure)
+{
+    World original{m_ids, m_jobs, m_registry};
+    const entt::entity lamp = original.scene->create("Lamp");
+    original.scene->registry().emplace<Scene::Light>(lamp, Scene::Light{.type = Scene::LightType::Spot,
+                                                                        .color = {1.0F, 0.5F, 0.25F, 1.0F},
+                                                                        .intensity = 40.0F,
+                                                                        .range = 12.5F,
+                                                                        .innerAngle = 15.0F,
+                                                                        .outerAngle = 35.0F,
+                                                                        .enabled = false});
+    const EntityId id = original.scene->idOf(lamp);
+    Scene::Environment environment;
+    environment.autoExposure = true;
+    environment.autoExposureMax = 4.0F;
+    Scene::setEnvironment(*original.scene, environment);
+    const std::string text = write(original);
+    EXPECT_NE(text.find("type = \"spot\""), std::string::npos) << text;
+
+    const std::unique_ptr<World> loaded = load(text);
+    const std::optional<entt::entity> found = loaded->scene->find(id);
+    ASSERT_TRUE(found);
+    const Scene::Light& light = loaded->scene->registry().get<Scene::Light>(*found);
+    EXPECT_EQ(light.type, Scene::LightType::Spot);
+    EXPECT_FLOAT_EQ(light.color.g, 0.5F);
+    EXPECT_FLOAT_EQ(light.intensity, 40.0F);
+    EXPECT_FLOAT_EQ(light.range, 12.5F);
+    EXPECT_FLOAT_EQ(light.innerAngle, 15.0F);
+    EXPECT_FLOAT_EQ(light.outerAngle, 35.0F);
+    EXPECT_FALSE(light.enabled);
+    EXPECT_TRUE(Scene::environment(*loaded->scene).autoExposure);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).autoExposureMax, 4.0F);
+
+    const std::unique_ptr<World> old = load("format = \"meow2.scene\"\nversion = 1\n[components]\nEnvironment = 2\n"
+                                            "[settings.Environment]\nexposure = 2.0\n");
+    EXPECT_FALSE(Scene::environment(*old->scene).autoExposure) << "an older scene looks as it did";
+    EXPECT_FLOAT_EQ(Scene::environment(*old->scene).exposure, 2.0F);
 }
 } // namespace Meow2::Assets

@@ -112,7 +112,7 @@ TEST_F(ComponentRegistryTest, FindsByNameAndAlias)
     EXPECT_EQ(m_registry.find("HitPoints"), m_registry.find("Health"));
     EXPECT_EQ(m_registry.find("Mana"), nullptr);
     EXPECT_NE(m_registry.find("Camera"), nullptr);
-    EXPECT_EQ(m_registry.components().size(), 5U);
+    EXPECT_EQ(m_registry.components().size(), 6U);
 }
 
 TEST_F(ComponentRegistryTest, MigratesUpAndDown)

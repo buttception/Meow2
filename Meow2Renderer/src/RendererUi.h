@@ -87,10 +87,13 @@ struct StatsActions
 /// @brief The sun, as the stats window's sliders set it. Plain data.
 struct SunControls
 {
-    float elevationDegrees = 35.0F;                   ///< Above the horizon: -10 (just set) to 90 (overhead).
-    float azimuthDegrees = 30.0F;                     ///< Around +Y from +Z (where glTF models face), towards +X.
-    float intensity = 3.0F;                           ///< The sun's illuminance in the scene's units.
-    float exposure = 1.0F;                            ///< Scales the final colour before the tone curve.
+    float elevationDegrees = 35.0F; ///< Above the horizon: -10 (just set) to 90 (overhead).
+    float azimuthDegrees = 30.0F;   ///< Around +Y from +Z (where glTF models face), towards +X.
+    float intensity = 3.0F;         ///< The sun's illuminance in the scene's units.
+    float exposure = 1.0F;          ///< Scales the final colour before the tone curve.
+    /// @brief The scene's environment as opened: the automatic exposure settings (of which only autoExposure has a
+    ///        control), kept so saving keeps them.
+    Scene::Environment environment{};
     Scene::SceneMode mode = Scene::SceneMode::ThreeD; ///< The scene's mode, kept so saving keeps it (no slider).
     Math::Color background{0.19F, 0.3F, 0.47F, 1.0F}; ///< A 2D scene's background, kept likewise.
 };

@@ -115,6 +115,7 @@ struct ImportedNode
     std::int32_t parent = -1; ///< Index into ImportedModel::nodes, always lower than this node's; -1 for a root.
     std::int32_t mesh = -1;   ///< Index into ImportedModel::meshes, or -1.
     std::int32_t camera = -1; ///< Index into ImportedModel::cameras, or -1.
+    std::int32_t light = -1;  ///< Index into ImportedModel::lights, or -1.
 };
 
 /// @brief A camera from the file. Like in glTF, it looks along its node's −Z; a viewer turns it to the engine's +Z.
@@ -127,6 +128,22 @@ struct ImportedCamera
     float halfHeight = 1.0F;  ///< Orthographic: half the visible height (glTF's `ymag`).
     float nearZ = 0.1F;       ///< Near plane.
     float farZ = 0.0F;        ///< Far plane; 0 for none (perspective without `zfar`). The renderer's depth is infinite.
+};
+
+/// @brief A point or spot light from the file (KHR_lights_punctual). Like a camera, a spot light shines along its
+/// node's
+///        −Z; instantiateModel() turns it to the engine's +Z. Plain data.
+///
+/// The file's directional lights aren't imported: the sun is a scene setting here (a warning says so).
+struct ImportedLight
+{
+    std::string name{};                        ///< From the file; may be empty.
+    bool spot = false;                         ///< A spot light, or a point light.
+    Math::Color color{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear RGB; alpha unused.
+    float intensity = 1.0F;                    ///< Candela in the file, used as scene units as they are.
+    float range = 0.0F;      ///< Metres; a file without a range gets the distance where the light fades to 0.02.
+    float innerAngle = 0.0F; ///< Spot: radians from the axis to the edge of full brightness.
+    float outerAngle = 0.0F; ///< Spot: radians from the axis to the edge of the cone.
 };
 
 /// @brief What an animation channel moves.
@@ -173,6 +190,7 @@ struct ImportedModel
     std::vector<ImportedSampler> samplers{};     ///< The file's samplers.
     std::vector<ImportedNode> nodes{};           ///< The default scene's nodes, parents before children.
     std::vector<ImportedCamera> cameras{};       ///< Cameras used by those nodes.
+    std::vector<ImportedLight> lights{};         ///< Point and spot lights used by those nodes.
     std::vector<ImportedAnimation> animations{}; ///< Animations of those nodes (translation, rotation, scale).
     std::vector<std::string> warnings{};         ///< What was skipped (points and lines, unknown extensions, …).
 };

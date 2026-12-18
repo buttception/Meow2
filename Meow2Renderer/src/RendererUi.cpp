@@ -148,7 +148,7 @@ Math::Vec3 sunDirection(const SunControls& sun)
 
 Scene::Environment environmentFrom(const SunControls& sun)
 {
-    Scene::Environment environment;
+    Scene::Environment environment = sun.environment; // what has no control keeps its value
     environment.sunElevation = sun.elevationDegrees;
     environment.sunAzimuth = sun.azimuthDegrees;
     environment.sunIntensity = sun.intensity;
@@ -160,6 +160,7 @@ Scene::Environment environmentFrom(const SunControls& sun)
 
 void applyEnvironment(const Scene::Environment& environment, SunControls& sun)
 {
+    sun.environment = environment;
     sun.elevationDegrees = environment.sunElevation;
     sun.azimuthDegrees = environment.sunAzimuth;
     sun.intensity = environment.sunIntensity;
@@ -254,6 +255,7 @@ StatsActions drawStatsWindow(const StatsInfo& info, const UiFonts& fonts, SunCon
         ImGui::SliderFloat("DIRECTION", &sun->azimuthDegrees, -180.0F, 180.0F, "%.0f deg");
         ImGui::SliderFloat("INTENSITY", &sun->intensity, 0.1F, 20.0F, "%.1f", ImGuiSliderFlags_Logarithmic);
         ImGui::SliderFloat("EXPOSURE", &sun->exposure, 0.1F, 8.0F, "%.2f", ImGuiSliderFlags_Logarithmic);
+        ImGui::Checkbox("AUTO EXPOSURE", &sun->environment.autoExposure);
     }
 
     // Section headers stay grey: ImGui gives them the colour of selected rows, which the theme makes red.

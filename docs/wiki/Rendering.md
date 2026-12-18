@@ -181,8 +181,9 @@ The task shader counts meshlets and triangles drawn; `GpuScene::meshletStats()` 
 Lights:
 - **The sun:** one directional light (`SceneLighting::sunDirection`, colour and intensity).
 - **The sky** ([below](#sky-and-image-based-lighting)): the sun's light reaches the ground through the atmosphere's transmittance, so it reddens as the sun sets, and the whole sky lights the scene. Without a `SkyAtmosphere`, a flat sky colour above and a ground colour below stand in for it.
+- **Point and spot lights** on entities, culled per screen tile: [Lights](Lights.md).
 
-The result is scaled by `exposure`, then goes through **Khronos PBR Neutral** tone mapping. That curve keeps colours as authored up to about 0.8 and rolls brighter light off to white, so a red material stays the red its author picked; ACES and other filmic curves shift hues. The swapchain's sRGB view does the final encoding.
+The result is scaled by `exposure` (fixed or [automatic](Lights.md#automatic-exposure)), then goes through **Khronos PBR Neutral** tone mapping. That curve keeps colours as authored up to about 0.8 and rolls brighter light off to white, so a red material stays the red its author picked; ACES and other filmic curves shift hues. The swapchain's sRGB view does the final encoding.
 
 ### Normal maps and tangents
 
@@ -314,11 +315,11 @@ The sun casts **cascaded shadow maps** (`GpuScene::setShadows()`, `shaders/Shado
 
 ## Not yet
 
-- Aerial perspective, clouds, a night sky; punctual lights from `KHR_lights_punctual`.
+- Aerial perspective, clouds, a night sky.
 - Cooking at import time (with M7's asset files) rather than on first load; BC6H for HDR images.
 - Rotated texture transforms don't rotate the tangent frame, so a rotated normal map is lit slightly wrong (rare in practice).
 - Exact MikkTSpace tangents (needs a library, with approval).
-- Shadows from other lights (point and spot lights come with the editor); contact shadows; soft shadows that widen with distance (PCSS) or virtual shadow maps; meshlets for shadow casters.
+- Shadows from [point and spot lights](Lights.md); contact shadows; soft shadows that widen with distance (PCSS) or virtual shadow maps; meshlets for shadow casters.
 - Occlusion culling of meshlets against a depth pyramid (HZB, M14); levels of detail; meshlets cooked into files with the mesh at import (M7) rather than built on load.
 
 ## Tests
