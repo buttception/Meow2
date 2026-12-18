@@ -134,11 +134,12 @@ The editor works on a **project folder**: the scenes, models and their `.meta` f
 | Command | Kind | Parameters | What it does |
 |---|---|---|---|
 | `project.open` | action | `path` (full folder path), `discard`, `scriptLanguage` | Opens a project, made if the folder doesn't exist and given `Assets/`, `Scenes/` and a project file if missing; starts a new scene in it. `scriptLanguage` (`lua`, `csharp`) is a new project's language, or an older one's that has none |
-| `project.info` | query | — | The project's folder, name, script language (null until chosen), start scene, and scripts in another language |
+| `project.info` | query | — | The project's folder, name, script language (null until chosen), start scene, game version, publisher, and scripts in another language |
 | `project.setScriptLanguage` | action | `language` | Chooses the project's one script language; only once ([Packaging](Packaging.md#one-script-language-per-project)) |
 | `project.setStartScene` | action | `path` | The scene a packed game starts in |
 | `project.pack` | action | `output`, `level` | Packs the project into one game package, `Builds/<name>.m2pak` by default ([Packaging](Packaging.md)) |
-| `project.export`, `project.exportState`, … | | | Export the project as a game folder; File → Export game… ([Packaging](Packaging.md#exporting-a-game)) |
+| `project.setGameDetails` | action | `version`, `publisher` | What the game's installer says ([Packaging](Packaging.md#the-windows-installer)) |
+| `project.export`, `project.exportState`, … | | | Export the project as a game folder, with an installer if wanted; File → Export game… ([Packaging](Packaging.md#exporting-a-game)) |
 | `scene.new` | action | `discard`, `mode` | A new, untitled scene: a main camera 8 m back on −Z, and daylight: the sun 55° high behind that camera, exposure 2.5 (`c_newSceneEnvironment`; the engine's own defaults read as dusk). `mode: "2d"` starts a [2D scene](Scenes2D.md) instead |
 | `scene.open` | action | `path`, `discard` | Opens a `.m2scene` of the project, with the models it uses |
 | `scene.save` | action | — | Saves to the scene's file; disabled for an untitled scene |

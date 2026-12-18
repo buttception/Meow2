@@ -332,6 +332,7 @@ int main(int argc, char** argv)
     Meow2::Editor::ExportCommands exportCommands{{.commands = commands,
                                                   .document = document,
                                                   .files = files,
+                                                  .ids = ids,
                                                   .log = appLog,
                                                   .playerFolder = Meow2::executablePath().parent_path()}};
 

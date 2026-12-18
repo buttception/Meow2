@@ -16,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -24,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 namespace
@@ -34,6 +36,7 @@ using Meow2::Packaging::GameExport;
 using Meow2::Packaging::GameExportDesc;
 using Meow2::Packaging::GameExportReport;
 using Meow2::Packaging::GameExportStage;
+using Meow2::Packaging::InstallerDetails;
 using Meow2::Packaging::PlayerChoice;
 using Meow2::Scripting::ScriptLanguage;
 
@@ -380,4 +383,114 @@ TEST(PlayerBuild, FindsTheBestPlayer)
     ASSERT_TRUE(real.has_value()) << std::format("{}", real.error());
     EXPECT_EQ(real->configuration, Meow2::c_configName);
     EXPECT_EQ(real->version, Meow2::getVersionString());
+}
+
+// #298 T1: names with characters that mean something to XML, WiX or Windows Installer are written as plain text.
+TEST(Installer, SourceEscapesNames)
+{
+    Meow2::UuidGenerator ids;
+    const Meow2::GameId id = ids.next<Meow2::IdKind::Game>();
+    const std::string source =
+        Meow2::Packaging::installerSource("Cat & [Co] $(x) $5", "games/A & B", {.version = "1.2.3", .id = id});
+    const auto has = [&](std::string_view text)
+    {
+        return source.find(text) != std::string::npos;
+    };
+    EXPECT_TRUE(
+        has("Package Name=\"Cat &amp; [Co] $$(x) $5\" Manufacturer=\"Cat &amp; [Co] $$(x) $5\" Version=\"1.2.3\""))
+        << source;
+    EXPECT_TRUE(has(std::format("UpgradeCode=\"{}\" Scope=\"perUser\"", id.uuid())));
+    EXPECT_TRUE(has("Target=\"[INSTALLFOLDER]Cat &amp; [\\[]Co[\\]] $$(x) $5.exe\"")) << source;
+    EXPECT_TRUE(has("A &amp; B"));
+    EXPECT_FALSE(has("A & B"));
+    const std::string published = Meow2::Packaging::installerSource("Cat", "game", {.publisher = "<\"Me\">", .id = id});
+    EXPECT_NE(published.find("Manufacturer=\"&lt;&quot;Me&quot;&gt;\""), std::string::npos) << published;
+}
+
+// #298 T2: a version is three numbers Windows Installer can store.
+TEST(Installer, ChecksVersions)
+{
+    for (const char* good : {"0.0.1", "1.0.0", "255.255.65535"})
+    {
+        EXPECT_TRUE(Meow2::Packaging::checkGameVersion(good)) << good;
+    }
+    for (const char* bad : {"", "1", "1.2", "1.2.", "1.2.3.4", "1.2.3 ", "v1.2.3", "-1.0.0", "1..0", "256.0.0",
+                            "0.256.0", "0.0.65536", "1.0.99999999999"})
+    {
+        EXPECT_FALSE(Meow2::Packaging::checkGameVersion(bad)) << bad;
+    }
+}
+
+// #298 T5: bad details are refused before anything is written.
+TEST_F(GameExportTest, RefusesABadInstaller)
+{
+    Meow2::UuidGenerator ids;
+    const Meow2::GameId id = ids.next<Meow2::IdKind::Game>();
+    for (const InstallerDetails& bad : {InstallerDetails{.version = "1.0", .id = id},
+                                        InstallerDetails{.publisher = "a\nb", .id = id}, InstallerDetails{}})
+    {
+        GameExportDesc what = desc();
+        what.installer = bad;
+        EXPECT_EQ(run(what).error().code, ErrorCode::InvalidArgument);
+    }
+    EXPECT_FALSE(fs::exists(m_root / "proj/Builds"));
+}
+
+// #298 T4: an installer beside the folder holds the same files; what the game wrote since isn't in it, and neither it
+//          nor a cancelled one leaves WiX's files behind.
+TEST_F(GameExportTest, BuildsAnInstaller)
+{
+    if (const Meow2::Result<fs::path> tool = Meow2::Packaging::findInstallerTool(); !tool)
+    {
+        GTEST_SKIP() << tool.error().message;
+    }
+    Meow2::UuidGenerator ids;
+    GameExportDesc what = desc();
+    what.name = "Cat & [Co] $(x)"; // everything an installer could trip over
+    what.installer = InstallerDetails{.version = "1.2.3", .publisher = "Cats", .id = ids.next<Meow2::IdKind::Game>()};
+    ASSERT_TRUE(run(desc()).has_value());
+    writeNative(what.folder / "Meow2Player.toml", "settings");
+    const Meow2::Result<GameExportReport> report = run(what);
+    ASSERT_TRUE(report.has_value()) << std::format("{}", report.error());
+    const fs::path builds = m_root / "proj/Builds";
+    EXPECT_TRUE(fs::equivalent(report->installer, builds / "Cat & [Co] $(x) 1.2.3.msi"));
+    EXPECT_TRUE(fs::exists(what.folder / "Meow2Player.toml"));
+    EXPECT_EQ(std::distance(fs::directory_iterator{builds}, fs::directory_iterator{}), 2) << "the folder and the .msi";
+
+    // An administrative install only unpacks the files: nothing is installed or registered.
+    const fs::path unpacked = m_root / "unpacked";
+    const std::string command = std::format("msiexec /a \"{}\" /qn TARGETDIR=\"{}\"", report->installer.string(),
+                                            fs::path{unpacked}.make_preferred().string());
+    ASSERT_EQ(std::system(command.c_str()), 0);
+    fs::path game;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator{unpacked})
+    {
+        if (entry.path().filename() == "Cat & [Co] $(x).exe")
+        {
+            game = entry.path().parent_path();
+        }
+    }
+    ASSERT_FALSE(game.empty());
+    EXPECT_FALSE(fs::exists(game / "Meow2Player.toml"));
+    std::size_t files = 0;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator{what.folder})
+    {
+        const fs::path relative = fs::relative(entry.path(), what.folder);
+        if (entry.is_regular_file() && relative != "Meow2Player.toml")
+        {
+            EXPECT_EQ(readNative(game / relative), readNative(entry.path())) << relative;
+            ++files;
+        }
+    }
+    EXPECT_GE(files, 5U);
+
+    Meow2::Result<std::unique_ptr<GameExport>> started = GameExport::start(m_files, what, m_log);
+    ASSERT_TRUE(started.has_value());
+    while ((*started)->progress().stage != GameExportStage::Installer && !(*started)->finished())
+    {
+        std::this_thread::yield();
+    }
+    (*started)->cancel();
+    EXPECT_EQ((*started)->wait().error().code, ErrorCode::Cancelled);
+    EXPECT_EQ(std::distance(fs::directory_iterator{builds}, fs::directory_iterator{}), 2);
 }

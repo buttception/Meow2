@@ -3,6 +3,7 @@
 
 #include "Meow2/Packaging/ProjectFile.h"
 
+#include "Meow2/Packaging/Installer.h"
 #include "Meow2/Platform/FileSystem/Package.h"
 
 #include <toml++/toml.h>
@@ -72,7 +73,9 @@ Result<ProjectFile> parseProjectFile(std::string_view text)
                                 c_projectFileVersion));
     }
     ProjectFile project{.name = std::string{table["name"].value_or(std::string_view{})},
-                        .startScene = std::string{table["startScene"].value_or(std::string_view{})}};
+                        .startScene = std::string{table["startScene"].value_or(std::string_view{})},
+                        .gameVersion = std::string{table["gameVersion"].value_or(std::string_view{})},
+                        .publisher = std::string{table["publisher"].value_or(std::string_view{})}};
     if (const std::optional<std::string_view> language = table["scriptLanguage"].value<std::string_view>())
     {
         project.scriptLanguage = Scripting::scriptLanguageFromId(*language);
@@ -90,6 +93,27 @@ Result<ProjectFile> parseProjectFile(std::string_view text)
                                 "'/' between folders, no '..')",
                                 project.startScene));
     }
+    if (!project.gameVersion.empty())
+    {
+        if (const Result<void> checked = checkGameVersion(project.gameVersion); !checked)
+        {
+            return fail(ErrorCode::ParseError, checked.error().message);
+        }
+    }
+    if (const Result<void> checked = checkPublisher(project.publisher); !checked)
+    {
+        return fail(ErrorCode::ParseError, checked.error().message);
+    }
+    if (const std::optional<std::string_view> id = table["gameId"].value<std::string_view>())
+    {
+        const Result<Uuid> uuid = Uuid::parse(*id);
+        const Result<GameId> gameId = uuid ? GameId::fromUuid(*uuid) : Unexpected<Error>{uuid.error()};
+        if (!gameId)
+        {
+            return fail(ErrorCode::ParseError, std::format("the project's gameId: {}", gameId.error().message));
+        }
+        project.gameId = *gameId;
+    }
     return project;
 }
 
@@ -106,6 +130,19 @@ std::string writeProjectFile(const ProjectFile& project)
     if (!project.startScene.empty())
     {
         text += std::format("startScene = {}\n", tomlQuoted(project.startScene));
+    }
+    if (!project.gameVersion.empty())
+    {
+        text += std::format("gameVersion = {}\n", tomlQuoted(project.gameVersion));
+    }
+    if (!project.publisher.empty())
+    {
+        text += std::format("publisher = {}\n", tomlQuoted(project.publisher));
+    }
+    if (project.gameId.isValid())
+    {
+        text += "# Tells Windows that a newer installer updates this game; don't change it once the game is out.\n";
+        text += std::format("gameId = \"{}\"\n", project.gameId.uuid());
     }
     return text;
 }

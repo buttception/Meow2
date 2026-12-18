@@ -33,6 +33,7 @@ enum class IdKind : std::uint8_t
     Asset = 2,   ///< An imported asset (mesh, texture, material, …); kept in its `.meta` file.
     Scene = 3,   ///< A scene file.
     Prefab = 4,  ///< A prefab.
+    Game = 5,    ///< A game, through all its versions (its installer's upgrade code).
 };
 
 /// @brief A 128-bit identifier in the engine's UUIDv8 layout (see the file comment).
@@ -174,6 +175,7 @@ using EntityId = TypedId<IdKind::Entity>; ///< ID of a scene entity.
 using AssetId = TypedId<IdKind::Asset>;   ///< ID of an asset.
 using SceneId = TypedId<IdKind::Scene>;   ///< ID of a scene.
 using PrefabId = TypedId<IdKind::Prefab>; ///< ID of a prefab.
+using GameId = TypedId<IdKind::Game>;     ///< ID of a game.
 } // namespace Meow2
 
 // Doxygen can't place specializations of std templates (it has no model of namespace std), so these are hidden from

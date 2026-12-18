@@ -8,6 +8,7 @@
 #include <QDialog>
 #include <QString>
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -16,10 +17,12 @@ class QPushButton;
 
 namespace Meow2::Editor
 {
-/// @brief A non-modal window: the game's name, its folder, how hard to compress, then how the export goes.
+/// @brief A non-modal window: the game's name, its folder, how hard to compress, whether to build an installer,
+///        then how the export goes.
 ///
-/// It only runs commands (`project.exportTo`, `project.cancelExport`) and shows what `project.exportState` says, so it
-/// also follows an export an agent started. Errors, such as a C# script that doesn't compile, are shown in it.
+/// It only runs commands (`project.setGameDetails`, `project.exportTo`, `project.cancelExport`) and shows what
+/// `project.exportState` says, so it also follows an export an agent started. Errors, such as a C# script that doesn't
+/// compile, are shown in it.
 /// @par Thread safety
 /// Not thread-safe; GUI thread only, like every QWidget.
 /// @par Lifetime
@@ -42,12 +45,16 @@ public:
 private:
     /// @brief Starts the export, or shows why it can't.
     void start();
+    /// @brief Enables the version and publisher while an installer is wanted.
+    void updateInstallerFields();
     /// @brief Enables what can be used now and shows or hides the progress.
     void showRunning(bool running);
 
     EditorCommandRegistry& m_commands;
     QString m_defaultFolder;    ///< The project's default folder, so another project's gets noticed.
     QString m_shownState;       ///< The last state shown, so a finished export isn't laid out every frame.
+    bool m_canInstall = false;  ///< This PC can build installers.
+    bool m_running = false;     ///< An export is under way.
     bool m_folderTyped = false; ///< The user chose the folder: it no longer follows the name.
     bool m_startFailed = false; ///< The status shows why the last start was refused, not the export's state.
     // Owned by Qt (parent–child); the object names are for tests.
@@ -55,6 +62,9 @@ private:
     QLineEdit* m_folder;      ///< "folder".
     QPushButton* m_browse;    ///< "browse".
     QComboBox* m_compression; ///< "compression": its data is the zstd level.
+    QCheckBox* m_installer;   ///< "installer": also build an .msi.
+    QLineEdit* m_version;     ///< "version": the game's, for the installer.
+    QLineEdit* m_publisher;   ///< "publisher": the installer's.
     QLabel* m_note;           ///< "note": the player's warning, unsaved changes.
     QProgressBar* m_progress; ///< "progress".
     QLabel* m_status;         ///< "status": how it goes, or the error.

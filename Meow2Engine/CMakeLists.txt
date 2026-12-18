@@ -95,6 +95,7 @@ target_sources(Meow2Engine
         src/Packaging/GameExporter.cpp
         src/Packaging/GamePackage.cpp
         src/Packaging/GamePackager.cpp
+        src/Packaging/Installer.cpp
         src/Packaging/PackagePlan.h
         src/Packaging/PlayerBuild.cpp
         src/Packaging/ProjectFile.cpp
@@ -237,6 +238,7 @@ target_sources(Meow2Engine
             include/Meow2/Packaging/GameExporter.h
             include/Meow2/Packaging/GamePackage.h
             include/Meow2/Packaging/GamePackager.h
+            include/Meow2/Packaging/Installer.h
             include/Meow2/Packaging/PlayerBuild.h
             include/Meow2/Packaging/ProjectFile.h
             include/Meow2/Physics/CollisionMeshes.h
@@ -278,6 +280,7 @@ target_sources(Meow2Engine
 if(WIN32)
     target_sources(Meow2Engine PRIVATE
         src/Core/Crash/Win32/CrashHandlerWin32.cpp
+        src/Core/Win32/ChildProcessWin32.cpp
         src/Core/Win32/ConsoleWin32.cpp
         src/Core/Win32/DebuggerWin32.cpp
         src/Core/Win32/ProcessWin32.cpp
@@ -286,6 +289,7 @@ if(WIN32)
 else()
     target_sources(Meow2Engine PRIVATE
         src/Core/Crash/Linux/CrashHandlerLinux.cpp
+        src/Core/Linux/ChildProcessLinux.cpp
         src/Core/Linux/ConsoleLinux.cpp
         src/Core/Linux/DebuggerLinux.cpp
         src/Core/Linux/ProcessLinux.cpp

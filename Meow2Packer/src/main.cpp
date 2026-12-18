@@ -4,15 +4,17 @@
 ///
 /// @code
 /// Meow2Packer <project folder> [--output <file>] [--level <1..22>]
-/// Meow2Packer <project folder> --export <folder> [--name <game>] [--level <1..22>]
+/// Meow2Packer <project folder> --export <folder> [--name <game>] [--level <1..22>] [--installer]
 /// @endcode
 /// The project folder holds one `.m2project`; the package goes to `--output`, by default `Builds/<name>.m2pak` in the
 /// project folder. `--export` makes the whole game folder instead, as the editor's File → Export game does: the
-/// Meow2Player next to this exe (or a more optimised one), the package and what they need. The cooked shaders come from
+/// Meow2Player next to this exe (or a more optimised one), the package and what they need. `--installer` also
+/// builds a Windows installer beside that folder, with the WiX Toolset. The cooked shaders come from
 /// `cooked/` next to the exe. Exit code 0 when packed, 1 when refused (the reason on stderr: a missing start scene, C#
 /// that doesn't compile with `path:line`), 2 for bad arguments.
 
 #include <Meow2/Core/CpuFeatures.h>
+#include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
@@ -49,6 +51,7 @@ struct Options
     fs::path output;  ///< The package; empty: `Builds/<name>.m2pak` in the project.
     fs::path exportFolder; ///< The game folder to export to; empty: only pack.
     std::string name;      ///< The exported game's name; empty: the project's.
+    bool installer = false; ///< Also build an installer.
     int level = Meow2::FileSystem::c_defaultPackageCompressionLevel; ///< zstd's level.
 };
 
@@ -71,6 +74,10 @@ std::optional<Options> parseArguments(int argc, char** argv)
         {
             options.name = argv[++i];
         }
+        else if (argument == "--installer")
+        {
+            options.installer = true;
+        }
         else if (argument == "--level" && i + 1 < argc)
         {
             const std::string_view value{argv[++i]};
@@ -89,7 +96,8 @@ std::optional<Options> parseArguments(int argc, char** argv)
             return std::nullopt;
         }
     }
-    if (options.project.empty() || (!options.output.empty() && !options.exportFolder.empty()))
+    if (options.project.empty() || (!options.output.empty() && !options.exportFolder.empty()) ||
+        (options.installer && options.exportFolder.empty()))
     {
         return std::nullopt;
     }
@@ -127,6 +135,38 @@ int refuse(const Meow2::Error& error)
     return 1;
 }
 
+/// @brief What the installer says, from the project file.
+Meow2::Result<Meow2::Packaging::InstallerDetails> installerDetails(const Meow2::FileSystem::FileSystem& files,
+                                                                   const Meow2::Packaging::GamePackageDesc& package)
+{
+    const Meow2::Result<std::string> text =
+        files.readText(std::format("{}/{}", package.projectFolder, package.projectFile));
+    if (!text)
+    {
+        return Meow2::Unexpected<Meow2::Error>{text.error()};
+    }
+    const Meow2::Result<Meow2::Packaging::ProjectFile> project = Meow2::Packaging::parseProjectFile(*text);
+    if (!project)
+    {
+        return Meow2::Unexpected<Meow2::Error>{project.error()};
+    }
+    if (!project->gameId.isValid())
+    {
+        // Not written here: a build step that changes the project would give every fresh checkout another game.
+        Meow2::UuidGenerator ids;
+        return Meow2::fail(Meow2::ErrorCode::InvalidArgument,
+                           std::format("an installer needs the game's ID, the same for all its versions: export one "
+                                       "from the editor once, or add this line to {}: gameId = \"{}\"",
+                                       package.projectFile, ids.next(Meow2::IdKind::Game)));
+    }
+    Meow2::Packaging::InstallerDetails details{.publisher = project->publisher, .id = project->gameId};
+    if (!project->gameVersion.empty())
+    {
+        details.version = project->gameVersion;
+    }
+    return details;
+}
+
 /// @brief Exports the project as a game folder, waiting until it's done.
 int exportGame(Meow2::FileSystem::FileSystem& files, Meow2::Packaging::GamePackageDesc package, const Options& options,
                const std::string& projectName, Meow2::Log::Logger& log)
@@ -137,6 +177,16 @@ int exportGame(Meow2::FileSystem::FileSystem& files, Meow2::Packaging::GamePacka
     {
         return refuse(player.error());
     }
+    std::optional<Meow2::Packaging::InstallerDetails> installer;
+    if (options.installer)
+    {
+        Meow2::Result<Meow2::Packaging::InstallerDetails> details = installerDetails(files, package);
+        if (!details)
+        {
+            return refuse(details.error());
+        }
+        installer = std::move(*details);
+    }
     Meow2::Result<std::unique_ptr<Meow2::Packaging::GameExport>> started =
         Meow2::Packaging::GameExport::start(files,
                                             {.package = std::move(package),
@@ -144,7 +194,8 @@ int exportGame(Meow2::FileSystem::FileSystem& files, Meow2::Packaging::GamePacka
                                              .name = options.name.empty() ? projectName : options.name,
                                              .folder = options.exportFolder,
                                              .player = std::move(*player),
-                                             .threadCount = 0},
+                                             .threadCount = 0,
+                                             .installer = std::move(installer)},
                                             log);
     if (!started)
     {
@@ -157,6 +208,10 @@ int exportGame(Meow2::FileSystem::FileSystem& files, Meow2::Packaging::GamePacka
     }
     std::printf("Exported %s: %llu bytes\n", report->executable.string().c_str(),
                 static_cast<unsigned long long>(report->size));
+    if (!report->installer.empty())
+    {
+        std::printf("Installer %s\n", report->installer.string().c_str());
+    }
     if (!report->warning.empty())
     {
         std::printf("Note: %s\n", report->warning.c_str());
@@ -174,8 +229,8 @@ int main(int argc, char** argv)
     const std::optional<Options> options = parseArguments(argc, argv);
     if (!options)
     {
-        std::fputs("usage: Meow2Packer <project folder> [--output <file> | --export <folder> [--name <game>]] "
-                   "[--level <1..22>]\n", stderr);
+        std::fputs("usage: Meow2Packer <project folder> [--output <file> | --export <folder> [--name <game>] "
+                   "[--installer]] [--level <1..22>]\n", stderr);
         return 2;
     }
 

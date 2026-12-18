@@ -42,7 +42,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Game loop (fixed timestep, update, render) | [GameLoop](GameLoop.md) | ✅ M2 |
 | Input (keys, mouse, gamepads, events, SDL sources) | [Input](Input.md) | ✅ M2 |
 | File system (virtual paths, folder and package mounts) | [FileSystem](FileSystem.md) | ✅ M2 |
-| Packaging (exporting a game folder from the editor, `.m2pak` game packages with zstd, packing a project and `Meow2Packer`, C# compiled when packing, one script language per project, opening a package to run it) | [Packaging](Packaging.md) | 🟨 M13 |
+| Packaging (exporting a game folder and a Windows installer from the editor, `.m2pak` game packages with zstd, packing a project and `Meow2Packer`, C# compiled when packing, one script language per project, opening a package to run it) | [Packaging](Packaging.md) | ✅ M13 |
 | Game (`GameWorld`, `GameRenderer`, `GameSession`: a scene played the same in the editor's Play and `Meow2Player`, which runs packages) | [Game](Game.md) | 🟨 M13 |
 | Physics (`PhysicsWorld`: bodies, shapes, layers, queries, contact events, joints, height fields, characters; Jolt or None) | [Physics](Physics.md) | ✅ M8 |
 | Physics 2D (`PhysicsWorld2D`: bodies, circles to chains, one-way platforms, layers, queries, contact events; Box2D or None) | [Physics2D](Physics2D.md) | 🟨 M9 |

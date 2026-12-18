@@ -11,6 +11,7 @@
 #include <Meow2/Packaging/PlayerBuild.h>
 #include <Meow2/Platform/FileSystem/PackageWriter.h>
 
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -57,6 +58,10 @@ ExportCommands::ExportCommands(const ExportCommandsDeps& deps)
                                                      u"19 by default."_s);
     level.insert(u"minimum", 1);
     level.insert(u"maximum", 22);
+    const QJsonObject installer = propertySchema(
+        u"boolean"_s, u"Also build a Windows installer, '<name> <version>.msi' beside the folder, with the version and "
+                      u"publisher of project.setGameDetails. Needs the WiX Toolset on this PC (project.exportInfo says "
+                      u"whether it's there). Off by default."_s);
     const QJsonObject name =
         propertySchema(u"string"_s, u"The game's name: its executable, package and window title. The project's name by "
                                     u"default."_s);
@@ -74,7 +79,8 @@ ExportCommands::ExportCommands(const ExportCommandsDeps& deps)
                .schema = propertySchema(u"string"_s, u"The game folder, relative to the project folder; Builds/<name> "
                                                      u"by default."_s),
                .required = false},
-              {.name = u"level"_s, .schema = level, .required = false}}),
+              {.name = u"level"_s, .schema = level, .required = false},
+              {.name = u"installer"_s, .schema = installer, .required = false}}),
          .isEnabled = canStart},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
@@ -99,7 +105,8 @@ ExportCommands::ExportCommands(const ExportCommandsDeps& deps)
                                      {.name = u"folder"_s,
                                       .schema = propertySchema(u"string"_s, u"The game folder, an absolute path."_s),
                                       .required = true},
-                                     {.name = u"level"_s, .schema = level, .required = false}}),
+                                     {.name = u"level"_s, .schema = level, .required = false},
+                                     {.name = u"installer"_s, .schema = installer, .required = false}}),
          .isEnabled = canStart},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
@@ -113,9 +120,10 @@ ExportCommands::ExportCommands(const ExportCommandsDeps& deps)
 
     add({.name = c_exportState,
          .description =
-             u"How far the export is: state is none, packing (filesDone of files), copying, finished (folder, "
-             u"executable, bytes, packageBytes, dotnetVersion for a C# game, warning if it isn't one to give away "
-             u"yet) or failed (error)."_s,
+             u"How far the export is: state is none, packing (filesDone of files), copying, installer (being built), "
+             u"finished (folder, "
+             u"executable, bytes, packageBytes, dotnetVersion for a C# game, installer if one was asked for, warning "
+             u"if it isn't one to give away yet) or failed (error)."_s,
          .kind = CommandKind::Query},
         [this](const QJsonObject&) -> Result<CommandOutcome> { return CommandOutcome{.result = state()}; });
 
@@ -135,7 +143,8 @@ ExportCommands::ExportCommands(const ExportCommandsDeps& deps)
     add({.name = c_exportInfo,
          .description =
              u"What project.export would do: the default name and folder, the player it would ship (configuration, "
-             u"and a warning if it's a Debug or outdated one), whether the scene has unsaved changes."_s,
+             u"and a warning if it's a Debug or outdated one), whether the scene has unsaved changes, the "
+             u"game's version and publisher, and installerProblem if no installer can be built on this PC."_s,
          .kind = CommandKind::Query},
         [this](const QJsonObject&) -> Result<CommandOutcome> { return CommandOutcome{.result = info()}; });
 }
@@ -167,6 +176,21 @@ Result<CommandOutcome> ExportCommands::start(const QString& name, const std::fil
     {
         return Unexpected<Error>{player.error()};
     }
+    std::optional<Packaging::InstallerDetails> installer;
+    if (parameters.value(u"installer").toBool())
+    {
+        // Before the project gets an ID it may not need.
+        if (Result<std::filesystem::path> tool = Packaging::findInstallerTool(); !tool)
+        {
+            return Unexpected<Error>{tool.error()};
+        }
+        Result<Packaging::InstallerDetails> details = m_deps.document.installerDetails(m_deps.ids);
+        if (!details)
+        {
+            return Unexpected<Error>{details.error()};
+        }
+        installer = std::move(*details);
+    }
     Packaging::GamePackageDesc package = m_deps.document.packageDesc();
     package.compressionLevel = parameters.value(u"level").toInt(FileSystem::c_defaultPackageCompressionLevel);
     Result<std::unique_ptr<Packaging::GameExport>> started =
@@ -175,7 +199,8 @@ Result<CommandOutcome> ExportCommands::start(const QString& name, const std::fil
                                       .projectRoot = m_deps.document.projectFolder(),
                                       .name = name.toStdString(),
                                       .folder = folder,
-                                      .player = std::move(*player)},
+                                      .player = std::move(*player),
+                                      .installer = std::move(installer)},
                                      m_deps.log);
     if (!started)
     {
@@ -198,7 +223,9 @@ QJsonObject ExportCommands::state() const
                        {u"files"_s, static_cast<qint64>(progress.files)}};
     if (!m_export->finished())
     {
-        answer.insert(u"state", progress.stage == Packaging::GameExportStage::Packing ? u"packing"_s : u"copying"_s);
+        answer.insert(u"state", progress.stage == Packaging::GameExportStage::Packing     ? u"packing"_s
+                                : progress.stage == Packaging::GameExportStage::Installer ? u"installer"_s
+                                                                                          : u"copying"_s);
         return answer;
     }
     const Result<Packaging::GameExportReport>& report = m_export->wait(); // it has ended: returns at once
@@ -217,6 +244,10 @@ QJsonObject ExportCommands::state() const
     {
         answer.insert(u"dotnetVersion", QString::fromStdString(report->dotnetVersion));
     }
+    if (!report->installer.empty())
+    {
+        answer.insert(u"installer", pathText(report->installer));
+    }
     if (!report->warning.empty())
     {
         answer.insert(u"warning", QString::fromStdString(report->warning));
@@ -232,6 +263,14 @@ QJsonObject ExportCommands::info() const
                        {u"output"_s, output},
                        {u"folder"_s, pathText(m_deps.document.nativePath(output).make_preferred())},
                        {u"unsavedChanges"_s, m_deps.document.hasUnsavedChanges()}};
+    const Packaging::ProjectFile& project = m_deps.document.project();
+    answer.insert(u"version", project.gameVersion.empty() ? QString{Packaging::c_defaultGameVersion.data()}
+                                                          : QString::fromStdString(project.gameVersion));
+    answer.insert(u"publisher", QString::fromStdString(project.publisher));
+    if (const Result<std::filesystem::path> tool = Packaging::findInstallerTool(); !tool)
+    {
+        answer.insert(u"installerProblem", QString::fromStdString(tool.error().message));
+    }
     if (const Result<Packaging::PlayerChoice> player = Packaging::findPlayer(m_deps.playerFolder, getVersionString());
         player)
     {

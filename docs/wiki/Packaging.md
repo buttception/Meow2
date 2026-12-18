@@ -2,14 +2,14 @@
 
 A game ships as **one package file** (`.m2pak`): a header, every file's bytes, and a table that says where each file starts and ends (owner decision 2026-12-13). Files are compressed with **zstd** one by one and unpacked in memory when they're read, so nothing is ever extracted to disk. The [file system](FileSystem.md) mounts a package like a folder, so code that reads files doesn't know the difference.
 
-This page covers exporting a game, packing a project, the package format and the project's one script language. `Meow2Player`, which runs packages, is on the [Game](Game.md) page. An installer comes next ([milestones.md](../../milestones.md) M13).
+This page covers exporting a game and its installer, packing a project, the package format and the project's one script language. `Meow2Player`, which runs packages, is on the [Game](Game.md) page.
 
 ## Exporting a game
 
 **File → Export game…** in the editor makes a folder that holds the whole game. Zip it and send it: the other PC needs nothing installed, not even .NET for a C# game.
 
 1. The project needs a start scene (`project.setStartScene`) and its scenes saved: the game gets the files on disk.
-2. Choose the game's **name** (its executable and window title), its **folder** (`Builds/<name>` in the project at first) and how hard to **compress** (*Fast* while trying things out, *Small* for a game to give away).
+2. Tick **Also build a Windows installer** if you want one ([below](#the-windows-installer)), and give the game a version and publisher. Choose the game's **name** (its executable and window title), its **folder** (`Builds/<name>` in the project at first) and how hard to **compress** (*Fast* while trying things out, *Small* for a game to give away).
 3. **Export.** It runs in the background with a progress bar, so the editor stays usable; **Cancel** leaves nothing behind. Errors, such as a C# script that doesn't compile, are shown in the window.
 
 ```
@@ -34,13 +34,51 @@ Agents over [MCP](Mcp.md) use the same commands, inside the project only:
 
 | Command | Kind | Parameters | What it does |
 |---|---|---|---|
-| `project.exportInfo` | query | — | The default name and folder, the player that would be shipped, a warning if it isn't one to give away, unsaved changes |
-| `project.export` | action | `name`, `output` (relative to the project), `level` | Starts an export and returns at once |
-| `project.exportState` | query | — | `none`, `packing` (`filesDone` of `files`), `copying`, `finished` (`executable`, `bytes`, `dotnetVersion`, `warning`) or `failed` (`error`) |
+| `project.exportInfo` | query | — | The default name and folder, the player that would be shipped, a warning if it isn't one to give away, unsaved changes, the game's `version` and `publisher`, `installerProblem` if this PC can't build installers |
+| `project.setGameDetails` | action | `version`, `publisher` | What the installer says about the game, saved in the project file |
+| `project.export` | action | `name`, `output` (relative to the project), `level`, `installer` | Starts an export and returns at once |
+| `project.exportState` | query | — | `none`, `packing` (`filesDone` of `files`), `copying`, `installer`, `finished` (`executable`, `bytes`, `dotnetVersion`, `installer`, `warning`) or `failed` (`error`) |
 | `project.cancelExport` | action | — | Stops it |
-| `project.exportTo` | action | `name`, `folder` (a full path), `level` | The window's command: any folder. Not offered over MCP |
+| `project.exportTo` | action | `name`, `folder` (a full path), `level`, `installer` | The window's command: any folder. Not offered over MCP |
 
-From the command line: `Meow2Packer <project folder> --export <folder> [--name <game>] [--level <1..22>]`. From C++: `Packaging::GameExport::start()`.
+From the command line: `Meow2Packer <project folder> --export <folder> [--name <game>] [--level <1..22>] [--installer]`. From C++: `Packaging::GameExport::start()`.
+
+## The Windows installer
+
+Besides the folder, an export can make **one `.msi` file** that installs the game: `<name> <version>.msi`, beside the game's folder. The player double-clicks it and gets the game in the Start menu and on the desktop, and an entry in Windows' installed apps to remove it.
+
+- **No administrator needed.** It installs for the current user, into `%LocalAppData%\Programs\<name>`.
+- **Nothing else to install.** The C++ runtime and .NET are in the game's folder already, so the installer carries no `vc_redist`.
+- **Updating:** raise the version and export again. The new installer replaces the installed game and keeps its settings and logs; an older one is refused. Uninstalling also leaves the settings and logs.
+- **The first run is blocked by SmartScreen** ("Windows protected your PC") until the file is signed or well known: the player clicks *More info*, *Run anyway*. Signing needs a certificate and isn't part of the export.
+
+### Once per PC: the WiX Toolset
+
+Only the PC that builds installers needs it; exporting a plain folder doesn't. It's a .NET tool, so it needs the .NET SDK:
+
+```
+dotnet tool install --global wix --version 7.0.1
+wix eula accept wix7
+```
+
+The second line accepts WiX's licence, the Open Source Maintenance Fee: read it first ([wixtoolset.org/osmf](https://wixtoolset.org/osmf/)), because it asks companies that earn money with WiX for a fee. The editor never accepts it for you; without it the export fails with WiX's own message.
+
+### The game's details
+
+They're in the project file, set in the Export window or with `project.setGameDetails`:
+
+```toml
+gameVersion = "1.2.0"
+publisher = "Cat Studio"
+# Tells Windows that a newer installer updates this game; don't change it once the game is out.
+gameId = "0193d6a1-…"
+```
+
+- **`gameVersion`**: three numbers, at most 255.255.65535 (what Windows Installer stores); `1.0.0` until set.
+- **`gameId`** is made by the first export with an installer. Commit it: two copies of a project with different IDs make installers that don't update each other. `Meow2Packer --installer` doesn't make one, because a build server starting from a fresh checkout would make another each time; it says which line to add instead.
+- **Keep the game's name** once it's out, too: the name is the folder it's installed in.
+
+A game over 2 GB doesn't fit in an `.msi` and is refused: zip the folder instead.
 
 ## Packing a project
 
@@ -61,7 +99,7 @@ From the command line (builds, tests), **`Meow2Packer`** packs a project folder 
 
 ```
 Meow2Packer <project folder> [--output <file>] [--level <1..22>]
-Meow2Packer <project folder> --export <folder> [--name <game>] [--level <1..22>]
+Meow2Packer <project folder> --export <folder> [--name <game>] [--level <1..22>] [--installer]
 ```
 
 The package goes to `Builds/<name>.m2pak` in the project unless `--output` says otherwise. It exits with 0 when packed, 1 when the project is refused (the reason on stderr, e.g. C# errors with `path:line`) and 2 for bad arguments.
@@ -161,7 +199,12 @@ A package mount is read-only (`writeFile` is `AccessDenied`) and has no native p
 - **Finding the player** (`findPlayer`): every `Meow2Player` contains a marker, `[meow2-player|<configuration>|<version>]`, that the editor reads from the file without starting it. Build folders beside the editor's are only searched in a source tree (where a `CMakeCache.txt` is).
 - **.NET beside the game:** a .NET installation is only files: `host/fxr/<version>/hostfxr.dll` and `shared/Microsoft.NETCore.App/<version>/`. The export copies those two from the .NET 10 the editor runs on, and the player looks in its own `dotnet/` folder before the PC's ([Scripting](Scripting.md#c-scripts)). The host's `deps.json` isn't copied: it lists the C# compiler, and .NET refuses to start a host with listed files missing.
 - **The C++ runtime:** optimised builds put Visual C++'s redistributable DLLs in `redist/` beside the executables, where the export takes them from. Debug DLLs may not be redistributed, so a Debug export has none.
-- **Not yet:** memory-mapping the package (the 16-byte alignment is there for it), streaming a file in pieces, signing or encrypting a package, patches.
+- **The installer** (`Installer.h`): `installerSource` writes a WiX source file and `wix build` turns it into an `.msi`, a small database Windows Installer reads, with the files in a compressed cabinet inside. It's built from the staging folder, before the export is swapped in, so it never holds settings or logs a game wrote into the last export, and a failed or cancelled one leaves the last export and installer alone. WiX's files go into `.<name>.installer`, removed at the end.
+- **How Windows knows it's an update:** an MSI has an *upgrade code*, the same for every version of a product: the `gameId`. `MajorUpgrade` removes the installed version and puts the new one in its place. Windows compares only the first three numbers of a version, which is why a game's has three.
+- **Why per user:** installing into Program Files needs an administrator, and a game there can't write its settings and logs beside itself.
+- **Why WiX** rather than Inno Setup or NSIS: an `.msi` is Windows' own format, so companies and Microsoft's tools can install, update and remove it silently (`msiexec /i game.msi /qn`). The cost is the tool's licence and that a setup wizard with pages would need another WiX package.
+- **Running WiX** (`Core/ChildProcess.h`, private): started without a shell or window, its output read through a pipe, in a *job object*, so cancelling ends it and everything it started.
+- **Not yet:** signing, an icon of the game's own and a setup wizard; memory-mapping the package (the 16-byte alignment is there for it), streaming a file in pieces, signing or encrypting a package, patches.
 
 ## Tests
 
@@ -188,6 +231,11 @@ A package mount is read-only (`writeFile` is `AccessDenied`) and has no native p
 | `Packaging.GameExportTest.CancelLeavesNothing` | cancelling or destroying a running export leaves the last one as it was |
 | `Packaging.GameExportTest.ShipsDotNetForCSharp` | a C# game gets the host and the runtime, not the compiler; a script that doesn't compile stops it |
 | `Packaging.PlayerBuild.FindsTheBestPlayer` | Release before RelWithDebInfo before Debug, of the same version; warnings; only build trees are searched |
+| `Packaging.GameExportTest.BuildsAnInstaller` | a real `.msi` (skipped without WiX), unpacked with `msiexec /a`: the same files, not what a game wrote; names with `&`, `[` and `$(`; nothing of WiX's left, also when cancelled |
+| `Packaging.GameExportTest.RefusesABadInstaller` | a bad version, publisher or ID; nothing written |
+| `Packaging.Installer.*` | names escaped for XML, WiX and Windows Installer; which versions are accepted |
+| `Packaging.ProjectFile.KeepsGameDetails` | version, publisher and ID round-trip; bad ones refused |
+| `Player.Export.InstallerNeedsGameId` | `Meow2Packer --installer` without a `gameId` says which line to add |
 | `Scripting.DotNetRuntime.FindsTheOneBesideTheHostFirst` | a runtime beside the host wins over the PC's; the newest of the right major version |
 | `Player.Export.*`, `Smoke.Player.RunsExported*` | the fixture games exported and started from their own folder; the C# one on the .NET beside it |
 | `Editor.ExportTest.*` | `project.export` and its state, only inside the project; a missing player; the window exports, shows how it ended and shows errors |

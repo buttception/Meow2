@@ -10,9 +10,11 @@
 
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Core/Config/Config.h>
+#include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
 #include <Meow2/Packaging/GamePackager.h>
+#include <Meow2/Packaging/Installer.h>
 #include <Meow2/Packaging/ProjectFile.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 
@@ -101,6 +103,12 @@ public:
     {
         return m_projectFolder;
     }
+
+    /// @brief What an installer says about the project's game (project.setGameDetails), with the game's ID. The first
+    ///        call for a project makes the ID and saves it in the project file: later versions must have the same one.
+    /// @param ids Makes the ID.
+    /// @return The details; NotFound without a project, or IoError when the project file can't be written.
+    [[nodiscard]] Result<Packaging::InstallerDetails> installerDetails(UuidGenerator& ids);
 
     /// @brief The open project's settings (its `.m2project` file).
     [[nodiscard]] const Packaging::ProjectFile& project() const

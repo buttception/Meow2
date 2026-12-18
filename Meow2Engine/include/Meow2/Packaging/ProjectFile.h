@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Meow2/Core/Id/Uuid.h"
 #include "Meow2/Core/Result.h"
 #include "Meow2/Scripting/ScriptScene.h"
 
@@ -28,7 +29,12 @@ struct ProjectFile
     /// @brief The language every script of the project is written in, chosen once and never changed (owner decision
     ///        2026-12-13). Unset in projects made before the choice existed: the editor asks once when they're opened.
     std::optional<Scripting::ScriptLanguage> scriptLanguage = std::nullopt;
-    std::string startScene{}; ///< The scene the game starts in, relative to the project folder; empty until chosen.
+    std::string startScene{};  ///< The scene the game starts in, relative to the project folder; empty until chosen.
+    std::string gameVersion{}; ///< The game's version, e.g. `1.2.0` (checkGameVersion()); empty: the default one.
+    std::string publisher{};   ///< Who makes the game, as its installer says; empty: the game's name.
+    /// @brief Which game it is, for its installer (InstallerDetails::id): made with the first installer and never
+    ///        changed, so players can update. Invalid until then.
+    GameId gameId{};
 
     friend bool operator==(const ProjectFile&, const ProjectFile&) = default; ///< Field by field.
 };
@@ -36,7 +42,8 @@ struct ProjectFile
 /// @brief Reads a project file.
 /// @param text The file's text (TOML).
 /// @return The settings; ParseError when it isn't TOML or a Meow2 project file, comes from a newer engine
-///         (`version`), names an unknown script language, or has a start scene that isn't a relative path.
+///         (`version`), names an unknown script language, or has a start scene that isn't a relative path or a
+///         bad game version, publisher or game ID.
 [[nodiscard]] Result<ProjectFile> parseProjectFile(std::string_view text);
 
 /// @brief Writes a project file, with a comment saying what it is and keys in a fixed order (so it diffs well).

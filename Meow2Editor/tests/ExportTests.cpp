@@ -10,6 +10,7 @@
 #include <Meow2/Packaging/PlayerBuild.h>
 
 #include <chrono>
+#include <QCheckBox>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
@@ -35,8 +36,12 @@ protected:
         ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
         ASSERT_TRUE(m_commands.execute(u"scene.saveAs", {{u"path"_s, u"Scenes/Main.m2scene"_s}}));
         ASSERT_TRUE(m_commands.execute(u"project.setStartScene", {{u"path"_s, u"Scenes/Main.m2scene"_s}}));
-        m_export.emplace(Meow2::Editor::ExportCommandsDeps{
-            .commands = m_commands, .document = *m_document, .files = m_files, .log = m_log, .playerFolder = m_player});
+        m_export.emplace(Meow2::Editor::ExportCommandsDeps{.commands = m_commands,
+                                                           .document = *m_document,
+                                                           .files = m_files,
+                                                           .ids = m_ids,
+                                                           .log = m_log,
+                                                           .playerFolder = m_player});
     }
 
     static void write(const fs::path& path, const std::string& text)
@@ -105,6 +110,52 @@ TEST_F(ExportTest, SaysWhyItCannot)
     EXPECT_EQ(noPlayer.error().code, Meow2::ErrorCode::NotFound);
     EXPECT_TRUE(m_commands.execute(u"project.exportInfo").value().toObject().contains(u"warning"));
     EXPECT_FALSE(fs::exists(m_project / "Builds"));
+}
+
+// The game's version and publisher are kept in the project file, checked; the window shows and saves them, and
+// exporting with an installer gives the project an ID that stays.
+TEST_F(ExportTest, InstallerDetails)
+{
+    EXPECT_FALSE(m_commands.execute(u"project.setGameDetails", {{u"version"_s, u"1.2"_s}}));
+    EXPECT_FALSE(m_commands.execute(u"project.setGameDetails", {{u"version"_s, u"256.0.0"_s}}));
+    EXPECT_FALSE(m_commands.execute(u"project.setGameDetails", {{u"publisher"_s, u"a\nb"_s}}));
+    EXPECT_EQ(m_commands.execute(u"project.info").value().toObject().value(u"gameVersion").toString(), u"1.0.0"_s);
+    ASSERT_TRUE(m_commands.execute(u"project.setGameDetails", {{u"version"_s, u"1.2.0"_s}, {u"publisher"_s, u"Té"_s}}));
+    const QJsonObject info = m_commands.execute(u"project.exportInfo").value().toObject();
+    EXPECT_EQ(info.value(u"version").toString(), u"1.2.0"_s);
+    EXPECT_EQ(info.value(u"publisher").toString(), u"Té"_s);
+
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    ASSERT_TRUE(m_commands.execute(u"view.showPanel", {{u"panel"_s, u"export"_s}, {u"visible"_s, true}}));
+    Meow2::Editor::ExportDialog& dialog = window.exportDialog();
+    auto* installer = dialog.findChild<QCheckBox*>(u"installer"_s);
+    auto* version = dialog.findChild<QLineEdit*>(u"version"_s);
+    EXPECT_EQ(version->text(), u"1.2.0"_s);
+    EXPECT_FALSE(version->isEnabled()) << "only for an installer";
+    EXPECT_FALSE(m_document->project().gameId.isValid());
+    if (info.contains(u"installerProblem"))
+    {
+        EXPECT_FALSE(installer->isEnabled());
+        EXPECT_FALSE(m_commands.execute(u"project.export", {{u"installer"_s, true}}));
+        EXPECT_FALSE(m_document->project().gameId.isValid());
+        GTEST_SKIP() << "no WiX on this PC: " << info.value(u"installerProblem").toString().toStdString();
+    }
+    installer->setChecked(true);
+    EXPECT_TRUE(version->isEnabled());
+    version->setText(u"2"_s);
+    dialog.findChild<QPushButton*>(u"export"_s)->click();
+    auto* status = dialog.findChild<QLabel*>(u"status"_s);
+    EXPECT_TRUE(status->text().contains(u"version"_s)) << status->text().toStdString();
+    version->setText(u"1.3.0"_s);
+    dialog.findChild<QPushButton*>(u"export"_s)->click();
+    const QJsonObject done = waitForExport();
+    ASSERT_EQ(done.value(u"state").toString(), u"finished"_s) << done.value(u"error").toString().toStdString();
+    dialog.refresh();
+    EXPECT_TRUE(status->text().contains(u"1.3.0.msi"_s)) << status->text().toStdString();
+    EXPECT_TRUE(fs::exists(m_project / "Builds/project 1.3.0.msi"));
+    const Meow2::GameId id = m_document->project().gameId;
+    EXPECT_TRUE(id.isValid());
+    EXPECT_EQ(m_document->installerDetails(m_ids)->id, id);
 }
 
 // #296 T11: the window exports into the folder typed in it, shows how it ended, and shows errors.

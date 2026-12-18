@@ -364,16 +364,18 @@ Owner decisions 2026-12-12: text through **stb_truetype** as signed distance fie
 
 **Released as `v0.13.0`** once PR #291 is merged and tagged (with the owner's go-ahead). Not in M12: drag-and-drop, IME composition, elastic scrolling.
 
-## M13 — Export 🟨
+## M13 — Export ✅
 **Goal:** the editor produces a standalone game.
 **Depends on:** M7, M10, M11, M12
 
-Owner decisions 2026-12-13: **one package file** with a table of offsets, files compressed with **zstd** (submodule approved) and unpacked only at run time; **one script language per project**, chosen when it's made and never changed (older projects ask once on open; scripts in the other language are errors, not deleted); the **.NET runtime shipped beside** a C# game; a **WiX MSI** installer later (WiX needs approval when its PR starts). Planned as four PRs.
+Owner decisions 2026-12-13: **one package file** with a table of offsets, files compressed with **zstd** (submodule approved) and unpacked only at run time; **one script language per project**, chosen when it's made and never changed (older projects ask once on open; scripts in the other language are errors, not deleted); the **.NET runtime shipped beside** a C# game; a **WiX MSI** installer. Planned as four PRs.
 
 - ✅ **PR 1 Package format, zstd and the project language** — #292 / PR #293: `.m2pak` (`Package`, `PackageWriter`, read-only package mounts in the VFS), `ProjectFile` and `packGame`; `project.info`, `project.setScriptLanguage`, `project.setStartScene`, `project.pack`; Play and `script.create` keep to the project's language
 - ✅ **PR 2 Player runs a package** — #294 / PR #295: a `Game` subsystem (`GameWorld`, `GameRenderer`, `GameSession`) shared by the editor's Play and `Meow2Player`, which opens a package (`--package`, or the one beside it), names its window after the game and runs the start scene with physics, scripts, sound and UI; C# compiled when packing (owner decision 2026-12-13), one assembly per script, so games never load Roslyn; the `Meow2Packer` tool; Lua and C# fixture games played by smoke tests
 - ✅ **PR 3 Export** — #296 / PR #297: File → Export game… and `project.export`: a folder with `Meow2Player` renamed to the game, the package, the runtime DLLs and, for C# games, .NET (without Roslyn), built in the background and swapped in whole; the best player of the editor's version is shipped, with a warning for a Debug one; `Meow2Packer --export`; the Player's clipboard
-- **PR 4 Installer and close:** a WiX MSI with the MSVC runtime; closing PR bumps the version to **0.14.0**
+- ✅ **PR 4 Installer and close** — #298 / PR #299: an optional `.msi` built with WiX 7 (owner-approved 2026-12-18) with every export: per user, shortcuts, updates through a game ID kept in the project file; the C++ runtime stays beside the game instead of `vc_redist` (owner decision 2026-12-18); closing PR bumps the version to **0.14.0**
+
+**Released as `v0.14.0`** once PR #299 is merged and tagged (with the owner's go-ahead). Not in M13: exporting for other platforms (M15), code signing, an icon per game, a setup wizard.
 
 ## M14 — Advanced rendering 🟨
 **Goal:** what comes after PBR, once the editor is up (owner decision 2026-11-07).
@@ -461,3 +463,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-13 — M13 planned as four PRs (owner decisions: one package file, zstd, one script language per project, .NET beside the game, WiX later); PR 1 the package format and the project language (#292 / PR #293).
 - 2026-12-14 — M13 PR 2: Meow2Player runs a package, the shared Game subsystem and C# compiled when packing (#294 / PR #295).
 - 2026-12-15 — M13 PR 3: the editor exports a game folder that runs with nothing installed (#296 / PR #297).
+- 2026-12-18 — M13 done (0.14.0): Windows installers for exported games, built with WiX (#298 / PR #299).
