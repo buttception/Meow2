@@ -29,7 +29,7 @@ In the editor, Edit → Create light → Point light or Spot light. A new one ap
 Tick `castShadows` on a light. An object's shadow is sharp where the object touches the ground and gets blurrier the farther it falls, as real ones do; `size` sets how much. The sun has the same: `sunSize` in Scene settings is the width of its disc in degrees (the real sun's is 0.53; a hazy sky looks like 2 to 5).
 
 - **Cost.** A spot needs one shadow map, a point light six, and so does a spot wider than 50° from its axis. A map is drawn again only when the light moves or something that casts a shadow in its reach does, so a lamp over a still room costs its drawing once. After that the cost is the softening, per pixel the light reaches.
-- **What stays sharp in speed:** mark what never moves as Static and what does as Movable (`LocalTransform.mobility`); static casters come from a cache even while others move through the light.
+- **Static and movable:** mark what never moves as Static and what does as Movable (`LocalTransform.mobility`); static casters come from a cache even while others move through the light.
 - **Many lights.** All maps share one atlas of 4096 × 4096 texels per viewport. Lights large on screen get larger maps. When there are too many, maps get smaller, then the lights smallest on screen go without a shadow; the Stats dock and the log say so.
 - **Memory:** 128 MB for each viewport that sees a light with shadows, taken the first time one does.
 - **Old scenes** look as they did: their lights cast no shadows and their sun's are sharp. New scenes start with the real sun's size.
