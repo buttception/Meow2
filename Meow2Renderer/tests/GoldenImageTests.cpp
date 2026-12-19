@@ -316,6 +316,7 @@ protected:
                                   .shader = assetId("01a1b5e2-3c12-8000-80a4-7b19d2e6c053"),
                                   .deferredShader = assetId("01a1b5e2-3c1c-8000-80a4-7b19d2e6c05d"),
                                   .shadowShader = assetId("01a1b5e2-3c1e-8000-80a4-7b19d2e6c05f"),
+                                  .rayShadowShader = assetId("01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
                                   .colorFormat = c_hdrFormat,
                                   .sky = m_sky.get(),
                                   .textures = {.compress = false, .cache = nullptr, .jobs = &m_jobs}},
@@ -373,7 +374,7 @@ protected:
         for (int frameIndex = 0; frameIndex < c_frames; ++frameIndex)
         {
             Result<Rhi::IRhiCommandList*> first = rhi.beginFrame();
-            EXPECT_TRUE(first);
+            EXPECT_TRUE(first) << first.error().message;
             const std::uint32_t slot = rhi.frameSlot();
             Shader::FrameConstants frame{};
             frame.view = matrices.view;
@@ -623,7 +624,7 @@ TEST_P(DeferredTest, GBufferHoldsTheSurface)
     hooks.lastFrame = [&](Rhi::IRhiCommandList& list, const Renderer::RenderGraph&)
     {
         // The G-buffer as the Lighting pass read it.
-        const std::array<Rhi::TextureHandle, 4>& gBuffer = m_view->gpu().gBuffer();
+        const std::array<Rhi::TextureHandle, 5>& gBuffer = m_view->gpu().gBuffer();
         copy(list, gBuffer[0], Rhi::ResourceState::ShaderRead, albedo);
         copy(list, gBuffer[1], Rhi::ResourceState::ShaderRead, normal);
         copy(list, gBuffer[2], Rhi::ResourceState::ShaderRead, material);

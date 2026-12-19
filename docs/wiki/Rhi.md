@@ -186,6 +186,16 @@ list.dispatchMeshIndirect(arguments, offset); // three uints, x, y, z, in Indire
 - **Limits** the engine stays within (the minimums both APIs promise): 65535 groups per dimension and 2^22 in all per dispatch, 128 threads per mesh group, 256 vertices and primitives out.
 - **Per-primitive values** (a colour per triangle) can't reach a Vulkan pixel shader from HLSL yet: DXC doesn't mark the pixel shader's input `PerPrimitiveEXT`. Per-vertex values work; flat (`nointerpolation`) ones are enough for a value per meshlet.
 
+### Ray queries
+
+Optional, like mesh shaders: `RhiAdapterInfo::rayQueries` says whether the GPU has them. A shader then asks `RayQuery` what a ray hits, in any stage, with no ray-tracing pipeline.
+
+- **Two kinds of structure** (`createAccelerationStructure()`): `Mesh` holds triangles, `Scene` places meshes. Both are made at their largest size up front, with the scratch memory the builder needs.
+- **Building** happens on the GPU: `buildMeshStructure()` from a buffer of positions (three floats each) and one of 32-bit indices; `buildSceneStructure()` from a buffer of `RayInstance` records, which a compute shader may write. A record names its mesh by `accelerationStructureAddress()`; address 0 leaves it out.
+- **States:** `AccelerationInput` for what a build reads, `AccelerationWrite` for the structure being built, `AccelerationRead` for tracing and for the mesh structures a scene build refers to. Barriers go on `accelerationStructureBuffer()`.
+- **In shaders** a scene structure is `ResourceDescriptorHeap[bindlessIndex(structure)]`, like everything else. It keeps its index when it's built again.
+- `RayInstance` is 64 bytes and the same on both APIs, checked against each one's own struct.
+
 ### D3D12
 
 `createRhiDevice({.backend = RhiBackend::D3D12})` gives the same `IRhiDevice` on Direct3D 12, Windows only. Code above the RHI doesn't change; `PipelineLibrary` picks the DXIL from the cooked shaders instead of the SPIR-V.
@@ -273,6 +283,7 @@ Looked into for M6's capture button; nothing added yet, because each needs an SD
 - BC texture compression (BC7, BC5)
 - Wireframe fill (`fillModeNonSolid`), for the debug views
 - Optional: `VK_EXT_mesh_shader` (task and mesh shaders), for the meshlet path
+- Optional: `VK_KHR_acceleration_structure` and `VK_KHR_ray_query`, for ray-traced shadows
 
 On D3D12:
 
@@ -280,6 +291,7 @@ On D3D12:
 - Enhanced barriers, and buffer ↔ texture copies with unrestricted row pitch (both need a driver from the last few years)
 - The Agility SDK runtime in `D3D12/` next to the exe; without it the requirements check says so
 - Optional: mesh shader tier 1, for the meshlet path
+- Optional: raytracing tier 1.1, for ray-traced shadows
 
 ## Settings
 
@@ -301,7 +313,7 @@ A pass can draw depth alone (shadow maps): `RenderTargets::color` left unset, wi
 
 ### Several colour targets
 
-`RenderTargets::extraColors` adds up to three more colour targets to a pass (`c_maxColorTargets` = 4, a G-buffer's needs; both APIs guarantee 8), drawn at once: the pixel shader writes `SV_Target0` to the first, `SV_Target1` to the next, and so on. The pipeline lists the same formats in `GraphicsPipelineDesc::extraColorFormats`; an unset handle or `Unknown` format ends either list. Every target is cleared with `clearColor` and blends the same way. Vulkan passes them as dynamic-rendering attachments; D3D12 binds them with one `OMSetRenderTargets()`, and the pipeline-library key includes every format.
+`RenderTargets::extraColors` adds up to four more colour targets to a pass (`c_maxColorTargets` = 5, a G-buffer's needs; both APIs guarantee 8), drawn at once: the pixel shader writes `SV_Target0` to the first, `SV_Target1` to the next, and so on. The pipeline lists the same formats in `GraphicsPipelineDesc::extraColorFormats`; an unset handle or `Unknown` format ends either list. Every target is cleared with `clearColor` and blends the same way. Vulkan passes them as dynamic-rendering attachments; D3D12 binds them with one `OMSetRenderTargets()`, and the pipeline-library key includes every format.
 
 ### Reading a swapchain image
 

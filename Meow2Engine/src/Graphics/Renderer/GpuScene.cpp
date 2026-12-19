@@ -25,7 +25,6 @@ namespace Meow2::Renderer
 {
 namespace
 {
-constexpr std::uint32_t c_maxMeshes = 4096;
 constexpr std::uint32_t c_maxMaterials = 4096;
 constexpr std::uint32_t c_cullGroupSize = 64; // [numthreads] in GpuDriven.hlsl
 constexpr std::uint32_t c_lightGroupSize = 8; // csCullLights: 8 x 8 tiles a group
@@ -45,10 +44,11 @@ Math::Aabb mergeBoxes(const Math::Aabb& a, const Math::Aabb& b)
 // The G-buffer, in the order GpuDriven.hlsl's GBufferOutput writes it: albedo (8-bit sRGB is enough for a colour),
 // normal (16-bit float: 8 bits per axis would band smooth highlights), material (metallic, roughness, occlusion: 8 bits
 // each), emissive (16-bit float: emitted light goes above 1).
-constexpr std::array<Rhi::RhiFormat, 4> c_gBufferFormats{Rhi::RhiFormat::Rgba8Srgb, Rhi::RhiFormat::Rgba16Float,
-                                                         Rhi::RhiFormat::Rgba8Unorm, Rhi::RhiFormat::Rgba16Float};
-constexpr std::array<const char*, 4> c_gBufferNames{"G-buffer albedo", "G-buffer normal", "G-buffer material",
-                                                    "G-buffer emissive"};
+constexpr std::array<Rhi::RhiFormat, 5> c_gBufferFormats{Rhi::RhiFormat::Rgba8Srgb, Rhi::RhiFormat::Rgba16Float,
+                                                         Rhi::RhiFormat::Rgba8Unorm, Rhi::RhiFormat::Rgba16Float,
+                                                         Rhi::RhiFormat::Rg16Float};
+constexpr std::array<const char*, 5> c_gBufferNames{"G-buffer albedo", "G-buffer normal", "G-buffer material",
+                                                    "G-buffer emissive", "G-buffer motion"};
 /// @brief Bytes of one draw list's mesh dispatch arguments: x, y, z and a pad (csTaskArgs).
 constexpr std::uint32_t c_taskArgBytes = 16;
 /// @brief The most TaskItems a list can use: one task group each, and a dispatch has at most 2^22 groups.
@@ -300,7 +300,7 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
         Result<DrawPipelines> gBuffer = scene->makeDrawPipelines(
             {.options = {{"GBUFFER", "1"}},
              .colorFormat = c_gBufferFormats[0],
-             .extraColorFormats = {c_gBufferFormats[1], c_gBufferFormats[2], c_gBufferFormats[3]},
+             .extraColorFormats = {c_gBufferFormats[1], c_gBufferFormats[2], c_gBufferFormats[3], c_gBufferFormats[4]},
              .blended = false,
              .name = "G-buffer"});
         if (!gBuffer)
@@ -348,6 +348,11 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
             return Unexpected<Error>{copy.error()};
         }
         scene->m_copyDepthPipeline = *copy;
+    }
+
+    if (Result<void> made = scene->createRayPipelines(); !made)
+    {
+        return Unexpected<Error>{made.error()};
     }
 
     // Registered after the pipeline library, so its pipelines are back before the scene restores.
@@ -544,6 +549,7 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
     view.lightTileBytes = 0;
     view.frameLights = false;
     destroyLightShadows(device, view.lightShadows); // made again when a light needs them
+    destroyRayShadows(device, view.rays);           // likewise
     // The new buffers and the next depth target start with no contents.
     for (Rhi::ResourceState* state :
          {&view.drawState, &view.countState, &view.depthState, &view.taskState, &view.taskCountState,
@@ -637,6 +643,7 @@ void GpuScene::destroyBuffers(Rhi::IRhiDevice& device)
     }
     device.destroy(m_shadowSampler);
     m_shadowSampler = {};
+    destroyRayScene(device);
     for (std::uint32_t slot = 0; slot < Rhi::c_maxFramesInFlight; ++slot)
     {
         device.destroy(m_updateBuffers[slot]);
@@ -655,6 +662,7 @@ void GpuScene::destroyBuffers(Rhi::IRhiDevice& device)
         device.destroy(buffer);
     }
     m_meshResources.clear();
+    m_indexBuffers.clear();
     for (TextureRecord& record : m_textures)
     {
         device.destroy(record.texture);
@@ -739,8 +747,10 @@ Result<void> GpuScene::uploadMesh(Rhi::IRhiDevice& device, const MeshData& mesh,
 {
     // One upload buffer per array, copied in and named in the mesh's record. An empty array gets no buffer (heap index
     // 0): a mesh without triangles has no meshlets, so nothing reads it.
+    Rhi::BufferHandle made;
     const auto upload = [&](std::span<const std::byte> bytes, const char* name) -> Result<std::uint32_t>
     {
+        made = {};
         if (bytes.empty())
         {
             return Rhi::c_invalidBindlessIndex;
@@ -752,6 +762,7 @@ Result<void> GpuScene::uploadMesh(Rhi::IRhiDevice& device, const MeshData& mesh,
             return Unexpected<Error>{buffer.error()};
         }
         m_meshResources.push_back(*buffer);
+        made = *buffer;
         std::memcpy(device.mappedMemory(*buffer).data(), bytes.data(), bytes.size());
         return device.bindlessIndex(*buffer);
     };
@@ -770,6 +781,11 @@ Result<void> GpuScene::uploadMesh(Rhi::IRhiDevice& device, const MeshData& mesh,
             return Unexpected<Error>{uploaded.error()};
         }
         *heapIndex = *uploaded;
+        if (heapIndex == &draw.indexBuffer)
+        {
+            m_indexBuffers.resize(std::max<std::size_t>(m_indexBuffers.size(), std::size_t{index} + 1));
+            m_indexBuffers[index] = made; // ray tracing builds from it
+        }
     }
 
     const Math::Vec3& extents = mesh.bounds.extents;
@@ -1293,6 +1309,12 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
         constants.environmentSampler = inputs.environmentSampler;
         constants.groundColor.w = m_sky->settings().cameraAltitudeKm;
     }
+    // Motion vectors compare with the last frame drawn; on the first there's none, so nothing has moved.
+    view.relative = constants.viewProjectionRelative;
+    view.projection = frame.projection;
+    view.camera = frame.cameraPosition;
+    constants.previousViewProjectionRelative = view.hasPrevious ? view.previousRelative : view.relative;
+    constants.previousCameraPosition = view.hasPrevious ? view.previousCamera : view.camera;
     writeShadows(view, frameSlot, sun, constants);    // the cascades, and where lighting finds them
     writeLights(view, frameSlot, frustum, constants); // and their shadow maps
     std::memcpy(device.mappedMemory(view.frameBuffers[frameSlot]).data(), &constants, sizeof(constants));
@@ -1356,6 +1378,7 @@ void GpuScene::writeLights(View& view, std::uint32_t frameSlot, const Math::Frus
     const auto count = static_cast<std::uint32_t>(view.lightGrid.lights.size());
     if (count == 0)
     {
+        chooseRayLights(view, constants); // the sun may still be
         return;
     }
     const std::uint32_t wide =
@@ -1383,6 +1406,7 @@ void GpuScene::writeLights(View& view, std::uint32_t frameSlot, const Math::Frus
         view.lightTileState = Rhi::ResourceState::Undefined;
     }
     writeLightShadows(view, frameSlot, constants); // notes in each light where its maps are
+    chooseRayLights(view, constants);              // and which ones are ray traced instead
     std::byte* const mapped = device.mappedMemory(view.lightBuffers[frameSlot]).data();
     std::memcpy(mapped, view.lightGrid.lights.data(), count * sizeof(Shader::LightData));
     std::memcpy(mapped + MEOW2_LIGHT_BIN_OFFSET, view.lightGrid.bins.data(), sizeof(view.lightGrid.bins));
@@ -1569,6 +1593,7 @@ void GpuScene::addSharedPasses(RenderGraph& graph, std::uint32_t frameSlot)
                        .skipped = uploads == 0});
     }
     m_lastUploads = uploads;
+    addRayScenePasses(graph, frameSlot, uploads > 0);
 }
 
 GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, Rhi::IRhiSwapchain* swapchain,
@@ -1778,15 +1803,18 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                        .record = [this, v, depth, push, gBuffer](Rhi::IRhiCommandList& list)
                        {
                            // Cleared to zero: a pixel nothing covers stays empty (its depth too, for the sky).
-                           list.beginRendering(
-                               Rhi::RenderTargets{.color = v->gBuffer[0],
-                                                  .extraColors = {v->gBuffer[1], v->gBuffer[2], v->gBuffer[3]},
-                                                  .clearColor = Math::Color{.a = 0.0F},
-                                                  .depth = depth,
-                                                  .clearDepth = 0.0F});
+                           list.beginRendering(Rhi::RenderTargets{
+                               .color = v->gBuffer[0],
+                               .extraColors = {v->gBuffer[1], v->gBuffer[2], v->gBuffer[3], v->gBuffer[4]},
+                               .clearColor = Math::Color{.a = 0.0F},
+                               .depth = depth,
+                               .clearDepth = 0.0F});
                            recordLists(*v, list, gBuffer, push, v->drawBuffer, v->countBuffer);
                            list.endRendering();
                        }});
+
+        std::vector<GraphAccess> rayResults;
+        const std::uint32_t rayShadows = addRayShadowPasses(view, graph, frameSlot, push, depth, rayResults);
 
         // The lighting pass reads the G-buffer and depth through heap indices, from this record.
         const Shader::DeferredInputs inputs{.albedo = device.bindlessIndex(view.gBuffer[0]),
@@ -1796,7 +1824,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                                             .depth = device.bindlessIndex(depth),
                                             .width = view.gBufferWidth,
                                             .height = view.gBufferHeight,
-                                            .padding0 = 0};
+                                            .rayShadows = rayShadows};
         std::memcpy(device.mappedMemory(view.deferredInputs[frameSlot]).data(), &inputs, sizeof(inputs));
         Shader::PushConstants lightingPush = push;
         lightingPush.userData = device.bindlessIndex(view.deferredInputs[frameSlot]);
@@ -1821,6 +1849,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         {
             lightingAccesses.push_back({resource, ResourceState::ShaderRead});
         }
+        lightingAccesses.insert(lightingAccesses.end(), rayResults.begin(), rayResults.end());
         graph.addPass({.name = "Lighting",
                        .accesses = std::move(lightingAccesses),
                        .record =
@@ -2146,6 +2175,12 @@ void GpuScene::endFrame(const RenderGraph& graph)
     {
         m_transformState = graph.finalState(m_transformResource);
         m_infoState = graph.finalState(m_infoResource);
+        if (m_raySceneAdded)
+        {
+            m_raySceneBuffer.state = graph.finalState(m_raySceneBuffer.resource);
+            m_rayInstances.state = graph.finalState(m_rayInstances.resource);
+            m_raySceneAdded = false;
+        }
         m_sharedPassesAdded = false;
     }
     for (const std::unique_ptr<View>& pointer : m_views)
@@ -2159,6 +2194,10 @@ void GpuScene::endFrame(const RenderGraph& graph)
         view.drawState = graph.finalState(view.drawResource);
         view.countState = graph.finalState(view.countResource);
         view.depthState = graph.finalState(view.depthResource);
+        view.previousRelative = view.relative;
+        view.previousCamera = view.camera;
+        view.hasPrevious = true;
+        endRayShadows(view.rays, graph);
         if (view.frameShadows)
         {
             for (std::uint32_t i = 0; i < view.cascades.settings().count; ++i)
@@ -2183,7 +2222,7 @@ void GpuScene::endFrame(const RenderGraph& graph)
         }
         if (view.frameDeferred)
         {
-            view.gBufferState = graph.finalState(view.gBufferResources[0]); // all four end where Lighting read them
+            view.gBufferState = graph.finalState(view.gBufferResources[0]); // all end where Lighting read them
         }
         if (view.frameUsesMeshlets)
         {
@@ -2225,7 +2264,7 @@ bool GpuScene::drewDeferred(ViewId id) const
     return view(id).frameDeferred;
 }
 
-const std::array<Rhi::TextureHandle, 4>& GpuScene::gBuffer(ViewId id) const
+const std::array<Rhi::TextureHandle, 5>& GpuScene::gBuffer(ViewId id) const
 {
     return view(id).gBuffer;
 }

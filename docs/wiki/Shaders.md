@@ -115,9 +115,11 @@ Shaders live in `shaders/`, each with its `.meta`. A normal build cooks them all
    ```
 3. Add its `[[entry]]` blocks to `Sky.hlsl.meta` and commit both files.
 
-The build runs `Meow2ShaderCompiler --source shaders --output <build>/bin/cooked` every time. It's the tool, not CMake, that knows what changed, because only it can see `#include`s through the cache keys. With nothing to do it costs a few milliseconds per shader. A shader that doesn't compile fails the build, with `shaders/Sky.hlsl:12:5: error: …`.
+The build runs `Meow2ShaderCompiler --source shaders --output <build>/bin/cooked --external external` every time. It's the tool, not CMake, that knows what changed, because only it can see `#include`s through the cache keys. With nothing to do it costs a few milliseconds per shader. A shader that doesn't compile fails the build, with `shaders/Sky.hlsl:12:5: error: …`.
 
-`meow2_add_shaders(<target> SOURCE_DIR <folder> OUTPUT_DIR <folder>)` (`cmake/Meow2Shaders.cmake`) adds the same step for another folder. Other tool options are `--debug` and `--force`.
+`--external` is the folder with third-party shader headers: a shader includes one as `"../external/<library>/<file>"`, and a change in it recooks the shader like any other include.
+
+`meow2_add_shaders(<target> SOURCE_DIR <folder> OUTPUT_DIR <folder> EXTERNAL_DIR <folder>)` (`cmake/Meow2Shaders.cmake`) adds the same step for another folder. Other tool options are `--debug` and `--force`.
 
 ## The bindless contract
 

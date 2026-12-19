@@ -74,7 +74,7 @@ LightShadowPoint lightShadowProject(FrameConstants frame, LightData light, float
     uint face = uint(light.shadow.x);
     float2 ndc;
     LightShadowPoint found;
-    if (light.shadow.z != 0.0)
+    if ((uint(light.shadow.z) & 1u) != 0)
     {
         const float3 a = abs(d);
         if (a.x >= a.y && a.x >= a.z)
@@ -111,9 +111,37 @@ LightShadowPoint lightShadowProject(FrameConstants frame, LightData light, float
     return found;
 }
 
+/// Heap index of the view's RayShadowConstants while a pass may read its ray-traced shadows: only deferred lighting sets
+/// it, because they belong to the opaque surface in each pixel. 0: shadow maps only.
+static uint g_rayShadows = 0;
+
+/// A light's ray-traced shadow at a pixel, if it has one this frame: 1 lit, 0 in shadow.
+bool tracedShadow(uint slot, uint2 pixel, out float lit)
+{
+    lit = 1.0;
+    if (g_rayShadows == 0)
+    {
+        return false;
+    }
+    const uint result = heapBuffer(g_rayShadows).Load(slot * 4);
+    if (result == 0)
+    {
+        return false;
+    }
+    const Texture2D<float> image = ResourceDescriptorHeap[NonUniformResourceIndex(result)];
+    lit = image.Load(int3(pixel, 0));
+    return true;
+}
+
 /// How much of a local light reaches a point: 1 lit, 0 in shadow.
 float localLightShadow(FrameConstants frame, LightData light, float3 position, float3 normal, uint2 pixel)
 {
+    float traced;
+    const uint slot = uint(light.shadow.z) >> 1; // 0 is the sun's: a lamp with it isn't ray traced
+    if (slot != 0 && tracedShadow(slot, pixel, traced))
+    {
+        return traced;
+    }
     if (light.shadow.x < 0.0)
     {
         return 1.0;

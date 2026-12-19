@@ -27,8 +27,10 @@ constexpr std::uint32_t c_samplerHeapSize = 256;
 
 // Every descriptor type a resource heap slot can hold (VK_EXT_mutable_descriptor_type). DXC emits one view of the same
 // binding per type a shader uses, which Vulkan only allows on a mutable binding.
-constexpr std::array<VkDescriptorType, 3> c_heapTypes{
-    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+// Acceleration structures are last: they're left out when the GPU can't trace rays.
+constexpr std::array<VkDescriptorType, 4> c_heapTypes{
+    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+    VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR};
 
 /// @brief Creates a shader module from bytecode.
 /// @param device The device.
@@ -102,6 +104,12 @@ VkFormat vulkanFormat(RhiFormat format)
             return VK_FORMAT_R16G16B16A16_SFLOAT;
         case RhiFormat::R32Float:
             return VK_FORMAT_R32_SFLOAT;
+        case RhiFormat::R8Unorm:
+            return VK_FORMAT_R8_UNORM;
+        case RhiFormat::Rg16Float:
+            return VK_FORMAT_R16G16_SFLOAT;
+        case RhiFormat::Rg11b10Float:
+            return VK_FORMAT_B10G11R11_UFLOAT_PACK32;
         case RhiFormat::D32Float:
             return VK_FORMAT_D32_SFLOAT;
         case RhiFormat::Bc7Unorm:
@@ -120,9 +128,11 @@ Result<void> RhiDeviceVulkan::createBindless(const RhiDeviceDesc& desc)
     vkGetPhysicalDeviceProperties(m_physicalDevice, &properties);
     m_maxAnisotropy = properties.limits.maxSamplerAnisotropy;
 
-    const VkMutableDescriptorTypeListEXT mutableList{
-        .descriptorTypeCount = static_cast<std::uint32_t>(c_heapTypes.size()), .pDescriptorTypes = c_heapTypes.data()};
-    const std::array<VkMutableDescriptorTypeListEXT, 2> mutableLists{VkMutableDescriptorTypeListEXT{}, mutableList};
+    const std::uint32_t allTypes = static_cast<std::uint32_t>(c_heapTypes.size());
+    std::array<VkMutableDescriptorTypeListEXT, 2> mutableLists{
+        VkMutableDescriptorTypeListEXT{},
+        VkMutableDescriptorTypeListEXT{.descriptorTypeCount = m_adapter.rayQueries ? allTypes : allTypes - 1,
+                                       .pDescriptorTypes = c_heapTypes.data()}};
     const VkMutableDescriptorTypeCreateInfoEXT mutableInfo{
         .sType = VK_STRUCTURE_TYPE_MUTABLE_DESCRIPTOR_TYPE_CREATE_INFO_EXT,
         .mutableDescriptorTypeListCount = static_cast<std::uint32_t>(mutableLists.size()),
@@ -153,6 +163,18 @@ Result<void> RhiDeviceVulkan::createBindless(const RhiDeviceDesc& desc)
                                                          VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT,
                                                      .bindingCount = static_cast<std::uint32_t>(bindings.size()),
                                                      .pBindings = bindings.data()};
+    if (m_adapter.rayQueries)
+    {
+        // Which types can share a mutable slot is up to the driver, so ask before relying on it.
+        VkDescriptorSetLayoutSupport support{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT};
+        vkGetDescriptorSetLayoutSupport(m_device, &layoutInfo, &support);
+        if (support.supported == VK_FALSE)
+        {
+            m_adapter.rayQueries = false;
+            mutableLists[1].descriptorTypeCount = allTypes - 1;
+        }
+    }
+    MEOW2_LOG_INFO(m_log, "Ray queries: {}", m_adapter.rayQueries ? "yes" : "no (shadows use shadow maps)");
     if (const VkResult result = vkCreateDescriptorSetLayout(m_device, &layoutInfo, nullptr, &m_heapLayout);
         result != VK_SUCCESS)
     {
@@ -281,14 +303,28 @@ void RhiDeviceVulkan::writeImageDescriptor(std::uint32_t index, VkImageView view
 
 Result<BufferHandle> RhiDeviceVulkan::createBuffer(const BufferDesc& desc)
 {
+    return makeBuffer(desc, false);
+}
+
+Result<BufferHandle> RhiDeviceVulkan::makeBuffer(const BufferDesc& desc, bool acceleration)
+{
     MEOW2_ASSERT(desc.size > 0, "A buffer needs a size");
     const Memory::MemTagScope tag{Memory::MemTag::Rhi};
+    VkBufferUsageFlags usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    if (acceleration)
+    {
+        usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
+    }
+    else
+    {
+        usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                 VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                 VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                 (m_adapter.rayQueries ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0);
+    }
     const VkBufferCreateInfo info{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                                   .size = desc.size,
-                                  .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                                           VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                                           VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
-                                           VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                                  .usage = usage,
                                   .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
     VmaAllocationCreateInfo allocation{};
     allocation.usage = VMA_MEMORY_USAGE_AUTO;
@@ -329,7 +365,10 @@ Result<BufferHandle> RhiDeviceVulkan::createBuffer(const BufferDesc& desc)
         vmaDestroyBuffer(m_allocator, record.buffer, record.allocation);
         return fail(ErrorCode::OutOfMemory, "The bindless heap is full");
     }
-    writeBufferDescriptor(record.heapIndex, record.buffer);
+    if (!acceleration) // a structure's own descriptor follows once it exists
+    {
+        writeBufferDescriptor(record.heapIndex, record.buffer);
+    }
 
     const std::scoped_lock lock{m_resourceMutex};
     return m_buffers.create(record);

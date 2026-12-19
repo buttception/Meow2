@@ -37,16 +37,19 @@ enum class RhiBackend : std::uint8_t
 /// @brief Pixel formats of swapchains and textures.
 enum class RhiFormat : std::uint8_t
 {
-    Unknown,     ///< Not set.
-    Bgra8Srgb,   ///< 8-bit BGRA, sRGB-encoded.
-    Rgba8Srgb,   ///< 8-bit RGBA, sRGB-encoded.
-    Rgba8Unorm,  ///< 8-bit RGBA, linear.
-    Rgba16Float, ///< 16-bit float RGBA.
-    R32Float,    ///< 32-bit float, one channel.
-    D32Float,    ///< 32-bit float depth (techstack.md §10).
-    Bc7Unorm,    ///< BC7: 4 × 4 pixel blocks of 16 bytes, RGBA, linear (1 byte per pixel). For data textures.
-    Bc7Srgb,     ///< BC7, sRGB-encoded: colour textures.
-    Bc5Unorm     ///< BC5: 4 × 4 blocks of 16 bytes, two channels (RG); normal maps, Z rebuilt in the shader.
+    Unknown,      ///< Not set.
+    Bgra8Srgb,    ///< 8-bit BGRA, sRGB-encoded.
+    Rgba8Srgb,    ///< 8-bit RGBA, sRGB-encoded.
+    Rgba8Unorm,   ///< 8-bit RGBA, linear.
+    Rgba16Float,  ///< 16-bit float RGBA.
+    R32Float,     ///< 32-bit float, one channel.
+    R8Unorm,      ///< 8-bit, one channel, linear: masks.
+    Rg16Float,    ///< 16-bit float RG.
+    Rg11b10Float, ///< Small floats without a sign: 11 bits for R and G, 10 for B.
+    D32Float,     ///< 32-bit float depth (techstack.md §10).
+    Bc7Unorm,     ///< BC7: 4 × 4 pixel blocks of 16 bytes, RGBA, linear (1 byte per pixel). For data textures.
+    Bc7Srgb,      ///< BC7, sRGB-encoded: colour textures.
+    Bc5Unorm      ///< BC5: 4 × 4 blocks of 16 bytes, two channels (RG); normal maps, Z rebuilt in the shader.
 };
 
 /// @brief Whether a format stores 4 × 4 pixel blocks (BC7, BC5) rather than pixels.
@@ -68,7 +71,15 @@ enum class RhiFormat : std::uint8_t
     {
         return (width + 3U) / 4U * 16U;
     }
-    return width * (format == RhiFormat::Rgba16Float ? 8U : 4U);
+    switch (format)
+    {
+        case RhiFormat::Rgba16Float:
+            return width * 8U;
+        case RhiFormat::R8Unorm:
+            return width;
+        default:
+            return width * 4U;
+    }
 }
 
 /// @brief Rows of a mip level as stored in a buffer: its height, or for a block format its rows of blocks.
@@ -91,15 +102,18 @@ enum class RhiMemory : std::uint8_t
 /// @brief What a resource is being used for. Barriers move it from one state to another.
 enum class ResourceState : std::uint8_t
 {
-    Undefined,    ///< Contents don't matter; only valid as the state a barrier starts from.
-    ColorTarget,  ///< Written as a colour attachment.
-    DepthTarget,  ///< Read and written as a depth attachment.
-    ShaderRead,   ///< Read by shaders.
-    ShaderWrite,  ///< Read and written by shaders.
-    CopySource,   ///< Read by a copy.
-    CopyTarget,   ///< Written by a copy.
-    IndirectArgs, ///< Read as indirect draw arguments.
-    HostRead      ///< Read by the CPU.
+    Undefined,         ///< Contents don't matter; only valid as the state a barrier starts from.
+    ColorTarget,       ///< Written as a colour attachment.
+    DepthTarget,       ///< Read and written as a depth attachment.
+    ShaderRead,        ///< Read by shaders.
+    ShaderWrite,       ///< Read and written by shaders.
+    CopySource,        ///< Read by a copy.
+    CopyTarget,        ///< Written by a copy.
+    IndirectArgs,      ///< Read as indirect draw arguments.
+    HostRead,          ///< Read by the CPU.
+    AccelerationInput, ///< Read by an acceleration structure build: positions, indices, instance records.
+    AccelerationWrite, ///< An acceleration structure's buffer, being built.
+    AccelerationRead   ///< An acceleration structure's buffer, read by a build (a scene's meshes) and by shaders' rays.
 };
 
 /// @brief Tag of BufferHandle.
@@ -118,11 +132,16 @@ struct SamplerTag
 struct PipelineTag
 {
 };
+/// @brief Tag of AccelerationStructureHandle.
+struct AccelerationStructureTag
+{
+};
 
-using BufferHandle = Handle<BufferTag>;     ///< A buffer on a device.
-using TextureHandle = Handle<TextureTag>;   ///< A texture on a device.
-using SamplerHandle = Handle<SamplerTag>;   ///< A sampler on a device.
-using PipelineHandle = Handle<PipelineTag>; ///< A graphics or compute pipeline on a device.
+using BufferHandle = Handle<BufferTag>;                               ///< A buffer on a device.
+using TextureHandle = Handle<TextureTag>;                             ///< A texture on a device.
+using SamplerHandle = Handle<SamplerTag>;                             ///< A sampler on a device.
+using PipelineHandle = Handle<PipelineTag>;                           ///< A graphics or compute pipeline on a device.
+using AccelerationStructureHandle = Handle<AccelerationStructureTag>; ///< What rays are traced against, on a device.
 
 /// @brief What to create a device with. Plain data.
 struct RhiDeviceDesc
@@ -167,6 +186,42 @@ struct TextureDesc
     Memory::MemTag tag = Memory::MemTag::Rhi; ///< What it counts under in GpuMemoryStats.
     std::string name = "Texture";             ///< Shown in debugging tools.
 };
+
+/// @brief What an acceleration structure holds.
+enum class AccelerationStructureKind : std::uint8_t
+{
+    Mesh, ///< One mesh's triangles, in its own space ("bottom level"): built once.
+    Scene ///< Instances of mesh structures, each with a transform ("top level"): rebuilt when something moves. Shaders
+          ///< trace rays against this kind.
+};
+
+/// @brief What to create an acceleration structure with: the most it will ever hold, which decides its memory. Plain
+///        data.
+struct AccelerationStructureDesc
+{
+    AccelerationStructureKind kind = AccelerationStructureKind::Mesh; ///< A mesh, or a scene of them.
+    std::uint32_t vertexCount = 0;                                    ///< Mesh: positions in its buffer; > 0.
+    std::uint32_t indexCount = 0;                                     ///< Mesh: indices, three per triangle; > 0.
+    std::uint32_t maxInstances = 0;                                   ///< Scene: the most instances it can hold; > 0.
+    Memory::MemTag tag = Memory::MemTag::Rhi;                         ///< What it counts under in GpuMemoryStats.
+    std::string name = "Acceleration structure";                      ///< Shown in debugging tools.
+};
+
+/// @brief Forces a ray to treat an instance's triangles as see-through candidates, so the shader decides about each hit
+///        (alpha-tested materials); in RayInstance::offsetAndFlags. Without it, triangles are solid.
+inline constexpr std::uint32_t c_rayInstanceNonOpaque = 8U;
+
+/// @brief One instance in a scene structure, exactly as the GPU reads it (the same 64 bytes in Vulkan and D3D12). Plain
+///        data; a compute shader can write it too.
+struct RayInstance
+{
+    std::array<float, 12> transform{}; ///< Object to world, 3 × 4: three rows, the translation last in each.
+    std::uint32_t idAndMask = 0;       ///< Bits 0–23: what shaders read as `InstanceID()`. Bits 24–31: the mask; a ray
+                                       ///< skips the instance when `mask & rayMask` is 0.
+    std::uint32_t offsetAndFlags = 0;  ///< Bits 24–31: flags (c_rayInstanceNonOpaque); the rest is 0.
+    std::uint64_t mesh = 0;            ///< IRhiDevice::accelerationStructureAddress() of the mesh; 0 for nothing.
+};
+static_assert(sizeof(RayInstance) == 64, "The GPU reads this layout");
 
 /// @brief How a sampler filters.
 enum class SamplerFilter : std::uint8_t
@@ -242,8 +297,8 @@ struct ScissorRect
 };
 
 /// @brief The most colour targets one pass draws to at once (RenderTargets, GraphicsPipelineDesc): a G-buffer needs
-///        four. Vulkan and D3D12 guarantee eight.
-inline constexpr std::uint32_t c_maxColorTargets = 4;
+///        four, and a fifth for motion vectors. Vulkan and D3D12 guarantee eight.
+inline constexpr std::uint32_t c_maxColorTargets = 5;
 
 /// @brief What to create a graphics pipeline with. Plain data. Depth uses GREATER_EQUAL, for reversed Z (techstack.md
 ///        §10). The bytecode is only read during the call.
@@ -301,5 +356,7 @@ struct RhiAdapterInfo
     bool software = false;    ///< Runs on the CPU, e.g. Mesa's lavapipe.
     bool meshShaders = false; ///< Task and mesh shaders work (Vulkan's VK_EXT_mesh_shader, D3D12's mesh shader tier
                               ///< 1). Optional: without them, draw with vertex pipelines.
+    bool rayQueries = false;  ///< Shaders can trace rays (`RayQuery`) against acceleration structures (Vulkan's
+                              ///< VK_KHR_ray_query, D3D12's raytracing tier 1.1). Optional.
 };
 } // namespace Meow2::Rhi

@@ -25,11 +25,12 @@ struct GraphResource
 
 /// @brief Whether a pass in this state changes the resource (as opposed to only reading it).
 /// @param state The state a pass declared.
-/// @return True for targets, shader writes and copy targets.
+/// @return True for targets, shader writes, copy targets and acceleration structure builds.
 [[nodiscard]] constexpr bool isWriteState(Rhi::ResourceState state) noexcept
 {
     return state == Rhi::ResourceState::ColorTarget || state == Rhi::ResourceState::DepthTarget ||
-           state == Rhi::ResourceState::ShaderWrite || state == Rhi::ResourceState::CopyTarget;
+           state == Rhi::ResourceState::ShaderWrite || state == Rhi::ResourceState::CopyTarget ||
+           state == Rhi::ResourceState::AccelerationWrite;
 }
 
 /// @brief What a pass does with a resource. Plain data.

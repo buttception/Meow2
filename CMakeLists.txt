@@ -111,7 +111,8 @@ if(MEOW2_SHADER_TOOLS)
     add_subdirectory(Meow2ShaderCompiler)
     meow2_add_shaders(Meow2Shaders
         SOURCE_DIR "${PROJECT_SOURCE_DIR}/shaders"
-        OUTPUT_DIR "${MEOW2_COOKED_DIR}")
+        OUTPUT_DIR "${MEOW2_COOKED_DIR}"
+        EXTERNAL_DIR "${PROJECT_SOURCE_DIR}/external")
     # Next to the exes, where they're found at runtime, and in the release zip.
     install(DIRECTORY "${MEOW2_COOKED_DIR}" DESTINATION ${MEOW2_INSTALL_DIR} OPTIONAL)
 endif()

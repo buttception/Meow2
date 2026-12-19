@@ -47,6 +47,8 @@ constexpr std::array c_shaders{
     ShaderCase{"shaders/GpuDriven.hlsl", "csCull", ShaderStage::Compute},
     ShaderCase{"shaders/GpuDriven.hlsl", "vsMain", ShaderStage::Vertex},
     ShaderCase{"shaders/GpuDriven.hlsl", "psMain", ShaderStage::Pixel},
+    ShaderCase{"shaders/RayShadows.hlsl", "csTrace", ShaderStage::Compute},
+    ShaderCase{"shaders/RayShadows.hlsl", "csClassify", ShaderStage::Compute}, // with a third-party header
     ShaderCase{"shaders/Triangle.hlsl", "vsMain", ShaderStage::Vertex},
     ShaderCase{"shaders/Triangle.hlsl", "psMain", ShaderStage::Pixel},
 };
@@ -67,6 +69,7 @@ protected:
     void SetUp() override
     {
         ASSERT_TRUE(m_files.mountDirectory("shaders", MEOW2_SHADERS_DIR).has_value());
+        ASSERT_TRUE(m_files.mountDirectory("external", MEOW2_EXTERNAL_DIR).has_value());
     }
 
     static fs::path workFolder()
@@ -190,7 +193,7 @@ TEST(BindlessLayout, InstanceRecordsMatchTheShaders)
     EXPECT_EQ(sizeof(InstanceUpdate), 112U);
     EXPECT_EQ(offsetof(InstanceUpdate, world0), 16U);
     EXPECT_EQ(offsetof(InstanceUpdate, previous0), 64U);
-    EXPECT_EQ(sizeof(FrameConstants), 512U);
+    EXPECT_EQ(sizeof(FrameConstants), 592U);
     EXPECT_EQ(offsetof(FrameConstants, viewProjectionRelative), 416U);
     EXPECT_EQ(offsetof(CullConstants, instanceInfoBuffer), offsetof(CullConstants, mobility) + 4U);
 }

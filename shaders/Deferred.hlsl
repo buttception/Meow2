@@ -50,5 +50,6 @@ float4 psLighting(FullscreenOutput input) : SV_Target
     surface.pixel = uint2(pixel.xy);
     surface.position = positionFromDepth(uint2(pixel.xy), float2(inputs.width, inputs.height), depth,
                                          MEOW2_ROWS(frame, inverseViewProjection));
+    g_rayShadows = inputs.rayShadows;
     return float4(shadeSurface(frame, surface), 1.0);
 }

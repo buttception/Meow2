@@ -335,7 +335,7 @@ void registerSceneComponents(ComponentRegistry& registry)
     // A scene setting (in the registry's context, Environment.h), described here like a component so files, the
     // Scene settings dock and agents read and write its fields the same way.
     ComponentDesc environmentDesc = component<Environment>(
-        "Environment", 4,
+        "Environment", 5,
         {field<Environment>("sunElevation", [](Environment& c) -> auto& { return c.sunElevation; }),
          field<Environment>("sunAzimuth", [](Environment& c) -> auto& { return c.sunAzimuth; }),
          field<Environment>("sunColor", [](Environment& c) -> auto& { return c.sunColor; }),
@@ -348,7 +348,8 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Environment>("autoExposureMax", [](Environment& c) -> auto& { return c.autoExposureMax; }),
          field<Environment>("autoExposureToLight", [](Environment& c) -> auto& { return c.autoExposureToLight; }),
          field<Environment>("autoExposureToDark", [](Environment& c) -> auto& { return c.autoExposureToDark; }),
-         field<Environment>("sunSize", [](Environment& c) -> auto& { return c.sunSize; })});
+         field<Environment>("sunSize", [](Environment& c) -> auto& { return c.sunSize; }),
+         field<Environment>("rayTracedShadows", [](Environment& c) -> auto& { return c.rayTracedShadows; })});
     // Version 2 added 2D scenes (`mode`, `background`): an older file is a 3D scene; an older build drops them, and
     // sees a 2D scene as a 3D one.
     environmentDesc.migrations.push_back({.from = 1,
@@ -393,6 +394,14 @@ void registerSceneComponents(ComponentRegistry& registry)
                                               [](FieldTable& table)
                                           {
                                               table.erase("sunSize");
+                                          }});
+    // Version 5 added ray-traced shadows, off in older files so they look as they did; an older build drops them.
+    environmentDesc.migrations.push_back({.from = 4,
+                                          .up = [](FieldTable& table) { table.emplace("rayTracedShadows", false); },
+                                          .down =
+                                              [](FieldTable& table)
+                                          {
+                                              table.erase("rayTracedShadows");
                                           }});
     environmentDesc.setting = true;
     environmentDesc.settingOf = [](Scene& scene) -> void*

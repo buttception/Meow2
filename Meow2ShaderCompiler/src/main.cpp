@@ -1,7 +1,7 @@
 /// @file
 /// @brief Meow2ShaderCompiler: cooks every shader asset of a folder. Run by the build (`meow2_add_shaders()`).
 ///
-///     Meow2ShaderCompiler --source <folder> --output <folder> [--debug] [--force]
+///     Meow2ShaderCompiler --source <folder> --output <folder> [--external <folder>] [--debug] [--force]
 ///     Meow2ShaderCompiler --source <folder> --import <file>
 ///
 /// `--import` writes a `.meta` with a new AssetId next to a source file; add its `[[entry]]` by hand. The exit code is
@@ -35,6 +35,7 @@ struct Options
 {
     fs::path source;        ///< Folder of the shader sources, mounted as `shaders`.
     fs::path output;        ///< Folder of the cooked files.
+    fs::path external;      ///< Third-party headers, mounted read-only as `external`; may be empty.
     std::string importPath; ///< File to import, relative to `source`.
     bool debug = false;     ///< Cook with debug info, without optimisation.
     bool force = false;     ///< Cook even what's up to date.
@@ -54,6 +55,10 @@ std::optional<Options> parseArguments(int argc, char** argv)
         else if (argument == "--output" && hasValue)
         {
             options.output = argv[++i];
+        }
+        else if (argument == "--external" && hasValue)
+        {
+            options.external = argv[++i];
         }
         else if (argument == "--import" && hasValue)
         {
@@ -143,7 +148,8 @@ int main(int argc, char** argv)
     const std::optional<Options> options = parseArguments(argc, argv);
     if (!options)
     {
-        std::fputs("usage: Meow2ShaderCompiler --source <folder> --output <folder> [--debug] [--force]\n"
+        std::fputs("usage: Meow2ShaderCompiler --source <folder> --output <folder> [--external <folder>] "
+                   "[--debug] [--force]\n"
                    "       Meow2ShaderCompiler --source <folder> --import <file>\n",
                    stderr);
         return 2;
@@ -163,6 +169,16 @@ int main(int argc, char** argv)
     if (!mounted)
     {
         return reportError(mounted.error());
+    }
+
+    if (!options->external.empty())
+    {
+        const Meow2::Result<void> external =
+            files.mountDirectory("external", options->external, Meow2::FileSystem::MountAccess::ReadOnly);
+        if (!external)
+        {
+            return reportError(external.error());
+        }
     }
 
     if (!options->importPath.empty())

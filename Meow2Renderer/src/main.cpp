@@ -487,6 +487,7 @@ int main(int argc, char** argv)
                                               .shader = assetId("01a1b5e2-3c12-8000-80a4-7b19d2e6c053"),
                                               .deferredShader = assetId("01a1b5e2-3c1c-8000-80a4-7b19d2e6c05d"),
                                               .shadowShader = assetId("01a1b5e2-3c1e-8000-80a4-7b19d2e6c05f"),
+                                              .rayShadowShader = assetId("01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
                                               .colorFormat = c_sceneFormat,
                                               .sky = sky.get(),
                                               .textures = {.compress = compressTextures,
@@ -978,6 +979,7 @@ int main(int argc, char** argv)
                          std::clamp(config.getFloat("renderer.shadowDistance", 200.0), 1.0, 100000.0))});
                 view->gpu().setLightShadows(
                     Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_shadowsSetting)); // the lamps' too
+                view->gpu().setRayShadows(sun.environment.rayTracedShadows);
                 // What the picture is drawn with: the slider, times what automatic exposure measured.
                 float exposure = sun.exposure;
                 const bool adapting =
@@ -1002,6 +1004,8 @@ int main(int argc, char** argv)
                     sky->setView(device.frameSlot(),
                                  {.sunDirection = sunDirection,
                                   .sunIlluminance = {sun.intensity, sun.intensity, sun.intensity, 1.0F},
+                                  .sunAngularRadius = std::max(Meow2::Math::toRadians(sun.environment.sunSize) * 0.5F,
+                                                               Meow2::Renderer::c_sunAngularRadius),
                                   .cameraAltitudeKm = 0.05F + std::max(camera.position.y, 0.0F) * 0.001F},
                                  matrices.viewProjection);
                     sky->addPasses(graph, device.frameSlot());

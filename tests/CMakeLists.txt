@@ -31,6 +31,7 @@ if(MEOW2_SHADER_TOOLS)
         COMMAND ${CMAKE_COMMAND}
             "-DMEOW2_TOOL=$<TARGET_FILE:Meow2ShaderCompiler>"
             "-DMEOW2_SHADERS=${PROJECT_SOURCE_DIR}/shaders"
+            "-DMEOW2_EXTERNAL=${PROJECT_SOURCE_DIR}/external"
             "-DMEOW2_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/shader-tool"
             -P "${PROJECT_SOURCE_DIR}/cmake/TestShaderTool.cmake")
     set_tests_properties(Build.Shaders.CookStep PROPERTIES LABELS "integration")

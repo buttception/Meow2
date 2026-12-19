@@ -136,6 +136,38 @@ public:
     /// @note Thread-safe.
     [[nodiscard]] virtual std::uint32_t bindlessStorageIndex(BufferHandle buffer) = 0;
 
+    /// @brief Creates an acceleration structure: memory for it and for building it, but nothing in it yet.
+    /// @param desc What it will hold.
+    /// @return The handle, or an error (out of memory, or the heap is full).
+    /// @pre RhiAdapterInfo::rayQueries (asserted).
+    /// @note Thread-safe.
+    [[nodiscard]] virtual Result<AccelerationStructureHandle>
+    createAccelerationStructure(const AccelerationStructureDesc& desc) = 0;
+
+    /// @brief Destroys an acceleration structure once the GPU has finished with it.
+    /// @param structure The structure. A stale handle is ignored.
+    /// @note Thread-safe.
+    virtual void destroy(AccelerationStructureHandle structure) = 0;
+
+    /// @brief A scene structure's heap slot, for `ResourceDescriptorHeap[index]` as a RaytracingAccelerationStructure.
+    /// @param structure The structure.
+    /// @return The index; c_invalidBindlessIndex for a stale handle.
+    /// @note Thread-safe.
+    [[nodiscard]] virtual std::uint32_t bindlessIndex(AccelerationStructureHandle structure) = 0;
+
+    /// @brief Where a mesh structure is in GPU memory, for RayInstance::mesh. Ask again after a backend switch.
+    /// @param structure The structure.
+    /// @return The address; 0 for a stale handle.
+    /// @note Thread-safe.
+    [[nodiscard]] virtual std::uint64_t accelerationStructureAddress(AccelerationStructureHandle structure) = 0;
+
+    /// @brief The buffer an acceleration structure lives in, for barriers (ResourceState::AccelerationWrite and
+    ///        AccelerationRead) and the render graph. The structure owns it: don't destroy, copy or map it.
+    /// @param structure The structure.
+    /// @return The buffer; an unset handle for a stale structure.
+    /// @note Thread-safe.
+    [[nodiscard]] virtual BufferHandle accelerationStructureBuffer(AccelerationStructureHandle structure) = 0;
+
     /// @brief Creates a texture and gives it a slot in the heap. It starts in ResourceState::Undefined.
     /// @param desc Size and format.
     /// @return The handle, or an error.

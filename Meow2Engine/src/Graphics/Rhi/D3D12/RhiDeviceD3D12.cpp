@@ -336,9 +336,15 @@ Result<void> RhiDeviceD3D12::pickAdapter()
         m_adapter.meshShaders =
             SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options7, sizeof(options7))) &&
             options7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1;
+        // Ray queries (tracing from any shader) are tier 1.1; tier 1.0 only has ray-tracing pipelines.
+        D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5{};
+        m_adapter.rayQueries =
+            SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))) &&
+            options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
         MEOW2_LOG_INFO(m_log, "GPU: {} (D3D12, {})", m_adapter.name, m_adapter.apiVersion);
         MEOW2_LOG_INFO(m_log, "Mesh shaders: {}",
                        m_adapter.meshShaders ? "yes" : "no (scenes draw through the indirect path)");
+        MEOW2_LOG_INFO(m_log, "Ray queries: {}", m_adapter.rayQueries ? "yes" : "no (shadows use shadow maps)");
         return {};
     }
     return fail(ErrorCode::Unsupported, !any ? std::string{"No D3D12 GPU was found"}

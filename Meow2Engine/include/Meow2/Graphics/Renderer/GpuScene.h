@@ -73,9 +73,10 @@ struct MeshletStats
 /// @brief What to create a GpuScene with. Plain data.
 struct GpuSceneDesc
 {
-    AssetId shader{};         ///< `shaders/GpuDriven.hlsl`.
-    AssetId deferredShader{}; ///< `shaders/Deferred.hlsl`, for the deferred path (setDeferred()); unset: forward only.
-    AssetId shadowShader{};   ///< `shaders/Shadows.hlsl`: the sun's shadow (setShadows()); unset: no shadows.
+    AssetId shader{};          ///< `shaders/GpuDriven.hlsl`.
+    AssetId deferredShader{};  ///< `shaders/Deferred.hlsl`, for the deferred path (setDeferred()); unset: forward only.
+    AssetId shadowShader{};    ///< `shaders/Shadows.hlsl`: the sun's shadow (setShadows()); unset: no shadows.
+    AssetId rayShadowShader{}; ///< `shaders/RayShadows.hlsl`: ray-traced shadows (setRayShadows()); unset: none.
     std::uint32_t instanceCapacity = 1;                   ///< Most instances; > 0.
     Rhi::RhiFormat colorFormat = Rhi::RhiFormat::Unknown; ///< Format of the colour target.
 };
@@ -366,6 +367,28 @@ public:
     /// @param enabled False: no point or spot light casts a shadow.
     void setLightShadows(bool enabled);
 
+    /// @brief Turns ray-traced shadows on or off: the sun and the four local lights largest on screen then get their
+    ///        shadows from rays against the real triangles, one per pixel and light, smoothed over time and space by
+    ///        AMD's FidelityFX denoiser. The other lights keep their shadow maps, as do blended surfaces and forward
+    ///        shading, so the maps are still drawn.
+    ///
+    /// Needs rayShadowsSupported() and setDeferred(); otherwise every shadow comes from the maps. Off by default.
+    /// @param enabled True to trace.
+    void setRayShadows(bool enabled)
+    {
+        m_rayShadowsWanted = enabled;
+    }
+
+    /// @brief Whether ray-traced shadows can be drawn: the GPU has ray queries and GpuSceneDesc::rayShadowShader was
+    ///        given.
+    /// @return True if setRayShadows() has an effect in deferred shading.
+    [[nodiscard]] bool rayShadowsSupported() const;
+
+    /// @brief How many lights, the sun included, got ray-traced shadows in a view's last addPasses().
+    /// @param viewId The view.
+    /// @return The lights; 0 when every shadow came from the maps.
+    [[nodiscard]] std::uint32_t rayShadowLights(ViewId viewId = c_mainView) const;
+
     /// @brief What a view's point and spot shadows cost, as of its last setView() and addPasses().
     /// @param viewId The view.
     /// @return The counts.
@@ -449,7 +472,7 @@ public:
     ///        (RGBA8 sRGB), normal (RGBA16F), material (RGBA8: metallic, roughness, occlusion), emissive (RGBA16F).
     /// @param view Which view.
     /// @return Them; unset handles before the first deferred frame.
-    [[nodiscard]] const std::array<Rhi::TextureHandle, 4>& gBuffer(ViewId view = c_mainView) const;
+    [[nodiscard]] const std::array<Rhi::TextureHandle, 5>& gBuffer(ViewId view = c_mainView) const;
 
     /// @brief Adds a material, and keeps a copy for the next device.
     /// @param material Its parameters.
@@ -687,6 +710,60 @@ private:
         bool frame = false; ///< Whether the last setView() found lights with shadows.
     };
 
+    /// @brief A texture whose state is carried from frame to frame, with its place in the current graph.
+    struct TrackedTexture
+    {
+        Rhi::TextureHandle texture{};
+        Rhi::ResourceState state = Rhi::ResourceState::Undefined;
+        GraphResource resource{};
+    };
+
+    /// @brief Likewise a buffer.
+    struct TrackedBuffer
+    {
+        Rhi::BufferHandle buffer{};
+        Rhi::ResourceState state = Rhi::ResourceState::Undefined;
+        GraphResource resource{};
+    };
+
+    /// @brief One ray-traced light of a view, and what its denoiser keeps.
+    struct RaySlot
+    {
+        std::uint64_t key = 0;          ///< Which light has it; 0: none yet.
+        bool active = false;            ///< It's traced this frame.
+        bool history = false;           ///< Its textures hold this light's last frame.
+        Shader::RayShadowLight light{}; ///< The light itself; heap indices are filled in by addRayShadowPasses().
+        TrackedBuffer mask{};           ///< The rays' results, a bit per pixel.
+        TrackedBuffer tiles{};          ///< The denoiser's note per 8 × 8 pixels.
+        TrackedTexture scratch{};       ///< Mean and variance, between passes.
+        TrackedTexture past{};          ///< The first filter pass's output, for the next frame.
+        std::array<TrackedTexture, 2> moments{}; ///< Mean, variance and sample count: last frame's and this one's.
+        TrackedTexture result{};                 ///< What lighting reads.
+    };
+
+    /// @brief One view's ray-traced shadows. Its textures are made when a light first needs them.
+    struct RayShadows
+    {
+        std::array<RaySlot, MEOW2_RAY_SHADOW_SLOTS> tracedLights{};          ///< [0] is the sun.
+        TrackedTexture previousDepth{};                                      ///< Last frame's depth.
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> constants{}; ///< RayShadowConstants and the lights.
+        std::uint32_t width = 0;                                             ///< Size its textures were made for.
+        std::uint32_t height = 0;                                            ///< Ditto.
+        std::uint32_t frameNumber = 0;                                       ///< Frames traced.
+        bool frame = false;       ///< addPasses() traced in the frame being built.
+        std::uint32_t lights = 0; ///< rayShadowLights().
+    };
+
+    /// @brief The most meshes a scene holds: the size of the buffers with a record per mesh.
+    static constexpr std::uint32_t c_maxMeshes = 4096;
+
+    /// @brief A mesh's acceleration structure.
+    struct RayMesh
+    {
+        Rhi::AccelerationStructureHandle structure{};
+        bool tried = false; ///< Made, or found impossible (no triangles, or out of memory).
+    };
+
     /// @brief Everything one camera needs that another doesn't: its constants, culling lists, meshlet task lists,
     ///        G-buffer, shadow cascades and caches, and this frame's blended order. One per view.
     struct View
@@ -722,11 +799,11 @@ private:
         MeshletStats meshletStats{};           ///< What it drew on the meshlet path.
         std::vector<std::uint32_t> blendOrder; ///< Blended slots, farthest first.
         std::vector<std::pair<std::uint32_t, std::uint32_t>> blendDraws; ///< This frame's: slot, index count.
-        std::array<Rhi::TextureHandle, 4> gBuffer{};                     ///< Albedo, normal, material, emissive.
-        std::uint32_t gBufferWidth = 0;                                  ///< Their size.
+        std::array<Rhi::TextureHandle, 5> gBuffer{}; ///< Albedo, normal, material, emissive, motion.
+        std::uint32_t gBufferWidth = 0;              ///< Their size.
         std::uint32_t gBufferHeight = 0;
         Rhi::ResourceState gBufferState = Rhi::ResourceState::Undefined;
-        std::array<GraphResource, 4> gBufferResources{};
+        std::array<GraphResource, 5> gBufferResources{};
         ShadowCascades cascades;                                          ///< Fitted to this view's camera.
         std::array<Rhi::TextureHandle, c_maxShadowCascades> staticMaps{}; ///< Cached static casters, per cascade.
         std::array<Rhi::TextureHandle, c_maxShadowCascades> shadowMaps{}; ///< Static + movable, per cascade.
@@ -758,6 +835,13 @@ private:
         std::uint32_t lightGroupsY = 0; ///< Ditto, down.
         bool frameLights = false;       ///< Whether its last setView() found lights (and the buffers for them).
         LightShadows lightShadows;      ///< Its point and spot lights' shadow maps.
+        RayShadows rays;                ///< Its ray-traced shadows.
+        Math::Mat4 relative{};          ///< viewProjectionRelative of its last setView().
+        Math::Mat4 projection{};        ///< Ditto, the projection.
+        Math::Vec4 camera{};            ///< Ditto, cameraPosition.
+        Math::Mat4 previousRelative{};  ///< Those of the last frame drawn, for motion vectors.
+        Math::Vec4 previousCamera{};    ///< Ditto.
+        bool hasPrevious = false;       ///< Whether a frame was drawn before.
     };
 
     /// @brief One slot of the instance buffers, as the CPU keeps it.
@@ -794,6 +878,39 @@ private:
     void writeLightShadowDraw(const View& view, std::uint32_t frameSlot, const Shader::FrameConstants& constants,
                               const LightShadowDraw& draw, const Math::Vec3& lightPosition, const Math::Mat4& relative,
                               const Math::Frustum& frustum);
+    /// @brief Makes the ray-traced shadows' pipelines, if the shader was given and the GPU has ray queries.
+    [[nodiscard]] Result<void> createRayPipelines();
+    /// @brief Whether this frame traces: supported, wanted, deferred, and something to trace against.
+    [[nodiscard]] bool raysWanted() const;
+    /// @brief Adds the passes that bring the scene's acceleration structure up to date: meshes without one, then the
+    ///        instances. Skipped, but in the graph, when nothing changed.
+    /// @param changed Whether instances were uploaded this frame.
+    void addRayScenePasses(RenderGraph& graph, std::uint32_t frameSlot, bool changed);
+    /// @brief Makes the structures of the meshes that have none, and the buffers their builds read.
+    /// @return The builds to record.
+    [[nodiscard]] std::vector<std::function<void(Rhi::IRhiCommandList&)>> makeRayMeshes(Rhi::IRhiDevice& device);
+    /// @brief Makes room for every instance in the scene's structure, per power of two.
+    /// @return False when out of GPU memory.
+    [[nodiscard]] bool ensureRayScene(Rhi::IRhiDevice& device);
+    /// @brief Destroys the acceleration structures and their buffers.
+    void destroyRayScene(Rhi::IRhiDevice& device);
+    /// @brief Gives the view's ray slots to the sun and the local lights largest on screen, and notes the slot in their
+    ///        LightData::shadow. A light keeps its slot while it stays among them.
+    void chooseRayLights(View& view, const Shader::FrameConstants& constants);
+    /// @brief Makes a view's textures and buffers for the active slots, at the G-buffer's size.
+    /// @return False when out of GPU memory.
+    [[nodiscard]] bool ensureRayShadows(Rhi::IRhiDevice& device, View& view);
+    /// @brief Destroys them.
+    static void destroyRayShadows(Rhi::IRhiDevice& device, RayShadows& rays);
+    /// @brief Adds the passes that trace and denoise, after the G-buffer's.
+    /// @param results [in,out] Gets what the lighting pass must wait for.
+    /// @return The heap index of the view's RayShadowConstants; 0 when nothing is traced.
+    [[nodiscard]] std::uint32_t addRayShadowPasses(View& view, RenderGraph& graph, std::uint32_t frameSlot,
+                                                   const Shader::PushConstants& push, Rhi::TextureHandle depth,
+                                                   std::vector<GraphAccess>& results);
+    /// @brief Takes over the states the frame left a view's ray textures in.
+    static void endRayShadows(RayShadows& rays, const RenderGraph& graph);
+
     /// @brief Records filling one square of an atlas: with the same square of the map at heap index `source`, or with
     ///        nothing in the way (0). `clear`: the whole atlas is cleared first.
     void fillLightShadow(Rhi::IRhiCommandList& list, Rhi::TextureHandle target, const ShadowTile& tile,
@@ -990,8 +1107,34 @@ private:
     bool m_lightShadowsWanted = true;               ///< setLightShadows().
     bool m_lightsCast = false;                      ///< Whether one of m_lights casts shadows.
     Rhi::SamplerHandle m_shadowSampler;             ///< Nearest, clamped: gathers texels of the shadow maps.
-    Math::Sphere m_casters{};                       ///< Around every instance.
-    bool m_hasMovable = false;                      ///< Whether any instance is MEOW2_INSTANCE_MOVABLE.
-    DeviceUser m_deviceUser;                        ///< Last: stops its callbacks before the members they use go away.
+
+    /// @brief RayShadows.hlsl's pipelines.
+    struct RayPipelines
+    {
+        PipelineId instances;              ///< csInstances.
+        PipelineId trace;                  ///< csTrace.
+        PipelineId classify;               ///< csClassify.
+        std::array<PipelineId, 3> filters; ///< csFilter0..2.
+        PipelineId keepDepth;              ///< csKeepDepth.
+    };
+    bool m_rayShadowsWanted = false;               ///< setRayShadows().
+    std::optional<RayPipelines> m_rayPipelines;    ///< Only with ray queries.
+    std::vector<RayMesh> m_rayMeshes;              ///< By mesh.
+    std::vector<Rhi::BufferHandle> m_indexBuffers; ///< Each mesh's, owned by m_meshResources.
+    Rhi::AccelerationStructureHandle m_rayScene;   ///< Every instance.
+    TrackedBuffer m_raySceneBuffer{};              ///< The memory it's in; owned by the structure.
+    TrackedBuffer m_rayInstances{};                ///< The RayInstance records it's built from.
+    std::uint32_t m_rayCapacity = 0;               ///< Instances both have room for.
+    std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_rayInputs{};    ///< RayInstanceInputs.
+    std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_rayAddresses{}; ///< Each mesh's structure address.
+    Rhi::SamplerHandle m_raySampler;    ///< Linear, clamped: reads the denoiser's history.
+    std::uint64_t m_rayMaterials = 0;   ///< m_materialRevision when the scene's structure was last built.
+    std::size_t m_rayMaterialCount = 0; ///< Materials then.
+    bool m_raySceneStale = true;        ///< It must be built again.
+    bool m_raySceneReady = false;       ///< This frame may trace against it.
+    bool m_raySceneAdded = false;       ///< This frame's graph has its passes.
+    Math::Sphere m_casters{};           ///< Around every instance.
+    bool m_hasMovable = false;          ///< Whether any instance is MEOW2_INSTANCE_MOVABLE.
+    DeviceUser m_deviceUser;            ///< Last: stops its callbacks before the members they use go away.
 };
 } // namespace Meow2::Renderer

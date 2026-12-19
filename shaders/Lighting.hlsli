@@ -167,6 +167,11 @@ uint shadowCascadeIndex(FrameConstants frame, ShadowConstants shadows, float3 po
 /// past the last, the shadow fades out.
 float sunShadow(FrameConstants frame, float3 position, float3 normal, uint2 pixel)
 {
+    float traced;
+    if (tracedShadow(0, pixel, traced))
+    {
+        return traced;
+    }
     if (frame.shadowBuffer == 0)
     {
         return 1.0;
