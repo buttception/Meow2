@@ -668,11 +668,11 @@ std::uint32_t GpuScene::addRayShadowPasses(View& view, RenderGraph& graph, std::
     {
         const auto& [name, from, to] = filters[i];
         addPass(name, m_rayPipelines->filters[i], 8, {readDepth, readNormals},
-                [from = from, to = to](const RaySlot& slot, std::vector<GraphAccess>& accesses)
+                [source = from, target = to](const RaySlot& slot, std::vector<GraphAccess>& accesses)
                 {
                     accesses.push_back({slot.tiles.resource, ResourceState::ShaderRead});
-                    accesses.push_back({(slot.*from).resource, ResourceState::ShaderRead});
-                    accesses.push_back({(slot.*to).resource, ResourceState::ShaderWrite});
+                    accesses.push_back({(slot.*source).resource, ResourceState::ShaderRead});
+                    accesses.push_back({(slot.*target).resource, ResourceState::ShaderWrite});
                 });
     }
     graph.addPass(
