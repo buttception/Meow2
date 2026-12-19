@@ -46,7 +46,7 @@ Scene settings → `rayTracedShadows` traces shadows with rays instead of lookin
 - **Softness** comes from the same `sunSize` and `size` as before. At 0 the edge is sharp.
 - **Movement:** the result gathers over several frames, so a very soft shadow can take a moment to settle after something moves.
 - **Cut-out materials** (leaves, fences) let light through their holes.
-- **Memory:** per viewport about 25 bytes per pixel for each traced light (50 MB at 1080p), plus the scene's ray-tracing structures.
+- **Memory:** per viewport about 17 bytes per pixel for each traced light (36 MB at 1080p), plus the scene's ray-tracing structures.
 - **Over MCP and in files** it's the `Environment` setting's field; Meow2Renderer has it as RAY-TRACED SHADOWS in the Stats window. Scenes saved before it open with it off.
 
 ## Automatic exposure
