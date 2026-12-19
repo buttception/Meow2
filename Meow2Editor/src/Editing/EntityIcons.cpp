@@ -4,6 +4,7 @@
 #include "Editing/EntityIcons.h"
 
 #include "Editing/CameraIcons.h"
+#include "Editing/LightIcons.h"
 
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Scene/TransformHierarchy.h>
@@ -127,6 +128,7 @@ std::vector<PlacedIcon> EntityIcons::collect(Scene::Scene& scene, std::span<cons
 void registerDefaultIcons(EntityIcons& icons)
 {
     registerCameraIcon(icons);
+    registerLightIcon(icons);
 }
 
 GizmoShapes iconShapes(const GizmoView& view, std::span<const PlacedIcon> icons)

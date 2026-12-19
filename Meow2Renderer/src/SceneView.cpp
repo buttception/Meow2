@@ -252,6 +252,9 @@ void SceneView::finishLoading()
         m_radius = std::max(std::sqrt(e.x * e.x + e.y * e.y + e.z * e.z), 1e-5F);
     }
     m_gpu->setInstances(instances);
+    std::vector<Renderer::LightDesc> lights;
+    Renderer::gatherLights(*m_world, lights);
+    m_gpu->setLights(lights);
 }
 
 std::optional<Scene::Environment> SceneView::environment() const
@@ -428,6 +431,9 @@ void SceneView::pose(int animation, float seconds)
     std::vector<Renderer::InstanceDesc> instances;
     static_cast<void>(gather(instances));
     m_gpu->setInstances(instances);
+    std::vector<Renderer::LightDesc> lights;
+    Renderer::gatherLights(*m_world, lights);
+    m_gpu->setLights(lights);
 }
 
 Math::Mat4 SceneView::nodeWorld(std::int32_t node) const

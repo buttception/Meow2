@@ -28,6 +28,7 @@ namespace
 constexpr std::uint32_t c_maxMeshes = 4096;
 constexpr std::uint32_t c_maxMaterials = 4096;
 constexpr std::uint32_t c_cullGroupSize = 64; // [numthreads] in GpuDriven.hlsl
+constexpr std::uint32_t c_lightGroupSize = 8; // csCullLights: 8 x 8 tiles a group
 
 /// @brief The box around two boxes.
 Math::Aabb mergeBoxes(const Math::Aabb& a, const Math::Aabb& b)
@@ -228,6 +229,13 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
         return Unexpected<Error>{scatter.error()};
     }
     scene->m_scatterPipeline = *scatter;
+    Result<PipelineId> cullLights =
+        pipelines.add(ComputePipelineRequest{.shader = desc.shader, .entry = "csCullLights", .name = "Cull lights"});
+    if (!cullLights)
+    {
+        return Unexpected<Error>{cullLights.error()};
+    }
+    scene->m_cullLightsPipeline = *cullLights;
     // One pipeline per draw list: they differ only in which side is culled (see MEOW2_DRAW_LIST_*).
     for (std::uint32_t list = 0; list < MEOW2_DRAW_LIST_COUNT; ++list)
     {
@@ -449,6 +457,8 @@ Result<void> GpuScene::createViewBuffers(Rhi::IRhiDevice& device, View& view)
               // The sun's shadow: its constants, a cull record per cascade and caster set.
               makeBuffer(device, view.shadowConstantBuffers[slot], sizeof(Shader::ShadowConstants),
                          Rhi::RhiMemory::Upload, "Shadow constants"),
+              makeBuffer(device, view.lightBuffers[slot], MEOW2_LIGHT_BIN_OFFSET + sizeof(LightGrid::bins),
+                         Rhi::RhiMemory::Upload, "Lights"),
               makeBuffer(device, view.shadowCullBuffers[slot], sizeof(Shader::CullConstants) * 2 * c_maxShadowCascades,
                          Rhi::RhiMemory::Upload, "Shadow cull constants")})
         {
@@ -475,8 +485,9 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
 {
     // Unset handles are ignored, so this also cleans up after a creation that stopped halfway. The device keeps
     // everything until the GPU is done with it (deferred destruction).
-    for (Rhi::BufferHandle* buffer : {&view.drawBuffer, &view.countBuffer, &view.taskBuffer, &view.taskCountBuffer,
-                                      &view.taskArgsBuffer, &view.shadowDrawBuffer, &view.shadowCountBuffer})
+    for (Rhi::BufferHandle* buffer :
+         {&view.drawBuffer, &view.countBuffer, &view.taskBuffer, &view.taskCountBuffer, &view.taskArgsBuffer,
+          &view.shadowDrawBuffer, &view.shadowCountBuffer, &view.lightTileBuffer})
     {
         device.destroy(*buffer);
         *buffer = {};
@@ -485,7 +496,7 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
     {
         for (Rhi::BufferHandle* buffer :
              {&view.frameBuffers[slot], &view.cullBuffers[slot], &view.countReadback[slot], &view.deferredInputs[slot],
-              &view.shadowConstantBuffers[slot], &view.shadowCullBuffers[slot]})
+              &view.shadowConstantBuffers[slot], &view.shadowCullBuffers[slot], &view.lightBuffers[slot]})
         {
             device.destroy(*buffer);
             *buffer = {};
@@ -520,10 +531,12 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
     view.shadowMapCount = 0;
     view.staticShadowDirty = ~0U;
     view.frameShadows = false;
+    view.lightTileBytes = 0;
+    view.frameLights = false;
     // The new buffers and the next depth target start with no contents.
     for (Rhi::ResourceState* state :
          {&view.drawState, &view.countState, &view.depthState, &view.taskState, &view.taskCountState,
-          &view.taskArgsState, &view.shadowDrawState, &view.shadowCountState})
+          &view.taskArgsState, &view.shadowDrawState, &view.shadowCountState, &view.lightTileState})
     {
         *state = Rhi::ResourceState::Undefined;
     }
@@ -1234,6 +1247,7 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
         constants.groundColor.w = m_sky->settings().cameraAltitudeKm;
     }
     writeShadows(view, frameSlot, sun, constants); // the cascades, and where lighting finds them
+    writeLights(view, frameSlot, frustum, constants);
     std::memcpy(device.mappedMemory(view.frameBuffers[frameSlot]).data(), &constants, sizeof(constants));
 
     // Blended instances are drawn farthest first, so each mixes with what's behind it, by the distance from the
@@ -1280,6 +1294,84 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
     cull.taskCapacity = view.taskCapacity;
     cull.taskArguments = device.bindlessStorageIndex(view.taskArgsBuffer);
     std::memcpy(device.mappedMemory(view.cullBuffers[frameSlot]).data(), &cull, sizeof(cull));
+}
+
+void GpuScene::writeLights(View& view, std::uint32_t frameSlot, const Math::Frustum& frustum,
+                           Shader::FrameConstants& constants)
+{
+    Rhi::IRhiDevice& device = m_device.device();
+    constants.lightCount = 0;
+    view.frameLights = false;
+    buildLightGrid(m_lights, constants.view, frustum, view.lightGrid);
+    const auto count = static_cast<std::uint32_t>(view.lightGrid.lights.size());
+    if (count == 0)
+    {
+        return;
+    }
+    const std::uint32_t wide =
+        (static_cast<std::uint32_t>(constants.viewport.x) + MEOW2_LIGHT_TILE_SIZE - 1) / MEOW2_LIGHT_TILE_SIZE;
+    const std::uint32_t high =
+        (static_cast<std::uint32_t>(constants.viewport.y) + MEOW2_LIGHT_TILE_SIZE - 1) / MEOW2_LIGHT_TILE_SIZE;
+    const std::uint32_t words = (count + 31) / 32;
+    const std::uint64_t bytes = std::uint64_t{wide} * high * words * sizeof(std::uint32_t);
+    if (bytes == 0)
+    {
+        return; // no viewport size: nothing to light
+    }
+    if (bytes > view.lightTileBytes)
+    {
+        // Grows only, with room to spare, so a light or a few pixels more don't make a new one each frame.
+        const std::uint64_t size = bytes + bytes / 2;
+        Rhi::BufferHandle grown;
+        if (!makeBuffer(device, grown, size, Rhi::RhiMemory::GpuOnly, "Light tiles"))
+        {
+            return; // out of GPU memory: this view goes without its lights
+        }
+        device.destroy(view.lightTileBuffer);
+        view.lightTileBuffer = grown;
+        view.lightTileBytes = size;
+        view.lightTileState = Rhi::ResourceState::Undefined;
+    }
+    std::byte* const mapped = device.mappedMemory(view.lightBuffers[frameSlot]).data();
+    std::memcpy(mapped, view.lightGrid.lights.data(), count * sizeof(Shader::LightData));
+    std::memcpy(mapped + MEOW2_LIGHT_BIN_OFFSET, view.lightGrid.bins.data(), sizeof(view.lightGrid.bins));
+    constants.lightBuffer = device.bindlessIndex(view.lightBuffers[frameSlot]);
+    constants.lightCount = count;
+    constants.lightTiles = device.bindlessIndex(view.lightTileBuffer);
+    constants.lightTilesWide = wide;
+    constants.lightTileWords = words;
+    constants.lightBinScale = view.lightGrid.binScale;
+    view.lightGroupsX = (wide + c_lightGroupSize - 1) / c_lightGroupSize;
+    view.lightGroupsY = (high + c_lightGroupSize - 1) / c_lightGroupSize;
+    view.frameLights = true;
+}
+
+void GpuScene::addLightCullingPass(View& view, RenderGraph& graph, std::uint32_t frameSlot)
+{
+    view.lightTileResource = graph.import(view.lightTileBuffer, view.lightTileState, "Light tiles");
+    Shader::PushConstants push{};
+    push.frameBuffer = m_device.device().bindlessIndex(view.frameBuffers[frameSlot]);
+    push.userData = m_device.device().bindlessStorageIndex(view.lightTileBuffer);
+    graph.addPass({.name = "Cull lights",
+                   .accesses = {{view.lightTileResource, Rhi::ResourceState::ShaderWrite}},
+                   .record =
+                       [this, push, x = view.lightGroupsX, y = view.lightGroupsY](Rhi::IRhiCommandList& list)
+                   {
+                       list.setPipeline(m_pipelines.get(*m_cullLightsPipeline));
+                       list.setPushConstants(push);
+                       list.dispatch(x, y);
+                   },
+                   .small = true});
+}
+
+std::uint32_t GpuScene::lightsInView(ViewId viewId) const
+{
+    return static_cast<std::uint32_t>(view(viewId).lightGrid.lights.size());
+}
+
+std::uint32_t GpuScene::lightsDropped(ViewId viewId) const
+{
+    return view(viewId).lightGrid.dropped;
 }
 
 bool GpuScene::ensureUpdateBuffer(Rhi::IRhiDevice& device, std::uint32_t frameSlot, std::uint32_t records)
@@ -1548,6 +1640,10 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                 accesses.push_back({view.shadowResources[i], ResourceState::ShaderRead});
             }
         }
+        if (view.frameLights)
+        {
+            accesses.push_back({view.lightTileResource, ResourceState::ShaderRead});
+        }
         return accesses;
     };
     // Starts drawing into the targets: cleared for the first pass, kept for the others.
@@ -1576,6 +1672,10 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
     if (view.frameShadows)
     {
         addShadowPasses(view, graph, frameSlot, push); // before anything that shades
+    }
+    if (view.frameLights)
+    {
+        addLightCullingPass(view, graph, frameSlot);
     }
 
     // This frame's pipelines for each list, on its path.
@@ -1643,6 +1743,10 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
             {
                 lightingAccesses.push_back({view.shadowResources[i], ResourceState::ShaderRead});
             }
+        }
+        if (view.frameLights)
+        {
+            lightingAccesses.push_back({view.lightTileResource, ResourceState::ShaderRead});
         }
         for (const GraphResource resource : view.gBufferResources)
         {
@@ -1886,6 +1990,10 @@ void GpuScene::addOverlayPass(RenderGraph& graph, std::string name, const DrawPi
     accesses.push_back({view.depthResource, Rhi::ResourceState::DepthTarget});
     accesses.push_back({color, Rhi::ResourceState::ColorTarget});
     accesses.insert(accesses.end(), extra.begin(), extra.end());
+    if (view.frameLights)
+    {
+        accesses.push_back({view.lightTileResource, Rhi::ResourceState::ShaderRead}); // the lighting debug views
+    }
     if (lists && view.frameUsesMeshlets)
     {
         accesses.push_back({view.taskArgsResource, Rhi::ResourceState::IndirectArgs});
@@ -1988,6 +2096,10 @@ void GpuScene::endFrame(const RenderGraph& graph)
             view.shadowDrawState = graph.finalState(view.shadowDrawResource);
             view.shadowCountState = graph.finalState(view.shadowCountResource);
         }
+        if (view.frameLights)
+        {
+            view.lightTileState = graph.finalState(view.lightTileResource);
+        }
         if (view.frameDeferred)
         {
             view.gBufferState = graph.finalState(view.gBufferResources[0]); // all four end where Lighting read them
@@ -2040,6 +2152,11 @@ const std::array<Rhi::TextureHandle, 4>& GpuScene::gBuffer(ViewId id) const
 GraphResource GpuScene::depthResource(ViewId id) const
 {
     return view(id).depthResource;
+}
+
+Rhi::BufferHandle GpuScene::lightTileBuffer(ViewId id) const
+{
+    return view(id).lightTileBuffer;
 }
 
 Rhi::BufferHandle GpuScene::countBuffer(ViewId id) const

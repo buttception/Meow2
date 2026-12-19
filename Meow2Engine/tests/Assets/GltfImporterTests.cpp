@@ -401,6 +401,43 @@ TEST_F(GltfImporterTest, ReadsTangentsColoursAndSamplers)
     EXPECT_TRUE(material.doubleSided);
 }
 
+// #300: KHR_lights_punctual point and spot lights; a directional one is skipped with a warning.
+TEST_F(GltfImporterTest, ImportsLights)
+{
+    write("lights.gltf", R"({
+  "asset": {"version": "2.0"},
+  "extensionsUsed": ["KHR_lights_punctual"],
+  "extensionsRequired": ["KHR_lights_punctual"],
+  "extensions": {"KHR_lights_punctual": {"lights": [
+    {"type": "directional", "intensity": 3},
+    {"name": "Bulb", "type": "point", "color": [1, 0.5, 0.25], "intensity": 8, "range": 6},
+    {"name": "Beam", "type": "spot", "intensity": 2, "spot": {"innerConeAngle": 0.2, "outerConeAngle": 0.6}}]}},
+  "nodes": [{"name": "Sun", "extensions": {"KHR_lights_punctual": {"light": 0}}},
+            {"name": "Lamp", "extensions": {"KHR_lights_punctual": {"light": 1}}},
+            {"name": "Stage", "extensions": {"KHR_lights_punctual": {"light": 2}}}],
+  "scenes": [{"nodes": [0, 1, 2]}],
+  "scene": 0
+})");
+
+    const Result<ImportedModel> model = import("lights.gltf");
+
+    ASSERT_TRUE(model) << model.error().message;
+    ASSERT_EQ(model->lights.size(), 2U);
+    EXPECT_EQ(model->nodes[0].light, -1);
+    EXPECT_EQ(model->nodes[1].light, 0);
+    EXPECT_EQ(model->nodes[2].light, 1);
+    EXPECT_FALSE(model->lights[0].spot);
+    EXPECT_FLOAT_EQ(model->lights[0].color.g, 0.5F);
+    EXPECT_FLOAT_EQ(model->lights[0].intensity, 8.0F);
+    EXPECT_FLOAT_EQ(model->lights[0].range, 6.0F);
+    EXPECT_TRUE(model->lights[1].spot);
+    EXPECT_FLOAT_EQ(model->lights[1].innerAngle, 0.2F);
+    EXPECT_FLOAT_EQ(model->lights[1].outerAngle, 0.6F);
+    EXPECT_FLOAT_EQ(model->lights[1].range, 10.0F) << "no range: where 2 / d² is 0.02";
+    ASSERT_EQ(model->warnings.size(), 1U) << "the directional light, and nothing about the extension";
+    EXPECT_NE(model->warnings[0].find("directional"), std::string::npos);
+}
+
 TEST_F(GltfImporterTest, ReadsCamerasAndAnimations)
 {
     // Keyframes at 0 and 1 s; the rig moves from the origin to (2, 3, 4); the eye turns 90° about Y at once (STEP).

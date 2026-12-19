@@ -6,6 +6,9 @@
 #include "Commands/CommandSchema.h"
 
 #include <Meow2/Core/Assert.h>
+#include <Meow2/Math/Quaternion.h>
+#include <Meow2/Math/Scalar.h>
+#include <Meow2/Scene/Light.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
 #include <algorithm>
@@ -566,6 +569,21 @@ void SceneEditor::registerCommands()
         return SchemaProperty{.name = u"id"_s, .schema = idParameter(description), .required = required};
     };
 
+    // Where a new entity goes: "parent", or null for the root.
+    const auto parentParameter = [this](const QJsonObject& parameters) -> Result<entt::entity>
+    {
+        if (parameters.value(u"parent").toString().isEmpty())
+        {
+            return entt::entity{entt::null};
+        }
+        Result<entt::entity> found = entityParameter(parameters, u"parent"_s);
+        if (found && !m_deps.world.scene().registry().all_of<Scene::LocalTransform>(*found))
+        {
+            return fail(ErrorCode::InvalidArgument, "the parent has no transform");
+        }
+        return found;
+    };
+
     add({.name = u"entity.create"_s,
          .description = u"Creates an entity with a transform, at the root or under a parent. Returns its ID."_s,
          .parameters = objectSchema(
@@ -573,26 +591,68 @@ void SceneEditor::registerCommands()
               {.name = u"parent"_s,
                .schema = idParameter(u"The parent's ID; empty or left out for the root."_s),
                .required = false}})},
-        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        [this, parentParameter](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
-            entt::entity parent = entt::null;
-            if (!parameters.value(u"parent").toString().isEmpty())
+            const Result<entt::entity> parent = parentParameter(parameters);
+            if (!parent)
             {
-                Result<entt::entity> found = entityParameter(parameters, u"parent"_s);
-                if (!found)
-                {
-                    return Unexpected<Error>{found.error()};
-                }
-                if (!m_deps.world.scene().registry().all_of<Scene::LocalTransform>(*found))
-                {
-                    return fail(ErrorCode::InvalidArgument, "the parent has no transform");
-                }
-                parent = *found;
+                return Unexpected<Error>{parent.error()};
             }
             Scene::Scene& scene = m_deps.world.scene();
             const std::string name = parameters.value(u"name").toString(u"Entity"_s).toStdString();
             const entt::entity entity = scene.create(name);
-            m_deps.world.hierarchy().add(entity, {}, parent);
+            m_deps.world.hierarchy().add(entity, {}, *parent);
+            m_deps.world.markChanged();
+            auto made = std::make_shared<std::vector<EntitySnapshot>>(snapshot(entity));
+            const EntityId id = scene.idOf(entity);
+            return CommandOutcome{.result = QJsonObject{{u"id"_s, text(id)}},
+                                  .undoStep = UndoStep{.label = u"Create "_s + QString::fromStdString(name),
+                                                       .undo = [this, made] { destroyAll(*made); },
+                                                       .redo =
+                                                           [this, made]
+                                                       {
+                                                           restore(*made);
+                                                       }}};
+        });
+
+    QJsonObject lightKind = propertySchema(u"string"_s, u"Which light."_s);
+    lightKind[u"enum"_s] = QJsonArray{u"point"_s, u"spot"_s};
+    add({.name = u"light.create"_s,
+         .description = u"Creates a light 3 m up: a point light (shines every way) or a spot light (a cone along its "
+                        u"+Z, turned to shine down). Change it with component.setField on its Light: color, intensity, "
+                        u"range (metres), innerAngle and outerAngle (a spot's half angles, degrees), enabled. Returns "
+                        u"its ID."_s,
+         .parameters = objectSchema(
+             {{.name = u"kind"_s, .schema = lightKind, .required = true},
+              {.name = u"name"_s, .schema = propertySchema(u"string"_s, u"Its name."_s), .required = false},
+              {.name = u"parent"_s,
+               .schema = idParameter(u"The parent's ID; empty or left out for the root."_s),
+               .required = false}})},
+        [this, parentParameter](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            const Result<entt::entity> parent = parentParameter(parameters);
+            if (!parent)
+            {
+                return Unexpected<Error>{parent.error()};
+            }
+            const bool spot = parameters.value(u"kind").toString() == u"spot";
+            Scene::Scene& scene = m_deps.world.scene();
+            const std::string name =
+                parameters.value(u"name").toString(spot ? u"Spot light"_s : u"Point light"_s).toStdString();
+            const entt::entity entity = scene.create(name);
+            // Above the ground, so it lights something where it appears; under a parent, where the parent is.
+            Math::Transform transform;
+            if (*parent == entt::null)
+            {
+                transform.position = {0.0F, 3.0F, 0.0F};
+            }
+            if (spot)
+            {
+                transform.rotation = Math::fromEuler({Math::toRadians(90.0F), 0.0F, 0.0F}); // +Z to straight down
+            }
+            m_deps.world.hierarchy().add(entity, transform, *parent);
+            scene.registry().emplace<Scene::Light>(
+                entity, Scene::Light{.type = spot ? Scene::LightType::Spot : Scene::LightType::Point});
             m_deps.world.markChanged();
             auto made = std::make_shared<std::vector<EntitySnapshot>>(snapshot(entity));
             const EntityId id = scene.idOf(entity);

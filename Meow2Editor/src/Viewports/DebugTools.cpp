@@ -129,6 +129,7 @@ QJsonObject DebugTools::statsJson() const
         stats.insert(u"meshes", number(render.meshes));
         stats.insert(u"materials", number(render.materials));
         stats.insert(u"textures", number(render.textures));
+        stats.insert(u"lights", number(render.lights));
         stats.insert(u"drawPath", render.meshlets ? u"meshlets"_s : u"indirect"_s);
     }
     QJsonArray memory;

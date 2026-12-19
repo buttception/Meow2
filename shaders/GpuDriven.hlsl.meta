@@ -13,6 +13,11 @@ stage = "compute"
 name = "csScatter"
 stage = "compute"
 
+# Marks the point and spot lights that touch each screen tile.
+[[entry]]
+name = "csCullLights"
+stage = "compute"
+
 [[entry]]
 name = "vsMain"
 stage = "vertex"

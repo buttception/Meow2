@@ -10,7 +10,7 @@ namespace Meow2::Renderer
 {
 namespace
 {
-constexpr std::array<DebugViewEntry, 23> c_views{{
+constexpr std::array<DebugViewEntry, 24> c_views{{
     {-1, "shaded", "Shaded", "Scene"},
     {MEOW2_DEBUG_VIEW_TRIANGLES, "triangles", "Triangles", "Geometry", false, "Drawn through the indirect path."},
     {MEOW2_DEBUG_VIEW_MESHLETS, "meshlets", "Meshlets", "Geometry", false,
@@ -41,6 +41,8 @@ constexpr std::array<DebugViewEntry, 23> c_views{{
     {MEOW2_DEBUG_VIEW_CASCADES, "cascades", "Cascades", "Lighting", false,
      "The sun's shadow cascades, nearest first: red, green, blue, yellow; grey past the last. Darker where in "
      "shadow."},
+    {MEOW2_DEBUG_VIEW_LIGHTS, "lights", "Lights per pixel", "Lighting", false,
+     "Point and spot lights worked out at each pixel: grey 0, blue 1, green 8, yellow 16, red 24 or more."},
 }};
 
 constexpr std::array<std::string_view, 3> c_wireframeNames{"off", "overlay", "only"};

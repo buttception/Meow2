@@ -4,6 +4,7 @@
 #include <Meow2/Scene/Camera.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Environment.h>
+#include <Meow2/Scene/Light.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
 #include <algorithm>
@@ -305,17 +306,30 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Camera>("nearZ", [](Camera& c) -> auto& { return c.lens.nearZ; }),
          field<Camera>("farZ", [](Camera& c) -> auto& { return c.lens.farZ; }),
          field<Camera>("main", [](Camera& c) -> auto& { return c.main; })}));
+    registry.add(component<Light>("Light", 1,
+                                  {field<Light>("type", [](Light& c) -> auto& { return c.type; }),
+                                   field<Light>("color", [](Light& c) -> auto& { return c.color; }),
+                                   field<Light>("intensity", [](Light& c) -> auto& { return c.intensity; }),
+                                   field<Light>("range", [](Light& c) -> auto& { return c.range; }),
+                                   field<Light>("innerAngle", [](Light& c) -> auto& { return c.innerAngle; }),
+                                   field<Light>("outerAngle", [](Light& c) -> auto& { return c.outerAngle; }),
+                                   field<Light>("enabled", [](Light& c) -> auto& { return c.enabled; })}));
     // A scene setting (in the registry's context, Environment.h), described here like a component so files, the
     // Scene settings dock and agents read and write its fields the same way.
     ComponentDesc environmentDesc = component<Environment>(
-        "Environment", 2,
+        "Environment", 3,
         {field<Environment>("sunElevation", [](Environment& c) -> auto& { return c.sunElevation; }),
          field<Environment>("sunAzimuth", [](Environment& c) -> auto& { return c.sunAzimuth; }),
          field<Environment>("sunColor", [](Environment& c) -> auto& { return c.sunColor; }),
          field<Environment>("sunIntensity", [](Environment& c) -> auto& { return c.sunIntensity; }),
          field<Environment>("exposure", [](Environment& c) -> auto& { return c.exposure; }),
          field<Environment>("mode", [](Environment& c) -> auto& { return c.mode; }),
-         field<Environment>("background", [](Environment& c) -> auto& { return c.background; })});
+         field<Environment>("background", [](Environment& c) -> auto& { return c.background; }),
+         field<Environment>("autoExposure", [](Environment& c) -> auto& { return c.autoExposure; }),
+         field<Environment>("autoExposureMin", [](Environment& c) -> auto& { return c.autoExposureMin; }),
+         field<Environment>("autoExposureMax", [](Environment& c) -> auto& { return c.autoExposureMax; }),
+         field<Environment>("autoExposureToLight", [](Environment& c) -> auto& { return c.autoExposureToLight; }),
+         field<Environment>("autoExposureToDark", [](Environment& c) -> auto& { return c.autoExposureToDark; })});
     // Version 2 added 2D scenes (`mode`, `background`): an older file is a 3D scene; an older build drops them, and
     // sees a 2D scene as a 3D one.
     environmentDesc.migrations.push_back({.from = 1,
@@ -331,6 +345,28 @@ void registerSceneComponents(ComponentRegistry& registry)
                                               table.erase("mode");
                                               table.erase("background");
                                           }});
+    // Version 3 added automatic exposure, off in older files so they look as they did; an older build drops it.
+    environmentDesc.migrations.push_back(
+        {.from = 2,
+         .up =
+             [](FieldTable& table)
+         {
+             const Environment defaults{};
+             table.emplace("autoExposure", false);
+             table.emplace("autoExposureMin", static_cast<double>(defaults.autoExposureMin));
+             table.emplace("autoExposureMax", static_cast<double>(defaults.autoExposureMax));
+             table.emplace("autoExposureToLight", static_cast<double>(defaults.autoExposureToLight));
+             table.emplace("autoExposureToDark", static_cast<double>(defaults.autoExposureToDark));
+         },
+         .down =
+             [](FieldTable& table)
+         {
+             for (const char* name :
+                  {"autoExposure", "autoExposureMin", "autoExposureMax", "autoExposureToLight", "autoExposureToDark"})
+             {
+                 table.erase(name);
+             }
+         }});
     environmentDesc.setting = true;
     environmentDesc.settingOf = [](Scene& scene) -> void*
     {

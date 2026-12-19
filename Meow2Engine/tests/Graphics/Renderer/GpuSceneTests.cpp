@@ -22,6 +22,7 @@
 #include <Meow2/Math/Bounds.h>
 #include <Meow2/Math/Camera.h>
 #include <Meow2/Math/Quaternion.h>
+#include <Meow2/Math/Random.h>
 #include <Meow2/Math/Scalar.h>
 #include <Meow2/Math/Transform.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
@@ -171,6 +172,8 @@ protected:
         frame.view = matrices.view;
         frame.projection = matrices.projection;
         frame.viewProjection = matrices.viewProjection;
+        constexpr auto c_side = static_cast<float>(c_size);
+        frame.viewport = {c_side, c_side, 1.0F / c_side, 1.0F / c_side}; // the light tiles cover it
         if (m_sky)
         {
             m_sky->setView(slot, {.sunDirection = m_sun}, matrices.viewProjection);
@@ -1075,6 +1078,182 @@ TEST_F(GpuSceneTest, BoxShadowsTheGround)
         EXPECT_GT(litSum, 0) << "the ground is drawn";
         EXPECT_LT(shadowedSum * 10, litSum * 7)
             << (deferred ? "deferred" : "forward") << ": the ground under the box is darker than beside it";
+    }
+}
+
+namespace
+{
+/// @brief Lights of every kind scattered through what the default camera sees, the same each run.
+std::vector<LightDesc> scatteredLights(std::uint32_t count)
+{
+    Math::Random random{7};
+    std::vector<LightDesc> lights;
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        Math::Vec3 direction = random.unitVector();
+        lights.push_back({.spot = i % 2 == 1,
+                          .position = {random.range(-8.0F, 8.0F), random.range(-4.0F, 4.0F), random.range(1.0F, 20.0F)},
+                          .direction = direction,
+                          .color = {random.range(0.2F, 1.0F), random.range(0.2F, 1.0F), random.range(0.2F, 1.0F), 1.0F},
+                          .intensity = 2.0F,
+                          .range = random.range(0.5F, 3.0F),
+                          .innerAngle = 0.3F,
+                          .outerAngle = random.range(0.35F, 1.2F)});
+    }
+    return lights;
+}
+} // namespace
+
+// #300: every light that reaches any point behind a tile's pixels has its bit set in that tile, checked point by point
+// on the CPU; and most tiles hold far fewer lights than there are.
+TEST_F(GpuSceneTest, LightTilesMatchBruteForce)
+{
+    makeScene(1);
+    m_scene->setInstances(std::vector<InstanceDesc>{instanceAt({0.0F, 0.0F, 30.0F})});
+    m_scene->setLights(scatteredLights(200));
+    Math::Frustum frustum;
+    static_cast<void>(runFrame(frustum));
+    const std::uint32_t count = m_scene->lightsInView();
+    ASSERT_GT(count, 64U) << "more than two words of bits";
+
+    // The same list the view built: buildLightGrid() is deterministic.
+    LightGrid grid;
+    const Math::CameraMatrices matrices = Math::cameraMatrices(Math::Transform{}, Math::CameraLens{}, 1.0F);
+    buildLightGrid(scatteredLights(200), matrices.view, frustum, grid);
+    ASSERT_EQ(grid.lights.size(), count);
+
+    constexpr std::uint32_t c_wide = (c_size + MEOW2_LIGHT_TILE_SIZE - 1) / MEOW2_LIGHT_TILE_SIZE;
+    const std::uint32_t words = (count + 31) / 32;
+    const std::uint64_t bytes = std::uint64_t{c_wide} * c_wide * words * 4;
+    Result<Rhi::BufferHandle> readback =
+        m_render->device().createBuffer({.size = bytes, .memory = Rhi::RhiMemory::Readback});
+    ASSERT_TRUE(readback);
+    ASSERT_TRUE(m_render->device().beginFrame());
+    Result<Rhi::IRhiCommandList*> list = m_render->device().commandList(0);
+    ASSERT_TRUE(list);
+    const Rhi::BufferHandle tiles = m_scene->lightTileBuffer();
+    (*list)->barrier(tiles, Rhi::ResourceState::ShaderRead, Rhi::ResourceState::CopySource);
+    (*list)->copyBuffer(tiles, *readback, bytes);
+    (*list)->barrier(tiles, Rhi::ResourceState::CopySource, Rhi::ResourceState::ShaderRead);
+    (*list)->barrier(*readback, Rhi::ResourceState::CopyTarget, Rhi::ResourceState::HostRead);
+    ASSERT_TRUE(m_render->device().endFrame(std::array<Rhi::IRhiCommandList*, 1>{*list}));
+    m_render->device().waitIdle();
+    std::vector<std::uint32_t> masks(bytes / 4);
+    std::memcpy(masks.data(), m_render->device().mappedMemory(*readback).data(), bytes);
+    m_render->device().destroy(*readback);
+
+    std::uint32_t missing = 0;
+    std::uint64_t marked = 0;
+    const float tangent = std::tan(Math::CameraLens{}.verticalFov * 0.5F);
+    for (std::uint32_t ty = 0; ty < c_wide; ++ty)
+    {
+        for (std::uint32_t tx = 0; tx < c_wide; ++tx)
+        {
+            const std::uint32_t* const tile = masks.data() + (std::size_t{ty} * c_wide + tx) * words;
+            for (std::uint32_t light = 0; light < count; ++light)
+            {
+                const bool set = (tile[light / 32] >> (light % 32) & 1U) != 0;
+                marked += set ? 1U : 0U;
+                bool reaches = false;
+                for (std::uint32_t sample = 0; sample < 4 * 100 && !reaches; ++sample)
+                {
+                    const float px = std::min((static_cast<float>(tx) + static_cast<float>(sample % 2)) * 16.0F,
+                                              static_cast<float>(c_size));
+                    const float py = std::min((static_cast<float>(ty) + static_cast<float>(sample / 2 % 2)) * 16.0F,
+                                              static_cast<float>(c_size));
+                    const float z = static_cast<float>(sample / 4) * 0.25F + 0.2F;
+                    const float x = (px / static_cast<float>(c_size) * 2.0F - 1.0F) * tangent * z;
+                    const float y = (1.0F - py / static_cast<float>(c_size) * 2.0F) * tangent * z;
+                    const Shader::float4& bounds = grid.lights[light].bounds;
+                    const float dx = x - bounds.x;
+                    const float dy = y - bounds.y;
+                    const float dz = z - bounds.z;
+                    reaches = dx * dx + dy * dy + dz * dz < grid.lights[light].color.w * grid.lights[light].color.w;
+                }
+                missing += reaches && !set ? 1U : 0U;
+            }
+        }
+    }
+    EXPECT_EQ(missing, 0U) << "lights missing from tiles they touch";
+    EXPECT_LT(marked * 2, std::uint64_t{c_wide} * c_wide * count) << "tiles hold only some of the lights";
+}
+
+// #300: forward (with its tile and depth-bin lookup) and deferred light the same scene the same way, with many lights;
+// and lights change the picture at all.
+TEST_F(GpuSceneTest, LocalLightsForwardMatchesDeferred)
+{
+    m_withDeferred = true;
+    makeScene(64);
+    m_scene->setLighting({.sunDirection = {0.0F, 1.0F, 0.0F}, .sunIntensity = 0.0F});
+    std::vector<InstanceDesc> instances;
+    for (int i = 0; i < 64; ++i)
+    {
+        instances.push_back(instanceAt({static_cast<float>(i % 8) * 1.5F - 5.0F, static_cast<float>(i / 8) - 4.0F,
+                                        8.0F + static_cast<float>(i % 5) * 2.0F},
+                                       static_cast<std::uint32_t>(i) + 1U));
+    }
+    m_scene->setInstances(instances);
+    Math::Frustum frustum;
+    static_cast<void>(runFrame(frustum));
+    const std::vector<std::uint8_t> unlit = image();
+    m_scene->setLights(scatteredLights(300));
+    m_scene->setDeferred(false);
+    static_cast<void>(runFrame(frustum));
+    const std::vector<std::uint8_t> forward = image();
+    m_scene->setDeferred(true);
+    static_cast<void>(runFrame(frustum));
+    ASSERT_TRUE(m_scene->drewDeferred());
+    const std::vector<std::uint8_t> deferred = image();
+
+    std::size_t changed = 0;
+    std::size_t different = 0;
+    for (std::size_t i = 0; i < forward.size(); ++i)
+    {
+        changed += std::abs(int{forward[i]} - int{unlit[i]}) > 8 ? 1U : 0U;
+        different += std::abs(int{forward[i]} - int{deferred[i]}) > 8 ? 1U : 0U;
+    }
+    EXPECT_GT(changed, forward.size() / 50) << "the lights show";
+    EXPECT_LT(different, forward.size() / 1000) << "the same picture either way (but for the G-buffer's rounding)";
+}
+
+// #300: a point light lights what's near and not what's past its range; a spot lights inside its cone only.
+TEST_F(GpuSceneTest, LocalLightFalloffAndCone)
+{
+    m_withDeferred = true;
+    makeScene(1);
+    m_cameraRotation = c_lookingDown;
+    m_scene->setLighting({.sunIntensity = 0.0F, .skyColor = {}, .groundColor = {}});
+    m_scene->setInstances(std::vector<InstanceDesc>{placed({0.0F, -1.5F, 6.0F}, {12.0F, 0.1F, 12.0F})});
+    const auto brightness = [this](const Math::Vec3& world)
+    {
+        const auto at = pixelOf(world);
+        const auto pixel = pixelAt(at[0], at[1]);
+        return pixel[0] + pixel[1] + pixel[2];
+    };
+    for (const bool deferred : {false, true})
+    {
+        m_scene->setDeferred(deferred);
+        Math::Frustum frustum;
+        m_scene->setLights(
+            std::vector<LightDesc>{{.position = {0.0F, c_groundTop + 1.0F, 6.0F}, .intensity = 4.0F, .range = 2.0F}});
+        static_cast<void>(runFrame(frustum));
+        const int under = brightness({0.0F, c_groundTop, 6.0F});
+        const int off = brightness({1.0F, c_groundTop, 6.0F});
+        EXPECT_GT(under, off) << "brightest right under it";
+        EXPECT_GT(off, 0);
+        EXPECT_EQ(brightness({2.2F, c_groundTop, 6.0F}), 0) << "past its range";
+
+        // The same place, shining straight down in a 20° cone: 0.36 m across at the ground.
+        m_scene->setLights(std::vector<LightDesc>{{.spot = true,
+                                                   .position = {0.0F, c_groundTop + 1.0F, 6.0F},
+                                                   .direction = {0.0F, -1.0F, 0.0F},
+                                                   .intensity = 4.0F,
+                                                   .range = 2.0F,
+                                                   .innerAngle = 0.3F,
+                                                   .outerAngle = 0.35F}});
+        static_cast<void>(runFrame(frustum));
+        EXPECT_NEAR(brightness({0.0F, c_groundTop, 6.0F}), under, 3) << "as bright as the point light in its middle";
+        EXPECT_EQ(brightness({0.6F, c_groundTop, 6.0F}), 0) << "outside the cone";
     }
 }
 

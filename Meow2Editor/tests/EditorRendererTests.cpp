@@ -775,6 +775,79 @@ TEST_F(EditorRendererTest, OutlinesSelectedSprites)
 // #268 T2: in a 2D scene the grid lies on the XY plane and works from an orthographic front view: lines appear where
 // none did, with the Y axis (x = 0) green down the middle; a 3D scene's ground grid seen edge-on from the same view
 // draws nothing there.
+// #300: automatic exposure brightens a dim scene and darkens a bright one, each viewport by itself; what has no light
+// (a sprite, the 2D background) isn't changed; off, the picture is as before.
+TEST_F(EditorRendererTest, AutomaticExposureAdapts)
+{
+    const auto brightness = [this](ViewportId viewport)
+    {
+        const std::vector<std::uint8_t> pixels = copyPixels(viewport);
+        std::uint64_t sum = 0;
+        for (std::size_t i = 0; i < pixels.size(); i += 4)
+        {
+            sum += std::uint64_t{pixels[i]} + pixels[i + 1] + pixels[i + 2];
+        }
+        return sum;
+    };
+    const auto frames = [this](const Meow2::Scene::Environment& environment, int count)
+    {
+        m_renderer->setEnvironment(environment);
+        for (int i = 0; i < count; ++i)
+        {
+            runFrame();
+        }
+    };
+    constexpr int c_enough = 6; // the histogram comes back after the frames in flight; the first is taken at once
+    Meow2::Scene::Environment dim{};
+    dim.sunIntensity = 0.2F;
+    Meow2::Scene::Environment bright{};
+    bright.sunIntensity = 30.0F;
+    frames(dim, c_enough);
+    const std::vector<std::uint8_t> dimPicture = copyPixels(m_editor);
+    const std::uint64_t dimFixed = brightness(m_editor);
+    frames(bright, c_enough);
+    const std::uint64_t brightFixed = brightness(m_editor);
+
+    dim.autoExposure = true;
+    bright.autoExposure = true;
+    frames(dim, c_enough);
+    const std::uint64_t dimAdapted = brightness(m_editor);
+    EXPECT_GT(dimAdapted, dimFixed) << "a dim scene gets brighter";
+    EXPECT_GT(brightness(m_game), 0U);
+
+    dim.autoExposure = false;
+    frames(dim, 2);
+    EXPECT_EQ(changedPixels(copyPixels(m_editor), dimPicture), 0U) << "off again: as it was";
+    frames(bright, c_enough);
+    const std::uint64_t brightAdapted = brightness(m_editor);
+    EXPECT_LT(brightAdapted, brightFixed) << "a bright scene gets darker";
+    const auto apart = [](std::uint64_t a, std::uint64_t b)
+    {
+        return a > b ? a - b : b - a;
+    };
+    EXPECT_LT(apart(brightAdapted, dimAdapted), apart(brightFixed, dimFixed) / 2) << "the two end up looking alike";
+
+    // Limits that meet hold it: exactly the fixed exposure of that value.
+    Meow2::Scene::Environment held = bright;
+    held.autoExposureMin = 0.5F;
+    held.autoExposureMax = 0.5F;
+    frames(held, c_enough);
+    const std::vector<std::uint8_t> heldPicture = copyPixels(m_editor);
+    held.autoExposure = false;
+    held.exposure = 0.5F;
+    frames(held, 2);
+    EXPECT_EQ(changedPixels(copyPixels(m_editor), heldPicture), 0U);
+
+    // A 2D scene's background is shown as chosen.
+    Meow2::Scene::Environment twoD{};
+    twoD.mode = Meow2::Scene::SceneMode::TwoD;
+    frames(twoD, 2);
+    const std::vector<std::uint8_t> background = copyPixels(m_editor);
+    twoD.autoExposure = true;
+    frames(twoD, c_enough);
+    EXPECT_EQ(changedPixels(copyPixels(m_editor), background), 0U);
+}
+
 TEST_F(EditorRendererTest, FrontGridIn2DScenes)
 {
     // Looking along +Z at (0, 30), 10 m high: the Y axis runs down the middle, the default scene's meshes (around the

@@ -155,7 +155,7 @@ The editor works on a **project folder**: the scenes, models and their `.meta` f
 
 ## Scene settings
 
-What belongs to the scene rather than to an entity: today the `Environment`, the sun's elevation and azimuth (degrees), its colour and strength, and the exposure. They light both viewports.
+What belongs to the scene rather than to an entity: today the `Environment`, the sun's elevation and azimuth (degrees), its colour and strength, and the exposure, fixed or [automatic](Lights.md#automatic-exposure). They light both viewports.
 
 - **The Scene settings dock** (File → Scene settings…, Window → Scene settings; a tab beside the Inspector at first): a field per setting, made from the component registry's description of `Environment` (marked `setting`, so it's never offered as a component). An edit runs `scene.setSetting`, one undo step.
 - **In the file** they're the scene's `[settings.Environment]` table ([Scene files](SceneFiles.md#scene-settings)); a file from before kept an `Environment` entity, which is folded into the setting when it's read.
@@ -195,6 +195,7 @@ What belongs to the scene rather than to an entity: today the `Environment`, the
 | Command | Kind | Parameters | What it does |
 |---|---|---|---|
 | `entity.create` | action | `name`, `parent` | A new entity with a transform, at the root or under `parent`; returns its `id` |
+| `light.create` | action | `kind` (`point`, `spot`), `name`, `parent` | A new [light](Lights.md), 3 m up (a spot shining down) or where its parent is; returns its `id` |
 | `entity.delete` | action | `id` | Deletes it and everything under it |
 | `entity.duplicate` | action | `id` | Copies it and everything under it with new IDs, under the same parent; returns the copy's `id` |
 | `entity.rename` | action | `id`, `name` | Renames it |
@@ -303,14 +304,14 @@ None is undoable. The dock only runs these and reads the queries, so an agent se
 
 ### Icons for invisible objects
 
-Entities nothing draws get an **icon** in the editor viewport, so they aren't invisible and can be clicked. Today that's **cameras**: a wireframe camera (a box for the body, the lens opening out at its field of view and the game view's shape, a filled triangle on top for up), light grey for the main camera and darker grey for the others. A selected camera turns orange and shows what it sees: its view volume, 10 m out. Icons keep their size on screen (48 pixels) like the gizmo, are drawn only in the editor viewport, and a click on one selects its entity (Ctrl adds or removes), before the GPU pick, which can't see them.
+Entities nothing draws get an **icon** in the editor viewport, so they aren't invisible and can be clicked. Today that's **cameras** and **lights** ([Lights](Lights.md#using-lights)). A camera is a wireframe camera (a box for the body, the lens opening out at its field of view and the game view's shape, a filled triangle on top for up), light grey for the main camera and darker grey for the others. A selected camera turns orange and shows what it sees: its view volume, 10 m out. Icons keep their size on screen (48 pixels) like the gizmo, are drawn only in the editor viewport, and a click on one selects its entity (Ctrl adds or removes), before the GPU pick, which can't see them.
 
 - **Not a component.** Icons belong to the editor: nothing is added to an entity, nothing is saved, and the game never sees them.
 - **A system for any kind** (`Editing/EntityIcons`). A kind is a component type nothing draws plus an `IconProvider` returning its `IconShape`: outlines and filled triangles in icon units (1.3 units = 48 pixels), lines in metres for when it's selected, the click target's centre, and whether it's emphasised. `EntityIcons` places every entity of every kind from its world transform (scale left out, so a scaled entity doesn't stretch its icon), sizes, colours, draws and hit-tests them. An entity with several kinds gets the first kind's icon.
-- **Adding one** (a light, a sound source) is one call in `registerDefaultIcons()`:
+- **Adding one** (a sound source, a spawn point) is one call in `registerDefaultIcons()`:
 
   ```cpp
-  icons.add<Scene::PointLight>("Point light", [](Scene::Scene& scene, entt::entity entity, const IconContext&)
+  icons.add<SpawnPoint>("Spawn point", [](Scene::Scene& scene, entt::entity entity, const IconContext&)
                                 {
                                     IconShape shape;
                                     // edges, fills, selectedLines (its range), centre ...

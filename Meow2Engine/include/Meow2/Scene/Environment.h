@@ -36,6 +36,12 @@ struct Environment
     SceneMode mode = SceneMode::ThreeD;           ///< 3D or 2D (what's drawn behind it, how editors view it).
     Math::Color background{0.19F, 0.3F, 0.47F,
                            1.0F}; ///< 2D: the colour behind everything, linear (a 3D scene has the sky).
+    bool autoExposure = false;    ///< 3D: follow the picture's brightness, as an eye does; exposure then brightens or
+                                  ///< darkens the result.
+    float autoExposureMin = 0.1F; ///< The least automatic exposure multiplies by (bright scenes). Above 0.
+    float autoExposureMax = 8.0F; ///< The most it multiplies by, so night stays dark. At least autoExposureMin.
+    float autoExposureToLight = 3.0F; ///< How fast it adapts when the picture gets brighter, per second.
+    float autoExposureToDark = 1.0F; ///< How fast it adapts when the picture gets darker, per second (eyes are slower).
 };
 
 /// @brief The unit direction towards the sun.

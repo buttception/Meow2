@@ -471,6 +471,7 @@ private:
     };
     std::vector<WatchedModel> m_models;                        ///< The scene's models.
     std::chrono::steady_clock::time_point m_lastReloadCheck{}; ///< reloadChangedModels()'s last look.
+    std::vector<Renderer::LightDesc> m_lights;                 ///< Reused each update.
     std::vector<Renderer::InstanceDesc> m_instances;           ///< Reused each update.
     std::vector<entt::entity> m_instanceEntities;              ///< The entity of each of m_instances (its slot).
     bool m_anySelected = false;                                ///< anySelectedInstance().

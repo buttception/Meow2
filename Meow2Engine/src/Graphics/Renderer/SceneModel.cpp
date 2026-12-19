@@ -6,6 +6,9 @@
 #include "Meow2/Core/Assert.h"
 #include "Meow2/Graphics/Renderer/MeshProcessing.h"
 #include "Meow2/Graphics/Renderer/Sprites.h"
+#include "Meow2/Math/Quaternion.h"
+#include "Meow2/Math/Scalar.h"
+#include "Meow2/Scene/Light.h"
 
 #include <DirectXMath.h>
 
@@ -225,12 +228,40 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
     return meshIds;
 }
 
+namespace
+{
+/// @brief Gives a node's entity its glTF light. A spot light gets a child of its own, turned half way round Y, because
+///        glTF's shines along −Z and ours along +Z; the node itself can't be turned, its mesh, children and animation
+///        use it as it is.
+void addLight(Scene::Scene& scene, Scene::TransformHierarchy& hierarchy, const Assets::ImportedLight& imported,
+              entt::entity node)
+{
+    Scene::Light light;
+    light.type = imported.spot ? Scene::LightType::Spot : Scene::LightType::Point;
+    light.color = imported.color;
+    light.intensity = imported.intensity;
+    light.range = imported.range;
+    entt::entity entity = node;
+    if (imported.spot)
+    {
+        light.innerAngle = Math::toDegrees(imported.innerAngle);
+        light.outerAngle = Math::toDegrees(imported.outerAngle);
+        entity = scene.create(imported.name.empty() ? "Spot light" : imported.name);
+        hierarchy.add(entity,
+                      Math::Transform{.position = {}, .rotation = Math::fromEuler(Math::Vec3{0.0F, Math::c_pi, 0.0F})},
+                      node);
+    }
+    scene.registry().emplace<Scene::Light>(entity, light);
+}
+} // namespace
+
 std::vector<entt::entity> instantiateModel(Scene::Scene& scene, Scene::TransformHierarchy& hierarchy,
                                            const Assets::ImportedModel& model, std::span<const AssetId> meshIds,
                                            entt::entity parent)
 {
     MEOW2_ASSERT(meshIds.size() == model.meshes.size(), "One AssetId per mesh, from uploadModel()");
     scene.registerComponent<MeshRenderer>();
+    scene.registerComponent<Scene::Light>();
     std::vector<entt::entity> entities;
     entities.reserve(model.nodes.size());
     for (const Assets::ImportedNode& node : model.nodes)
@@ -243,9 +274,47 @@ std::vector<entt::entity> instantiateModel(Scene::Scene& scene, Scene::Transform
         {
             scene.registry().emplace<MeshRenderer>(entity, MeshRenderer{meshIds[static_cast<std::size_t>(node.mesh)]});
         }
+        if (node.light >= 0)
+        {
+            addLight(scene, hierarchy, model.lights[static_cast<std::size_t>(node.light)], entity);
+        }
         entities.push_back(entity);
     }
     return entities;
+}
+
+void gatherLights(Scene::Scene& scene, std::vector<LightDesc>& out)
+{
+    using namespace DirectX;
+    out.clear();
+    Scene::Scene::Registry& registry = scene.registry();
+    for (const auto [entity, light] : registry.view<Scene::Light>().each()) // one storage walked: see gatherInstances()
+    {
+        const Scene::WorldTransform* world = registry.try_get<Scene::WorldTransform>(entity);
+        if (world == nullptr || !light.enabled)
+        {
+            continue;
+        }
+        const Math::Mat4& matrix = world->matrix;
+        LightDesc desc{.spot = light.type == Scene::LightType::Spot,
+                       .position = {matrix._41, matrix._42, matrix._43},
+                       .color = light.color,
+                       .intensity = light.intensity,
+                       .range = light.range,
+                       .innerAngle = Math::toRadians(light.innerAngle),
+                       .outerAngle = Math::toRadians(light.outerAngle)};
+        if (desc.spot)
+        {
+            // The entity's +Z in the world: the matrix's third row, without its scale. Scaled to nothing: no light.
+            const XMVECTOR axis = XMVectorSet(matrix._31, matrix._32, matrix._33, 0.0F);
+            if (XMVectorGetX(XMVector3LengthSq(axis)) < 1e-12F)
+            {
+                continue;
+            }
+            XMStoreFloat3(&desc.direction, XMVector3Normalize(axis));
+        }
+        out.push_back(desc);
+    }
 }
 
 std::optional<Math::Aabb> gatherInstances(Scene::Scene& scene, const RenderMeshes& meshes,

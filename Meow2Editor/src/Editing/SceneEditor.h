@@ -57,6 +57,7 @@ struct EntitySnapshot
 
 /// @brief Edits the scene through commands, all undoable but the selection and the queries:
 ///
+/// - `light.create {kind, name, parent}`: a new point or spot light; returns its ID.
 /// - `entity.create {name, parent}`: a new entity with a transform, under `parent` or at the root; returns its ID.
 /// - `entity.delete {id}`: deletes an entity and everything under it.
 /// - `entity.duplicate {id}`: copies an entity and everything under it, with new IDs, under the same parent.

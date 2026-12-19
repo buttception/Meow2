@@ -59,6 +59,36 @@ struct FrameConstants
     MEOW2_MATRIX(viewProjectionRelative); ///< Like viewProjection, for positions with cameraPosition already subtracted:
                                           ///< the GPU-driven path projects (world - camera), so the big numbers of a far
                                           ///< position never reach the projection. Set by GpuScene::setView().
+    uint lightBuffer;    ///< Heap index of the LightData array, then the depth bins at MEOW2_LIGHT_BIN_OFFSET. The light
+                         ///< fields are set by GpuScene::setView().
+    uint lightCount;     ///< Point and spot lights in view; 0: the other light fields mean nothing.
+    uint lightTiles;     ///< Heap index of the tiles' light masks: lightTileWords uints per tile, row after row.
+    uint lightTilesWide; ///< Tiles per row.
+    uint lightTileWords; ///< Uints per tile: a bit per light.
+    float lightBinScale; ///< Depth bins per metre of view depth.
+    uint padding0;       ///< Pads to 16 bytes.
+    uint padding1;       ///< Pads to 16 bytes.
+};
+
+/// Point and spot lights: each frame the CPU drops the ones out of view and sorts the rest by view depth, csCullLights
+/// marks in every screen tile the lights that touch it (a bit each), and the CPU notes for every slice of view depth
+/// (bin) the first and last light that reach into it. A pixel is lit by the lights in both its tile's bits and its bin's
+/// range, the same whether it's shaded deferred, forward or blended.
+#define MEOW2_MAX_LIGHTS 1024u       ///< Most lights in one view; the nearest are kept.
+#define MEOW2_LIGHT_TILE_SIZE 16u    ///< A tile's width and height in pixels.
+#define MEOW2_LIGHT_BINS 1024u       ///< Depth bins, equal slices from the camera to the farthest light's reach.
+#define MEOW2_LIGHT_BIN_OFFSET 65536u ///< Where the bins start in the light buffer: after MEOW2_MAX_LIGHTS LightData.
+#define MEOW2_EXPOSURE_BINS 256 ///< Automatic exposure: counts in the luminance histogram (AutoExposure.hlsl).
+#define MEOW2_LIGHT_BIN_EMPTY 0x0000FFFFu ///< A bin no light reaches: first (low 16 bits) after last (high 16).
+
+/// One point or spot light of a view, in the light buffer.
+struct LightData
+{
+    float4 position;  ///< xyz: where it is, in the instances' space; w: its range.
+    float4 color;     ///< rgb: linear colour × intensity; w: the radius of the sphere at `bounds`.
+    float4 direction; ///< xyz: a spot's unit axis (0 for a point light); w: cosine of its outer angle (-2: a point light).
+    float4 bounds;    ///< xyz: centre of a sphere around what it lights, for culling; w: for a spot, 1 / (cosine of its
+                      ///< inner angle - cosine of its outer angle).
 };
 
 /// One drawn object as a plain 4 × 4 record: the RHI's bindless tests and the frame packet use it. GpuScene keeps its
@@ -228,7 +258,8 @@ struct UiDraw
                                             ///< DepthPositionView (a debug-only pass), not by GpuDriven.hlsl.
 #define MEOW2_DEBUG_VIEW_CASCADES 22u       ///< Which shadow cascade covers each pixel (red, green, blue, yellow), darkened where
                                             ///< it's in shadow.
-#define MEOW2_DEBUG_VIEW_COUNT 23u          ///< How many.
+#define MEOW2_DEBUG_VIEW_LIGHTS 23u         ///< How many point and spot lights are worked out per pixel: blue few, red many.
+#define MEOW2_DEBUG_VIEW_COUNT 24u          ///< How many.
 
 /// One metallic-roughness material, in a buffer shaders read by index. Linear colours. A texture index of 0 means no
 /// texture (white, or a flat normal); each texture has its own sampler.

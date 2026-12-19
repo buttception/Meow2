@@ -47,6 +47,7 @@ float4 psLighting(FullscreenOutput input) : SV_Target
     surface.occlusion = properties.b;
     surface.emissive = emissive.Load(pixel).rgb;
     surface.normal = normalize(normal.Load(pixel).xyz);
+    surface.pixel = uint2(pixel.xy);
     surface.position = positionFromDepth(uint2(pixel.xy), float2(inputs.width, inputs.height), depth,
                                          MEOW2_ROWS(frame, inverseViewProjection));
     return float4(shadeSurface(frame, surface), 1.0);

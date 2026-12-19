@@ -26,6 +26,7 @@
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scene/Light.h>
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 #include <Meow2/Scripting/DotNetRuntimeFiles.h>
@@ -391,6 +392,32 @@ return Reader
 
 // #276 T6: scripts create entities (with a transform), find them by name and ID, re-parent and destroy them (with
 //          their children).
+TEST_F(LuaScriptTest, ChangesLights)
+{
+    const AssetId flicker = addScript("Scripts/Flicker.lua", R"(
+local Flicker = {}
+function Flicker:onUpdate(dt)
+    self.entity:set("Light", "intensity", self.entity:get("Light", "intensity") * dt)
+    self.entity:set("Light", "color", { 1, 0.5, 0.25, 1 })
+    self.entity:set("Light", "enabled", false)
+    self.entity:set("Light", "type", "spot")
+end
+return Flicker
+)");
+    const entt::entity lamp = make("Lamp", {flicker});
+    m_scene.registry().emplace<Scene::Light>(lamp, Scene::Light{.intensity = 4.0F});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    scene->update(0.5F);
+    const Scene::Light& light = m_scene.registry().get<Scene::Light>(lamp);
+    EXPECT_FLOAT_EQ(light.intensity, 2.0F);
+    EXPECT_FLOAT_EQ(light.color.g, 0.5F);
+    EXPECT_FALSE(light.enabled);
+    EXPECT_EQ(light.type, Scene::LightType::Spot);
+    EXPECT_EQ(scene->errors().size(), 0U);
+}
+
 TEST_F(LuaScriptTest, CreatesAndDestroysEntities)
 {
     const AssetId spawnerScript = addScript("Scripts/Spawner.lua", R"(
@@ -1231,6 +1258,34 @@ public class Reader : Script
 }
 
 // #280 T4: scripts create entities, find them by name and ID, re-parent and destroy them.
+TEST_F(CSharpScriptTest, ChangesLights)
+{
+    const AssetId flicker = addScript("Scripts/Flicker.cs", R"(
+public class Flicker : Script
+{
+    public void OnUpdate(float dt)
+    {
+        Entity.Set("Light", "intensity", (double)Entity.Get("Light", "intensity")! * dt);
+        Entity.Set("Light", "color", new double[] { 1, 0.5, 0.25, 1 });
+        Entity.Set("Light", "enabled", false);
+        Entity.Set("Light", "type", "spot");
+    }
+}
+)");
+    const entt::entity lamp = make("Lamp", {flicker});
+    m_scene.registry().emplace<Scene::Light>(lamp, Scene::Light{.intensity = 4.0F});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    scene->update(0.5F);
+    const Scene::Light& light = m_scene.registry().get<Scene::Light>(lamp);
+    EXPECT_FLOAT_EQ(light.intensity, 2.0F);
+    EXPECT_FLOAT_EQ(light.color.g, 0.5F);
+    EXPECT_FALSE(light.enabled);
+    EXPECT_EQ(light.type, Scene::LightType::Spot);
+    EXPECT_EQ(scene->errors().size(), 0U);
+}
+
 TEST_F(CSharpScriptTest, CreatesAndDestroysEntities)
 {
     const AssetId spawnerScript = addScript("Scripts/Spawner.cs", R"(

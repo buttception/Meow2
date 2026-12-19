@@ -317,6 +317,7 @@ RenderStats GameRenderer::stats() const
                        .meshes = m_scene->meshCount(),
                        .materials = m_scene->materialCount(),
                        .textures = m_scene->textureCount(),
+                       .lights = m_scene->lightCount(),
                        .meshlets = m_scene->usesMeshlets()};
 }
 
@@ -498,6 +499,13 @@ Result<void> GameRenderer::resetScene()
     // Draw pipelines belong to their scene; a pick in flight named the old scene's instances.
     m_pickInFlight = {};
     m_pickResult.reset();
+    for (Viewport& viewport : m_viewports)
+    {
+        if (viewport.autoExposure)
+        {
+            viewport.autoExposure->reset(); // another scene may be much brighter or darker: no slow fade into it
+        }
+    }
     // The debug views' pipelines are the old scene's too: new tools, the same settings (frozen culling starts over).
     const Renderer::RenderDebugState debugState = m_debug->state();
     m_debug = std::make_unique<Renderer::RenderDebug>(*m_pipelines, m_toneMapShader, m_deps.log);
@@ -512,6 +520,18 @@ void GameRenderer::setEnvironment(const Scene::Environment& environment)
     m_exposure = environment.exposure;
     m_twoD = environment.mode == Scene::SceneMode::TwoD;
     m_background = environment.background;
+    const bool adapt = environment.autoExposure && !m_twoD; // a 2D scene's colours are shown as they are
+    if (adapt && !m_autoExposure)
+    {
+        for (Viewport& viewport : m_viewports)
+        {
+            if (viewport.autoExposure)
+            {
+                viewport.autoExposure->reset(); // turned on: start from what's seen now
+            }
+        }
+    }
+    m_autoExposure = adapt ? std::optional{Renderer::autoExposureSettings(environment)} : std::nullopt;
     m_scene->setLighting({.sunDirection = m_sunDirection,
                           .sunColor = environment.sunColor,
                           .sunIntensity = m_sunIntensity,
@@ -766,6 +786,9 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         return Unexpected<Error>{first.error()};
     }
     const std::uint32_t slot = device.frameSlot();
+    // Clamped as the game clock is: after a stall the exposure goes on from where it was.
+    const auto now = std::chrono::steady_clock::now();
+    const float seconds = std::min(std::chrono::duration<float>(now - std::exchange(m_lastFrame, now)).count(), 0.25F);
     readPick(slot);              // beginFrame() waited for this slot's last frame, so its copy has landed
     readScreenshot(slot);        // and its screenshot
     m_capture->beginFrame(slot); // and so has a capture picture drawn in it
@@ -810,6 +833,17 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                            matrices.viewProjection);
             m_sky->addPasses(graph, slot);
             skyAdded = true;
+        }
+        viewport.exposure = m_exposure;
+        if (m_autoExposure)
+        {
+            if (!viewport.autoExposure)
+            {
+                viewport.autoExposure = std::make_unique<Renderer::AutoExposure>(
+                    *m_device, *m_pipelines, shaderId("01a1b5e2-3c21-8000-80a4-7b19d2e6c062"), m_deps.log);
+            }
+            viewport.autoExposure->beginFrame(slot, *m_autoExposure, seconds);
+            viewport.exposure *= viewport.autoExposure->exposure();
         }
         Shader::FrameConstants frame{};
         frame.view = matrices.view;
@@ -857,14 +891,28 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             m_scene->setSkyPass(false);
             if (!debugging || !m_debug->active())
             {
-                const float unexpose = m_exposure > 0.0F ? 1.0F / m_exposure : 1.0F;
+                const float unexpose = viewport.exposure > 0.0F ? 1.0F / viewport.exposure : 1.0F;
                 clear =
                     Math::Color{m_background.r * unexpose, m_background.g * unexpose, m_background.b * unexpose, 1.0F};
             }
         }
+        m_scene->setExposure(viewport.exposure);
         m_scene->setView(slot, frame, frustum, viewport.view);
+        if (const std::uint32_t dropped = m_scene->lightsDropped(viewport.view); dropped > 0 && !m_warnedLights)
+        {
+            m_warnedLights = true; // once: it would be every frame
+            MEOW2_LOG_WARN(m_deps.log, "{} lights in view are left out: at most {} are drawn, the nearest first",
+                           dropped, MEOW2_MAX_LIGHTS);
+        }
         const Renderer::GraphResource hdr =
             m_scene->addPasses(graph, slot, nullptr, viewport.color, viewport.depth, clear, viewport.view);
+        if (viewport.autoExposure && m_autoExposure && !(debugging && m_debug->active()))
+        {
+            // The scene alone: the grid, sprites and gizmos aren't lit by it. A debug view's colours aren't
+            // brightness, so the exposure holds while one is shown.
+            viewport.autoExposure->addPasses(graph, slot, hdr, viewport.color, viewport.sceneWidth,
+                                             viewport.sceneHeight, viewport.exposure);
+        }
         // The sprites: after the ground grid (they don't write depth, so a grid drawn after them would show through),
         // before the debug overlays.
         // The sprites this camera sees, back to front (m_sortedSprites), and the pass made on first use: the same
@@ -905,7 +953,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             // multiplies by, so they show at their texture's colour.
             sortSpritesForView();
             m_spritePass->addPass(graph, slot, matrices.viewProjection, m_sortedSprites,
-                                  m_exposure > 0.0F ? 1.0F / m_exposure : 1.0F, hdr, viewport.color,
+                                  viewport.exposure > 0.0F ? 1.0F / viewport.exposure : 1.0F, hdr, viewport.color,
                                   m_scene->depthResource(viewport.view), viewport.depth);
         };
         if (!debugging)
@@ -1068,7 +1116,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             }
             // Drawn before the tone map, which multiplies by the exposure: divided here, so the gizmos stay as bright
             // in a dim scene as in a bright one.
-            const float unexpose = m_exposure > 0.0F ? 1.0F / m_exposure : 1.0F;
+            const float unexpose = viewport.exposure > 0.0F ? 1.0F / viewport.exposure : 1.0F;
             const auto shown = [unexpose](Math::Color color)
             {
                 color.r *= unexpose;

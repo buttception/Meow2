@@ -110,7 +110,8 @@ private:
     std::vector<Kind> m_kinds;
 };
 
-/// @brief The editor's icons: the camera (CameraIcons.h). Called once by the viewport controller.
+/// @brief The editor's icons: the camera (CameraIcons.h) and lights (LightIcons.h). Called once by the viewport
+/// controller.
 /// @param icons Where to add them.
 void registerDefaultIcons(EntityIcons& icons);
 
