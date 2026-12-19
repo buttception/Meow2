@@ -56,10 +56,20 @@ T loadElement(uint bufferIndex, uint element)
     return heapBuffer(bufferIndex).Load<T>(element * sizeof(T));
 }
 
+/// A texture's UV after its KHR_texture_transform, stored as the two rows of a 2 × 3 matrix (MaterialData).
+float2 transformUv(float4 row0, float4 row1, float2 uv)
+{
+    const float3 homogeneous = float3(uv, 1.0);
+    return float2(dot(row0.xyz, homogeneous), dot(row1.xyz, homogeneous));
+}
+
 // HLSL's half of the size checks; BindlessLayout.h has the C++ half.
 // A wrong size makes an array of negative length, a compile error: DXC has no global _Static_assert.
 typedef uint Meow2CheckPushConstants[sizeof(PushConstants) == 16 ? 1 : -1];
-typedef uint Meow2CheckFrameConstants[sizeof(FrameConstants) == 512 ? 1 : -1];
+typedef uint Meow2CheckFrameConstants[sizeof(FrameConstants) == 592 ? 1 : -1];
+typedef uint Meow2CheckRayShadowConstants[sizeof(RayShadowConstants) == 256 ? 1 : -1];
+typedef uint Meow2CheckRayShadowLight[sizeof(RayShadowLight) == 96 ? 1 : -1];
+typedef uint Meow2CheckRayInstanceInputs[sizeof(RayInstanceInputs) == 32 ? 1 : -1];
 typedef uint Meow2CheckInstanceData[sizeof(InstanceData) == 80 ? 1 : -1];
 typedef uint Meow2CheckInstanceTransform[sizeof(InstanceTransform) == 96 ? 1 : -1];
 typedef uint Meow2CheckInstanceInfo[sizeof(InstanceInfo) == 16 ? 1 : -1];

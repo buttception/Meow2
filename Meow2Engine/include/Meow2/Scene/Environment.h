@@ -44,6 +44,8 @@ struct Environment
     float autoExposureToDark = 1.0F; ///< How fast it adapts when the picture gets darker, per second (eyes are slower).
     float sunSize = 0.0F; ///< Degrees across the sun's disc: the larger, the softer its shadows get with distance from
                           ///< what casts them (the real sun: 0.53). 0: sharp edges, as before version 4.
+    bool rayTracedShadows = false; ///< Trace the shadows of the sun and the four lights largest on screen with rays
+                                   ///< where the GPU can; elsewhere, and for other lights, shadow maps.
 };
 
 /// @brief The unit direction towards the sun.

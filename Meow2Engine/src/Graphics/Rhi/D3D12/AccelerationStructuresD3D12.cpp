@@ -66,8 +66,7 @@ D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS sceneInputs(D3D12_GPU_VIRTU
 }
 } // namespace
 
-Result<AccelerationStructureHandle>
-RhiDeviceD3D12::createAccelerationStructure(const AccelerationStructureDesc& desc)
+Result<AccelerationStructureHandle> RhiDeviceD3D12::createAccelerationStructure(const AccelerationStructureDesc& desc)
 {
     MEOW2_ASSERT(m_adapter.rayQueries, "This GPU can't trace rays (RhiAdapterInfo::rayQueries)");
     const bool mesh = desc.kind == AccelerationStructureKind::Mesh;
@@ -188,8 +187,7 @@ void RhiCommandListD3D12::buildSceneStructure(AccelerationStructureHandle struct
                                        .SyncAfter = D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE,
                                        .AccessBefore = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
                                        .AccessAfter = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS};
-    const D3D12_BARRIER_GROUP group{
-        .Type = D3D12_BARRIER_TYPE_GLOBAL, .NumBarriers = 1, .pGlobalBarriers = &scratch};
+    const D3D12_BARRIER_GROUP group{.Type = D3D12_BARRIER_TYPE_GLOBAL, .NumBarriers = 1, .pGlobalBarriers = &scratch};
     m_list->Barrier(1, &group);
     build(record, sceneInputs(m_device.buffer(instances).resource->GetGPUVirtualAddress(), count));
 }

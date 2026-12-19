@@ -21,6 +21,7 @@
 #include <Meow2/Graphics/Renderer/SkyAtmosphere.h>
 #include <Meow2/Math/Bounds.h>
 #include <Meow2/Math/Camera.h>
+#include <Meow2/Math/Packing.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Random.h>
 #include <Meow2/Math/Scalar.h>
@@ -115,6 +116,7 @@ protected:
                              {.shader = *shader,
                               .deferredShader = optional(m_withDeferred, "01a1b5e2-3c1c-8000-80a4-7b19d2e6c05d"),
                               .shadowShader = optional(m_withShadows, "01a1b5e2-3c1e-8000-80a4-7b19d2e6c05f"),
+                              .rayShadowShader = optional(m_withRays, "01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
                               .instanceCapacity = capacity,
                               .colorFormat = OffscreenTarget::format()});
         ASSERT_TRUE(scene) << scene.error().message;
@@ -278,6 +280,7 @@ protected:
 
     bool m_meshlets = false;     ///< The meshlet path; off by default, since most tests check the indirect draw counts.
     bool m_withShadows = false;  ///< Give the scene the sun's shadow (shaders/Shadows.hlsl).
+    bool m_withRays = false;     ///< Give the scene ray-traced shadows (shaders/RayShadows.hlsl).
     bool m_withDeferred = false; ///< Give the scene the deferred path (shaders/Deferred.hlsl).
     std::array<std::uint32_t, MEOW2_TASK_COUNT_SIZE> m_lastMeshletCounts{}; ///< From the last meshlet-path frame.
     std::uint32_t m_debugView = 0;              ///< FrameConstants::debugView, for the DEBUG_VIEW = 1 pipelines.
@@ -1560,6 +1563,294 @@ TEST_F(GpuSceneTest, ShadowGraphKeepsItsShape)
         EXPECT_EQ(cached[i].second, isStatic || isUpload) << cached[i].first;
     }
     EXPECT_EQ(staticPasses, 2U * 3U) << "clear, cull and draw per cascade";
+}
+
+/// @brief #304: ray-traced shadows over a ground, looked at from above. Skipped where the GPU has no ray queries.
+class RayShadowTest : public GpuSceneTest
+{
+protected:
+    /// @brief A scene with every shadow path, rays on, the sun nearly overhead.
+    void makeRayScene(std::uint32_t capacity)
+    {
+        if (!m_render->device().adapter().rayQueries)
+        {
+            GTEST_SKIP() << "this GPU has no ray queries";
+        }
+        m_withShadows = true;
+        m_withDeferred = true;
+        m_withRays = true;
+        makeScene(capacity);
+        if (HasFatalFailure())
+        {
+            return;
+        }
+        ASSERT_TRUE(m_scene->rayShadowsSupported());
+        m_cameraRotation = c_lookingDown;
+        m_scene->setLighting({.sunDirection = {0.0F, 1.0F, 0.15F}});
+        m_scene->setShadows({.cascades = {.count = 4, .resolution = 1024}});
+        m_scene->setDeferred(true);
+        m_scene->setRayShadows(true);
+    }
+
+    /// @brief Only the lamps light the scene.
+    void sunOff()
+    {
+        m_scene->setLighting({.sunIntensity = 0.0F, .skyColor = {}, .groundColor = {}});
+    }
+
+    /// @brief Draws frames, for the denoiser to settle.
+    void runFrames(std::uint32_t count)
+    {
+        Math::Frustum frustum;
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            static_cast<void>(runFrame(frustum));
+        }
+    }
+
+    /// @brief R + G + B of the pixel a world point lands on.
+    [[nodiscard]] int brightnessAt(const Math::Vec3& world) const
+    {
+        const auto at = pixelOf(world);
+        const auto pixel = pixelAt(at[0], at[1]);
+        return pixel[0] + pixel[1] + pixel[2];
+    }
+
+    /// @brief The ground the shadows fall on.
+    static InstanceDesc ground()
+    {
+        return placed({0.0F, -1.5F, 6.0F}, {8.0F, 0.1F, 8.0F});
+    }
+};
+
+// The sun's shadow comes from rays, dark where the box blocks it, and what the shadow maps draw agrees.
+TEST_F(RayShadowTest, SunShadowFallsUnderTheBox)
+{
+    makeRayScene(2);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    m_scene->setInstances(std::vector{ground(), placed({0.0F, 0.0F, 6.0F}, {1.0F, 1.0F, 1.0F})});
+    runFrames(8);
+    EXPECT_EQ(m_scene->rayShadowLights(), 1U);
+    const int shadowed = brightnessAt({0.0F, c_groundTop, 5.6F});
+    const int lit = brightnessAt({2.5F, c_groundTop, 5.6F});
+    EXPECT_LT(shadowed * 10, lit * 7);
+
+    m_scene->setRayShadows(false);
+    runFrames(1);
+    EXPECT_EQ(m_scene->rayShadowLights(), 0U);
+    EXPECT_NEAR(brightnessAt({0.0F, c_groundTop, 5.6F}), shadowed, 6);
+    EXPECT_NEAR(brightnessAt({2.5F, c_groundTop, 5.6F}), lit, 6);
+}
+
+// A shadow follows its caster: no trail where it was, dark where it is.
+TEST_F(RayShadowTest, MovingCasterLeavesNoTrail)
+{
+    makeRayScene(2);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    const auto boxAt = [](float x)
+    {
+        return placed({x, 0.0F, 6.0F}, {1.0F, 1.0F, 1.0F}, true);
+    };
+    m_scene->setInstances(std::vector{ground(), boxAt(-1.5F)});
+    runFrames(8);
+    const Math::Vec3 before{-1.5F, c_groundTop, 5.6F};
+    const Math::Vec3 after{1.5F, c_groundTop, 5.6F};
+    const int dark = brightnessAt(before);
+    const int lit = brightnessAt(after);
+    ASSERT_LT(dark * 10, lit * 7);
+    m_scene->setInstances(std::vector{ground(), boxAt(1.5F)});
+    runFrames(2);
+    EXPECT_NEAR(brightnessAt(before), lit, 10) << "the old shadow is gone";
+    EXPECT_NEAR(brightnessAt(after), dark, 10) << "the new one is there";
+}
+
+// Rays pass through the cut-out parts of an alpha-tested surface, and through blended ones.
+TEST_F(RayShadowTest, CutOutAndBlendedSurfacesLetLightThrough)
+{
+    makeRayScene(2);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    const Result<std::uint32_t> solid =
+        m_scene->addMaterial({.baseColorFactor = {1.0F, 1.0F, 1.0F, 0.9F}, .alphaMask = true});
+    const Result<std::uint32_t> cutOut =
+        m_scene->addMaterial({.baseColorFactor = {1.0F, 1.0F, 1.0F, 0.1F}, .alphaMask = true});
+    const Result<std::uint32_t> blended =
+        m_scene->addMaterial({.baseColorFactor = {1.0F, 1.0F, 1.0F, 0.0F}, .blend = true});
+    ASSERT_TRUE(solid && cutOut && blended);
+    const Math::Vec3 under{0.0F, c_groundTop, 5.6F};
+    const Math::Vec3 beside{2.5F, c_groundTop, 5.6F};
+    InstanceDesc box = placed({0.0F, 0.0F, 6.0F}, {1.0F, 1.0F, 1.0F});
+    for (const auto& [material, shadows] : {std::pair{*solid, true}, {*cutOut, false}, {*blended, false}})
+    {
+        SCOPED_TRACE(material);
+        box.material = material;
+        m_scene->setInstances(std::vector{ground(), box});
+        runFrames(6);
+        if (shadows)
+        {
+            EXPECT_LT(brightnessAt(under) * 10, brightnessAt(beside) * 7);
+        }
+        else
+        {
+            EXPECT_NEAR(brightnessAt(under), brightnessAt(beside), 12);
+        }
+    }
+}
+
+// A spot light's shadow is traced too, and only the four lights largest on screen are: the rest keep their maps.
+TEST_F(RayShadowTest, LargestLampsAreTraced)
+{
+    makeRayScene(2);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    sunOff();
+    m_scene->setInstances(std::vector{ground(), placed({1.0F, -0.7F, 6.0F}, {0.5F, 0.1F, 1.5F})});
+    m_scene->setLights(std::vector<LightDesc>{spotAbove(2.5F, 0.02F)});
+    runFrames(8);
+    EXPECT_EQ(m_scene->rayShadowLights(), 1U) << "the sun is off";
+    EXPECT_GT(brightnessAt({-1.55F, c_groundTop, 6.0F}), 60);
+    EXPECT_LT(brightnessAt({1.55F, c_groundTop, 6.0F}), 8);
+
+    std::vector<LightDesc> lamps;
+    for (std::uint32_t i = 0; i < 7; ++i)
+    {
+        LightDesc lamp = spotAbove(2.5F, 0.02F);
+        lamp.range = 4.0F + static_cast<float>(i);
+        lamp.intensity = 2.0F;
+        lamp.key = i + 1;
+        lamps.push_back(lamp);
+    }
+    m_scene->setLights(lamps);
+    runFrames(4);
+    EXPECT_EQ(m_scene->rayShadowLights(), MEOW2_RAY_SHADOW_SLOTS - 1);
+    EXPECT_EQ(m_scene->lightShadowStats().lights, 7U);
+    EXPECT_LT(brightnessAt({1.55F, c_groundTop, 6.0F}), 12) << "every lamp's shadow, traced or mapped";
+}
+
+// A bigger sun gives a softer edge: between lit and dark there are in-between pixels.
+TEST_F(RayShadowTest, LargeSunSoftensTheEdge)
+{
+    makeRayScene(2);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    m_scene->setInstances(std::vector{ground(), placed({0.0F, 0.5F, 6.0F}, {1.0F, 0.1F, 1.0F})});
+    const auto between = [this]
+    {
+        const int dark = brightnessAt({0.0F, c_groundTop, 5.7F});
+        const int lit = brightnessAt({2.5F, c_groundTop, 5.7F});
+        int count = 0;
+        for (int i = 0; i <= 60; ++i)
+        {
+            const int value = brightnessAt({static_cast<float>(i) * 0.025F, c_groundTop, 5.7F});
+            count += value > dark + (lit - dark) / 5 && value < lit - (lit - dark) / 5 ? 1 : 0;
+        }
+        return count;
+    };
+    m_scene->setLighting({.sunDirection = {0.0F, 1.0F, 0.15F}, .sunAngle = 0.0F});
+    runFrames(24);
+    const int sharp = between();
+    m_scene->setLighting({.sunDirection = {0.0F, 1.0F, 0.15F}, .sunAngle = 0.35F});
+    runFrames(24);
+    EXPECT_GT(between(), sharp + 3);
+}
+
+// Where rays can't be used (forward shading here), the picture is exactly the shadow maps'; asking for rays changes
+// nothing.
+TEST_F(RayShadowTest, FallsBackToShadowMaps)
+{
+    makeRayScene(2);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    m_scene->setInstances(std::vector{ground(), placed({0.0F, 0.0F, 6.0F}, {1.0F, 1.0F, 1.0F})});
+    m_scene->setLights(std::vector<LightDesc>{spotAbove(2.5F, 0.2F)});
+    m_scene->setDeferred(false);
+    runFrames(2);
+    EXPECT_EQ(m_scene->rayShadowLights(), 0U);
+    const std::vector<std::uint8_t> asked = image();
+    m_scene->setRayShadows(false);
+    runFrames(1);
+    EXPECT_EQ(image(), asked);
+}
+
+// Building the structures costs nothing while nothing changes, and the graph keeps its shape.
+TEST_F(RayShadowTest, StillSceneRebuildsNothing)
+{
+    makeRayScene(2);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    m_scene->setInstances(std::vector{ground(), placed({0.0F, 0.0F, 6.0F}, {1.0F, 1.0F, 1.0F})});
+    const auto built = [this]
+    {
+        const auto pass = std::ranges::find(m_lastPasses, "Build ray scene", &std::pair<std::string, bool>::first);
+        EXPECT_NE(pass, m_lastPasses.end());
+        return pass != m_lastPasses.end() && !pass->second;
+    };
+    runFrames(1);
+    EXPECT_TRUE(built());
+    const std::size_t passes = m_lastPasses.size();
+    runFrames(1);
+    EXPECT_FALSE(built());
+    EXPECT_EQ(m_lastPasses.size(), passes);
+    m_scene->updateInstance(1, placed({0.5F, 0.0F, 6.0F}, {1.0F, 1.0F, 1.0F}));
+    runFrames(1);
+    EXPECT_TRUE(built());
+}
+
+// The G-buffer's motion vectors: how far a surface moved since the last frame, in normalised device coordinates.
+TEST_F(GpuSceneTest, MotionVectorsFollowTheInstance)
+{
+    m_withDeferred = true;
+    makeScene(1);
+    m_scene->setDeferred(true);
+    Math::Frustum frustum;
+    m_scene->setInstances(std::vector{instanceAt({0.0F, 0.0F, 3.0F})});
+    static_cast<void>(runFrame(frustum));
+    const auto motionAtCentre = [this]
+    {
+        Rhi::IRhiDevice& device = m_render->device();
+        const Rhi::TextureHandle motion = m_scene->gBuffer()[4];
+        Result<Rhi::BufferHandle> readback =
+            device.createBuffer({.size = std::uint64_t{c_size} * c_size * 4, .memory = Rhi::RhiMemory::Readback});
+        EXPECT_TRUE(readback);
+        EXPECT_TRUE(device.beginFrame());
+        Result<Rhi::IRhiCommandList*> list = device.commandList(0);
+        EXPECT_TRUE(list);
+        (*list)->barrier(motion, Rhi::ResourceState::ShaderRead, Rhi::ResourceState::CopySource);
+        (*list)->copyTextureToBuffer(motion, *readback);
+        (*list)->barrier(motion, Rhi::ResourceState::CopySource, Rhi::ResourceState::ShaderRead);
+        (*list)->barrier(*readback, Rhi::ResourceState::CopyTarget, Rhi::ResourceState::HostRead);
+        EXPECT_TRUE(device.endFrame(std::vector<Rhi::IRhiCommandList*>{*list}));
+        device.waitIdle();
+        std::array<std::uint16_t, 2> half{};
+        std::memcpy(half.data(),
+                    device.mappedMemory(*readback).data() + (std::size_t{c_size / 2} * c_size + c_size / 2) * 4, 4);
+        device.destroy(*readback);
+        return Math::Vec2{Math::fromHalf(half[0]), Math::fromHalf(half[1])};
+    };
+    EXPECT_NEAR(motionAtCentre().x, 0.0F, 1e-3F) << "the first frame has nothing to compare with";
+
+    m_scene->setInstances(std::vector{instanceAt({0.25F, 0.1F, 3.0F})});
+    static_cast<void>(runFrame(frustum));
+    const Math::Mat4 projection = Math::cameraMatrices(Math::Transform{}, Math::CameraLens{}, 1.0F).projection;
+    const Math::Vec2 moved = motionAtCentre(); // the cube's front face, 2.5 m ahead
+    EXPECT_NEAR(moved.x, projection._11 * 0.25F / 2.5F, 2e-3F);
+    EXPECT_NEAR(moved.y, projection._22 * 0.1F / 2.5F, 2e-3F);
 }
 
 namespace

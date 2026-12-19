@@ -186,7 +186,8 @@ if(MEOW2_SHADER_TOOLS)
             Graphics/Shader/ShaderCookerTests.cpp
             Graphics/Shader/ShaderHotReloadTests.cpp)
     meow2_copy_dxc_runtime(Meow2EngineShaderTests)
-    target_compile_definitions(Meow2EngineShaderTests PRIVATE MEOW2_SHADERS_DIR="${PROJECT_SOURCE_DIR}/shaders")
+    target_compile_definitions(Meow2EngineShaderTests PRIVATE MEOW2_SHADERS_DIR="${PROJECT_SOURCE_DIR}/shaders"
+                                                              MEOW2_EXTERNAL_DIR="${PROJECT_SOURCE_DIR}/external")
     # Optional locally (Vulkan SDK), installed in Linux CI.
     find_program(MEOW2_SPIRV_VAL spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
     if(MEOW2_SPIRV_VAL)

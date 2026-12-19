@@ -37,19 +37,19 @@ enum class RhiBackend : std::uint8_t
 /// @brief Pixel formats of swapchains and textures.
 enum class RhiFormat : std::uint8_t
 {
-    Unknown,     ///< Not set.
-    Bgra8Srgb,   ///< 8-bit BGRA, sRGB-encoded.
-    Rgba8Srgb,   ///< 8-bit RGBA, sRGB-encoded.
-    Rgba8Unorm,  ///< 8-bit RGBA, linear.
-    Rgba16Float, ///< 16-bit float RGBA.
-    R32Float,    ///< 32-bit float, one channel.
-    R8Unorm,     ///< 8-bit, one channel, linear: masks.
-    Rg16Float,   ///< 16-bit float RG.
+    Unknown,      ///< Not set.
+    Bgra8Srgb,    ///< 8-bit BGRA, sRGB-encoded.
+    Rgba8Srgb,    ///< 8-bit RGBA, sRGB-encoded.
+    Rgba8Unorm,   ///< 8-bit RGBA, linear.
+    Rgba16Float,  ///< 16-bit float RGBA.
+    R32Float,     ///< 32-bit float, one channel.
+    R8Unorm,      ///< 8-bit, one channel, linear: masks.
+    Rg16Float,    ///< 16-bit float RG.
     Rg11b10Float, ///< Small floats without a sign: 11 bits for R and G, 10 for B.
-    D32Float,    ///< 32-bit float depth (techstack.md §10).
-    Bc7Unorm,    ///< BC7: 4 × 4 pixel blocks of 16 bytes, RGBA, linear (1 byte per pixel). For data textures.
-    Bc7Srgb,     ///< BC7, sRGB-encoded: colour textures.
-    Bc5Unorm     ///< BC5: 4 × 4 blocks of 16 bytes, two channels (RG); normal maps, Z rebuilt in the shader.
+    D32Float,     ///< 32-bit float depth (techstack.md §10).
+    Bc7Unorm,     ///< BC7: 4 × 4 pixel blocks of 16 bytes, RGBA, linear (1 byte per pixel). For data textures.
+    Bc7Srgb,      ///< BC7, sRGB-encoded: colour textures.
+    Bc5Unorm      ///< BC5: 4 × 4 blocks of 16 bytes, two channels (RG); normal maps, Z rebuilt in the shader.
 };
 
 /// @brief Whether a format stores 4 × 4 pixel blocks (BC7, BC5) rather than pixels.
@@ -102,15 +102,15 @@ enum class RhiMemory : std::uint8_t
 /// @brief What a resource is being used for. Barriers move it from one state to another.
 enum class ResourceState : std::uint8_t
 {
-    Undefined,    ///< Contents don't matter; only valid as the state a barrier starts from.
-    ColorTarget,  ///< Written as a colour attachment.
-    DepthTarget,  ///< Read and written as a depth attachment.
-    ShaderRead,   ///< Read by shaders.
-    ShaderWrite,  ///< Read and written by shaders.
-    CopySource,   ///< Read by a copy.
-    CopyTarget,   ///< Written by a copy.
-    IndirectArgs, ///< Read as indirect draw arguments.
-    HostRead,     ///< Read by the CPU.
+    Undefined,         ///< Contents don't matter; only valid as the state a barrier starts from.
+    ColorTarget,       ///< Written as a colour attachment.
+    DepthTarget,       ///< Read and written as a depth attachment.
+    ShaderRead,        ///< Read by shaders.
+    ShaderWrite,       ///< Read and written by shaders.
+    CopySource,        ///< Read by a copy.
+    CopyTarget,        ///< Written by a copy.
+    IndirectArgs,      ///< Read as indirect draw arguments.
+    HostRead,          ///< Read by the CPU.
     AccelerationInput, ///< Read by an acceleration structure build: positions, indices, instance records.
     AccelerationWrite, ///< An acceleration structure's buffer, being built.
     AccelerationRead   ///< An acceleration structure's buffer, read by a build (a scene's meshes) and by shaders' rays.
@@ -137,10 +137,10 @@ struct AccelerationStructureTag
 {
 };
 
-using BufferHandle = Handle<BufferTag>;     ///< A buffer on a device.
-using TextureHandle = Handle<TextureTag>;   ///< A texture on a device.
-using SamplerHandle = Handle<SamplerTag>;   ///< A sampler on a device.
-using PipelineHandle = Handle<PipelineTag>; ///< A graphics or compute pipeline on a device.
+using BufferHandle = Handle<BufferTag>;                               ///< A buffer on a device.
+using TextureHandle = Handle<TextureTag>;                             ///< A texture on a device.
+using SamplerHandle = Handle<SamplerTag>;                             ///< A sampler on a device.
+using PipelineHandle = Handle<PipelineTag>;                           ///< A graphics or compute pipeline on a device.
 using AccelerationStructureHandle = Handle<AccelerationStructureTag>; ///< What rays are traced against, on a device.
 
 /// @brief What to create a device with. Plain data.
@@ -200,11 +200,11 @@ enum class AccelerationStructureKind : std::uint8_t
 struct AccelerationStructureDesc
 {
     AccelerationStructureKind kind = AccelerationStructureKind::Mesh; ///< A mesh, or a scene of them.
-    std::uint32_t vertexCount = 0;            ///< Mesh: positions in its buffer; > 0.
-    std::uint32_t indexCount = 0;             ///< Mesh: indices, three per triangle; > 0.
-    std::uint32_t maxInstances = 0;           ///< Scene: the most instances it can hold; > 0.
-    Memory::MemTag tag = Memory::MemTag::Rhi; ///< What it counts under in GpuMemoryStats.
-    std::string name = "Acceleration structure"; ///< Shown in debugging tools.
+    std::uint32_t vertexCount = 0;                                    ///< Mesh: positions in its buffer; > 0.
+    std::uint32_t indexCount = 0;                                     ///< Mesh: indices, three per triangle; > 0.
+    std::uint32_t maxInstances = 0;                                   ///< Scene: the most instances it can hold; > 0.
+    Memory::MemTag tag = Memory::MemTag::Rhi;                         ///< What it counts under in GpuMemoryStats.
+    std::string name = "Acceleration structure";                      ///< Shown in debugging tools.
 };
 
 /// @brief Forces a ray to treat an instance's triangles as see-through candidates, so the shader decides about each hit

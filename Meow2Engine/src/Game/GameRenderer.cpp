@@ -474,6 +474,7 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
                                    {.shader = shaderId("01a1b5e2-3c12-8000-80a4-7b19d2e6c053"),
                                     .deferredShader = shaderId("01a1b5e2-3c1c-8000-80a4-7b19d2e6c05d"),
                                     .shadowShader = shaderId("01a1b5e2-3c1e-8000-80a4-7b19d2e6c05f"),
+                                    .rayShadowShader = shaderId("01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
                                     .instanceCapacity = m_desc.instanceCapacity,
                                     .colorFormat = c_sceneFormat});
     if (!scene)
@@ -484,6 +485,7 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
     (*scene)->setDeferred(true);
     // 1024 per cascade: each view has its own maps (two maps a cascade), so two viewports at 2048 would take 256 MB.
     (*scene)->setShadows({.enabled = true, .cascades = {.count = 4, .resolution = 1024}});
+    (*scene)->setRayShadows(m_rayShadows);
     (*scene)->setLighting({.sunDirection = m_sunDirection,
                            .sunIntensity = m_sunIntensity,
                            .exposure = m_exposure,
@@ -533,6 +535,8 @@ void GameRenderer::setEnvironment(const Scene::Environment& environment)
     m_sunIntensity = environment.sunIntensity;
     m_sunAngle = Math::toRadians(environment.sunSize);
     m_exposure = environment.exposure;
+    m_rayShadows = environment.rayTracedShadows;
+    m_scene->setRayShadows(m_rayShadows);
     m_twoD = environment.mode == Scene::SceneMode::TwoD;
     m_background = environment.background;
     const bool adapt = environment.autoExposure && !m_twoD; // a 2D scene's colours are shown as they are

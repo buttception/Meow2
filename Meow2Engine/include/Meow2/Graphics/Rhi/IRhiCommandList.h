@@ -127,7 +127,8 @@ public:
     virtual void dispatch(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1) = 0;
 
     /// @brief Builds a mesh structure from triangles. Once per structure: its building memory is freed afterwards.
-    /// @param structure The structure; its buffer in ResourceState::AccelerationWrite. Any state is fine the first time.
+    /// @param structure The structure; its buffer in ResourceState::AccelerationWrite. Any state is fine the first
+    /// time.
     /// @param positions AccelerationStructureDesc::vertexCount positions, three floats each, tightly packed; an Upload
     ///                  buffer, or in ResourceState::AccelerationInput.
     /// @param indices   AccelerationStructureDesc::indexCount 32-bit indices; the same.

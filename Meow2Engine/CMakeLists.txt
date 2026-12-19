@@ -75,6 +75,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/FrameResources.cpp
         src/Graphics/Renderer/GpuScene.cpp
         src/Graphics/Renderer/GpuSceneLightShadows.cpp
+        src/Graphics/Renderer/GpuSceneRayShadows.cpp
         src/Graphics/Renderer/GpuSceneShadows.cpp
         src/Graphics/Renderer/InfiniteGrid.cpp
         src/Graphics/Renderer/MaterialLibrary.cpp

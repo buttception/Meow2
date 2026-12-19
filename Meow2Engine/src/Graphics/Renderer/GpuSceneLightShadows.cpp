@@ -2,6 +2,8 @@
 /// @brief GpuScene's point and spot shadows (GpuScene.h): maps in an atlas per view, each drawn again only when its
 ///        light or a caster it sees changed.
 
+#include "LightShadowMath.h"
+
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Math/Bounds.h>
 #include <Meow2/Math/Projection.h>
@@ -22,9 +24,6 @@ namespace
 /// @brief Spots wider than this (50° from the axis) get a cube like a point light: one flat map of a very wide cone
 ///        spends nearly all its texels on the rim.
 constexpr float c_widestCone = 0.873F;
-
-/// @brief The closest near plane, in metres, for a lamp with no size.
-constexpr float c_nearestPlane = 0.02F;
 
 /// @brief The bytes of a face buffer.
 constexpr std::uint64_t c_faceBytes =
@@ -64,12 +63,6 @@ bool usesCube(const LightDesc& light)
 float tangentOf(const LightDesc& light)
 {
     return usesCube(light) ? 1.0F : std::tan(std::max(light.outerAngle, 0.001F)) * 1.03F;
-}
-
-/// @brief Where a light's maps start: at the lamp's surface, so the lamp's own model doesn't hide its light.
-float nearPlaneOf(const LightDesc& light)
-{
-    return std::min(std::max(light.size, c_nearestPlane), light.range * 0.5F);
 }
 
 /// @brief One map's view. A cube's faces are in the order and turned the way lightShadowProject() (SoftShadows.hlsli)
@@ -115,20 +108,6 @@ FaceView faceViewOf(const LightDesc& light, std::uint32_t face)
         forward.x * light.position.x + forward.y * light.position.y + forward.z * light.position.z + light.range;
     out.frustum.planes[5] = {-forward.x, -forward.y, -forward.z, along};
     return out;
-}
-
-/// @brief How large a light looks, in pixels across: what its maps' size and importance come from.
-float pixelsAcross(const Math::Sphere& reach, const Shader::FrameConstants& constants)
-{
-    const float scale = constants.projection._22 * constants.viewport.y * reach.radius;
-    if (constants.projection._34 == 0.0F)
-    {
-        return scale; // orthographic: the same at every distance
-    }
-    const float distance =
-        std::hypot(reach.center.x - constants.cameraPosition.x, reach.center.y - constants.cameraPosition.y,
-                   reach.center.z - constants.cameraPosition.z);
-    return scale / std::max(distance, 1e-3F);
 }
 
 /// @brief The scissor that keeps drawing inside a square.
@@ -269,8 +248,7 @@ void GpuScene::writeLightShadows(View& view, std::uint32_t frameSlot, Shader::Fr
     LightGrid& grid = view.lightGrid;
     const auto keyOf = [this](std::uint32_t source)
     {
-        // Lights without a name go by their place in the list, kept apart from names by the top bit.
-        return m_lights[source].key != 0 ? m_lights[source].key : (std::uint64_t{1} << 63U) | source;
+        return lightKeyOf(m_lights[source], source);
     };
     const ShadowAtlasSettings& sizes = shadows.atlas.settings();
     std::vector<ShadowRequest> requests;

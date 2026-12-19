@@ -1,10 +1,11 @@
 # Runs Meow2ShaderCompiler the way the build does: cooks a copy of shaders/, cooks again (nothing to do), edits an
 # include (only its dependents recook), and breaks a shader (exit code 1, the message names file and line).
 #
-#   cmake -DMEOW2_TOOL=<exe> -DMEOW2_SHADERS=<folder> -DMEOW2_WORK_DIR=<folder> -P TestShaderTool.cmake
+#   cmake -DMEOW2_TOOL=<exe> -DMEOW2_SHADERS=<folder> -DMEOW2_EXTERNAL=<folder> -DMEOW2_WORK_DIR=<folder> -P TestShaderTool.cmake
 file(REMOVE_RECURSE "${MEOW2_WORK_DIR}")
 file(COPY "${MEOW2_SHADERS}/" DESTINATION "${MEOW2_WORK_DIR}/shaders")
-set(meow2Run "${MEOW2_TOOL}" --source "${MEOW2_WORK_DIR}/shaders" --output "${MEOW2_WORK_DIR}/cooked")
+set(meow2Run "${MEOW2_TOOL}" --source "${MEOW2_WORK_DIR}/shaders" --output "${MEOW2_WORK_DIR}/cooked"
+    --external "${MEOW2_EXTERNAL}")
 
 execute_process(COMMAND ${meow2Run} RESULT_VARIABLE result OUTPUT_VARIABLE first ERROR_VARIABLE errors)
 if(NOT result EQUAL 0 OR NOT first MATCHES "([0-9]+) shaders, ([0-9]+) recooked")

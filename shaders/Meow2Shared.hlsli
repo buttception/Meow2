@@ -69,6 +69,9 @@ struct FrameConstants
     float lightBinScale; ///< Depth bins per metre of view depth.
     uint lightShadows;   ///< Heap index of the local lights' shadows: a LightShadowHeader, then LightShadowFaces; 0: none.
     uint padding1;       ///< Pads to 16 bytes.
+    MEOW2_MATRIX(previousViewProjectionRelative); ///< Last frame's viewProjectionRelative, for motion vectors (the
+                                                  ///< G-buffer). Set by GpuScene::setView(); this frame's on the first.
+    float4 previousCameraPosition; ///< xyz: last frame's cameraPosition; w: unused.
 };
 
 /// Point and spot lights: each frame the CPU drops the ones out of view and sorts the rest by view depth, csCullLights
@@ -91,8 +94,9 @@ struct LightData
     float4 bounds;    ///< xyz: centre of a sphere around what it lights, for culling; w: for a spot, 1 / (cosine of its
                       ///< inner angle - cosine of its outer angle).
     float4 shadow;    ///< x: index of its first LightShadowFace, -1 without a shadow; y: the radius of the lamp itself,
-                      ///< which softens the shadow's edges (0: sharp); z: 1 for a cube of six faces, 0 for a cone's one;
-                      ///< w: the near plane of its maps.
+                      ///< which softens the shadow's edges (0: sharp); z: bit 0: 1 for a cube of six faces, 0 for a
+                      ///< cone's one; the bits above: its slot among the ray-traced lights (RayShadowConstants), 0: not
+                      ///< ray traced; w: the near plane of its maps.
 };
 
 /// The most shadow maps the local lights of one view have together (a point light has six).
@@ -387,7 +391,74 @@ struct DeferredInputs
     uint depth;    ///< D32F, read as one float: reversed Z, 0 where nothing was drawn.
     uint width;    ///< The targets' size in pixels.
     uint height;   ///< Ditto.
-    uint padding0; ///< Pads to 32 bytes.
+    uint rayShadows; ///< Heap index of this frame's RayShadowConstants; 0: every shadow comes from the shadow maps.
+};
+
+/// Ray-traced shadows (shaders/RayShadows.hlsl): the sun in slot 0, then the local lights that matter most on screen.
+#define MEOW2_RAY_SHADOW_SLOTS 5u
+/// RayShadowLight::kind.
+#define MEOW2_RAY_LIGHT_SUN 0u  ///< Parallel rays.
+#define MEOW2_RAY_LIGHT_LAMP 1u ///< A point or spot light.
+
+/// What every ray-traced shadow pass of a view reads, followed by MEOW2_RAY_SHADOW_SLOTS RayShadowLights. The results
+/// come first, because lighting reads only those.
+struct RayShadowConstants
+{
+    uint result0;       ///< Heap index of the sun's result: an R8 texture, 1 lit, 0 in shadow; 0: not ray traced.
+    uint result1;       ///< Likewise for the light in slot 1.
+    uint result2;       ///< Slot 2.
+    uint result3;       ///< Slot 3.
+    uint result4;       ///< Slot 4.
+    uint width;         ///< Size of the view in pixels.
+    uint height;        ///< Ditto.
+    uint frameNumber;   ///< Counts the view's frames: turns the ray pattern.
+    uint scene;         ///< Heap index of the scene's acceleration structure.
+    uint meshBuffer;    ///< Heap index of the MeshDraw array.
+    uint depth;         ///< Heap index of the depth buffer.
+    uint normal;        ///< Heap index of the G-buffer's normals.
+    uint motion;        ///< Heap index of the G-buffer's motion vectors: normalised device coordinates, now - before.
+    uint previousDepth; ///< Heap index of last frame's depth.
+    uint previousDepthStorage; ///< Writable heap index of the same, for csKeepDepth.
+    uint linearSampler; ///< Sampler heap index: linear, clamped.
+    MEOW2_MATRIX(reprojection);          ///< This frame's clip space → last frame's.
+    MEOW2_MATRIX(inverseProjection);     ///< Clip space → view space.
+    MEOW2_MATRIX(inverseViewProjection); ///< Clip space → world space around the camera.
+};
+
+/// One ray-traced light and the textures its shadow goes through.
+struct RayShadowLight
+{
+    float4 position;  ///< xyz: the lamp's position, or the unit direction towards the sun; w: the lamp's range.
+    float4 direction; ///< xyz: a spot's unit axis; w: cosine of its outer angle (-2: no cone).
+    float size;       ///< Radius of the lamp, or the tangent of the sun's angular radius; 0: sharp shadows.
+    float nearPlane;  ///< Rays stop this far from the lamp, so its own model doesn't hide it.
+    uint kind;        ///< MEOW2_RAY_LIGHT_*.
+    uint firstFrame;  ///< 1: nothing to reuse from the last frame.
+    uint mask;        ///< Heap index of the rays' results: a bit per pixel, a uint per 8 × 4 pixels; 1: lit.
+    uint maskStorage; ///< Writable heap index of the same.
+    uint tiles;       ///< Heap index of the denoiser's note per 8 × 8 pixels: whether it can skip them.
+    uint tilesStorage;    ///< Writable.
+    uint scratch;         ///< Heap index of the denoiser's working texture: mean and variance.
+    uint scratchStorage;  ///< Writable.
+    uint history;         ///< Heap index of the first filter pass's output, which the next frame starts from.
+    uint historyStorage;  ///< Writable.
+    uint previousMoments; ///< Heap index of last frame's mean, variance and sample count per pixel.
+    uint momentsStorage;  ///< Writable heap index of this frame's.
+    uint resultStorage;   ///< Writable heap index of the finished shadow.
+    uint padding0;        ///< Pads to 16 bytes.
+};
+
+/// What csInstances turns into the RayInstance records an acceleration structure is built from.
+struct RayInstanceInputs
+{
+    uint transformBuffer; ///< Heap index of the InstanceTransform array.
+    uint infoBuffer;      ///< Heap index of the InstanceInfo array.
+    uint materialBuffer;  ///< Heap index of the MaterialData array.
+    uint materialCount;   ///< Materials in it.
+    uint addressBuffer;   ///< Heap index of each mesh's structure address: two uints, low half first; 0: none.
+    uint meshCount;       ///< Meshes in it.
+    uint output;          ///< Writable heap index of the records.
+    uint instanceCount;   ///< Instance slots.
 };
 
 /// What the culling pass reads, once per frame.

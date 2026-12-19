@@ -140,13 +140,13 @@ struct PipelineD3D12
 /// @brief An acceleration structure's D3D12 objects. Plain data.
 struct AccelerationStructureD3D12
 {
-    BufferHandle buffer{};  ///< The memory it lives in.
-    BufferHandle scratch{}; ///< Memory a build works in; a mesh's is freed after its one build.
+    BufferHandle buffer{};     ///< The memory it lives in.
+    BufferHandle scratch{};    ///< Memory a build works in; a mesh's is freed after its one build.
     std::uint64_t address = 0; ///< Its GPU address.
     AccelerationStructureKind kind = AccelerationStructureKind::Mesh; ///< A mesh or a scene.
-    std::uint32_t vertexCount = 0;  ///< Mesh: positions.
-    std::uint32_t indexCount = 0;   ///< Mesh: indices.
-    std::uint32_t maxInstances = 0; ///< Scene: the most instances.
+    std::uint32_t vertexCount = 0;                                    ///< Mesh: positions.
+    std::uint32_t indexCount = 0;                                     ///< Mesh: indices.
+    std::uint32_t maxInstances = 0;                                   ///< Scene: the most instances.
 };
 
 /// @brief Records into one ID3D12GraphicsCommandList7.

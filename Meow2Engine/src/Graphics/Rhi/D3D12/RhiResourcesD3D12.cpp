@@ -314,8 +314,7 @@ Result<BufferHandle> RhiDeviceD3D12::makeBuffer(const BufferDesc& desc, bool acc
     MEOW2_ASSERT(desc.size > 0, "A buffer needs a size");
     const Memory::MemTagScope tag{Memory::MemTag::Rhi};
     const bool writable = desc.memory == RhiMemory::GpuOnly; // upload and readback heaps can't have UAVs
-    D3D12_RESOURCE_FLAGS flags =
-        writable ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
+    D3D12_RESOURCE_FLAGS flags = writable ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
     if (acceleration)
     {
         flags |= D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;

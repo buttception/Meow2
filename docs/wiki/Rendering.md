@@ -99,7 +99,7 @@ Opaque surfaces are drawn **deferred** by default (`GpuScene::setDeferred()`, Me
 
 - **Forward** (the **Opaque** pass) shades every pixel as it rasterises it. A pixel covered by five overlapping surfaces is shaded five times, though only the nearest is seen, and every light would have to be evaluated in every draw.
 - **Deferred** splits that in two:
-  1. **G-buffer**: the same draw lists, culling and pipelines per list (the `GBUFFER = 1` variant of `GpuDriven.hlsl`), but instead of shading, `psMain` writes what shading needs into four targets at once (multiple render targets, [Rhi](Rhi.md#several-colour-targets)), plus depth:
+  1. **G-buffer**: the same draw lists, culling and pipelines per list (the `GBUFFER = 1` variant of `GpuDriven.hlsl`), but instead of shading, `psMain` writes what shading needs into five targets at once (multiple render targets, [Rhi](Rhi.md#several-colour-targets)), plus depth:
 
      | Target | Format | Holds |
      |---|---|---|
@@ -107,6 +107,7 @@ Opaque surfaces are drawn **deferred** by default (`GpuScene::setDeferred()`, Me
      | G-buffer normal | RGBA16F | the shading normal (8 bits per axis would band smooth highlights) |
      | G-buffer material | RGBA8 | metallic, roughness, occlusion |
      | G-buffer emissive | RGBA16F | emitted light (goes above 1) |
+     | Motion | RG16F | how far the surface moved on screen since the last frame, in normalised device coordinates, for [ray-traced shadows](Lights.md#ray-traced-shadows-one-ray-then-a-denoiser) and later upscalers |
      | Depth | D32F | the scene's depth, as before |
 
   2. **Lighting** (`Deferred.hlsl`'s `psLighting`): one full-screen triangle reads the G-buffer and shades each pixel exactly once. Pixels nothing covered (depth 0, the far end of reversed Z) are skipped, and the **Sky** pass fills them afterwards. **Blended** surfaces are always forward: a G-buffer holds one surface per pixel, and blending needs the one behind too.
@@ -309,7 +310,8 @@ The sun casts **cascaded shadow maps** (`GpuScene::setShadows()`, `shaders/Shado
   - in the last 10 % of a cascade it blends into the next, and after the last the shadow fades out;
   - the point is first pushed out along its normal by 1.5 texels (normal-offset bias), which stops surfaces from shadowing themselves in stripes (shadow acne), plus a tiny constant depth bias;
   - a 3 × 3 tent filter over 4 × 4 texels softens the edge and moves it smoothly;
-  - when the sun has a size (`SceneLighting::sunAngle`, the scene's `sunSize`), the edge instead widens with the distance from what casts it ([PCSS](Lights.md#soft-edges-pcss)).
+  - when the sun has a size (`SceneLighting::sunAngle`, the scene's `sunSize`), the edge instead widens with the distance from what casts it ([PCSS](Lights.md#soft-edges-pcss));
+  - with the scene's `rayTracedShadows`, deferred lighting reads a [ray-traced result](Lights.md#ray-traced-shadows) instead.
 
   Reversed Z, as everywhere: nearer the sun is the larger depth, and the maps clear to 0.
 - **Seeing it.** The Cascades debug view colours each pixel by its cascade (red, green, blue, yellow; grey past the last), darker in shadow. The maps are textures of the render graph ("Shadow map N", "Shadow static N"), shown in the Pass view. Meow2Renderer's Stats window counts how often static maps were drawn again, which should rarely rise.

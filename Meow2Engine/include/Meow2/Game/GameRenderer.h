@@ -448,6 +448,7 @@ private:
     Math::Vec3 m_sunDirection{0.4F, 0.8F, -0.6F};       ///< Towards the sun (setEnvironment()).
     float m_sunIntensity = 3.0F;                        ///< The sun's illuminance.
     float m_sunAngle = 0.0F;                            ///< Radians across the sun's disc.
+    bool m_rayShadows = false;                          ///< The environment's rayTracedShadows.
     bool m_twoD = false;                                ///< A 2D scene (setEnvironment()): no sky, the background.
     Math::Color m_background{0.19F, 0.3F, 0.47F, 1.0F}; ///< A 2D scene's background (setEnvironment()).
     float m_exposure = 1.0F;                            ///< Before the tone curve.

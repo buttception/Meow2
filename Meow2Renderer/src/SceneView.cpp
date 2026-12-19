@@ -127,6 +127,7 @@ Result<std::unique_ptr<SceneView>> SceneView::openScene(const SceneViewDeps& dep
                                    {.shader = deps.shader,
                                     .deferredShader = deps.deferredShader,
                                     .shadowShader = deps.shadowShader,
+                                    .rayShadowShader = deps.rayShadowShader,
                                     .instanceCapacity = std::max(instances, 1U),
                                     .colorFormat = deps.colorFormat});
     if (!gpu)
@@ -348,6 +349,7 @@ Result<std::unique_ptr<SceneView>> SceneView::openModel(const SceneViewDeps& dep
                                    {.shader = deps.shader,
                                     .deferredShader = deps.deferredShader,
                                     .shadowShader = deps.shadowShader,
+                                    .rayShadowShader = deps.rayShadowShader,
                                     .instanceCapacity = std::max(parts, 1U),
                                     .colorFormat = deps.colorFormat});
     if (!gpu)
@@ -450,12 +452,14 @@ Math::Mat4 SceneView::nodeWorld(std::int32_t node) const
 Result<std::unique_ptr<SceneView>> SceneView::cubeGrid(const SceneViewDeps& deps, std::uint32_t count)
 {
     auto view = std::make_unique<SceneView>(deps, "Cube grid");
-    Result<std::unique_ptr<Renderer::GpuScene>> gpu = Renderer::GpuScene::create(deps.device, deps.pipelines,
-                                                                                 {.shader = deps.shader,
-                                                                                  .deferredShader = deps.deferredShader,
-                                                                                  .shadowShader = deps.shadowShader,
-                                                                                  .instanceCapacity = count,
-                                                                                  .colorFormat = deps.colorFormat});
+    Result<std::unique_ptr<Renderer::GpuScene>> gpu =
+        Renderer::GpuScene::create(deps.device, deps.pipelines,
+                                   {.shader = deps.shader,
+                                    .deferredShader = deps.deferredShader,
+                                    .shadowShader = deps.shadowShader,
+                                    .rayShadowShader = deps.rayShadowShader,
+                                    .instanceCapacity = count,
+                                    .colorFormat = deps.colorFormat});
     if (!gpu)
     {
         return Unexpected<Error>{gpu.error()};

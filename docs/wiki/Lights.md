@@ -35,7 +35,19 @@ Tick `castShadows` on a light. An object's shadow is sharp where the object touc
 - **Old scenes** look as they did: their lights cast no shadows and their sun's are sharp. New scenes start with the real sun's size.
 - **A lamp inside its own model:** what is closer than `size` to the light (2 cm at least) casts no shadow, so make the size as large as the bulb's model.
 
-Not yet: ray-traced shadows ([milestones](../../milestones.md), M14 PR 3), shadows from sprites, and blended surfaces as casters (glass lets light through).
+Not yet: shadows from sprites, and blended surfaces as casters (glass lets light through).
+
+### Ray-traced shadows
+
+Scene settings → `rayTracedShadows` traces shadows with rays instead of looking them up in maps. Edges are soft for the right reason, small things keep their contact shadows, and there's no resolution to run out of. It's off by default.
+
+- **What is traced:** the sun, and the four lights with shadows that are largest on screen. Other lights keep their maps, and so do see-through surfaces and everything in forward shading.
+- **What it needs:** a GPU with ray queries (NVIDIA RTX, AMD RX 6000, Intel Arc, or newer) and deferred shading. Elsewhere the setting does nothing and the maps are used, so a scene can have it on for every player.
+- **Softness** comes from the same `sunSize` and `size` as before. At 0 the edge is sharp.
+- **Movement:** the result gathers over several frames, so a very soft shadow can take a moment to settle after something moves.
+- **Cut-out materials** (leaves, fences) let light through their holes.
+- **Memory:** per viewport about 25 bytes per pixel for each traced light (50 MB at 1080p), plus the scene's ray-tracing structures.
+- **Over MCP and in files** it's the `Environment` setting's field; Meow2Renderer has it as RAY-TRACED SHADOWS in the Stats window. Scenes saved before it open with it off.
 
 ## Automatic exposure
 
@@ -91,7 +103,23 @@ From a point near a shadow's edge, part of the lamp is visible: that's the **pen
 - **The samples are spread on the receiving surface**, not across the light's direction, so each is compared with the surface's own depth there. Without that, a wide blur makes flat floors shadow themselves, and hiding it with a large bias lets shadows come loose from what casts them.
 - **Each pixel turns its samples by a different angle,** so too few of them show as fine grain and not as bands. Temporal anti-aliasing, later, averages it away.
 - **The sun's rays are parallel,** so its penumbra is the blocker's distance times the disc's angle, at most 24 texels wide. With `sunSize` 0 the old filter runs, pixel for pixel.
-- **What it can't do:** it guesses from one depth per texel what the whole lamp sees, so overlapping blockers at different heights blur a little wrong. Ray tracing asks the scene itself; that's the next step.
+- **What it can't do:** it guesses from one depth per texel what the whole lamp sees, so overlapping blockers at different heights blur a little wrong. Ray tracing asks the scene itself.
+
+### Ray-traced shadows: one ray, then a denoiser
+
+`GpuSceneRayShadows.cpp` and `shaders/RayShadows.hlsl`. A map guesses from a picture of depths; a ray asks whether a triangle is in the way.
+
+1. **The structures.** A GPU finds what a ray hits through a tree of boxes, an *acceleration structure*. There are two levels: one per mesh, built once when the mesh is first needed, and one for the scene that places the meshes, built again only in frames where an instance, mesh or material changed. Its records are written in compute out of the GPU instance buffer, so the CPU doesn't go through the instances ([Rhi](Rhi.md#ray-queries)).
+2. **One ray per pixel and light** (`csTrace`), towards a random point of the sun's disc or of the lamp's sphere. Near a shadow's edge some rays arrive and some don't, in the proportion of the lamp that can be seen. That's the penumbra, as noise. Each answer is one bit.
+3. **Earlier frames** (`csClassify`). The G-buffer's *motion vectors* say where each pixel's surface was last frame. If it was visible there, that frame's result is blended in, so a still picture gathers many rays per pixel. If the result differs too much from what the rays around it now say, the old one is dropped; that's what keeps moving shadows from leaving trails. Tiles that are wholly lit or wholly dark are marked, and skipped by the blurs.
+4. **Three blurs** (`csFilter0` to `2`), each reaching twice as far as the one before, wider where the result varies more, and never across a depth or normal edge.
+5. **Lighting** reads the result instead of the map. `LightData.shadow.z` says which result is a light's, if it has one.
+
+- **Steps 3 and 4 are AMD's** FidelityFX shadow denoiser, two headers copied into `external/ffx-shadows-dnsr/` (MIT). NVIDIA's NRD is stronger, but it's a library with its own resources and a licence of its own; AMD's is HLSL that fits into our passes and runs on every vendor's GPU.
+- **Ray queries and not ray-tracing pipelines.** A query is a loop inside an ordinary compute shader. Pipelines with shader tables pay off when a hit runs material code, as reflections do; a shadow only needs to know "hit or not".
+- **A light keeps its place** among the four while it's one of them, because its gathered frames belong to it.
+- **Pixels a light can't brighten count as lit,** since the blurs mix neighbours and a dark one would darken the edge of the light.
+- **The maps are still drawn,** because forward and see-through surfaces read them. Static casters are cached, so that costs little in a still scene.
 
 ### Measuring brightness: a histogram
 
@@ -111,6 +139,7 @@ A compute pass (`AutoExposure.hlsl`) counts the scene's pixels in 256 bins by th
 | `GpuScene::setLights()`, `lightsInView()`, `lightsDropped()` | Draws with them |
 | `Renderer::ShadowAtlas` | Which square of the atlas each light's maps are in |
 | `GpuScene::setLightShadows()`, `lightShadowStats()` | Shadows on or off; how many lights, maps and redraws |
+| `GpuScene::setRayShadows()`, `rayShadowsSupported()`, `rayShadowLights()` | Ray-traced shadows on or off; whether this GPU can; how many lights are traced |
 | `Renderer::AutoExposure` | Histogram pass, readback and adaptation for one viewport |
 
 ## Tests
@@ -124,8 +153,11 @@ A compute pass (`AutoExposure.hlsl`) counts the scene's pixels in 256 bins by th
 | `RhiGpu*.GpuSceneTest.SpotLightCastsAShadow`, `.PointLightShadowsEveryDirection` | dark behind a box and lit beside it, forward and deferred; all six faces |
 | `RhiGpu*.GpuSceneTest.LocalShadowsAreCached` | maps drawn again only for a changed light or a caster in reach |
 | `RhiGpu*.GpuSceneTest.PenumbraWidensWithDistance` | softer farther from the caster, for a lamp and the sun; sharp without a size |
+| `RhiGpu*.RayQueryTest.*` | structures are built and rays hit what they should, opaque and cut out |
+| `RhiGpu*.RayShadowTest.*` | the sun's and lamps' shadows, a moving caster with no trail, cut-out and blended surfaces, a soft edge for a large sun, the same picture as the maps where rays can't be used, nothing rebuilt in a still scene |
+| `RhiGpu*.GpuSceneTest.MotionVectorsFollowTheInstance` | motion vectors match the projection |
 | `Renderer.AutoExposure.*`, `EditorGpu.EditorRendererTest.AutomaticExposureAdapts` | the average without extremes, limits, the same speed at any frame rate; dim and bright scenes end up alike, 2D scenes untouched |
-| `Assets.GltfImporterTest.ImportsLights`, `Assets.SceneFileTest.LightsAndAutomaticExposure`, `.OldLightsCastNoShadowsAndTheSunStaysSharp` | files, old ones too |
+| `Assets.GltfImporterTest.ImportsLights`, `Assets.SceneFileTest.LightsAndAutomaticExposure`, `.OldLightsCastNoShadowsAndTheSunStaysSharp`, `.OlderScenesKeepShadowMaps` | files, old ones too |
 | `Editor.LightIcons.*`, `Editor.EntityIconsTest.LightCommands` | icons, `light.create` with undo |
 | `Scripting.LuaScriptTest.ChangesLights`, `Scripting.CSharpScriptTest.ChangesLights` | scripts |
 
@@ -134,4 +166,6 @@ A compute pass (`AutoExposure.hlsl`) counts the scene's pixels in 256 bins by th
 - Michal Drobot, [Improved Culling for Tiled and Clustered Rendering](https://advances.realtimerendering.com/s2017/index.html) (SIGGRAPH 2017): masks per tile with depth bins.
 - Brian Karis, [Real Shading in Unreal Engine 4](https://blog.selfshadow.com/publications/s2013-shading-course/) (SIGGRAPH 2013): the falloff window.
 - Randima Fernando, [Percentage-Closer Soft Shadows](https://developer.download.nvidia.com/shaderlibrary/docs/shadow_PCSS.pdf) (NVIDIA, 2005).
+- AMD, [FidelityFX Denoiser](https://gpuopen.com/fidelityfx-denoiser/).
+- Microsoft, [DirectX Raytracing: inline raytracing](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html#inline-raytracing); Khronos, [Ray tracing in Vulkan](https://www.khronos.org/blog/ray-tracing-in-vulkan).
 - Krzysztof Narkowicz, [Automatic Exposure](https://knarkowicz.wordpress.com/2016/01/09/automatic-exposure/): histograms and adaptation.

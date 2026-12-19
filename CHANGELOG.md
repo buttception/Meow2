@@ -14,6 +14,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Shadows from point and spot lights: tick `castShadows` on a Light (new spots start with it on). Maps are drawn again only when the light or something in its reach moves, and the Stats dock counts them. (#303)
 - Shadows that soften with distance from what casts them, as real ones do: a `size` on every Light, and `sunSize` in Scene settings. Existing scenes look the same. (#303)
 - Editor: every window can be closed, the scene view too, with the cross on its tab or title, and opened again from **Windows** on the toolbar; Reset layout puts them all back. Over MCP: `view.panels` and `view.resetLayout`. (#303)
+- Ray-traced shadows: turn on `rayTracedShadows` in Scene settings, and the sun and the four lights largest on screen cast shadows traced with rays, soft in the right places and sharp where things touch. On GPUs without ray tracing the scene uses its shadow maps as before. (#PRNUM)
 - A Lights debug view showing how many lights each part of the screen has, and the number of lights in the Stats dock. (#301)
 
 ### Changed

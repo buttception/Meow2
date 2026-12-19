@@ -81,8 +81,7 @@ VkAccelerationStructureBuildGeometryInfoKHR buildInfo(AccelerationStructureKind 
 }
 } // namespace
 
-Result<AccelerationStructureHandle>
-RhiDeviceVulkan::createAccelerationStructure(const AccelerationStructureDesc& desc)
+Result<AccelerationStructureHandle> RhiDeviceVulkan::createAccelerationStructure(const AccelerationStructureDesc& desc)
 {
     MEOW2_ASSERT(m_adapter.rayQueries, "This GPU can't trace rays (RhiAdapterInfo::rayQueries)");
     const bool mesh = desc.kind == AccelerationStructureKind::Mesh;
@@ -120,18 +119,18 @@ RhiDeviceVulkan::createAccelerationStructure(const AccelerationStructureDesc& de
     record.scratch = *scratch;
 
     const BufferVulkan storageRecord = buffer(record.buffer);
-    const VkAccelerationStructureCreateInfoKHR createInfo{
-        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
-        .buffer = storageRecord.buffer,
-        .size = sizes.accelerationStructureSize,
-        .type = info.type};
+    const VkAccelerationStructureCreateInfoKHR createInfo{.sType =
+                                                              VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
+                                                          .buffer = storageRecord.buffer,
+                                                          .size = sizes.accelerationStructureSize,
+                                                          .type = info.type};
     if (const VkResult result = vkCreateAccelerationStructureKHR(m_device, &createInfo, nullptr, &record.structure);
         result != VK_SUCCESS)
     {
         destroy(record.buffer);
         destroy(record.scratch);
-        return fail(ErrorCode::OutOfMemory, std::format("Acceleration structure '{}': {}", desc.name,
-                                                        vulkanResultName(result)));
+        return fail(ErrorCode::OutOfMemory,
+                    std::format("Acceleration structure '{}': {}", desc.name, vulkanResultName(result)));
     }
     setObjectName(VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR, reinterpret_cast<std::uint64_t>(record.structure),
                   desc.name.c_str());

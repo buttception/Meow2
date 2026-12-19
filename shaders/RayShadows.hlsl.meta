@@ -1,0 +1,29 @@
+id = "01a1b5e2-3c23-8000-80a4-7b19d2e6c064"
+
+[[entry]]
+name = "csInstances"
+stage = "compute"
+
+[[entry]]
+name = "csTrace"
+stage = "compute"
+
+[[entry]]
+name = "csClassify"
+stage = "compute"
+
+[[entry]]
+name = "csFilter0"
+stage = "compute"
+
+[[entry]]
+name = "csFilter1"
+stage = "compute"
+
+[[entry]]
+name = "csFilter2"
+stage = "compute"
+
+[[entry]]
+name = "csKeepDepth"
+stage = "compute"

@@ -44,6 +44,11 @@ struct Instance
     uint material;    ///< Index of the material.
     uint mesh;        ///< Index of the mesh.
     uint flags;       ///< MEOW2_INSTANCE_* bits.
+#if GBUFFER
+    float4 previous0; ///< Last frame's placement, as InstanceTransform has it, for motion vectors.
+    float4 previous1;
+    float4 previous2;
+#endif
 };
 
 /// Loads instance `index` from GpuScene's two instance buffers.
@@ -59,6 +64,11 @@ Instance loadInstance(uint transformBuffer, uint infoBuffer, uint index)
     instance.material = info.material;
     instance.mesh = info.mesh;
     instance.flags = info.flags;
+#if GBUFFER
+    instance.previous0 = transform.previous0;
+    instance.previous1 = transform.previous1;
+    instance.previous2 = transform.previous2;
+#endif
     return instance;
 }
 
@@ -280,6 +290,9 @@ struct VertexOutput
     float4 color : COLOR0;
     nointerpolation uint material : MATERIAL0;
     nointerpolation uint mirrored : MIRRORED0;
+#if GBUFFER
+    float3 previousClip : PREVIOUS0; ///< x, y and w of where the vertex was in clip space last frame.
+#endif
 #if DEBUG_VIEW == 1
     nointerpolation uint instance : INSTANCE0; ///< For the instance view.
     nointerpolation uint triangleIndex : TRIANGLE0; ///< For the triangle view: draws are non-indexed, so vertex / 3.
@@ -321,10 +334,17 @@ VertexOutput shadeStoredVertex(uint instanceIndex, Instance instance, MeshDraw m
 
     VertexOutput output;
     const float4x4 worldMatrix = MEOW2_ROWS(instance, world);
-    const float4 world = mul(float4(unpackPosition(stored, mesh), 1.0), worldMatrix);
+    const float4 local = float4(unpackPosition(stored, mesh), 1.0);
+    const float4 world = mul(local, worldMatrix);
     // The camera is subtracted first, so a position far from the origin loses no precision in the projection.
     output.position = mul(float4(world.xyz - frame.cameraPosition.xyz, 1.0), MEOW2_ROWS(frame, viewProjectionRelative));
     output.worldPosition = world.xyz;
+#if GBUFFER
+    const float3 before =
+        float3(dot(instance.previous0, local), dot(instance.previous1, local), dot(instance.previous2, local));
+    output.previousClip = mul(float4(before - frame.previousCameraPosition.xyz, 1.0),
+                              MEOW2_ROWS(frame, previousViewProjectionRelative)).xyw;
+#endif
 
     // Normals go through the inverse transpose (worldNormal()), so non-uniform scale doesn't tilt them.
     const bool mirrored = (instance.flags & MEOW2_INSTANCE_MIRRORED) != 0;
@@ -500,13 +520,6 @@ void msMain(uint thread : SV_GroupThreadID, uint3 groupId : SV_GroupID, in paylo
     }
 }
 
-/// A texture's UV after its KHR_texture_transform, stored as the two rows of a 2 × 3 matrix (MaterialData).
-float2 transformUv(float4 row0, float4 row1, float2 uv)
-{
-    const float3 homogeneous = float3(uv, 1.0);
-    return float2(dot(row0.xyz, homogeneous), dot(row1.xyz, homogeneous));
-}
-
 /// A texture of a material, or `fallback` when it has none (index 0).
 float4 sampleMaterial(uint texture, uint sampler, float2 uv, float4 fallback)
 {
@@ -561,6 +574,7 @@ struct GBufferOutput
     float4 normal : SV_Target1;   ///< xyz: the shading normal.
     float4 material : SV_Target2; ///< r: metallic, g: roughness, b: occlusion.
     float4 emissive : SV_Target3; ///< rgb: emitted light.
+    float2 motion : SV_Target4;   ///< How far the surface moved since last frame, in normalised device coordinates.
 };
 
 GBufferOutput psMain(VertexOutput input, bool frontFace : SV_IsFrontFace)
@@ -664,6 +678,10 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
     gbuffer.normal = float4(normal, 1.0);
     gbuffer.material = float4(metallic, roughness, occlusion, 1.0);
     gbuffer.emissive = float4(emissive, 1.0);
+    // Where the pixel is now comes from the rasterizer, where it was from the vertices' last placement and camera.
+    const float2 now = float2(input.position.x * frame.viewport.z * 2.0 - 1.0,
+                              1.0 - input.position.y * frame.viewport.w * 2.0);
+    gbuffer.motion = now - input.previousClip.xy / max(input.previousClip.z, 1e-6);
     return gbuffer;
 #else
     Surface surface;

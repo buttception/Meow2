@@ -86,13 +86,13 @@ struct PipelineVulkan
 struct AccelerationStructureVulkan
 {
     VkAccelerationStructureKHR structure = VK_NULL_HANDLE; ///< The structure.
-    BufferHandle buffer{};  ///< The memory it lives in.
-    BufferHandle scratch{}; ///< Memory a build works in; a mesh's is freed after its one build.
+    BufferHandle buffer{};                                 ///< The memory it lives in.
+    BufferHandle scratch{};    ///< Memory a build works in; a mesh's is freed after its one build.
     std::uint64_t address = 0; ///< Its GPU address.
     AccelerationStructureKind kind = AccelerationStructureKind::Mesh; ///< A mesh or a scene.
-    std::uint32_t vertexCount = 0;  ///< Mesh: positions.
-    std::uint32_t indexCount = 0;   ///< Mesh: indices.
-    std::uint32_t maxInstances = 0; ///< Scene: the most instances.
+    std::uint32_t vertexCount = 0;                                    ///< Mesh: positions.
+    std::uint32_t indexCount = 0;                                     ///< Mesh: indices.
+    std::uint32_t maxInstances = 0;                                   ///< Scene: the most instances.
 };
 
 /// @brief Hands out slots of a descriptor heap and takes them back. Plain bookkeeping; the device locks around it.
