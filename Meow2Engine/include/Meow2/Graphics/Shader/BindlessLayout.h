@@ -30,10 +30,12 @@ using float4x4 = Math::Mat4;
 // C++'s half of the size checks; shaders/Common.hlsli has the HLSL half.
 static_assert(sizeof(PushConstants) == 16, "16 bytes: Vulkan guarantees 128, and D3D12 root constants are costly");
 static_assert(sizeof(FrameConstants) == 512);
-static_assert(sizeof(LightData) == 64);
+static_assert(sizeof(LightData) == 80);
+static_assert(sizeof(LightShadowHeader) == 16);
+static_assert(sizeof(LightShadowFace) == 48);
 static_assert(MEOW2_LIGHT_BIN_OFFSET == MEOW2_MAX_LIGHTS * sizeof(LightData));
 static_assert(sizeof(ShadowCascadeData) == 80);
-static_assert(sizeof(ShadowConstants) == 336);
+static_assert(sizeof(ShadowConstants) == 352);
 static_assert(sizeof(InstanceData) == 80);
 static_assert(sizeof(InstanceTransform) == 96);
 static_assert(sizeof(InstanceInfo) == 16);

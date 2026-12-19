@@ -411,6 +411,16 @@ Result<void> GpuScene::createBuffers(Rhi::IRhiDevice& device)
     }
     m_transformState = Rhi::ResourceState::Undefined;
     m_infoState = Rhi::ResourceState::Undefined;
+    // Depths can't be blended, so the shadow maps are gathered four texels at a time and compared in the shader.
+    Result<Rhi::SamplerHandle> sampler = device.createSampler({.filter = Rhi::SamplerFilter::Nearest,
+                                                               .addressU = Rhi::SamplerAddress::Clamp,
+                                                               .addressV = Rhi::SamplerAddress::Clamp,
+                                                               .name = "Shadow maps"});
+    if (!sampler)
+    {
+        return Unexpected<Error>{sampler.error()};
+    }
+    m_shadowSampler = *sampler;
     return {};
 }
 
@@ -533,6 +543,7 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
     view.frameShadows = false;
     view.lightTileBytes = 0;
     view.frameLights = false;
+    destroyLightShadows(device, view.lightShadows); // made again when a light needs them
     // The new buffers and the next depth target start with no contents.
     for (Rhi::ResourceState* state :
          {&view.drawState, &view.countState, &view.depthState, &view.taskState, &view.taskCountState,
@@ -624,6 +635,8 @@ void GpuScene::destroyBuffers(Rhi::IRhiDevice& device)
         device.destroy(*buffer);
         *buffer = {};
     }
+    device.destroy(m_shadowSampler);
+    m_shadowSampler = {};
     for (std::uint32_t slot = 0; slot < Rhi::c_maxFramesInFlight; ++slot)
     {
         device.destroy(m_updateBuffers[slot]);
@@ -1119,6 +1132,9 @@ void GpuScene::refreshDerived()
     // A material edited in place (setMaterial()) can change how static casters cut out of the shadow (alpha masks).
     hash(&m_materialRevision, sizeof(m_materialRevision));
     m_hasMovable = false;
+    m_movableHash = 0;
+    m_staticCasters.clear();
+    m_movableCasters.clear();
     std::uint64_t items = 0;
     m_meshletTotals = {};
     for (std::uint32_t slot = 0; slot < m_instances.size(); ++slot)
@@ -1150,6 +1166,10 @@ void GpuScene::refreshDerived()
         }
         else if (instance.mesh < m_meshes.size())
         {
+            if (m_lightsCast)
+            {
+                addShadowCaster(slot, instance);
+            }
             const MeshData& mesh = m_meshes[instance.mesh];
             items += (mesh.meshlets.size() + MEOW2_TASK_MESHLETS - 1) / MEOW2_TASK_MESHLETS;
             m_meshletTotals.meshlets += static_cast<std::uint32_t>(mesh.meshlets.size());
@@ -1175,6 +1195,33 @@ void GpuScene::refreshDerived()
             }
         }
     }
+}
+
+void GpuScene::addShadowCaster(std::uint32_t slot, const InstanceDesc& instance)
+{
+    const Math::Aabb box =
+        Math::transformAabb(m_meshes[instance.mesh].bounds, DirectX::XMLoadFloat4x4(&instance.world));
+    ShadowCaster caster{
+        .bounds = {.center = box.center, .radius = std::hypot(box.extents.x, box.extents.y, box.extents.z)},
+        .hash = 14695981039346656037ULL};
+    const auto hash = [&caster](const void* data, std::size_t size)
+    {
+        const auto* bytes = static_cast<const unsigned char*>(data);
+        for (std::size_t b = 0; b < size; ++b)
+        {
+            caster.hash = (caster.hash ^ bytes[b]) * 1099511628211ULL;
+        }
+    };
+    hash(&m_materialRevision, sizeof(m_materialRevision));
+    hash(&slot, sizeof(slot));
+    hash(&instance.world, sizeof(instance.world));
+    hash(&instance.mesh, sizeof(instance.mesh));
+    hash(&instance.material, sizeof(instance.material));
+    if (instance.movable)
+    {
+        m_movableHash = (m_movableHash ^ caster.hash) * 1099511628211ULL;
+    }
+    (instance.movable ? m_movableCasters : m_staticCasters).push_back(caster);
 }
 
 bool GpuScene::meshletsAvailable() const
@@ -1246,8 +1293,8 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
         constants.environmentSampler = inputs.environmentSampler;
         constants.groundColor.w = m_sky->settings().cameraAltitudeKm;
     }
-    writeShadows(view, frameSlot, sun, constants); // the cascades, and where lighting finds them
-    writeLights(view, frameSlot, frustum, constants);
+    writeShadows(view, frameSlot, sun, constants);    // the cascades, and where lighting finds them
+    writeLights(view, frameSlot, frustum, constants); // and their shadow maps
     std::memcpy(device.mappedMemory(view.frameBuffers[frameSlot]).data(), &constants, sizeof(constants));
 
     // Blended instances are drawn farthest first, so each mixes with what's behind it, by the distance from the
@@ -1301,7 +1348,10 @@ void GpuScene::writeLights(View& view, std::uint32_t frameSlot, const Math::Frus
 {
     Rhi::IRhiDevice& device = m_device.device();
     constants.lightCount = 0;
+    constants.lightShadows = 0;
     view.frameLights = false;
+    view.lightShadows.frame = false;
+    view.lightShadows.stats = {};
     buildLightGrid(m_lights, constants.view, frustum, view.lightGrid);
     const auto count = static_cast<std::uint32_t>(view.lightGrid.lights.size());
     if (count == 0)
@@ -1332,6 +1382,7 @@ void GpuScene::writeLights(View& view, std::uint32_t frameSlot, const Math::Frus
         view.lightTileBytes = size;
         view.lightTileState = Rhi::ResourceState::Undefined;
     }
+    writeLightShadows(view, frameSlot, constants); // notes in each light where its maps are
     std::byte* const mapped = device.mappedMemory(view.lightBuffers[frameSlot]).data();
     std::memcpy(mapped, view.lightGrid.lights.data(), count * sizeof(Shader::LightData));
     std::memcpy(mapped + MEOW2_LIGHT_BIN_OFFSET, view.lightGrid.bins.data(), sizeof(view.lightGrid.bins));
@@ -1644,6 +1695,10 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         {
             accesses.push_back({view.lightTileResource, ResourceState::ShaderRead});
         }
+        if (view.lightShadows.frame)
+        {
+            accesses.push_back({view.lightShadows.shadowResource, ResourceState::ShaderRead});
+        }
         return accesses;
     };
     // Starts drawing into the targets: cleared for the first pass, kept for the others.
@@ -1669,9 +1724,19 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
     push.frameBuffer = device.bindlessIndex(view.frameBuffers[frameSlot]);
     push.instanceBuffer = device.bindlessIndex(m_transformBuffer);
     push.userData = device.bindlessIndex(m_meshBuffer);
+    if (view.frameShadows || view.lightShadows.frame)
+    {
+        // Every shadow map's casters are culled into the same lists, one after another.
+        view.shadowDrawResource = graph.import(view.shadowDrawBuffer, view.shadowDrawState, "Shadow draws");
+        view.shadowCountResource = graph.import(view.shadowCountBuffer, view.shadowCountState, "Shadow draw counts");
+    }
     if (view.frameShadows)
     {
         addShadowPasses(view, graph, frameSlot, push); // before anything that shades
+    }
+    if (view.lightShadows.frame)
+    {
+        addLightShadowPasses(view, graph, frameSlot, push);
     }
     if (view.frameLights)
     {
@@ -1747,6 +1812,10 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         if (view.frameLights)
         {
             lightingAccesses.push_back({view.lightTileResource, ResourceState::ShaderRead});
+        }
+        if (view.lightShadows.frame)
+        {
+            lightingAccesses.push_back({view.lightShadows.shadowResource, ResourceState::ShaderRead});
         }
         for (const GraphResource resource : view.gBufferResources)
         {
@@ -1994,6 +2063,10 @@ void GpuScene::addOverlayPass(RenderGraph& graph, std::string name, const DrawPi
     {
         accesses.push_back({view.lightTileResource, Rhi::ResourceState::ShaderRead}); // the lighting debug views
     }
+    if (view.lightShadows.frame)
+    {
+        accesses.push_back({view.lightShadows.shadowResource, Rhi::ResourceState::ShaderRead});
+    }
     if (lists && view.frameUsesMeshlets)
     {
         accesses.push_back({view.taskArgsResource, Rhi::ResourceState::IndirectArgs});
@@ -2093,6 +2166,14 @@ void GpuScene::endFrame(const RenderGraph& graph)
                 view.staticStates[i] = graph.finalState(view.staticResources[i]);
                 view.shadowStates[i] = graph.finalState(view.shadowResources[i]);
             }
+        }
+        if (view.lightShadows.frame)
+        {
+            view.lightShadows.staticState = graph.finalState(view.lightShadows.staticResource);
+            view.lightShadows.shadowState = graph.finalState(view.lightShadows.shadowResource);
+        }
+        if (view.frameShadows || view.lightShadows.frame)
+        {
             view.shadowDrawState = graph.finalState(view.shadowDrawResource);
             view.shadowCountState = graph.finalState(view.shadowCountResource);
         }

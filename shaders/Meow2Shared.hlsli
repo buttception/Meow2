@@ -19,7 +19,8 @@
 /// The only per-draw binding in the engine: indices into the global descriptor heap, in 16 bytes of push constants.
 struct PushConstants
 {
-    uint frameBuffer;    ///< Heap index of a ByteAddressBuffer holding one FrameConstants.
+    uint frameBuffer;    ///< Low 16 bits: heap index of a ByteAddressBuffer of FrameConstants (the heap has 2^16
+                         ///< slots); high 16: which one in it, 0 but for the local lights' shadow casters.
     uint instanceBuffer; ///< Heap index of a ByteAddressBuffer holding the InstanceData array.
     uint instance;       ///< Index of the instance in that array.
     uint userData;       ///< One free value for the pass.
@@ -66,7 +67,7 @@ struct FrameConstants
     uint lightTilesWide; ///< Tiles per row.
     uint lightTileWords; ///< Uints per tile: a bit per light.
     float lightBinScale; ///< Depth bins per metre of view depth.
-    uint padding0;       ///< Pads to 16 bytes.
+    uint lightShadows;   ///< Heap index of the local lights' shadows: a LightShadowHeader, then LightShadowFaces; 0: none.
     uint padding1;       ///< Pads to 16 bytes.
 };
 
@@ -77,7 +78,7 @@ struct FrameConstants
 #define MEOW2_MAX_LIGHTS 1024u       ///< Most lights in one view; the nearest are kept.
 #define MEOW2_LIGHT_TILE_SIZE 16u    ///< A tile's width and height in pixels.
 #define MEOW2_LIGHT_BINS 1024u       ///< Depth bins, equal slices from the camera to the farthest light's reach.
-#define MEOW2_LIGHT_BIN_OFFSET 65536u ///< Where the bins start in the light buffer: after MEOW2_MAX_LIGHTS LightData.
+#define MEOW2_LIGHT_BIN_OFFSET 81920u ///< Where the bins start in the light buffer: after MEOW2_MAX_LIGHTS LightData.
 #define MEOW2_EXPOSURE_BINS 256 ///< Automatic exposure: counts in the luminance histogram (AutoExposure.hlsl).
 #define MEOW2_LIGHT_BIN_EMPTY 0x0000FFFFu ///< A bin no light reaches: first (low 16 bits) after last (high 16).
 
@@ -89,6 +90,30 @@ struct LightData
     float4 direction; ///< xyz: a spot's unit axis (0 for a point light); w: cosine of its outer angle (-2: a point light).
     float4 bounds;    ///< xyz: centre of a sphere around what it lights, for culling; w: for a spot, 1 / (cosine of its
                       ///< inner angle - cosine of its outer angle).
+    float4 shadow;    ///< x: index of its first LightShadowFace, -1 without a shadow; y: the radius of the lamp itself,
+                      ///< which softens the shadow's edges (0: sharp); z: 1 for a cube of six faces, 0 for a cone's one;
+                      ///< w: the near plane of its maps.
+};
+
+/// The most shadow maps the local lights of one view have together (a point light has six).
+#define MEOW2_MAX_SHADOW_FACES 256u
+
+/// What the local lights' shadow maps share, at the start of the buffer at FrameConstants::lightShadows.
+struct LightShadowHeader
+{
+    uint atlas;      ///< Heap index of the atlas: one depth texture with every map (reversed Z: depth = near / distance).
+    uint samplerIndex; ///< Sampler heap index: nearest, clamped (for GatherRed).
+    float texelSize; ///< 1 / the atlas's width in texels.
+    uint padding0;   ///< Pads to 16 bytes.
+};
+
+/// One shadow map of a local light: a square of the atlas, and for a cone the axes it was drawn with. A cube's faces
+/// are in the order +X, -X, +Y, -Y, +Z, -Z, with the axes lightShadowProject() knows.
+struct LightShadowFace
+{
+    float4 tile;  ///< xy: the square's top left corner in texels; z: its size; w: the width of a texel one metre away.
+    float4 right; ///< A cone's map: xyz: the axis across, divided by the tangent of its half angle.
+    float4 up;    ///< Likewise up.
 };
 
 /// One drawn object as a plain 4 × 4 record: the RHI's bindless tests and the frame packet use it. GpuScene keeps its
@@ -415,6 +440,10 @@ struct ShadowConstants
     uint resolution;  ///< Texels per side of each map.
     float blend;      ///< Fraction of each cascade, at its far end, blended into the next.
     float depthBias;  ///< Constant bias, in depth units, against shadow acne.
+    float sunTangent; ///< Tangent of the sun's angular radius: how fast its shadows blur with distance; 0: sharp edges.
+    uint samplerIndex; ///< Sampler heap index: nearest, clamped (for GatherRed).
+    uint padding0;    ///< Pads to 16 bytes.
+    uint padding1;    ///< Pads to 16 bytes.
 };
 
 /// The indirect draw lists culling fills, one pipeline each. Blended instances aren't in any: they're drawn sorted.

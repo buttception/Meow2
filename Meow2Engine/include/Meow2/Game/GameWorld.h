@@ -44,13 +44,15 @@ namespace Meow2::Game
 {
 /// @brief The light a new scene starts with (`scene.new`): a sun 55° high, behind the default main camera (which
 ///        stands on −Z looking +Z, so the sun's azimuth is about 180°), and an exposure for daylight. The engine's
-///        own Environment defaults (35° high, in front of that camera, exposure 1) read as dusk in the editor.
+///        own Environment defaults (35° high, in front of that camera, exposure 1) read as dusk in the editor. The sun
+///        has its real size, so shadows soften with distance.
 ///        Changing these doesn't touch saved scenes: each file keeps its own Environment.
 inline constexpr Scene::Environment c_newSceneEnvironment{.sunElevation = 55.0F,
                                                           .sunAzimuth = 200.0F,
                                                           .sunColor = {1.0F, 1.0F, 1.0F, 1.0F},
                                                           .sunIntensity = 3.0F,
-                                                          .exposure = 2.5F};
+                                                          .exposure = 2.5F,
+                                                          .sunSize = 0.53F};
 
 /// @brief What a GameWorld uses. Plain data; everything must outlive the world.
 struct GameWorldDeps
@@ -427,6 +429,19 @@ private:
 
     [[nodiscard]] Fresh makeScene() const;
 
+    /// @brief Loads the models of the meshes the scene's MeshRenderers name and that aren't loaded yet: those named
+    ///        since the scene was opened, by the Inspector, an agent, a script or an undo. Each mesh is tried once, so
+    ///        a missing one is reported once and costs nothing after.
+    /// @param gpu Where to upload them, or null for none (their collision shapes are still kept).
+    void loadMissingModels(Renderer::GpuScene* gpu);
+
+    /// @brief Uploads models read by importSceneModels() and notes what the world keeps of each: its meshes' names,
+    ///        collision shapes and material slots, and its folder to watch.
+    /// @param models The models.
+    /// @param gpu    Where to upload them, or null for none.
+    /// @param what   What they're for, for messages.
+    void takeModels(const Renderer::SceneModels& models, Renderer::GpuScene* gpu, std::string_view what);
+
     /// @brief Makes `fresh` the current scene; its meshes start empty.
     void adopt(Fresh fresh);
 
@@ -478,6 +493,7 @@ private:
     std::vector<std::uint32_t> m_selectedSprites;              ///< selectedSprites().
     Renderer::SpriteList m_sprites;                            ///< sprites().
     Renderer::SpriteGatherer m_spriteGatherer;                 ///< Fills m_sprites, tilemaps built only when changed.
+    std::unordered_set<AssetId> m_triedMeshes;                 ///< Meshes loadMissingModels() needn't look at again.
     std::unordered_set<AssetId> m_failedSpriteTextures; ///< Sprite textures that can't be loaded (reported once).
     std::chrono::steady_clock::time_point m_spriteClock = std::chrono::steady_clock::now(); ///< Animations' start.
     Math::Sphere m_bounds{.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};

@@ -167,7 +167,7 @@ void StatsDock::show(const QJsonObject& stats)
             gpu += u"\nValidation errors: %1"_s.arg(static_cast<qint64>(errors));
         }
         m_gpu->setText(gpu);
-        m_scene->setText(
+        QString scene =
             u"Entities %1   Instances %2\nMeshes %3   Materials %4   Textures %5\nLights %6   Drawn through the %7 path"_s
                 .arg(static_cast<qint64>(stats.value(u"entities").toDouble()))
                 .arg(static_cast<qint64>(stats.value(u"instances").toDouble()))
@@ -175,7 +175,19 @@ void StatsDock::show(const QJsonObject& stats)
                 .arg(static_cast<qint64>(stats.value(u"materials").toDouble()))
                 .arg(static_cast<qint64>(stats.value(u"textures").toDouble()))
                 .arg(static_cast<qint64>(stats.value(u"lights").toDouble()))
-                .arg(stats.value(u"drawPath").toString()));
+                .arg(stats.value(u"drawPath").toString());
+        if (const double maps = stats.value(u"lightShadowMaps").toDouble(); maps > 0.0)
+        {
+            scene += u"\nLights with shadows %1 (%2 maps, %3 drawn)"_s
+                         .arg(static_cast<qint64>(stats.value(u"lightsWithShadows").toDouble()))
+                         .arg(static_cast<qint64>(maps))
+                         .arg(static_cast<qint64>(stats.value(u"lightShadowMapsDrawn").toDouble()));
+        }
+        if (const double dropped = stats.value(u"lightsWithoutRoomForShadows").toDouble(); dropped > 0.0)
+        {
+            scene += u"\nLights without room for their shadow %1"_s.arg(static_cast<qint64>(dropped));
+        }
+        m_scene->setText(scene);
     }
     else
     {

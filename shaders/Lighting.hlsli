@@ -7,6 +7,7 @@
 
 #include "Common.hlsli"
 #include "Atmosphere.hlsli" // c_pi, the sky lookups
+#include "SoftShadows.hlsli"
 
 /// What shading needs to know about a surface at a pixel: what a G-buffer stores, plus the position (which deferred
 /// rebuilds from depth instead of storing).
@@ -104,7 +105,7 @@ float3 skyIrradiance(uint buffer, float3 n)
 /// map's coarser resolution. Then a 3 × 3 tent filter over 4 × 4 texels: each texel is compared with the point's
 /// depth (reversed Z: a caster nearer the sun has the larger depth), and the comparisons are weighted so the edge is
 /// smooth and moves smoothly as the point does.
-float sampleShadowCascade(ShadowConstants shadows, uint index, float3 position, float3 normal)
+float sharpShadowCascade(ShadowConstants shadows, uint index, float3 position, float3 normal)
 {
     const ShadowCascadeData cascade = shadows.cascades[index];
     const float3 offset = position + normal * cascade.texelSize * 1.5;
@@ -138,6 +139,15 @@ float sampleShadowCascade(ShadowConstants shadows, uint index, float3 position, 
     return lit;
 }
 
+/// How much of a cascade's map at a point is lit: with sharp edges, or soft ones when the sun has a size.
+float sampleShadowCascade(FrameConstants frame, ShadowConstants shadows, uint index, float3 position, float3 normal,
+                          uint2 pixel)
+{
+    return shadows.sunTangent > 0.0
+               ? softShadowCascade(shadows, index, position, normal, frame.sunDirection.xyz, pixel)
+               : sharpShadowCascade(shadows, index, position, normal);
+}
+
 /// Which cascade covers a point: the first whose far split is beyond the point's view distance; count when none does.
 uint shadowCascadeIndex(FrameConstants frame, ShadowConstants shadows, float3 position)
 {
@@ -155,7 +165,7 @@ uint shadowCascadeIndex(FrameConstants frame, ShadowConstants shadows, float3 po
 /// How much sunlight reaches a point: 1 lit, 0 in the sun's shadow. The cascade is picked by the point's distance from
 /// the camera; near a cascade's far end it blends into the next, so the change of resolution doesn't show as a line;
 /// past the last, the shadow fades out.
-float sunShadow(FrameConstants frame, float3 position, float3 normal)
+float sunShadow(FrameConstants frame, float3 position, float3 normal, uint2 pixel)
 {
     if (frame.shadowBuffer == 0)
     {
@@ -171,11 +181,13 @@ float sunShadow(FrameConstants frame, float3 position, float3 normal)
     const float viewZ = mul(float4(position, 1.0), MEOW2_ROWS(frame, view)).z;
     const float band = (cascade.splitFar - cascade.splitNear) * shadows.blend;
     const float toEnd = (cascade.splitFar - viewZ) / max(band, 1e-4);
-    float shadow = sampleShadowCascade(shadows, index, position, normal);
+    float shadow = sampleShadowCascade(frame, shadows, index, position, normal, pixel);
     if (toEnd < 1.0)
     {
         // The last few percent of the cascade: mix in the next one, or, after the last, no shadow at all.
-        const float next = index + 1 < shadows.count ? sampleShadowCascade(shadows, index + 1, position, normal) : 1.0;
+        const float next = index + 1 < shadows.count
+                               ? sampleShadowCascade(frame, shadows, index + 1, position, normal, pixel)
+                               : 1.0;
         shadow = lerp(next, shadow, saturate(toEnd));
     }
     return shadow;
@@ -259,6 +271,11 @@ void addLocalLights(FrameConstants frame, Surface surface, float3 diffuseColor, 
             {
                 continue;
             }
+            brightness *= localLightShadow(frame, light, surface.position, surface.normal, surface.pixel);
+            if (brightness <= 0.0)
+            {
+                continue;
+            }
             const float3 halfway = normalize(terms.view + direction);
             const float nDotH = saturate(dot(surface.normal, halfway));
             const float3 fresnel = fresnelSchlick(f0, saturate(dot(terms.view, halfway)));
@@ -300,7 +317,7 @@ LightTerms lightSurface(FrameConstants frame, Surface surface)
         terms.sun *= sampleTransmittance(frame.transmittanceLut, frame.environmentSampler,
                                          viewHeightFromAltitude(frame.groundColor.w), light.y);
     }
-    terms.sun *= sunShadow(frame, surface.position, normal); // the sun's cascaded shadow maps
+    terms.sun *= sunShadow(frame, surface.position, normal, surface.pixel); // the sun's cascaded shadow maps
     terms.sunDiffuse = diffuse * terms.sun * terms.nDotL;
     terms.sunSpecular = specular * terms.sun * terms.nDotL;
     addLocalLights(frame, surface, diffuseColor, f0, terms);

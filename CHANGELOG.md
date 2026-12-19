@@ -11,7 +11,12 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 ### Added
 - Point and spot lights: Edit → Create light, or the `Light` component on any entity, with a colour, brightness, range and cone angles. Up to 1024 in view at a low cost: the screen is cut into tiles, and each tile is lit only by the lights that reach it, for solid and see-through surfaces alike. They show in the editor, exported games and Meow2Renderer, have icons that show their reach when selected, and come in with glTF files (`KHR_lights_punctual`). Lua and C# scripts can change them; agents use `light.create`. They don't cast shadows yet. (#301)
 - Automatic exposure: the picture adapts to how bright the scene is, like an eye walking from daylight into a cellar. Turn it on in Scene settings, with limits, speeds and a compensation; existing scenes keep their fixed exposure. (#301)
+- Shadows from point and spot lights: tick `castShadows` on a Light (new spots start with it on). Maps are drawn again only when the light or something in its reach moves, and the Stats dock counts them. (#303)
+- Shadows that soften with distance from what casts them, as real ones do: a `size` on every Light, and `sunSize` in Scene settings. Existing scenes look the same. (#303)
 - A Lights debug view showing how many lights each part of the screen has, and the number of lights in the Stats dock. (#301)
+
+### Fixed
+- A mesh given to an entity after its scene was opened, in the Inspector, by a script or over MCP, stayed invisible until the scene was opened again if nothing else used its model; now its model is loaded right away. (#303)
 
 ## [0.14.0] — 2026-12-18
 

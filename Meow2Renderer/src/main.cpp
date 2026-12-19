@@ -976,6 +976,8 @@ int main(int argc, char** argv)
                                       config.getInt("renderer.shadowResolution", 2048), 256, 8192))},
                      .maxDistance = static_cast<float>(
                          std::clamp(config.getFloat("renderer.shadowDistance", 200.0), 1.0, 100000.0))});
+                view->gpu().setLightShadows(
+                    Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_shadowsSetting)); // the lamps' too
                 // What the picture is drawn with: the slider, times what automatic exposure measured.
                 float exposure = sun.exposure;
                 const bool adapting =
@@ -990,8 +992,10 @@ int main(int argc, char** argv)
                 {
                     autoExposure->reset(); // turned on again: start from what's seen then
                 }
-                view->gpu().setLighting(
-                    {.sunDirection = sunDirection, .sunIntensity = sun.intensity, .exposure = exposure});
+                view->gpu().setLighting({.sunDirection = sunDirection,
+                                         .sunIntensity = sun.intensity,
+                                         .exposure = exposure,
+                                         .sunAngle = Meow2::Math::toRadians(sun.environment.sunSize)});
                 if (sky)
                 {
                     // Scenes are in metres; the atmosphere in kilometres, measured from the ground at y = 0.

@@ -31,6 +31,7 @@ Shader::LightData toGpu(const LightDesc& light, const Math::Sphere& bounds)
                  bounds.radius};
     out.direction = {0.0F, 0.0F, 0.0F, -2.0F}; // no cone: below every cosine
     out.bounds = {bounds.center.x, bounds.center.y, bounds.center.z, 0.0F};
+    out.shadow = {-1.0F, 0.0F, 0.0F, 0.0F}; // none, until GpuScene places its maps
     if (light.spot)
     {
         const float outer = outerAngleOf(light);
@@ -71,6 +72,7 @@ void buildLightGrid(std::span<const LightDesc> lights, const Math::Mat4& view, c
         std::uint32_t index; ///< Into `lights`.
     };
     grid.lights.clear();
+    grid.sources.clear();
     grid.bins.fill(MEOW2_LIGHT_BIN_EMPTY);
     grid.binScale = 0.0F;
     grid.dropped = 0;
@@ -111,11 +113,13 @@ void buildLightGrid(std::span<const LightDesc> lights, const Math::Mat4& view, c
     {
         const Math::Sphere bounds = lightBounds(lights[light.index]);
         grid.lights.push_back(toGpu(lights[light.index], bounds));
+        grid.sources.push_back(light.index);
         farthest = std::max(farthest, light.depth + bounds.radius);
     }
     if (farthest <= 0.0F)
     {
         grid.lights.clear(); // all behind the camera
+        grid.sources.clear();
         return;
     }
     constexpr auto c_bins = static_cast<float>(MEOW2_LIGHT_BINS);

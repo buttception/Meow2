@@ -74,6 +74,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/DepthPositionView.cpp
         src/Graphics/Renderer/FrameResources.cpp
         src/Graphics/Renderer/GpuScene.cpp
+        src/Graphics/Renderer/GpuSceneLightShadows.cpp
         src/Graphics/Renderer/GpuSceneShadows.cpp
         src/Graphics/Renderer/InfiniteGrid.cpp
         src/Graphics/Renderer/MaterialLibrary.cpp
@@ -84,6 +85,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/RenderGraph.cpp
         src/Graphics/Renderer/SceneModel.cpp
         src/Graphics/Renderer/LightGrid.cpp
+        src/Graphics/Renderer/ShadowAtlas.cpp
         src/Graphics/Renderer/ShadowCascades.cpp
         src/Graphics/Renderer/SkyAtmosphere.cpp
         src/Graphics/Renderer/SpritePass.cpp
@@ -210,6 +212,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/RenderGraph.h
             include/Meow2/Graphics/Renderer/SceneModel.h
             include/Meow2/Graphics/Renderer/LightGrid.h
+            include/Meow2/Graphics/Renderer/ShadowAtlas.h
             include/Meow2/Graphics/Renderer/ShadowCascades.h
             include/Meow2/Graphics/Renderer/SkyAtmosphere.h
             include/Meow2/Graphics/Renderer/SpritePass.h

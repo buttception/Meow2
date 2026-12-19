@@ -309,6 +309,16 @@ bool GameRenderer::debugFailed() const
 RenderStats GameRenderer::stats() const
 {
     Rhi::IRhiDevice& device = m_device->device(); // memoryStats() asks the driver: not const
+    Renderer::LightShadowStats shadows{};
+    for (const Viewport& viewport : m_viewports)
+    {
+        const Renderer::LightShadowStats view = m_scene->lightShadowStats(viewport.view);
+        shadows.lights += view.lights;
+        shadows.dropped += view.dropped;
+        shadows.maps += view.maps;
+        shadows.staticDrawn += view.staticDrawn;
+        shadows.mapsDrawn += view.mapsDrawn;
+    }
     return RenderStats{.backend = m_device->backend() == Rhi::RhiBackend::D3D12 ? "D3D12" : "Vulkan",
                        .gpu = device.adapter().name,
                        .gpuMemory = device.memoryStats(),
@@ -318,6 +328,7 @@ RenderStats GameRenderer::stats() const
                        .materials = m_scene->materialCount(),
                        .textures = m_scene->textureCount(),
                        .lights = m_scene->lightCount(),
+                       .lightShadows = shadows,
                        .meshlets = m_scene->usesMeshlets()};
 }
 
@@ -473,7 +484,10 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
     (*scene)->setDeferred(true);
     // 1024 per cascade: each view has its own maps (two maps a cascade), so two viewports at 2048 would take 256 MB.
     (*scene)->setShadows({.enabled = true, .cascades = {.count = 4, .resolution = 1024}});
-    (*scene)->setLighting({.sunDirection = m_sunDirection, .sunIntensity = m_sunIntensity, .exposure = m_exposure});
+    (*scene)->setLighting({.sunDirection = m_sunDirection,
+                           .sunIntensity = m_sunIntensity,
+                           .exposure = m_exposure,
+                           .sunAngle = m_sunAngle});
     return scene;
 }
 
@@ -517,6 +531,7 @@ void GameRenderer::setEnvironment(const Scene::Environment& environment)
 {
     m_sunDirection = Scene::sunDirection(environment);
     m_sunIntensity = environment.sunIntensity;
+    m_sunAngle = Math::toRadians(environment.sunSize);
     m_exposure = environment.exposure;
     m_twoD = environment.mode == Scene::SceneMode::TwoD;
     m_background = environment.background;
@@ -535,7 +550,8 @@ void GameRenderer::setEnvironment(const Scene::Environment& environment)
     m_scene->setLighting({.sunDirection = m_sunDirection,
                           .sunColor = environment.sunColor,
                           .sunIntensity = m_sunIntensity,
-                          .exposure = m_exposure});
+                          .exposure = m_exposure,
+                          .sunAngle = m_sunAngle});
 }
 
 GameRenderer::~GameRenderer()
@@ -903,6 +919,15 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             m_warnedLights = true; // once: it would be every frame
             MEOW2_LOG_WARN(m_deps.log, "{} lights in view are left out: at most {} are drawn, the nearest first",
                            dropped, MEOW2_MAX_LIGHTS);
+        }
+        if (const std::uint32_t dropped = m_scene->lightShadowStats(viewport.view).dropped;
+            dropped > 0 && !m_warnedShadows)
+        {
+            m_warnedShadows = true; // once, likewise
+            MEOW2_LOG_WARN(m_deps.log,
+                           "{} lights in view cast no shadow: the shadow atlas is full. The largest on "
+                           "screen keep theirs",
+                           dropped);
         }
         const Renderer::GraphResource hdr =
             m_scene->addPasses(graph, slot, nullptr, viewport.color, viewport.depth, clear, viewport.view);

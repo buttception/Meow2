@@ -384,7 +384,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - ✅ **Materials and textures** (owner request 2026-11-28, pulled forward) — #246 / PR #247: `.m2material` files and material instances (Unreal-style, on the PBR shader), per-slot overrides on MeshRenderer, texture import settings, a material editor and texture viewer window per asset; a node graph later
 - **Lights and shadows** (owner request 2026-12-18), planned as four PRs:
   - ✅ **PR 1 Lights, tiled rendering and automatic exposure** — #300 / PR #301: the `Light` component (point, spot) in the editor, scripts, MCP and glTF files; tiled light culling for deferred, forward (Forward+) and blended surfaces; exposure from a luminance histogram
-  - **PR 2 Shadow maps with soft penumbras**: spot and point light shadows in one atlas, static casters cached; penumbras that widen with distance (PCSS), for the sun too
+  - ✅ **PR 2 Shadow maps with soft penumbras** — #302 / PR #303: spot and point light shadows in one atlas, static casters cached; penumbras that widen with distance (PCSS), for the sun too
   - **PR 3 Ray-traced shadows**: optional, on both backends, with a denoiser (approval needed) and the shadow maps as the fallback; motion vectors
   - **PR 4 DDGI**: our own probe-based indirect light
   - Later: FSR and DLSS behind one upscaler step (approval needed)
@@ -470,3 +470,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-15 — M13 PR 3: the editor exports a game folder that runs with nothing installed (#296 / PR #297).
 - 2026-12-18 — M13 done (0.14.0): Windows installers for exported games, built with WiX (#298 / PR #299).
 - 2026-12-18 — M14: lights and shadows planned as four PRs (owner decisions: tiled deferred and Forward+, automatic exposure, soft penumbras, ray-traced shadows, DDGI; FSR and DLSS later); PR 1 done (#300 / PR #301).
+- 2026-12-19 — M14 PR 2: point and spot shadow maps in one atlas, and penumbras that widen with distance (#302 / PR #303).

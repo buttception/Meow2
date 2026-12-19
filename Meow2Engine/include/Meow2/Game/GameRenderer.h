@@ -46,16 +46,17 @@ using ViewportId = std::uint32_t;
 /// @brief The GPU and its scene, for the Stats dock. Plain data.
 struct RenderStats
 {
-    std::string backend;                ///< "Vulkan" or "D3D12".
-    std::string gpu;                    ///< The adapter's name.
-    Rhi::GpuMemoryStats gpuMemory{};    ///< GPU memory: used, budget, and live resources per MemTag.
-    std::uint64_t validationErrors = 0; ///< From the API's validation layer.
-    std::uint32_t instances = 0;        ///< Instances in the GPU scene (before culling).
-    std::uint32_t meshes = 0;           ///< GPU meshes.
-    std::uint32_t materials = 0;        ///< Materials.
-    std::uint32_t textures = 0;         ///< Textures.
-    std::uint32_t lights = 0;           ///< Point and spot lights that are on (before culling).
-    bool meshlets = false;              ///< Drawn through the meshlet path (mesh shaders), else the indirect one.
+    std::string backend;                       ///< "Vulkan" or "D3D12".
+    std::string gpu;                           ///< The adapter's name.
+    Rhi::GpuMemoryStats gpuMemory{};           ///< GPU memory: used, budget, and live resources per MemTag.
+    std::uint64_t validationErrors = 0;        ///< From the API's validation layer.
+    std::uint32_t instances = 0;               ///< Instances in the GPU scene (before culling).
+    std::uint32_t meshes = 0;                  ///< GPU meshes.
+    std::uint32_t materials = 0;               ///< Materials.
+    std::uint32_t textures = 0;                ///< Textures.
+    std::uint32_t lights = 0;                  ///< Point and spot lights that are on (before culling).
+    Renderer::LightShadowStats lightShadows{}; ///< The point and spot lights' shadows, of every viewport together.
+    bool meshlets = false; ///< Drawn through the meshlet path (mesh shaders), else the indirect one.
 };
 
 /// @brief What a GameRenderer uses. Plain data (references); everything must outlive it.
@@ -446,6 +447,7 @@ private:
     AssetId m_toneMapShader{};
     Math::Vec3 m_sunDirection{0.4F, 0.8F, -0.6F};       ///< Towards the sun (setEnvironment()).
     float m_sunIntensity = 3.0F;                        ///< The sun's illuminance.
+    float m_sunAngle = 0.0F;                            ///< Radians across the sun's disc.
     bool m_twoD = false;                                ///< A 2D scene (setEnvironment()): no sky, the background.
     Math::Color m_background{0.19F, 0.3F, 0.47F, 1.0F}; ///< A 2D scene's background (setEnvironment()).
     float m_exposure = 1.0F;                            ///< Before the tone curve.
@@ -475,6 +477,7 @@ private:
     std::vector<Renderer::SpriteQuad> m_sortedSprites;           ///< What a view sees, sorted for its camera (reused).
     std::optional<ViewportId> m_debugViewport;                   ///< setDebugViewport().
     bool m_warnedLights = false;                                 ///< Said that a view has too many lights.
+    bool m_warnedShadows = false;                                ///< Said that a view has too many shadows.
     bool m_gridOn = false;                                       ///< setGrid().
     std::unique_ptr<Renderer::FrameCapture> m_capture;           ///< The frame capture (F9).
 

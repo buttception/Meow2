@@ -188,7 +188,7 @@ TEST_F(SceneFileTest, EntitiesSortedAndOneBlockEach)
     }
     ASSERT_EQ(ids.size(), 2U);
     EXPECT_TRUE(std::ranges::is_sorted(ids)) << "IDs grow with creation time, so the text sorts the same way";
-    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 3\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
+    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 4\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
               std::string::npos)
         << text;
     EXPECT_NE(text.find("[entity.LocalTransform]\nposition = [1.5, 0.0, 0.25]\nrotation = [0.0, 0.0, 0.0, 1.0]\n"
@@ -395,7 +395,7 @@ TEST_F(SceneFileTest, TwoDSceneSetting)
     Scene::setEnvironment(*original.scene, environment);
     const std::string text = write(original);
     EXPECT_NE(text.find("mode = \"2d\""), std::string::npos) << text;
-    EXPECT_NE(text.find("Environment = 3"), std::string::npos) << text;
+    EXPECT_NE(text.find("Environment = 4"), std::string::npos) << text;
 
     const std::unique_ptr<World> loaded = load(text);
     EXPECT_TRUE(Scene::is2D(*loaded->scene));
@@ -419,11 +419,14 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
                                                                         .range = 12.5F,
                                                                         .innerAngle = 15.0F,
                                                                         .outerAngle = 35.0F,
-                                                                        .enabled = false});
+                                                                        .enabled = false,
+                                                                        .castShadows = true,
+                                                                        .size = 0.25F});
     const EntityId id = original.scene->idOf(lamp);
     Scene::Environment environment;
     environment.autoExposure = true;
     environment.autoExposureMax = 4.0F;
+    environment.sunSize = 2.0F;
     Scene::setEnvironment(*original.scene, environment);
     const std::string text = write(original);
     EXPECT_NE(text.find("type = \"spot\""), std::string::npos) << text;
@@ -439,6 +442,9 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     EXPECT_FLOAT_EQ(light.innerAngle, 15.0F);
     EXPECT_FLOAT_EQ(light.outerAngle, 35.0F);
     EXPECT_FALSE(light.enabled);
+    EXPECT_TRUE(light.castShadows);
+    EXPECT_FLOAT_EQ(light.size, 0.25F);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).sunSize, 2.0F);
     EXPECT_TRUE(Scene::environment(*loaded->scene).autoExposure);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).autoExposureMax, 4.0F);
 
@@ -446,5 +452,39 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
                                             "[settings.Environment]\nexposure = 2.0\n");
     EXPECT_FALSE(Scene::environment(*old->scene).autoExposure) << "an older scene looks as it did";
     EXPECT_FLOAT_EQ(Scene::environment(*old->scene).exposure, 2.0F);
+}
+
+// #302: lights and the sun in files from before shadows had penumbras look as they did: no lamp casts a shadow, and
+// the sun's have sharp edges.
+TEST_F(SceneFileTest, OldLightsCastNoShadowsAndTheSunStaysSharp)
+{
+    World original{m_ids, m_jobs, m_registry};
+    const entt::entity lamp = original.scene->create("Lamp");
+    original.scene->registry().emplace<Scene::Light>(lamp, Scene::Light{.intensity = 40.0F});
+    const EntityId id = original.scene->idOf(lamp);
+    Scene::setEnvironment(*original.scene, Scene::Environment{.sunElevation = 40.0F});
+    std::string text = write(original);
+    // The same scene as a build before version 2 of Light and version 4 of Environment wrote it.
+    const auto replace = [&text](std::string_view from, std::string_view to)
+    {
+        const std::size_t at = text.find(from);
+        ASSERT_NE(at, std::string::npos) << from << " in\n" << text;
+        text.replace(at, from.size(), to);
+    };
+    replace("Environment = 4", "Environment = 3");
+    replace("Light = 2", "Light = 1");
+    replace("castShadows = false\n", "");
+    replace("size = 0.05\n", "");
+    replace("sunSize = 0.0\n", "");
+
+    const std::unique_ptr<World> loaded = load(text);
+    const std::optional<entt::entity> found = loaded->scene->find(id);
+    ASSERT_TRUE(found);
+    const Scene::Light& light = loaded->scene->registry().get<Scene::Light>(*found);
+    EXPECT_FLOAT_EQ(light.intensity, 40.0F);
+    EXPECT_FALSE(light.castShadows);
+    EXPECT_FLOAT_EQ(light.size, 0.05F);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).sunElevation, 40.0F);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).sunSize, 0.0F);
 }
 } // namespace Meow2::Assets

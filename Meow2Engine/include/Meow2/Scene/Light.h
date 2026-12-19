@@ -31,5 +31,8 @@ struct Light
     float innerAngle = 20.0F; ///< Spot: degrees from the axis to where the cone is at full brightness, 0 to outerAngle.
     float outerAngle = 30.0F; ///< Spot: degrees from the axis to where the cone ends, up to 89.
     bool enabled = true;      ///< Off, it lights nothing and costs nothing.
+    bool castShadows = false; ///< Whether meshes block it. Costs shadow maps: one for a spot up to 50°, else six.
+    float size = 0.05F;       ///< Metres across the lamp's radius: the larger, the softer its shadows get with distance
+                              ///< from what casts them. 0: sharp edges.
 };
 } // namespace Meow2::Scene

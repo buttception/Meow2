@@ -253,6 +253,7 @@ StatsActions drawStatsWindow(const StatsInfo& info, const UiFonts& fonts, SunCon
         ImGui::SeparatorText("SUN");
         ImGui::SliderFloat("ELEVATION", &sun->elevationDegrees, -10.0F, 90.0F, "%.0f deg");
         ImGui::SliderFloat("DIRECTION", &sun->azimuthDegrees, -180.0F, 180.0F, "%.0f deg");
+        ImGui::SliderFloat("SIZE", &sun->environment.sunSize, 0.0F, 10.0F, "%.2f deg"); // softer shadows
         ImGui::SliderFloat("INTENSITY", &sun->intensity, 0.1F, 20.0F, "%.1f", ImGuiSliderFlags_Logarithmic);
         ImGui::SliderFloat("EXPOSURE", &sun->exposure, 0.1F, 8.0F, "%.2f", ImGuiSliderFlags_Logarithmic);
         ImGui::Checkbox("AUTO EXPOSURE", &sun->environment.autoExposure);

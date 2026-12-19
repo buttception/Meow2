@@ -283,6 +283,28 @@ TEST_F(EditorRendererTest, OpensASavedScene)
     EXPECT_EQ(m_renderer->scene().instanceCount(), 1U) << "the triangle is drawn";
     EXPECT_TRUE(m_renderer->wasDrawn(m_editor));
     EXPECT_TRUE(m_renderer->wasDrawn(m_game)) << "both viewports have a view in the new GPU scene";
+
+    // #302: a mesh named after the scene was opened, as the Inspector, an agent or a script does, is loaded and drawn
+    // without opening the scene again.
+    const Meow2::AssetId mesh = m_world.scene()
+                                    .registry()
+                                    .get<Meow2::Renderer::MeshRenderer>(
+                                        *m_world.scene().registry().view<Meow2::Renderer::MeshRenderer>().begin())
+                                    .mesh;
+    m_world.newScene([this] { return m_renderer->resetScene() ? &m_renderer->scene() : nullptr; });
+    EXPECT_EQ(m_renderer->scene().meshCount(), 0U);
+    const entt::entity added = m_world.scene().create("Added");
+    m_world.hierarchy().add(added);
+    m_world.scene().registry().emplace<Meow2::Renderer::MeshRenderer>(added, Meow2::Renderer::MeshRenderer{mesh});
+    runFrame();
+    EXPECT_EQ(m_renderer->scene().meshCount(), 1U);
+    EXPECT_EQ(m_renderer->scene().instanceCount(), 1U) << "drawn in the same frame";
+    // One that no model has is tried once and doesn't stop the rest.
+    m_world.scene().registry().emplace<Meow2::Renderer::MeshRenderer>(
+        m_world.scene().create("Broken"), Meow2::Renderer::MeshRenderer{m_ids.next<Meow2::IdKind::Asset>()});
+    runFrame();
+    runFrame();
+    EXPECT_EQ(m_renderer->scene().instanceCount(), 1U);
     std::filesystem::remove_all(folder, ignored);
 }
 
