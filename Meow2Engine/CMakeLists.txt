@@ -308,6 +308,7 @@ endif()
 # The backends of the RHI (techstack.md §11): both can be built in, and the choice is made at runtime.
 if(MEOW2_RHI_VULKAN)
     target_sources(Meow2Engine PRIVATE
+        src/Graphics/Rhi/Vulkan/AccelerationStructuresVulkan.cpp
         src/Graphics/Rhi/Vulkan/RhiCommandListVulkan.cpp
         src/Graphics/Rhi/Vulkan/RhiDeviceVulkan.cpp
         src/Graphics/Rhi/Vulkan/RhiDeviceVulkan.h
@@ -325,6 +326,7 @@ if(MEOW2_RHI_VULKAN)
     # filled in: the rest are zero. GCC and Clang warn about that for designated initializers.
     if(NOT MSVC)
         set_source_files_properties(
+            src/Graphics/Rhi/Vulkan/AccelerationStructuresVulkan.cpp
             src/Graphics/Rhi/Vulkan/RhiCommandListVulkan.cpp
             src/Graphics/Rhi/Vulkan/RhiDeviceVulkan.cpp
             src/Graphics/Rhi/Vulkan/RhiGpuProfilerVulkan.cpp
@@ -339,6 +341,7 @@ else()
 endif()
 if(MEOW2_RHI_D3D12)
     target_sources(Meow2Engine PRIVATE
+        src/Graphics/Rhi/D3D12/AccelerationStructuresD3D12.cpp
         src/Graphics/Rhi/D3D12/D3D12Requirements.cpp
         src/Graphics/Rhi/D3D12/D3D12Requirements.h
         src/Graphics/Rhi/D3D12/RhiCommandListD3D12.cpp

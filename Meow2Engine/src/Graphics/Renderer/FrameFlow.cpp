@@ -28,6 +28,12 @@ const char* formatName(Rhi::RhiFormat format)
             return "RGBA16F";
         case Rhi::RhiFormat::R32Float:
             return "R32F";
+        case Rhi::RhiFormat::R8Unorm:
+            return "R8";
+        case Rhi::RhiFormat::Rg16Float:
+            return "RG16F";
+        case Rhi::RhiFormat::Rg11b10Float:
+            return "RG11B10F";
         case Rhi::RhiFormat::D32Float:
             return "D32F";
         case Rhi::RhiFormat::Bc7Unorm:
@@ -64,6 +70,12 @@ const char* resourceStateName(Rhi::ResourceState state)
             return "indirect arguments";
         case Rhi::ResourceState::HostRead:
             return "CPU read";
+        case Rhi::ResourceState::AccelerationInput:
+            return "acceleration structure input";
+        case Rhi::ResourceState::AccelerationWrite:
+            return "acceleration structure build";
+        case Rhi::ResourceState::AccelerationRead:
+            return "acceleration structure read";
     }
     return "?";
 }

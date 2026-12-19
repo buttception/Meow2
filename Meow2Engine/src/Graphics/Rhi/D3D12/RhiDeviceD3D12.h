@@ -137,6 +137,18 @@ struct PipelineD3D12
     D3D_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST; ///< Set when a graphics pipeline is bound.
 };
 
+/// @brief An acceleration structure's D3D12 objects. Plain data.
+struct AccelerationStructureD3D12
+{
+    BufferHandle buffer{};  ///< The memory it lives in.
+    BufferHandle scratch{}; ///< Memory a build works in; a mesh's is freed after its one build.
+    std::uint64_t address = 0; ///< Its GPU address.
+    AccelerationStructureKind kind = AccelerationStructureKind::Mesh; ///< A mesh or a scene.
+    std::uint32_t vertexCount = 0;  ///< Mesh: positions.
+    std::uint32_t indexCount = 0;   ///< Mesh: indices.
+    std::uint32_t maxInstances = 0; ///< Scene: the most instances.
+};
+
 /// @brief Records into one ID3D12GraphicsCommandList7.
 /// @par Thread safety
 /// Not thread-safe.
@@ -185,6 +197,10 @@ public:
     void dispatchMesh(std::uint32_t x, std::uint32_t y, std::uint32_t z) override;
     void dispatchMeshIndirect(BufferHandle arguments, std::uint64_t offset) override;
     void fillBuffer(BufferHandle buffer, std::uint32_t value) override;
+    void buildMeshStructure(AccelerationStructureHandle structure, BufferHandle positions,
+                            BufferHandle indices) override;
+    void buildSceneStructure(AccelerationStructureHandle structure, BufferHandle instances,
+                             std::uint32_t count) override;
     void barrier(BufferHandle buffer, ResourceState from, ResourceState to) override;
     void barrier(TextureHandle texture, ResourceState from, ResourceState to) override;
     void barrier(IRhiSwapchain& swapchain) override;
@@ -218,6 +234,12 @@ private:
     /// @return The buffer side of the copy.
     [[nodiscard]] static D3D12_TEXTURE_COPY_LOCATION
     bufferFootprint(const TextureD3D12& texture, ID3D12Resource* buffer, std::uint32_t mipLevel, std::uint64_t offset);
+
+    /// @brief Records a build of a whole structure.
+    /// @param record The structure.
+    /// @param inputs What to build it from.
+    void build(const AccelerationStructureD3D12& record,
+               const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& inputs);
 
     RhiDeviceD3D12& m_device;
     ID3D12GraphicsCommandList7* m_list = nullptr;
@@ -287,6 +309,21 @@ public:
     void destroy(BufferHandle buffer) override;
     [[nodiscard]] std::span<std::byte> mappedMemory(BufferHandle buffer) override;
     [[nodiscard]] std::uint32_t bindlessIndex(BufferHandle buffer) override;
+    [[nodiscard]] Result<AccelerationStructureHandle>
+    createAccelerationStructure(const AccelerationStructureDesc& desc) override;
+    void destroy(AccelerationStructureHandle structure) override;
+    [[nodiscard]] std::uint32_t bindlessIndex(AccelerationStructureHandle structure) override;
+    [[nodiscard]] std::uint64_t accelerationStructureAddress(AccelerationStructureHandle structure) override;
+    [[nodiscard]] BufferHandle accelerationStructureBuffer(AccelerationStructureHandle structure) override;
+
+    /// @brief Looks up an acceleration structure.
+    /// @param handle The structure.
+    /// @return A copy of its record.
+    [[nodiscard]] AccelerationStructureD3D12 structure(AccelerationStructureHandle handle);
+
+    /// @brief Takes a mesh structure's building memory once its build is recorded, and frees it after the GPU is done.
+    /// @param handle The structure.
+    void releaseScratch(AccelerationStructureHandle handle);
     [[nodiscard]] std::uint32_t bindlessStorageIndex(BufferHandle buffer) override;
     [[nodiscard]] Result<TextureHandle> createTexture(const TextureDesc& desc) override;
     void destroy(TextureHandle texture) override;
@@ -517,6 +554,12 @@ private:
     /// @param index The slot.
     void writeSampler(const SamplerDesc& desc, std::uint32_t index);
 
+    /// @brief Creates a buffer; createBuffer() with a choice of usage.
+    /// @param desc         Size and memory type.
+    /// @param acceleration Whether it will hold an acceleration structure: its heap slot then describes the structure.
+    /// @return The handle, or an error.
+    [[nodiscard]] Result<BufferHandle> makeBuffer(const BufferDesc& desc, bool acceleration);
+
     /// @brief Creates a pipeline through the pipeline library, so a later run finds the driver's compiled code.
     /// @param name   A key for the library, from the description and the bytecode.
     /// @param create Creates the pipeline when the library doesn't have it.
@@ -584,6 +627,7 @@ private:
     HandlePool<TextureD3D12, TextureTag> m_textures;
     HandlePool<SamplerD3D12, SamplerTag> m_samplers;
     HandlePool<PipelineD3D12, PipelineTag> m_pipelines;
+    HandlePool<AccelerationStructureD3D12, AccelerationStructureTag> m_structures;
     DescriptorSlots m_resourceSlots;
     DescriptorSlots m_samplerSlots;
     DescriptorSlots m_rtvSlots;

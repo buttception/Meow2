@@ -98,6 +98,12 @@ DXGI_FORMAT d3d12Format(RhiFormat format)
             return DXGI_FORMAT_R16G16B16A16_FLOAT;
         case RhiFormat::R32Float:
             return DXGI_FORMAT_R32_FLOAT;
+        case RhiFormat::R8Unorm:
+            return DXGI_FORMAT_R8_UNORM;
+        case RhiFormat::Rg16Float:
+            return DXGI_FORMAT_R16G16_FLOAT;
+        case RhiFormat::Rg11b10Float:
+            return DXGI_FORMAT_R11G11B10_FLOAT;
         case RhiFormat::D32Float:
             return DXGI_FORMAT_R32_TYPELESS;
         case RhiFormat::Bc7Unorm:
@@ -300,9 +306,20 @@ void RhiDeviceD3D12::collectGarbage()
 
 Result<BufferHandle> RhiDeviceD3D12::createBuffer(const BufferDesc& desc)
 {
+    return makeBuffer(desc, false);
+}
+
+Result<BufferHandle> RhiDeviceD3D12::makeBuffer(const BufferDesc& desc, bool acceleration)
+{
     MEOW2_ASSERT(desc.size > 0, "A buffer needs a size");
     const Memory::MemTagScope tag{Memory::MemTag::Rhi};
     const bool writable = desc.memory == RhiMemory::GpuOnly; // upload and readback heaps can't have UAVs
+    D3D12_RESOURCE_FLAGS flags =
+        writable ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
+    if (acceleration)
+    {
+        flags |= D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;
+    }
     const D3D12_RESOURCE_DESC1 resourceDesc{.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
                                             .Alignment = 0,
                                             .Width = wordAligned(desc.size),
@@ -312,8 +329,7 @@ Result<BufferHandle> RhiDeviceD3D12::createBuffer(const BufferDesc& desc)
                                             .Format = DXGI_FORMAT_UNKNOWN,
                                             .SampleDesc = {.Count = 1, .Quality = 0},
                                             .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-                                            .Flags = writable ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
-                                                              : D3D12_RESOURCE_FLAG_NONE};
+                                            .Flags = flags};
     D3D12MA::ALLOCATION_DESC allocation{};
     allocation.HeapType = desc.memory == RhiMemory::Upload     ? D3D12_HEAP_TYPE_UPLOAD
                           : desc.memory == RhiMemory::Readback ? D3D12_HEAP_TYPE_READBACK
@@ -344,13 +360,25 @@ Result<BufferHandle> RhiDeviceD3D12::createBuffer(const BufferDesc& desc)
     bool slots = false;
     {
         const std::scoped_lock lock{m_resourceMutex};
-        slots =
-            m_resourceSlots.allocate(record.heapIndex) && (!writable || m_resourceSlots.allocate(record.storageIndex));
+        slots = m_resourceSlots.allocate(record.heapIndex) &&
+                (!writable || acceleration || m_resourceSlots.allocate(record.storageIndex));
     }
     if (!slots)
     {
         record.allocation->Release();
         return fail(ErrorCode::OutOfMemory, "The bindless heap is full");
+    }
+    if (acceleration)
+    {
+        // A structure's view has no resource, only its address.
+        const D3D12_SHADER_RESOURCE_VIEW_DESC view{
+            .Format = DXGI_FORMAT_UNKNOWN,
+            .ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE,
+            .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            .RaytracingAccelerationStructure = {.Location = record.resource->GetGPUVirtualAddress()}};
+        m_device->CreateShaderResourceView(nullptr, &view, m_resourceHeap.cpu(record.heapIndex));
+        const std::scoped_lock lock{m_resourceMutex};
+        return m_buffers.create(record);
     }
     const auto words = static_cast<UINT>(resourceDesc.Width / sizeof(std::uint32_t));
     const D3D12_SHADER_RESOURCE_VIEW_DESC srv{

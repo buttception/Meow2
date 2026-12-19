@@ -24,6 +24,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -50,6 +51,7 @@ constexpr std::string_view c_textureShader = "01a1b5e2-3c11-8000-80a4-7b19d2e6c0
 constexpr std::string_view c_probeShader = "01a1b158-0216-8000-808e-12fd3223a2ac";
 constexpr std::string_view c_statesShader = "01a1b5e2-3c13-8000-80a4-7b19d2e6c054";  // RhiStates.hlsl
 constexpr std::string_view c_storageShader = "01a1b5e2-3c15-8000-80a4-7b19d2e6c056"; // RhiStorage.hlsl
+constexpr std::string_view c_raysShader = "01a1b5e2-3c22-8000-80a4-7b19d2e6c063";    // RhiRays.hlsl
 constexpr std::uint32_t c_targetSize = 64;
 
 /// @brief What BindlessTriangle.hlsl reads from the heap.
@@ -1164,5 +1166,156 @@ TEST_F(MeshShaderTest, DispatchesFromABuffer)
     m_device->destroy(arguments);
     m_device->destroy(readback);
     EXPECT_EQ(m_device->validationErrorCount(), 0U);
+}
+
+namespace
+{
+/// @brief One square (two triangles) in an acceleration structure, instances of it in a scene, and rays at them.
+class RayQueryTest : public RhiDrawTest
+{
+protected:
+    static constexpr std::uint32_t c_grid = 8; ///< Rays per side (RhiRays.hlsl).
+
+    void SetUp() override
+    {
+        RhiDrawTest::SetUp();
+        if (!m_device->adapter().rayQueries)
+        {
+            GTEST_SKIP() << "this GPU has no ray queries";
+        }
+        // A square over x, y in 0..1, at z = 0.
+        constexpr std::array<float, 12> c_positions{0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0};
+        constexpr std::array<std::uint32_t, 6> c_indices{0, 1, 2, 0, 2, 3};
+        m_positions = makeBuffer(sizeof(c_positions), RhiMemory::Upload);
+        m_indices = makeBuffer(sizeof(c_indices), RhiMemory::Upload);
+        std::memcpy(m_device->mappedMemory(m_positions).data(), c_positions.data(), sizeof(c_positions));
+        std::memcpy(m_device->mappedMemory(m_indices).data(), c_indices.data(), sizeof(c_indices));
+        m_mesh = makeStructure({.vertexCount = 4, .indexCount = 6, .name = "Square"});
+        m_scene = makeStructure({.kind = AccelerationStructureKind::Scene, .maxInstances = 4, .name = "Scene"});
+        m_results = makeBuffer(sizeof(std::uint32_t) * c_grid * c_grid, RhiMemory::GpuOnly);
+        m_readback = makeBuffer(sizeof(std::uint32_t) * c_grid * c_grid, RhiMemory::Readback);
+        const std::vector<std::byte> code = bytecode(c_raysShader, "csTrace");
+        Result<PipelineHandle> trace =
+            m_device->createComputePipeline({.code = code, .entry = "csTrace", .name = "Trace"});
+        ASSERT_TRUE(trace) << trace.error().message;
+        m_trace = *trace;
+        runFrame(
+            [this](IRhiCommandList& list)
+            {
+                const BufferHandle mesh = m_device->accelerationStructureBuffer(m_mesh);
+                list.buildMeshStructure(m_mesh, m_positions, m_indices);
+                list.barrier(mesh, ResourceState::AccelerationWrite, ResourceState::AccelerationRead);
+            });
+    }
+
+    void TearDown() override
+    {
+        if (m_trace.isSet())
+        {
+            for (const BufferHandle buffer : {m_positions, m_indices, m_results, m_readback})
+            {
+                m_device->destroy(buffer);
+            }
+            m_device->destroy(m_scene);
+            m_device->destroy(m_mesh);
+            m_device->destroy(m_trace);
+            EXPECT_EQ(m_device->validationErrorCount(), 0U);
+        }
+    }
+
+    AccelerationStructureHandle makeStructure(const AccelerationStructureDesc& desc)
+    {
+        Result<AccelerationStructureHandle> made = m_device->createAccelerationStructure(desc);
+        EXPECT_TRUE(made) << made.error().message;
+        return *made;
+    }
+
+    /// @brief An instance of the square, moved.
+    RayInstance squareAt(float x, float y, std::uint32_t id, std::uint32_t flags = 0)
+    {
+        return {.transform = {1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, 0},
+                .idAndMask = id | 0xFF000000U,
+                .offsetAndFlags = flags << 24U,
+                .mesh = m_device->accelerationStructureAddress(m_mesh)};
+    }
+
+    /// @brief Builds the scene, traces the grid and returns what each ray hit: id + 1, or 0.
+    std::array<std::uint32_t, c_grid * c_grid> trace(std::span<const RayInstance> instances)
+    {
+        const BufferHandle records = makeBuffer(instances.size_bytes(), RhiMemory::Upload);
+        std::memcpy(m_device->mappedMemory(records).data(), instances.data(), instances.size_bytes());
+        runFrame(
+            [&](IRhiCommandList& list)
+            {
+                const BufferHandle scene = m_device->accelerationStructureBuffer(m_scene);
+                list.barrier(scene, ResourceState::AccelerationRead, ResourceState::AccelerationWrite);
+                list.buildSceneStructure(m_scene, records, static_cast<std::uint32_t>(instances.size()));
+                list.barrier(scene, ResourceState::AccelerationWrite, ResourceState::AccelerationRead);
+                list.setPipeline(m_trace);
+                list.setPushConstants({.instance = m_device->bindlessStorageIndex(m_results),
+                                       .userData = m_device->bindlessIndex(m_scene)});
+                list.dispatch(1);
+                list.barrier(m_results, ResourceState::ShaderWrite, ResourceState::CopySource);
+                list.copyBuffer(m_results, m_readback, sizeof(std::uint32_t) * c_grid * c_grid);
+                list.barrier(m_readback, ResourceState::CopyTarget, ResourceState::HostRead);
+            });
+        m_device->destroy(records);
+        std::array<std::uint32_t, c_grid * c_grid> hits{};
+        std::memcpy(hits.data(), m_device->mappedMemory(m_readback).data(), sizeof(hits));
+        return hits;
+    }
+
+    BufferHandle m_positions;
+    BufferHandle m_indices;
+    BufferHandle m_results;
+    BufferHandle m_readback;
+    AccelerationStructureHandle m_mesh;
+    AccelerationStructureHandle m_scene;
+    PipelineHandle m_trace;
+};
+} // namespace
+
+TEST_F(RayQueryTest, FindsTheInstancesInFrontOfEachRay)
+{
+    // One square over the lower left quarter, one over the upper right.
+    const std::array<RayInstance, 2> c_instances{squareAt(-1, -1, 4), squareAt(0, 0, 9)};
+    const std::array<std::uint32_t, c_grid * c_grid> hits = trace(c_instances);
+    for (std::uint32_t y = 0; y < c_grid; ++y)
+    {
+        for (std::uint32_t x = 0; x < c_grid; ++x)
+        {
+            const bool left = x < c_grid / 2;
+            const bool low = y < c_grid / 2;
+            const std::uint32_t expected = left && low ? 5U : !left && !low ? 10U : 0U;
+            EXPECT_EQ(hits[y * c_grid + x], expected) << "ray " << x << ", " << y;
+        }
+    }
+}
+
+TEST_F(RayQueryTest, RebuildsTheSceneAndKeepsTheMesh)
+{
+    trace(std::array{squareAt(-1, -1, 0)});
+    const std::array<std::uint32_t, c_grid * c_grid> hits = trace(std::array{squareAt(0, -1, 0)});
+    EXPECT_EQ(hits[0], 0U) << "it moved away";
+    EXPECT_EQ(hits[c_grid - 1], 1U) << "and is here now";
+}
+
+TEST_F(RayQueryTest, SkipsMaskedAndSeeThroughInstances)
+{
+    RayInstance masked = squareAt(-1, -1, 0);
+    masked.idAndMask = 0;
+    const std::array<std::uint32_t, c_grid * c_grid> hits =
+        trace(std::array{masked, squareAt(0, 0, 1, c_rayInstanceNonOpaque), RayInstance{}});
+    EXPECT_TRUE(std::ranges::all_of(hits, [](std::uint32_t hit) { return hit == 0; }));
+}
+
+TEST_F(RayQueryTest, StaleHandlesAreHarmless)
+{
+    const AccelerationStructureHandle gone = makeStructure({.vertexCount = 4, .indexCount = 6, .name = "Gone"});
+    m_device->destroy(gone);
+    m_device->destroy(gone);
+    EXPECT_EQ(m_device->bindlessIndex(gone), c_invalidBindlessIndex);
+    EXPECT_EQ(m_device->accelerationStructureAddress(gone), 0U);
+    EXPECT_FALSE(m_device->accelerationStructureBuffer(gone).isSet());
 }
 } // namespace Meow2::Rhi

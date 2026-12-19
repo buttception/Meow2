@@ -461,6 +461,41 @@ Result<void> RhiDeviceVulkan::createDevice(const RhiDeviceDesc& desc)
     MEOW2_LOG_INFO(m_log, "Mesh shaders: {}",
                    m_adapter.meshShaders ? "yes" : "no (scenes draw through the indirect path)");
 
+    // Ray queries, for ray-traced shadows: acceleration structures plus tracing from any shader stage. The structures
+    // must also be allowed in an update-after-bind heap; createBindless() checks that they can share its slots.
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    VkPhysicalDeviceRayQueryFeaturesKHR rayQuery{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    if (hasExtension(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && hasExtension(VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
+        hasExtension(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME))
+    {
+        acceleration.pNext = &rayQuery;
+        VkPhysicalDeviceFeatures2 query{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &acceleration};
+        vkGetPhysicalDeviceFeatures2(m_physicalDevice, &query);
+        m_adapter.rayQueries = acceleration.accelerationStructure != VK_FALSE && rayQuery.rayQuery != VK_FALSE &&
+                               acceleration.descriptorBindingAccelerationStructureUpdateAfterBind != VK_FALSE;
+    }
+    if (m_adapter.rayQueries)
+    {
+        extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+        extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+        extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME); // the first one depends on it
+        rayQuery = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR,
+                    .pNext = features.core.pNext,
+                    .rayQuery = VK_TRUE};
+        acceleration = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR,
+                        .pNext = &rayQuery,
+                        .accelerationStructure = VK_TRUE,
+                        .descriptorBindingAccelerationStructureUpdateAfterBind = VK_TRUE};
+        features.core.pNext = &acceleration;
+        VkPhysicalDeviceAccelerationStructurePropertiesKHR limits{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+        VkPhysicalDeviceProperties2 properties{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+                                               .pNext = &limits};
+        vkGetPhysicalDeviceProperties2(m_physicalDevice, &properties);
+        m_scratchAlignment = limits.minAccelerationStructureScratchOffsetAlignment;
+    }
+
     const float priority = 1.0F;
     const VkDeviceQueueCreateInfo queue{.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
                                         .queueFamilyIndex = m_queueFamily,

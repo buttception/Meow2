@@ -55,6 +55,16 @@ VulkanState vulkanState(ResourceState state, bool meshShaders)
                     VK_IMAGE_LAYOUT_UNDEFINED};
         case ResourceState::HostRead:
             return {VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT, VK_IMAGE_LAYOUT_UNDEFINED};
+        case ResourceState::AccelerationInput:
+            return {VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_SHADER_READ_BIT,
+                    VK_IMAGE_LAYOUT_UNDEFINED};
+        case ResourceState::AccelerationWrite:
+            return {VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                    VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                    VK_IMAGE_LAYOUT_UNDEFINED};
+        case ResourceState::AccelerationRead:
+            return {c_shaders | VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                    VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR, VK_IMAGE_LAYOUT_UNDEFINED};
     }
     return {};
 }

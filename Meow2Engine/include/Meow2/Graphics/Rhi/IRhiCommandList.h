@@ -126,6 +126,24 @@ public:
     /// @param z Thread groups along Z.
     virtual void dispatch(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1) = 0;
 
+    /// @brief Builds a mesh structure from triangles. Once per structure: its building memory is freed afterwards.
+    /// @param structure The structure; its buffer in ResourceState::AccelerationWrite. Any state is fine the first time.
+    /// @param positions AccelerationStructureDesc::vertexCount positions, three floats each, tightly packed; an Upload
+    ///                  buffer, or in ResourceState::AccelerationInput.
+    /// @param indices   AccelerationStructureDesc::indexCount 32-bit indices; the same.
+    /// @pre Outside beginRendering() (asserted).
+    virtual void buildMeshStructure(AccelerationStructureHandle structure, BufferHandle positions,
+                                    BufferHandle indices) = 0;
+
+    /// @brief Builds a scene structure from instance records, replacing what it held.
+    /// @param structure The structure; its buffer in ResourceState::AccelerationWrite, and every mesh structure it uses
+    ///                  in ResourceState::AccelerationRead.
+    /// @param instances RayInstance records; an Upload buffer, or in ResourceState::AccelerationInput.
+    /// @param count     How many; at most AccelerationStructureDesc::maxInstances (asserted).
+    /// @pre Outside beginRendering() (asserted).
+    virtual void buildSceneStructure(AccelerationStructureHandle structure, BufferHandle instances,
+                                     std::uint32_t count) = 0;
+
     /// @brief Makes earlier work on a buffer finish before later work on it starts.
     /// @param buffer The buffer.
     /// @param from   What it was used for.

@@ -82,6 +82,19 @@ struct PipelineVulkan
     VkPipelineBindPoint bindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS; ///< Graphics or compute.
 };
 
+/// @brief An acceleration structure's Vulkan objects. Plain data.
+struct AccelerationStructureVulkan
+{
+    VkAccelerationStructureKHR structure = VK_NULL_HANDLE; ///< The structure.
+    BufferHandle buffer{};  ///< The memory it lives in.
+    BufferHandle scratch{}; ///< Memory a build works in; a mesh's is freed after its one build.
+    std::uint64_t address = 0; ///< Its GPU address.
+    AccelerationStructureKind kind = AccelerationStructureKind::Mesh; ///< A mesh or a scene.
+    std::uint32_t vertexCount = 0;  ///< Mesh: positions.
+    std::uint32_t indexCount = 0;   ///< Mesh: indices.
+    std::uint32_t maxInstances = 0; ///< Scene: the most instances.
+};
+
 /// @brief Hands out slots of a descriptor heap and takes them back. Plain bookkeeping; the device locks around it.
 /// @par Thread safety
 /// Not thread-safe.
@@ -155,6 +168,10 @@ public:
     void dispatchMesh(std::uint32_t x, std::uint32_t y, std::uint32_t z) override;
     void dispatchMeshIndirect(BufferHandle arguments, std::uint64_t offset) override;
     void fillBuffer(BufferHandle buffer, std::uint32_t value) override;
+    void buildMeshStructure(AccelerationStructureHandle structure, BufferHandle positions,
+                            BufferHandle indices) override;
+    void buildSceneStructure(AccelerationStructureHandle structure, BufferHandle instances,
+                             std::uint32_t count) override;
     void barrier(BufferHandle buffer, ResourceState from, ResourceState to) override;
     void barrier(TextureHandle texture, ResourceState from, ResourceState to) override;
     void barrier(IRhiSwapchain& swapchain) override;
@@ -172,6 +189,13 @@ private:
     /// @param extent The targets' size.
     void startRendering(std::span<const VkRenderingAttachmentInfo> colors, const VkRenderingAttachmentInfo* depth,
                         VkExtent2D extent);
+
+    /// @brief Records a build of a whole structure.
+    /// @param record   The structure.
+    /// @param geometry Its triangles or instances.
+    /// @param count    How many of them.
+    void build(const AccelerationStructureVulkan& record, const VkAccelerationStructureGeometryKHR& geometry,
+               std::uint32_t count);
 
     RhiDeviceVulkan& m_device;
     VkCommandBuffer m_commandBuffer = VK_NULL_HANDLE;
@@ -237,6 +261,28 @@ public:
     void destroy(BufferHandle buffer) override;
     [[nodiscard]] std::span<std::byte> mappedMemory(BufferHandle buffer) override;
     [[nodiscard]] std::uint32_t bindlessIndex(BufferHandle buffer) override;
+    [[nodiscard]] Result<AccelerationStructureHandle>
+    createAccelerationStructure(const AccelerationStructureDesc& desc) override;
+    void destroy(AccelerationStructureHandle structure) override;
+    [[nodiscard]] std::uint32_t bindlessIndex(AccelerationStructureHandle structure) override;
+    [[nodiscard]] std::uint64_t accelerationStructureAddress(AccelerationStructureHandle structure) override;
+    [[nodiscard]] BufferHandle accelerationStructureBuffer(AccelerationStructureHandle structure) override;
+
+    /// @brief Looks up an acceleration structure.
+    /// @param handle The structure.
+    /// @return A copy of its record.
+    [[nodiscard]] AccelerationStructureVulkan structure(AccelerationStructureHandle handle);
+
+    /// @brief Takes a mesh structure's building memory once its build is recorded, and frees it after the GPU is done.
+    /// @param handle The structure.
+    void releaseScratch(AccelerationStructureHandle handle);
+
+    /// @brief What an acceleration structure build's scratch address must be a multiple of.
+    /// @return The alignment in bytes.
+    [[nodiscard]] std::uint32_t scratchAlignment() const
+    {
+        return m_scratchAlignment;
+    }
     [[nodiscard]] std::uint32_t bindlessStorageIndex(BufferHandle buffer) override
     {
         return bindlessIndex(buffer); // one storage-buffer descriptor serves reads and writes
@@ -437,6 +483,12 @@ private:
     /// @param type  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE or VK_DESCRIPTOR_TYPE_STORAGE_IMAGE.
     void writeImageDescriptor(std::uint32_t index, VkImageView view, VkDescriptorType type);
 
+    /// @brief Creates a buffer; createBuffer() with a choice of usage.
+    /// @param desc         Size and memory type.
+    /// @param acceleration Whether it will hold an acceleration structure: its heap slot then describes the structure.
+    /// @return The handle, or an error.
+    [[nodiscard]] Result<BufferHandle> makeBuffer(const BufferDesc& desc, bool acceleration);
+
     /// @brief Creates a sampler object and its heap slot.
     /// @param desc The settings.
     /// @return The record, or an error.
@@ -459,6 +511,7 @@ private:
     bool m_deviceFault = false; ///< VK_EXT_device_fault is enabled.
     std::atomic<bool> m_lost{false};
     float m_maxAnisotropy = 1.0F;
+    std::uint32_t m_scratchAlignment = 1; ///< For acceleration structure builds; set with ray queries.
     RhiCommandListVulkan m_commandList;
     std::vector<RhiSwapchainVulkan*> m_acquired;
     std::uint32_t m_swapchainCount = 0;
@@ -481,6 +534,7 @@ private:
     HandlePool<TextureVulkan, TextureTag> m_textures;
     HandlePool<SamplerVulkan, SamplerTag> m_samplers;
     HandlePool<PipelineVulkan, PipelineTag> m_pipelines;
+    HandlePool<AccelerationStructureVulkan, AccelerationStructureTag> m_structures;
     HeapIndexAllocator m_resourceSlots;
     HeapIndexAllocator m_samplerSlots;
     std::vector<PendingDestroy> m_pendingDestroys;
