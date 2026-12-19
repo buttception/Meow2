@@ -247,7 +247,9 @@ void addLight(Scene::Scene& scene, Scene::TransformHierarchy& hierarchy, const A
         light.innerAngle = Math::toDegrees(imported.innerAngle);
         light.outerAngle = Math::toDegrees(imported.outerAngle);
         entity = scene.create(imported.name.empty() ? "Spot light" : imported.name);
-        hierarchy.add(entity, Math::Transform{.rotation = Math::fromEuler(Math::Vec3{0.0F, Math::c_pi, 0.0F})}, node);
+        hierarchy.add(entity,
+                      Math::Transform{.position = {}, .rotation = Math::fromEuler(Math::Vec3{0.0F, Math::c_pi, 0.0F})},
+                      node);
     }
     scene.registry().emplace<Scene::Light>(entity, light);
 }
