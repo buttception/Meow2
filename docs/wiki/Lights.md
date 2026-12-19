@@ -39,12 +39,13 @@ Not yet: shadows from sprites, and blended surfaces as casters (glass lets light
 
 ### Ray-traced shadows
 
-Scene settings → `rayTracedShadows` traces shadows with rays instead of looking them up in maps. Edges are soft for the right reason, small things keep their contact shadows, and there's no resolution to run out of. It's off by default.
+Scene settings → `rayTracedShadows` traces shadows with rays instead of looking them up in maps. Edges are soft for the right reason, shadows join what casts them, and there's no map resolution to run out of. It's off by default.
 
 - **What is traced:** the sun, and the four lights with shadows that are largest on screen. Other lights keep their maps, and so do see-through surfaces and everything in forward shading.
 - **What it needs:** a GPU with ray queries (NVIDIA RTX, AMD RX 6000, Intel Arc, or newer) and deferred shading. Elsewhere the setting does nothing and the maps are used, so a scene can have it on for every player.
 - **Softness** comes from the same `sunSize` and `size` as before. At 0 the edge is sharp.
 - **Movement:** the result gathers over several frames, so a very soft shadow can take a moment to settle after something moves.
+- **Very thin shadows** blur: the denoiser averages neighbouring pixels, so a row of shadows only a few pixels wide on screen turns into an even grey.
 - **Cut-out materials** (leaves, fences) let light through their holes.
 - **Memory:** per viewport about 17 bytes per pixel for each traced light (36 MB at 1080p), plus the scene's ray-tracing structures.
 - **Over MCP and in files** it's the `Environment` setting's field; Meow2Renderer has it as RAY-TRACED SHADOWS in the Stats window. Scenes saved before it open with it off.
@@ -112,6 +113,7 @@ From a point near a shadow's edge, part of the lamp is visible: that's the **pen
 1. **The structures.** A GPU finds what a ray hits through a tree of boxes, an *acceleration structure*. There are two levels: one per mesh, built once when the mesh is first needed, and one for the scene that places the meshes, built again only in frames where an instance, mesh or material changed. Its records are written in compute out of the GPU instance buffer, so the CPU doesn't go through the instances ([Rhi](Rhi.md#ray-queries)).
 2. **One ray per pixel and light** (`csTrace`), towards a random point of the sun's disc or of the lamp's sphere. Near a shadow's edge some rays arrive and some don't, in the proportion of the lamp that can be seen. That's the penumbra, as noise. Each answer is one bit.
 3. **Earlier frames** (`csClassify`). The G-buffer's *motion vectors* say where each pixel's surface was last frame. If it was visible there, that frame's result is blended in, so a still picture gathers many rays per pixel. If the result differs too much from what the rays around it now say, the old one is dropped; that's what keeps moving shadows from leaving trails. Tiles that are wholly lit or wholly dark are marked, and skipped by the blurs.
+   "Motion" is that of the nearest surface in a 2 × 2 block, read from the textures: AMD's header asks neighbouring threads instead, but counts them differently from shader model 6.6.
 4. **Three blurs** (`csFilter0` to `2`), each reaching twice as far as the one before, wider where the result varies more, and never across a depth or normal edge.
 5. **Lighting** reads the result instead of the map. `LightData.shadow.z` says which result is a light's, if it has one.
 

@@ -385,7 +385,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - **Lights and shadows** (owner request 2026-12-18), planned as four PRs:
   - ✅ **PR 1 Lights, tiled rendering and automatic exposure** — #300 / PR #301: the `Light` component (point, spot) in the editor, scripts, MCP and glTF files; tiled light culling for deferred, forward (Forward+) and blended surfaces; exposure from a luminance histogram
   - ✅ **PR 2 Shadow maps with soft penumbras** — #302 / PR #303: spot and point light shadows in one atlas, static casters cached; penumbras that widen with distance (PCSS), for the sun too
-  - ✅ **PR 3 Ray-traced shadows** — #304 / PR #PRNUM: ray queries on both backends, for the sun and the four lights largest on screen, denoised with AMD's FidelityFX shadow denoiser (owner decision 2026-12-19); the shadow maps stay as the fallback and for forward and blended surfaces; motion vectors in the G-buffer
+  - ✅ **PR 3 Ray-traced shadows** — #304 / PR #305: ray queries on both backends, for the sun and the four lights largest on screen, denoised with AMD's FidelityFX shadow denoiser (owner decision 2026-12-19); the shadow maps stay as the fallback and for forward and blended surfaces; motion vectors in the G-buffer
   - **PR 4 DDGI**: our own probe-based indirect light
   - Later: FSR and DLSS behind one upscaler step (approval needed)
 - **More shadows** (cascaded sun shadows with a static cache are in M6, #203): shadow casters through the meshlet path, hardware comparison samplers, virtual shadow maps if needed
@@ -471,4 +471,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-18 — M13 done (0.14.0): Windows installers for exported games, built with WiX (#298 / PR #299).
 - 2026-12-18 — M14: lights and shadows planned as four PRs (owner decisions: tiled deferred and Forward+, automatic exposure, soft penumbras, ray-traced shadows, DDGI; FSR and DLSS later); PR 1 done (#300 / PR #301).
 - 2026-12-19 — M14 PR 2: point and spot shadow maps in one atlas, and penumbras that widen with distance (#302 / PR #303).
-- 2026-12-19 — M14 PR 3: ray-traced shadows with AMD's denoiser, and motion vectors (#304 / PR #PRNUM).
+- 2026-12-19 — M14 PR 3: ray-traced shadows with AMD's denoiser, and motion vectors (#304 / PR #305).
