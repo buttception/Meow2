@@ -125,7 +125,7 @@ A compute pass (`AutoExposure.hlsl`) counts the scene's pixels in 256 bins by th
 | `RhiGpu*.GpuSceneTest.LocalShadowsAreCached` | maps drawn again only for a changed light or a caster in reach |
 | `RhiGpu*.GpuSceneTest.PenumbraWidensWithDistance` | softer farther from the caster, for a lamp and the sun; sharp without a size |
 | `Renderer.AutoExposure.*`, `EditorGpu.EditorRendererTest.AutomaticExposureAdapts` | the average without extremes, limits, the same speed at any frame rate; dim and bright scenes end up alike, 2D scenes untouched |
-| `Assets.GltfImporterTest.ImportsLights`, `Scene.SceneFileTest.LightsAndAutomaticExposure`, `.OldLightsCastNoShadowsAndTheSunStaysSharp` | files, old ones too |
+| `Assets.GltfImporterTest.ImportsLights`, `Assets.SceneFileTest.LightsAndAutomaticExposure`, `.OldLightsCastNoShadowsAndTheSunStaysSharp` | files, old ones too |
 | `Editor.LightIcons.*`, `Editor.EntityIconsTest.LightCommands` | icons, `light.create` with undo |
 | `Scripting.LuaScriptTest.ChangesLights`, `Scripting.CSharpScriptTest.ChangesLights` | scripts |
 
