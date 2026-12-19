@@ -126,11 +126,11 @@ protected:
         m_scene->setLighting({.sunDirection = {0.4F, 0.8F, -0.6F}});
         ASSERT_TRUE(m_scene->addMesh(makeCube()));
 
-        Result<std::unique_ptr<OffscreenTarget>> target = OffscreenTarget::create(m_render->device(), c_size, c_size);
+        Result<std::unique_ptr<OffscreenTarget>> target = OffscreenTarget::create(m_render->device(), m_size, m_size);
         ASSERT_TRUE(target) << target.error().message;
         m_target = std::move(*target);
-        Result<Rhi::TextureHandle> depth = m_render->device().createTexture({.width = c_size,
-                                                                             .height = c_size,
+        Result<Rhi::TextureHandle> depth = m_render->device().createTexture({.width = m_size,
+                                                                             .height = m_size,
                                                                              .format = Rhi::RhiFormat::D32Float,
                                                                              .renderTarget = true,
                                                                              .name = "Depth"});
@@ -174,7 +174,7 @@ protected:
         frame.view = matrices.view;
         frame.projection = matrices.projection;
         frame.viewProjection = matrices.viewProjection;
-        constexpr auto c_side = static_cast<float>(c_size);
+        const auto c_side = static_cast<float>(m_size);
         frame.viewport = {c_side, c_side, 1.0F / c_side, 1.0F / c_side}; // the light tiles cover it
         if (m_sky)
         {
@@ -266,7 +266,7 @@ protected:
     /// @brief The target's pixels after the last runFrame(), RGBA8.
     [[nodiscard]] std::vector<std::uint8_t> image() const
     {
-        std::vector<std::uint8_t> pixels(std::size_t{c_size} * c_size * 4);
+        std::vector<std::uint8_t> pixels(std::size_t{m_size} * m_size * 4);
         std::memcpy(pixels.data(), m_target->pixels().data(), pixels.size());
         return pixels;
     }
@@ -274,10 +274,11 @@ protected:
     [[nodiscard]] std::array<std::uint8_t, 4> pixelAt(std::uint32_t x, std::uint32_t y) const
     {
         std::array<std::uint8_t, 4> pixel{};
-        std::memcpy(pixel.data(), m_target->pixels().data() + (std::size_t{y} * c_size + x) * 4, 4);
+        std::memcpy(pixel.data(), m_target->pixels().data() + (std::size_t{y} * m_size + x) * 4, 4);
         return pixel;
     }
 
+    std::uint32_t m_size = c_size; ///< The target's width and height in pixels; set it before makeScene().
     bool m_meshlets = false;     ///< The meshlet path; off by default, since most tests check the indirect draw counts.
     bool m_withShadows = false;  ///< Give the scene the sun's shadow (shaders/Shadows.hlsl).
     bool m_withRays = false;     ///< Give the scene ray-traced shadows (shaders/RayShadows.hlsl).
@@ -1036,7 +1037,7 @@ InstanceDesc placed(const Math::Vec3& position, const Math::Vec3& scale, bool mo
 const Math::Quat c_lookingDown = Math::lookRotation({0.0F, -0.45F, 1.0F});
 
 /// @brief The pixel a world point lands on, for that camera.
-std::array<std::uint32_t, 2> pixelOf(const Math::Vec3& world)
+std::array<std::uint32_t, 2> pixelOf(const Math::Vec3& world, std::uint32_t size = c_size)
 {
     using namespace DirectX;
     Math::Transform camera;
@@ -1046,8 +1047,7 @@ std::array<std::uint32_t, 2> pixelOf(const Math::Vec3& world)
         XMVector4Transform(XMVectorSetW(Math::load(world), 1.0F), Math::load(matrices.viewProjection));
     const float x = XMVectorGetX(clip) / XMVectorGetW(clip);
     const float y = XMVectorGetY(clip) / XMVectorGetW(clip);
-    return {static_cast<std::uint32_t>((x * 0.5F + 0.5F) * c_size),
-            static_cast<std::uint32_t>((0.5F - y * 0.5F) * c_size)};
+    return {static_cast<std::uint32_t>((x * 0.5F + 0.5F) * size), static_cast<std::uint32_t>((0.5F - y * 0.5F) * size)};
 }
 
 /// @brief The ground's top is at y = -1.45: a slab 8 m across, 0.1 m thick, centred 6 m ahead.
@@ -1579,6 +1579,7 @@ protected:
         m_withShadows = true;
         m_withDeferred = true;
         m_withRays = true;
+        m_size = 512; // the denoiser's blurs reach a few pixels, which must be short next to the shadows
         makeScene(capacity);
         if (HasFatalFailure())
         {
@@ -1611,7 +1612,7 @@ protected:
     /// @brief R + G + B of the pixel a world point lands on.
     [[nodiscard]] int brightnessAt(const Math::Vec3& world) const
     {
-        const auto at = pixelOf(world);
+        const auto at = pixelOf(world, m_size);
         const auto pixel = pixelAt(at[0], at[1]);
         return pixel[0] + pixel[1] + pixel[2];
     }
@@ -1678,13 +1679,16 @@ TEST_F(RayShadowTest, CutOutAndBlendedSurfacesLetLightThrough)
     {
         return;
     }
+    const Result<std::uint32_t> plain = m_scene->addMaterial({}); // the ground's
     const Result<std::uint32_t> solid =
         m_scene->addMaterial({.baseColorFactor = {1.0F, 1.0F, 1.0F, 0.9F}, .alphaMask = true});
     const Result<std::uint32_t> cutOut =
         m_scene->addMaterial({.baseColorFactor = {1.0F, 1.0F, 1.0F, 0.1F}, .alphaMask = true});
     const Result<std::uint32_t> blended =
         m_scene->addMaterial({.baseColorFactor = {1.0F, 1.0F, 1.0F, 0.0F}, .blend = true});
-    ASSERT_TRUE(solid && cutOut && blended);
+    ASSERT_TRUE(plain && solid && cutOut && blended);
+    InstanceDesc floor = ground();
+    floor.material = *plain;
     const Math::Vec3 under{0.0F, c_groundTop, 5.6F};
     const Math::Vec3 beside{2.5F, c_groundTop, 5.6F};
     InstanceDesc box = placed({0.0F, 0.0F, 6.0F}, {1.0F, 1.0F, 1.0F});
@@ -1692,8 +1696,9 @@ TEST_F(RayShadowTest, CutOutAndBlendedSurfacesLetLightThrough)
     {
         SCOPED_TRACE(material);
         box.material = material;
-        m_scene->setInstances(std::vector{ground(), box});
+        m_scene->setInstances(std::vector{floor, box});
         runFrames(6);
+        EXPECT_GT(brightnessAt(beside), 60) << "the ground is there";
         if (shadows)
         {
             EXPECT_LT(brightnessAt(under) * 10, brightnessAt(beside) * 7);

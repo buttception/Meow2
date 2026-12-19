@@ -216,10 +216,26 @@ float FFX_DNSR_Shadows_ReadPreviousDepth(int2 pixel)
     return depth.Load(int3(pixel, 0));
 }
 
+/// The motion of the nearest surface in the pixel's 2 x 2 block, so a moving object's edge takes its history along. The
+/// header would ask the neighbouring threads (QuadReadAcross), but it numbers threads differently from shader model 6.6's
+/// quads, and on Vulkan that needs an extension: so we read the textures, and its own search (below) finds only itself.
 float2 FFX_DNSR_Shadows_ReadVelocity(int2 pixel)
 {
     const Texture2D<float2> motion = ResourceDescriptorHeap[g_rays.motion];
-    return motion.Load(int3(pixel, 0));
+    const int2 corner = pixel & ~1;
+    int2 nearest = pixel;
+    float nearestDepth = loadDepth(pixel);
+    for (int i = 0; i < 4; ++i)
+    {
+        const int2 at = min(corner + int2(i & 1, i >> 1), viewSize() - 1);
+        const float depth = loadDepth(at);
+        if (depth > nearestDepth) // reversed Z
+        {
+            nearestDepth = depth;
+            nearest = at;
+        }
+    }
+    return motion.Load(int3(nearest, 0));
 }
 
 float3 FFX_DNSR_Shadows_ReadPreviousMomentsBuffer(int2 pixel)
@@ -279,7 +295,11 @@ float2 FFX_DNSR_Shadows_ReadInput(int2 pixel)
 
 // Both headers define this function, for shaders that include one of them: one copy gets another name.
 #define FFX_DNSR_Shadows_GetLinearDepth FFX_DNSR_Shadows_GetLinearDepthClassify
+#define QuadReadAcrossX(value) (value) // see ReadVelocity
+#define QuadReadAcrossY(value) (value)
 #include "../external/ffx-shadows-dnsr/ffx_denoiser_shadows_tileclassification.h"
+#undef QuadReadAcrossX
+#undef QuadReadAcrossY
 #undef FFX_DNSR_Shadows_GetLinearDepth
 #include "../external/ffx-shadows-dnsr/ffx_denoiser_shadows_filter.h"
 

@@ -139,7 +139,8 @@ Result<AccelerationStructureHandle> RhiDeviceVulkan::createAccelerationStructure
         .accelerationStructure = record.structure};
     record.address = vkGetAccelerationStructureDeviceAddressKHR(m_device, &addressInfo);
 
-    // The buffer's slot describes the structure in it: nothing reads such a buffer any other way.
+    // A scene's buffer slot describes the structure in it: nothing reads such a buffer any other way. Shaders never see
+    // a mesh's structure, and Vulkan allows no descriptor of one.
     const VkWriteDescriptorSetAccelerationStructureKHR structureWrite{
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
         .accelerationStructureCount = 1,
@@ -151,7 +152,10 @@ Result<AccelerationStructureHandle> RhiDeviceVulkan::createAccelerationStructure
                                      .dstArrayElement = storageRecord.heapIndex,
                                      .descriptorCount = 1,
                                      .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR};
-    vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+    if (!mesh)
+    {
+        vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+    }
 
     const std::scoped_lock lock{m_resourceMutex};
     return m_structures.create(record);
