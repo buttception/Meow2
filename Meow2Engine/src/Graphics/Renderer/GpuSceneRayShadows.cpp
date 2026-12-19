@@ -330,9 +330,10 @@ void GpuScene::chooseRayLights(View& view, const Shader::FrameConstants& constan
     }
     RaySlot& sun = rays.tracedLights[0];
     sun.active = m_shadowSettings.enabled && constants.sunDirection.w > 0.0F;
-    sun.light = {.position = {constants.sunDirection.x, constants.sunDirection.y, constants.sunDirection.z, 0.0F},
-                 .size = std::tan(std::clamp(m_lighting.sunAngle, 0.0F, 1.0F) * 0.5F),
-                 .kind = MEOW2_RAY_LIGHT_SUN};
+    sun.light = {}; // the heap indices are filled in when the passes are added
+    sun.light.position = {constants.sunDirection.x, constants.sunDirection.y, constants.sunDirection.z, 0.0F};
+    sun.light.size = std::tan(std::clamp(m_lighting.sunAngle, 0.0F, 1.0F) * 0.5F);
+    sun.light.kind = MEOW2_RAY_LIGHT_SUN;
     if (!m_lightShadowsWanted)
     {
         return;
@@ -370,12 +371,14 @@ void GpuScene::chooseRayLights(View& view, const Shader::FrameConstants& constan
     {
         const LightDesc& light = m_lights[grid.sources[candidate.index]];
         Shader::LightData& data = grid.lights[candidate.index];
-        rays.tracedLights[slot].active = true;
-        rays.tracedLights[slot].light = {.position = data.position,
-                                         .direction = data.direction,
-                                         .size = std::max(light.size, 0.0F),
-                                         .nearPlane = nearPlaneOf(light),
-                                         .kind = MEOW2_RAY_LIGHT_LAMP};
+        RaySlot& traced = rays.tracedLights[slot];
+        traced.active = true;
+        traced.light = {};
+        traced.light.position = data.position;
+        traced.light.direction = data.direction;
+        traced.light.size = std::max(light.size, 0.0F);
+        traced.light.nearPlane = nearPlaneOf(light);
+        traced.light.kind = MEOW2_RAY_LIGHT_LAMP;
         // Bit 0 says cube or cone for the light's map, which forward and blended surfaces still read.
         data.shadow.z += static_cast<float>(slot * 2);
     };
