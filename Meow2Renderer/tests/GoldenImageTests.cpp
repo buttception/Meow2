@@ -374,7 +374,7 @@ protected:
         for (int frameIndex = 0; frameIndex < c_frames; ++frameIndex)
         {
             Result<Rhi::IRhiCommandList*> first = rhi.beginFrame();
-            EXPECT_TRUE(first);
+            EXPECT_TRUE(first) << first.error().message;
             const std::uint32_t slot = rhi.frameSlot();
             Shader::FrameConstants frame{};
             frame.view = matrices.view;

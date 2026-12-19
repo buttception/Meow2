@@ -362,6 +362,24 @@ SkyVertex vsSky(uint vertexId : SV_VertexID)
     return output;
 }
 
+/// The sun's glare: light an eye or a lens scatters off its path, which is what makes the sun look dazzling rather
+/// than like a small white dot. The screen can't show how bright the disc is, so the halo tells it.
+/// The shape is the eye's (the CIE glare formula): a steep term with the cube of the angle, which melts the disc into a
+/// white core, and a wide one with its square, the halo. Much weaker than an eye's, as through a good lens, and gone
+/// at c_glareReach.
+/// @param angle         Radians from the sun's centre.
+/// @param angularRadius The disc's.
+/// @return Luminance per unit of the sun's illuminance.
+float sunGlare(float angle, float angularRadius)
+{
+    const float c_core = 1.4e-5;     // fitted by eye, as the next: white to about 1° from the centre
+    const float c_halo = 6e-5;       // fades into the sky by about 10°
+    const float c_glareReach = 0.45; // radians
+    const float fade = saturate(1.0 - (angle * angle) / (c_glareReach * c_glareReach));
+    const float squared = angle * angle + angularRadius * angularRadius; // the disc's own size rounds off the peak
+    return (c_core / (squared * sqrt(squared)) + c_halo / squared) * fade * fade;
+}
+
 float4 psSky(SkyVertex input) : SV_Target
 {
     const SkyConstants sky = skyConstants();
@@ -377,13 +395,25 @@ float4 psSky(SkyVertex input) : SV_Target
     const float viewHeight = viewHeightFromAltitude(sky.sunIlluminance.w);
     const float3 sun = sky.sunDirection.xyz;
     float3 luminance = sampleSkyView(sky.skyViewLut, sky.linearSampler, viewHeight, direction, sun);
-    // The sun's disc, unless the ground is in the way, dimmed by the air in front of it.
+    // The sun's light, dimmed and reddened by the air in front of it: its disc, unless the ground is in the way, and
+    // the glare around it, which fades as the disc sinks below the horizon. The angle comes from the distance between
+    // the two directions, because a cosine this close to 1 has lost most of its digits.
     const float angularRadius = sky.sunDirection.w;
+    const float angle = 2.0 * asin(min(0.5 * length(direction - sun), 1.0));
+    const float3 sunlight = sky.sunIlluminance.rgb *
+                            sampleTransmittance(sky.transmittanceLut, sky.linearSampler, viewHeight, sun.y);
+    const float horizonCos = -sqrt(1.0 - (c_bottomRadius / viewHeight) * (c_bottomRadius / viewHeight));
+    const float risen = saturate((sun.y - horizonCos) / (2.0 * angularRadius) + 0.5); // how much of the disc is up
+    const float3 glare = sunlight * sunGlare(angle, angularRadius) * risen;
+    // Film, sensors and eyes burn out to white. The tone curve keeps the hue until far brighter, which would leave an
+    // orange ring around the white core, so the glare loses its colour as it passes what the screen can show.
+    const float peak = max(glare.r, max(glare.g, glare.b));
+    const float exposed = peak * frame.sunColor.w;
+    luminance += lerp(glare, peak.xxx, exposed / (exposed + 1.0));
     const float3 origin = float3(0.0, viewHeight, 0.0);
-    if (dot(direction, sun) > cos(angularRadius) && raySphereNearest(origin, direction, c_bottomRadius) < 0.0)
+    if (angle < angularRadius && raySphereNearest(origin, direction, c_bottomRadius) < 0.0)
     {
-        const float3 toSun = sampleTransmittance(sky.transmittanceLut, sky.linearSampler, viewHeight, sun.y);
-        luminance += sky.sunIlluminance.rgb * toSun / (c_pi * angularRadius * angularRadius);
+        luminance += sunlight / (c_pi * angularRadius * angularRadius);
     }
     // Exposure, as the scene's shading does; the tone curve is the Tone map pass's. Kept below half-float's limit.
     return float4(min(luminance * frame.sunColor.w, 60000.0), 1.0);

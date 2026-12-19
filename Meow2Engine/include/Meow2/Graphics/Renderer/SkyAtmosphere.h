@@ -25,12 +25,15 @@ struct SkyAtmosphereDesc
     Rhi::RhiFormat colorFormat = Rhi::RhiFormat::Unknown; ///< Format of the target the sky is drawn into.
 };
 
+/// @brief The real sun's angular radius seen from the ground, in radians (about 0.27°).
+inline constexpr float c_sunAngularRadius = 0.004675F;
+
 /// @brief The sun and the viewer, for one frame. Plain data.
 struct SkySettings
 {
     Math::Vec3 sunDirection{0.4F, 0.8F, 0.6F};          ///< Towards the sun, world space (+Y up); normalised here.
     Math::Color sunIlluminance{3.0F, 3.0F, 3.0F, 1.0F}; ///< Linear RGB above the atmosphere, the scene's units.
-    float sunAngularRadius = 0.004675F;                 ///< Radians; the real sun's is about 0.27°.
+    float sunAngularRadius = c_sunAngularRadius;        ///< Radians; a larger disc has the same light, spread wider.
     Math::Color groundAlbedo{0.3F, 0.3F, 0.3F, 1.0F};   ///< The planet's colour below the horizon, linear.
     float cameraAltitudeKm = 0.05F;                     ///< Above the ground; kept at least 50 m up (float precision).
 };

@@ -1326,7 +1326,7 @@ LightDesc spotAbove(float height, float size)
 }
 
 /// @brief The pixel a world point lands on, for a camera at the origin turned by `rotation`.
-std::array<std::uint32_t, 2> pixelFrom(const Math::Quat& rotation, const Math::Vec3& world)
+std::array<std::uint32_t, 2> pixelFrom(const Math::Quat& rotation, const Math::Vec3& world, std::uint32_t size = c_size)
 {
     using namespace DirectX;
     Math::Transform camera;
@@ -1334,10 +1334,48 @@ std::array<std::uint32_t, 2> pixelFrom(const Math::Quat& rotation, const Math::V
     const Math::CameraMatrices matrices = Math::cameraMatrices(camera, Math::CameraLens{}, 1.0F);
     const XMVECTOR clip =
         XMVector4Transform(XMVectorSetW(Math::load(world), 1.0F), Math::load(matrices.viewProjection));
-    return {static_cast<std::uint32_t>((XMVectorGetX(clip) / XMVectorGetW(clip) * 0.5F + 0.5F) * c_size),
-            static_cast<std::uint32_t>((0.5F - XMVectorGetY(clip) / XMVectorGetW(clip) * 0.5F) * c_size)};
+    return {static_cast<std::uint32_t>((XMVectorGetX(clip) / XMVectorGetW(clip) * 0.5F + 0.5F) * size),
+            static_cast<std::uint32_t>((0.5F - XMVectorGetY(clip) / XMVectorGetW(clip) * 0.5F) * size)};
 }
 } // namespace
+
+// The sun dazzles: a glow that fades with the angle from it, orange when it's low, gone when it has set.
+TEST_F(GpuSceneTest, SunGlowsInTheSky)
+{
+    m_size = 256;
+    makeScene(1);
+    makeSky();
+    Math::Frustum frustum{};
+    // Red, green and blue of the sky this many degrees to the side of straight ahead, at this elevation.
+    const auto skyAt = [this](float side, float elevation)
+    {
+        const float yaw = Math::toRadians(side);
+        const float pitch = Math::toRadians(elevation);
+        const Math::Vec3 point{1000.0F * std::sin(yaw) * std::cos(pitch), 1000.0F * std::sin(pitch),
+                               1000.0F * std::cos(yaw) * std::cos(pitch)};
+        const auto at = pixelFrom(m_cameraRotation, point, m_size);
+        return pixelAt(at[0], at[1]);
+    };
+    const auto sumOf = [](const std::array<std::uint8_t, 4>& pixel)
+    {
+        return pixel[0] + pixel[1] + pixel[2];
+    };
+
+    m_sun = {0.0F, std::sin(Math::toRadians(15.0F)), std::cos(Math::toRadians(15.0F))};
+    static_cast<void>(runFrame(frustum));
+    EXPECT_EQ(sumOf(skyAt(0.0F, 15.0F)), 3 * 255) << "the disc";
+    EXPECT_GT(sumOf(skyAt(2.0F, 15.0F)), sumOf(skyAt(5.0F, 15.0F)) + 30);
+    EXPECT_GT(sumOf(skyAt(5.0F, 15.0F)), sumOf(skyAt(20.0F, 15.0F)));
+
+    m_sun = {0.0F, std::sin(Math::toRadians(2.0F)), std::cos(Math::toRadians(2.0F))};
+    static_cast<void>(runFrame(frustum));
+    const auto low = skyAt(2.0F, 2.0F);
+    EXPECT_GT(low[0], low[2] + 20) << "orange near the horizon";
+
+    m_sun = {0.0F, std::sin(Math::toRadians(-3.0F)), std::cos(Math::toRadians(-3.0F))};
+    static_cast<void>(runFrame(frustum));
+    EXPECT_LT(sumOf(skyAt(0.0F, 2.0F)), sumOf(low) / 2) << "no glare from a sun that has set";
+}
 
 // #302: a box under a spot light shadows the ground behind it, the same in forward and deferred shading.
 TEST_F(GpuSceneTest, SpotLightCastsAShadow)

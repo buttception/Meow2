@@ -849,6 +849,8 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             m_sky->setView(slot,
                            {.sunDirection = m_sunDirection,
                             .sunIlluminance = {m_sunIntensity, m_sunIntensity, m_sunIntensity, 1.0F},
+                            // Never smaller than the real sun: size 0 asks for sharp shadows, not for no sun.
+                            .sunAngularRadius = std::max(m_sunAngle * 0.5F, Renderer::c_sunAngularRadius),
                             .cameraAltitudeKm = 0.05F + std::max(camera.transform.position.y, 0.0F) * 0.001F},
                            matrices.viewProjection);
             m_sky->addPasses(graph, slot);

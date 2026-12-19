@@ -1004,6 +1004,8 @@ int main(int argc, char** argv)
                     sky->setView(device.frameSlot(),
                                  {.sunDirection = sunDirection,
                                   .sunIlluminance = {sun.intensity, sun.intensity, sun.intensity, 1.0F},
+                                  .sunAngularRadius = std::max(Meow2::Math::toRadians(sun.environment.sunSize) * 0.5F,
+                                                               Meow2::Renderer::c_sunAngularRadius),
                                   .cameraAltitudeKm = 0.05F + std::max(camera.position.y, 0.0F) * 0.001F},
                                  matrices.viewProjection);
                     sky->addPasses(graph, device.frameSlot());
