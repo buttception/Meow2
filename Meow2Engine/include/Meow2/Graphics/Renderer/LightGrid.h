@@ -28,12 +28,16 @@ struct LightDesc
     float range = 10.0F;                       ///< Metres it reaches; > 0.
     float innerAngle = 0.3F;                   ///< Spot: radians from the axis to the edge of full brightness.
     float outerAngle = 0.5F;                   ///< Spot: radians from the axis to the cone's edge, below π / 2.
+    bool castShadows = false;                  ///< Whether what it shines on casts shadows.
+    float size = 0.0F;                         ///< Metres: the lamp's radius, which softens its shadows; 0: sharp.
+    std::uint64_t key = 0; ///< Names it from frame to frame, so its shadow maps are kept; 0: its place in the list.
 };
 
 /// @brief One view's lights, ready to upload: what buildLightGrid() makes. Plain data.
 struct LightGrid
 {
     std::vector<Shader::LightData> lights{};            ///< The lights in view, nearest first by view depth.
+    std::vector<std::uint32_t> sources{};               ///< Each one's index in the list it was picked from.
     std::array<std::uint32_t, MEOW2_LIGHT_BINS> bins{}; ///< Per slice of view depth: the first and last light that
                                                         ///< reach it (low and high 16 bits).
     float binScale = 0.0F;                              ///< Bins per metre of view depth.

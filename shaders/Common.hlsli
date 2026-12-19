@@ -28,7 +28,7 @@ SamplerState heapSampler(uint index)
 /// The frame's constants.
 FrameConstants frameConstants()
 {
-    return heapBuffer(g_push.frameBuffer).Load<FrameConstants>(0);
+    return heapBuffer(g_push.frameBuffer & 0xFFFF).Load<FrameConstants>((g_push.frameBuffer >> 16) * sizeof(FrameConstants));
 }
 
 /// The current instance.

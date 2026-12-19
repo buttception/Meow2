@@ -10,6 +10,7 @@
 #include "Panels/StatsDock.h"
 #include "Viewports/GameViewportDock.h"
 
+#include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Scene/Environment.h>
 
 #include <QAction>
@@ -17,13 +18,46 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileInfo>
+#include <QMenu>
 #include <QPlainTextEdit>
+#include <QTabBar>
 #include <QTabWidget>
+#include <QToolButton>
 
 namespace
 {
 using namespace Qt::StringLiterals;
 using MainWindowTest = Meow2::Tests::EditorTest;
+
+/// @brief A dock of the window by its object name.
+QDockWidget* dockOf(const Meow2::Editor::EditorMainWindow& window, const QString& name)
+{
+    return window.findChild<QDockWidget*>(name);
+}
+
+/// @brief What `view.panels` answers: each window's name, true while it's open.
+QJsonObject openPanels(Meow2::Editor::EditorCommandRegistry& commands)
+{
+    const auto result = commands.execute(u"view.panels"_s, {});
+    EXPECT_TRUE(result);
+    return result ? result->toObject() : QJsonObject{};
+}
+
+/// @brief The tab of a dock: its tab bar and index there; null and -1 without one.
+std::pair<QTabBar*, int> tabOf(const Meow2::Editor::EditorMainWindow& window, const QDockWidget& dock)
+{
+    for (QTabBar* bar : window.findChildren<QTabBar*>(Qt::FindDirectChildrenOnly))
+    {
+        for (int i = 0; i < bar->count(); ++i)
+        {
+            if (!bar->isHidden() && bar->tabText(i) == dock.windowTitle())
+            {
+                return {bar, i};
+            }
+        }
+    }
+    return {nullptr, -1};
+}
 } // namespace
 
 TEST_F(MainWindowTest, ActionsIssueCommands)
@@ -137,6 +171,154 @@ TEST_F(MainWindowTest, AssetsDockOpensScenes)
     EXPECT_FALSE(window.assetsDock().isVisible());
 }
 
+// #302 (owner request): the first layout is Unity's, every other window closed; Reset layout goes back to it, and a
+// layout saved before the Scene dock existed is dropped for it.
+TEST_F(MainWindowTest, DefaultLayoutIsUnitys)
+{
+    m_config.setString("editor.layout", "AAAA/wAAAAD9AAAAAA=="); // some older version's
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    window.resize(1600, 900);
+    window.show();
+    window.tick();
+    QCoreApplication::processEvents();
+    const auto check = [&window]
+    {
+        QDockWidget& hierarchy = *dockOf(window, u"HierarchyDock"_s);
+        QDockWidget& scene = *dockOf(window, u"SceneDock"_s);
+        QDockWidget& inspector = *dockOf(window, u"InspectorDock"_s);
+        QDockWidget& assets = window.assetsDock();
+        EXPECT_TRUE(window.tabifiedDockWidgets(&scene).contains(&window.gameDock()));
+        EXPECT_TRUE(window.tabifiedDockWidgets(&assets).contains(&window.console()));
+        EXPECT_LT(hierarchy.geometry().right(), scene.geometry().left()) << "left of the scene";
+        EXPECT_LT(scene.geometry().right(), inspector.geometry().left()) << "the Inspector is right of it";
+        EXPECT_LT(scene.geometry().bottom(), assets.geometry().top()) << "the Assets are below it";
+        EXPECT_LE(assets.geometry().left(), hierarchy.geometry().left()) << "under the Hierarchy too";
+        EXPECT_GT(inspector.geometry().bottom(), assets.geometry().top()) << "the Inspector has the full height";
+        EXPECT_GT(scene.width(), window.width() / 2) << "the scene has most of the window";
+        EXPECT_GT(scene.height(), window.height() / 2);
+        EXPECT_FALSE(window.viewport().visibleRegion().isEmpty()) << "in front of the game";
+        int tabBars = 0;
+        for (const QTabBar* bar : window.findChildren<QTabBar*>(Qt::FindDirectChildrenOnly))
+        {
+            tabBars += bar->isVisible() && bar->geometry().intersects(window.rect()) ? 1 : 0;
+        }
+        EXPECT_EQ(tabBars, 2) << "the middle's and the bottom's, none left over";
+    };
+    check();
+    const QJsonObject open = openPanels(m_commands);
+    for (const QString& name : {u"scene"_s, u"game"_s, u"hierarchy"_s, u"inspector"_s, u"assets"_s, u"console"_s})
+    {
+        EXPECT_TRUE(open.value(name).toBool()) << name.toStdString();
+    }
+    for (const QString& name : {u"stats"_s, u"debug"_s, u"audio"_s, u"renderGraph"_s, u"sceneSettings"_s,
+                                u"tilePalette"_s, u"settings"_s, u"export"_s})
+    {
+        EXPECT_FALSE(open.value(name).toBool(true)) << name.toStdString();
+    }
+
+    // Rearranged, then back.
+    window.addDockWidget(Qt::LeftDockWidgetArea, dockOf(window, u"InspectorDock"_s));
+    window.assetsDock().setFloating(true);
+    ASSERT_TRUE(m_commands.execute(u"view.showPanel", {{u"panel"_s, u"scene"_s}, {u"visible"_s, false}}));
+    ASSERT_TRUE(m_commands.execute(u"view.showPanel", {{u"panel"_s, u"stats"_s}, {u"visible"_s, true}}));
+    ASSERT_TRUE(m_commands.execute(u"view.resetLayout"_s, {}));
+    window.tick();
+    QCoreApplication::processEvents();
+    check();
+    EXPECT_FALSE(openPanels(m_commands).value(u"stats").toBool(true));
+}
+
+// #302 (owner request): every window can be closed, by the cross on its tab or title, and opened again from the
+// toolbar's Windows button.
+TEST_F(MainWindowTest, WindowsCloseAndOpenAgain)
+{
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    window.resize(1600, 900);
+    window.show();
+    window.tick();
+    QCoreApplication::processEvents(); // lays the docks out
+    for (const QDockWidget* dock : window.findChildren<QDockWidget*>())
+    {
+        EXPECT_TRUE(dock->features().testFlag(QDockWidget::DockWidgetClosable)) << dock->objectName().toStdString();
+    }
+    const auto [bar, index] = tabOf(window, window.gameDock());
+    ASSERT_NE(bar, nullptr) << "a tab beside the scene";
+    EXPECT_TRUE(bar->tabsClosable());
+    emit bar->tabCloseRequested(index); // what a click on the tab's cross does
+    EXPECT_TRUE(window.gameDock().isHidden());
+    EXPECT_FALSE(dockOf(window, u"SceneDock"_s)->isHidden()) << "only the one clicked";
+    EXPECT_FALSE(openPanels(m_commands).value(u"game").toBool(true));
+
+    window.tick();
+    const auto* button = window.findChild<QToolButton*>(u"WindowsButton"_s);
+    ASSERT_NE(button, nullptr);
+    ASSERT_NE(button->menu(), nullptr);
+    const auto item = [button](const QString& text) -> QAction*
+    {
+        for (QAction* action : button->menu()->actions())
+        {
+            if (action->text() == text)
+            {
+                return action;
+            }
+        }
+        return nullptr;
+    };
+    QAction* game = item(u"Game view"_s);
+    ASSERT_NE(game, nullptr);
+    EXPECT_FALSE(game->isChecked()) << "closed";
+    game->trigger();
+    EXPECT_FALSE(window.gameDock().isHidden());
+    EXPECT_TRUE(window.tabifiedDockWidgets(dockOf(window, u"SceneDock"_s)).contains(&window.gameDock()))
+        << "back where it was";
+    QAction* scene = item(u"Scene view"_s);
+    ASSERT_NE(scene, nullptr);
+    EXPECT_TRUE(scene->isChecked());
+    scene->trigger();
+    EXPECT_TRUE(dockOf(window, u"SceneDock"_s)->isHidden());
+    ASSERT_NE(item(u"Reset layout"_s), nullptr);
+}
+
+// #302: the scene and the game share a place, so Play shows the game and Stop the scene again, as in Unity.
+TEST_F(MainWindowTest, PlayShowsTheGame)
+{
+    m_world.newScene();
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Editor::EditorMainWindowDeps deps = windowDeps();
+    deps.physics = &physics;
+    Meow2::Editor::EditorMainWindow window{deps};
+    window.resize(1600, 900);
+    window.show();
+    window.tick();
+    QCoreApplication::processEvents(); // lays the docks out
+    const auto front = [&window](const QDockWidget& dock)
+    {
+        const auto [bar, index] = tabOf(window, dock);
+        return bar != nullptr && bar->currentIndex() == index;
+    };
+    const QDockWidget& scene = *dockOf(window, u"SceneDock"_s);
+    EXPECT_TRUE(front(scene));
+    const auto started = m_commands.execute(u"play.start"_s, {});
+    if (!started && started.error().code == Meow2::ErrorCode::Unsupported)
+    {
+        GTEST_SKIP() << "built without physics (MEOW2_PHYSICS_BACKEND=None)";
+    }
+    ASSERT_TRUE(started) << started.error().message;
+    window.tick();
+    EXPECT_TRUE(front(window.gameDock()));
+    ASSERT_TRUE(m_commands.execute(u"play.stop"_s, {}));
+    window.tick();
+    EXPECT_TRUE(front(scene));
+
+    // The game shown before Play stays in front after Stop.
+    window.gameDock().raise();
+    ASSERT_TRUE(m_commands.execute(u"play.start"_s, {}));
+    window.tick();
+    ASSERT_TRUE(m_commands.execute(u"play.stop"_s, {}));
+    window.tick();
+    EXPECT_TRUE(front(window.gameDock()));
+}
+
 // #228 (owner request): docks stacked as tabs show their tabs on top.
 TEST_F(MainWindowTest, DockTabsOnTop)
 {
@@ -156,12 +338,11 @@ TEST_F(MainWindowTest, TabbedDocksHideTheirTitle)
     QDockWidget& console = window.console();
     QDockWidget& assets = window.assetsDock();
     window.tick();
-    EXPECT_NE(console.titleBarWidget(), nullptr) << "a tab beside the Stats, Render graph and Audio docks at first";
-    window.statsDock().hide();
-    window.renderGraphDock().hide();
-    window.audioDock().hide();
+    EXPECT_NE(console.titleBarWidget(), nullptr) << "a tab beside the Assets dock at first";
+    assets.hide();
     window.tick();
     EXPECT_EQ(console.titleBarWidget(), nullptr) << "alone at the bottom: its title shows";
+    assets.show();
 
     window.tabifyDockWidget(&console, &assets);
     window.tick();
@@ -193,13 +374,11 @@ TEST_F(MainWindowTest, DockTitlesWaitForTheMouse)
     window.setMouseButtonsSource([&held] { return held; });
     QDockWidget& console = window.console();
     window.tick();
-    ASSERT_NE(console.titleBarWidget(), nullptr) << "a tab beside the Stats, Render graph and Audio docks at first";
+    ASSERT_NE(console.titleBarWidget(), nullptr) << "a tab beside the Assets dock at first";
     held = Qt::LeftButton; // a drag starts
 
-    // As a drag would: the console's tab mates go, so it stands alone, but its title bar isn't touched yet.
-    window.statsDock().hide();
-    window.renderGraphDock().hide();
-    window.audioDock().hide();
+    // As a drag would: the console's tab mate goes, so it stands alone, but its title bar isn't touched yet.
+    window.assetsDock().hide();
     window.tick();
     EXPECT_NE(console.titleBarWidget(), nullptr) << "unchanged while the button is down";
 

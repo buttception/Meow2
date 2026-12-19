@@ -306,18 +306,36 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Camera>("nearZ", [](Camera& c) -> auto& { return c.lens.nearZ; }),
          field<Camera>("farZ", [](Camera& c) -> auto& { return c.lens.farZ; }),
          field<Camera>("main", [](Camera& c) -> auto& { return c.main; })}));
-    registry.add(component<Light>("Light", 1,
-                                  {field<Light>("type", [](Light& c) -> auto& { return c.type; }),
-                                   field<Light>("color", [](Light& c) -> auto& { return c.color; }),
-                                   field<Light>("intensity", [](Light& c) -> auto& { return c.intensity; }),
-                                   field<Light>("range", [](Light& c) -> auto& { return c.range; }),
-                                   field<Light>("innerAngle", [](Light& c) -> auto& { return c.innerAngle; }),
-                                   field<Light>("outerAngle", [](Light& c) -> auto& { return c.outerAngle; }),
-                                   field<Light>("enabled", [](Light& c) -> auto& { return c.enabled; })}));
+    ComponentDesc lightDesc =
+        component<Light>("Light", 2,
+                         {field<Light>("type", [](Light& c) -> auto& { return c.type; }),
+                          field<Light>("color", [](Light& c) -> auto& { return c.color; }),
+                          field<Light>("intensity", [](Light& c) -> auto& { return c.intensity; }),
+                          field<Light>("range", [](Light& c) -> auto& { return c.range; }),
+                          field<Light>("innerAngle", [](Light& c) -> auto& { return c.innerAngle; }),
+                          field<Light>("outerAngle", [](Light& c) -> auto& { return c.outerAngle; }),
+                          field<Light>("enabled", [](Light& c) -> auto& { return c.enabled; }),
+                          field<Light>("castShadows", [](Light& c) -> auto& { return c.castShadows; }),
+                          field<Light>("size", [](Light& c) -> auto& { return c.size; })});
+    // Version 2 added shadows, off in older files so they look as they did; an older build drops them.
+    lightDesc.migrations.push_back({.from = 1,
+                                    .up =
+                                        [](FieldTable& table)
+                                    {
+                                        table.emplace("castShadows", false);
+                                        table.emplace("size", static_cast<double>(Light{}.size));
+                                    },
+                                    .down =
+                                        [](FieldTable& table)
+                                    {
+                                        table.erase("castShadows");
+                                        table.erase("size");
+                                    }});
+    registry.add(std::move(lightDesc));
     // A scene setting (in the registry's context, Environment.h), described here like a component so files, the
     // Scene settings dock and agents read and write its fields the same way.
     ComponentDesc environmentDesc = component<Environment>(
-        "Environment", 3,
+        "Environment", 4,
         {field<Environment>("sunElevation", [](Environment& c) -> auto& { return c.sunElevation; }),
          field<Environment>("sunAzimuth", [](Environment& c) -> auto& { return c.sunAzimuth; }),
          field<Environment>("sunColor", [](Environment& c) -> auto& { return c.sunColor; }),
@@ -329,7 +347,8 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Environment>("autoExposureMin", [](Environment& c) -> auto& { return c.autoExposureMin; }),
          field<Environment>("autoExposureMax", [](Environment& c) -> auto& { return c.autoExposureMax; }),
          field<Environment>("autoExposureToLight", [](Environment& c) -> auto& { return c.autoExposureToLight; }),
-         field<Environment>("autoExposureToDark", [](Environment& c) -> auto& { return c.autoExposureToDark; })});
+         field<Environment>("autoExposureToDark", [](Environment& c) -> auto& { return c.autoExposureToDark; }),
+         field<Environment>("sunSize", [](Environment& c) -> auto& { return c.sunSize; })});
     // Version 2 added 2D scenes (`mode`, `background`): an older file is a 3D scene; an older build drops them, and
     // sees a 2D scene as a 3D one.
     environmentDesc.migrations.push_back({.from = 1,
@@ -367,6 +386,14 @@ void registerSceneComponents(ComponentRegistry& registry)
                  table.erase(name);
              }
          }});
+    // Version 4 gave the sun a size, 0 in older files so their shadows keep their edges; an older build drops it.
+    environmentDesc.migrations.push_back({.from = 3,
+                                          .up = [](FieldTable& table) { table.emplace("sunSize", 0.0); },
+                                          .down =
+                                              [](FieldTable& table)
+                                          {
+                                              table.erase("sunSize");
+                                          }});
     environmentDesc.setting = true;
     environmentDesc.settingOf = [](Scene& scene) -> void*
     {

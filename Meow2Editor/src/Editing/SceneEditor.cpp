@@ -620,8 +620,9 @@ void SceneEditor::registerCommands()
     add({.name = u"light.create"_s,
          .description = u"Creates a light 3 m up: a point light (shines every way) or a spot light (a cone along its "
                         u"+Z, turned to shine down). Change it with component.setField on its Light: color, intensity, "
-                        u"range (metres), innerAngle and outerAngle (a spot's half angles, degrees), enabled. Returns "
-                        u"its ID."_s,
+                        u"range (metres), innerAngle and outerAngle (a spot's half angles, degrees), enabled, "
+                        u"castShadows (on for a new spot, off for a new point light: it needs six shadow maps), size "
+                        u"(metres; larger is softer shadows). Returns its ID."_s,
          .parameters = objectSchema(
              {{.name = u"kind"_s, .schema = lightKind, .required = true},
               {.name = u"name"_s, .schema = propertySchema(u"string"_s, u"Its name."_s), .required = false},
@@ -652,7 +653,8 @@ void SceneEditor::registerCommands()
             }
             m_deps.world.hierarchy().add(entity, transform, *parent);
             scene.registry().emplace<Scene::Light>(
-                entity, Scene::Light{.type = spot ? Scene::LightType::Spot : Scene::LightType::Point});
+                entity,
+                Scene::Light{.type = spot ? Scene::LightType::Spot : Scene::LightType::Point, .castShadows = spot});
             m_deps.world.markChanged();
             auto made = std::make_shared<std::vector<EntitySnapshot>>(snapshot(entity));
             const EntityId id = scene.idOf(entity);

@@ -308,7 +308,8 @@ The sun casts **cascaded shadow maps** (`GpuScene::setShadows()`, `shaders/Shado
   - the cascade is picked by the point's view distance;
   - in the last 10 % of a cascade it blends into the next, and after the last the shadow fades out;
   - the point is first pushed out along its normal by 1.5 texels (normal-offset bias), which stops surfaces from shadowing themselves in stripes (shadow acne), plus a tiny constant depth bias;
-  - a 3 × 3 tent filter over 4 × 4 texels softens the edge and moves it smoothly.
+  - a 3 × 3 tent filter over 4 × 4 texels softens the edge and moves it smoothly;
+  - when the sun has a size (`SceneLighting::sunAngle`, the scene's `sunSize`), the edge instead widens with the distance from what casts it ([PCSS](Lights.md#soft-edges-pcss)).
 
   Reversed Z, as everywhere: nearer the sun is the larger depth, and the maps clear to 0.
 - **Seeing it.** The Cascades debug view colours each pixel by its cascade (red, green, blue, yellow; grey past the last), darker in shadow. The maps are textures of the render graph ("Shadow map N", "Shadow static N"), shown in the Pass view. Meow2Renderer's Stats window counts how often static maps were drawn again, which should rarely rise.
@@ -319,7 +320,7 @@ The sun casts **cascaded shadow maps** (`GpuScene::setShadows()`, `shaders/Shado
 - Cooking at import time (with M7's asset files) rather than on first load; BC6H for HDR images.
 - Rotated texture transforms don't rotate the tangent frame, so a rotated normal map is lit slightly wrong (rare in practice).
 - Exact MikkTSpace tangents (needs a library, with approval).
-- Shadows from [point and spot lights](Lights.md); contact shadows; soft shadows that widen with distance (PCSS) or virtual shadow maps; meshlets for shadow casters.
+- Contact shadows; virtual shadow maps; meshlets for shadow casters. (Point and spot lights' shadows: [Lights](Lights.md#shadows).)
 - Occlusion culling of meshlets against a depth pyramid (HZB, M14); levels of detail; meshlets cooked into files with the mesh at import (M7) rather than built on load.
 
 ## Tests

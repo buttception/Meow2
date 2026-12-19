@@ -1,6 +1,6 @@
-# Lights and automatic exposure
+# Lights, shadows and automatic exposure
 
-Point and spot lights on entities, as many as a scene needs (up to 1024 in view), and an exposure that follows how bright the picture is. The sun and the sky aren't lights here: they belong to the scene ([Scene settings](Editor.md#scene-settings)).
+Point and spot lights on entities, as many as a scene needs (up to 1024 in view), with shadows that soften with distance, and an exposure that follows how bright the picture is. The sun and the sky aren't lights here: they belong to the scene ([Scene settings](Editor.md#scene-settings)).
 
 ## Using lights
 
@@ -14,6 +14,8 @@ In the editor, Edit → Create light → Point light or Spot light. A new one ap
 | `range` | 10 | Metres it reaches; nothing beyond is lit |
 | `innerAngle`, `outerAngle` | 20, 30 | Spot only: degrees from the axis where full brightness ends, and where the cone ends |
 | `enabled` | on | Off, it lights nothing and costs nothing |
+| `castShadows` | off (on for a new spot) | Meshes block its light |
+| `size` | 0.05 | The lamp's radius in metres. The larger, the softer its shadows get away from what casts them; 0 is sharp everywhere |
 
 - **In the viewport** a light has an icon, filled while it's on; click it to select. Selected, a point light shows its range and a spot its cone.
 - **Keep the range as small as looks right.** The cost of a light is the pixels it reaches.
@@ -22,7 +24,18 @@ In the editor, Edit → Create light → Point light or Spot light. A new one ap
 - **glTF files** with `KHR_lights_punctual` bring their point and spot lights along (directional ones are skipped: the scene has one sun). Candela are read as `intensity` one to one; a light without a range gets one that ends where its light has faded to 0.02, next to nothing.
 - **Seeing the cost:** the Debug dock's Lights view colours each pixel by how many lights its tile has. The Stats dock counts the lights.
 
-These lights don't cast shadows yet; that's the next step ([milestones](../../milestones.md), M14).
+## Shadows
+
+Tick `castShadows` on a light. An object's shadow is sharp where the object touches the ground and gets blurrier the farther it falls, as real ones do; `size` sets how much. The sun has the same: `sunSize` in Scene settings is the width of its disc in degrees (the real sun's is 0.53; a hazy sky looks like 2 to 5).
+
+- **Cost.** A spot needs one shadow map, a point light six, and so does a spot wider than 50° from its axis. A map is drawn again only when the light moves or something that casts a shadow in its reach does, so a lamp over a still room costs its drawing once. After that the cost is the softening, per pixel the light reaches.
+- **Static and movable:** mark what never moves as Static and what does as Movable (`LocalTransform.mobility`); static casters come from a cache even while others move through the light.
+- **Many lights.** All maps share one atlas of 4096 × 4096 texels per viewport. Lights large on screen get larger maps. When there are too many, maps get smaller, then the lights smallest on screen go without a shadow; the Stats dock and the log say so.
+- **Memory:** 128 MB for each viewport that sees a light with shadows, taken the first time one does.
+- **Old scenes** look as they did: their lights cast no shadows and their sun's are sharp. New scenes start with the real sun's size.
+- **A lamp inside its own model:** what is closer than `size` to the light (2 cm at least) casts no shadow, so make the size as large as the bulb's model.
+
+Not yet: ray-traced shadows ([milestones](../../milestones.md), M14 PR 3), shadows from sprites, and blended surfaces as casters (glass lets light through).
 
 ## Automatic exposure
 
@@ -56,13 +69,37 @@ Because the lights are sorted by depth, the bin narrows the mask well. The two t
 - **Falloff:** 1/distance², as real light, times a window that reaches zero at the range without a visible edge. A spot also fades between its two angles.
 - **Why not a light per draw call**, as older engines do? It ties cost to objects × lights and needs the CPU to pair them; here drawing stays GPU-driven.
 
+### Shadow maps in one atlas
+
+A shadow map is a picture of depths taken from the light: a point is in shadow if the map saw something nearer in its direction. `GpuSceneLightShadows.cpp` keeps two depth textures per view, cut into squares by `ShadowAtlas`: one with static casters only, and the one shading reads.
+
+1. **Who gets how much.** A light's map gets about as many texels as the light's reach has pixels on screen, rounded up to a power of two (128 to 1024; a cube's faces half). `ShadowAtlas` hands out squares and leaves a light its square from frame to frame, because moving it means drawing it again. Squares of power-of-two sizes always fit if their areas do, so a broken-up atlas can be packed afresh when needed.
+2. **What to draw.** Each map remembers a fingerprint of its light (place, direction, range, size) and of the static and the movable casters in its reach. The same fingerprints: nothing is drawn. Only a movable caster changed: the static square is copied and the movable casters drawn over it. Otherwise the static square is drawn first.
+3. **Drawing.** Two render graph passes, "Light shadows: static" and "Light shadows", go through all the maps that need it: each is culled on the GPU like a camera's view, and drawn into its square.
+4. **Looking up.** A spot projects the point through its cone. For a point light the axis with the largest coordinate says which of the six faces to read; every sample picks its own face, so there's no seam at the cube's edges.
+
+- **Why an atlas and not a texture per light?** One texture has one state and one heap index, and sizes can change every frame without making textures.
+- **Why a cube of six flat maps and not two paraboloids?** Flat maps draw straight triangles correctly; a paraboloid bends space between vertices, so large triangles cast wrong shadows.
+
+### Soft edges: PCSS
+
+From a point near a shadow's edge, part of the lamp is visible: that's the **penumbra**. Its width follows from similar triangles: lamp size × (distance to the receiver − distance to the blocker) / distance to the blocker. `SoftShadows.hlsli` does this in two steps, *percentage-closer soft shadows*:
+
+1. **Find blockers:** 16 samples around the point in the map. None nearer than the point: it's lit, done. Otherwise their average distance gives the penumbra's width.
+2. **Filter:** 8 to 32 samples spread over that width, each comparing depths between four texels; the share that's lit is the result.
+
+- **The samples are spread on the receiving surface**, not across the light's direction, so each is compared with the surface's own depth there. Without that, a wide blur makes flat floors shadow themselves, and hiding it with a large bias lets shadows come loose from what casts them.
+- **Each pixel turns its samples by a different angle,** so too few of them show as fine grain and not as bands. Temporal anti-aliasing, later, averages it away.
+- **The sun's rays are parallel,** so its penumbra is the blocker's distance times the disc's angle, at most 24 texels wide. With `sunSize` 0 the old filter runs, pixel for pixel.
+- **What it can't do:** it guesses from one depth per texel what the whole lamp sees, so overlapping blockers at different heights blur a little wrong. Ray tracing asks the scene itself; that's the next step.
+
 ### Measuring brightness: a histogram
 
 A compute pass (`AutoExposure.hlsl`) counts the scene's pixels in 256 bins by the logarithm of their luminance, after the scene and before the grid, sprites and gizmos. The CPU reads it back a few frames later (it never waits for the GPU) and takes the average of the pixels between the 50 % and 95 % brightest. The exposure that would put that at middle grey (0.18) is the target, and the current exposure moves towards it exponentially, in stops, so it's as fast at 30 as at 240 frames per second.
 
 - **Why not a plain average?** One lamp or a black corner would pull it. A histogram lets the extremes be left out.
 - **Why logarithmic?** Eyes judge ratios: 1 to 2 looks like the same step as 10 to 20.
-- **Why adapt on the CPU?** The exposure is multiplied in while shading (it keeps the RGBA16F target in range), and sprites and the sky need the number too. One value on the CPU serves all of them, and a few frames' delay can't be seen next to adaptation that takes a second.
+- **Why adapt on the CPU?** The exposure is multiplied in while shading (it keeps the RGBA16F target in range), and the sky needs the number too. One value on the CPU serves both, and a few frames' delay can't be seen next to adaptation that takes a second.
 
 ### Main types
 
@@ -72,6 +109,8 @@ A compute pass (`AutoExposure.hlsl`) counts the scene's pixels in 256 bins by th
 | `Renderer::gatherLights()` | Lights of a scene, as `LightDesc` |
 | `Renderer::buildLightGrid()` | Culling, sorting and depth bins for one view |
 | `GpuScene::setLights()`, `lightsInView()`, `lightsDropped()` | Draws with them |
+| `Renderer::ShadowAtlas` | Which square of the atlas each light's maps are in |
+| `GpuScene::setLightShadows()`, `lightShadowStats()` | Shadows on or off; how many lights, maps and redraws |
 | `Renderer::AutoExposure` | Histogram pass, readback and adaptation for one viewport |
 
 ## Tests
@@ -81,8 +120,12 @@ A compute pass (`AutoExposure.hlsl`) counts the scene's pixels in 256 bins by th
 | `Renderer.LightGrid.*` | a spot's bounding sphere holds its cone; every light that reaches a depth is in its bin; the nearest 1024 are kept; gathering skips what's off |
 | `RhiGpu*.GpuSceneTest.LightTilesMatchBruteForce` | random lights: no tile misses one that reaches it |
 | `RhiGpu*.GpuSceneTest.LocalLightsForwardMatchesDeferred`, `.LocalLightFalloffAndCone` | both paths draw the same; brightness falls with distance, ends at the range and at the cone's edge |
+| `Renderer.ShadowAtlas.*` | squares never overlap; unchanged lights keep theirs; too many lights: smaller maps first, then the least important go without |
+| `RhiGpu*.GpuSceneTest.SpotLightCastsAShadow`, `.PointLightShadowsEveryDirection` | dark behind a box and lit beside it, forward and deferred; all six faces |
+| `RhiGpu*.GpuSceneTest.LocalShadowsAreCached` | maps drawn again only for a changed light or a caster in reach |
+| `RhiGpu*.GpuSceneTest.PenumbraWidensWithDistance` | softer farther from the caster, for a lamp and the sun; sharp without a size |
 | `Renderer.AutoExposure.*`, `EditorGpu.EditorRendererTest.AutomaticExposureAdapts` | the average without extremes, limits, the same speed at any frame rate; dim and bright scenes end up alike, 2D scenes untouched |
-| `Assets.GltfImporterTest.ImportsLights`, `Scene.SceneFileTest.LightsAndAutomaticExposure` | files |
+| `Assets.GltfImporterTest.ImportsLights`, `Assets.SceneFileTest.LightsAndAutomaticExposure`, `.OldLightsCastNoShadowsAndTheSunStaysSharp` | files, old ones too |
 | `Editor.LightIcons.*`, `Editor.EntityIconsTest.LightCommands` | icons, `light.create` with undo |
 | `Scripting.LuaScriptTest.ChangesLights`, `Scripting.CSharpScriptTest.ChangesLights` | scripts |
 
@@ -90,4 +133,5 @@ A compute pass (`AutoExposure.hlsl`) counts the scene's pixels in 256 bins by th
 
 - Michal Drobot, [Improved Culling for Tiled and Clustered Rendering](https://advances.realtimerendering.com/s2017/index.html) (SIGGRAPH 2017): masks per tile with depth bins.
 - Brian Karis, [Real Shading in Unreal Engine 4](https://blog.selfshadow.com/publications/s2013-shading-course/) (SIGGRAPH 2013): the falloff window.
+- Randima Fernando, [Percentage-Closer Soft Shadows](https://developer.download.nvidia.com/shaderlibrary/docs/shadow_PCSS.pdf) (NVIDIA, 2005).
 - Krzysztof Narkowicz, [Automatic Exposure](https://knarkowicz.wordpress.com/2016/01/09/automatic-exposure/): histograms and adaptation.

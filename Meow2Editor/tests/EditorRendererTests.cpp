@@ -283,6 +283,28 @@ TEST_F(EditorRendererTest, OpensASavedScene)
     EXPECT_EQ(m_renderer->scene().instanceCount(), 1U) << "the triangle is drawn";
     EXPECT_TRUE(m_renderer->wasDrawn(m_editor));
     EXPECT_TRUE(m_renderer->wasDrawn(m_game)) << "both viewports have a view in the new GPU scene";
+
+    // #302: a mesh named after the scene was opened, as the Inspector, an agent or a script does, is loaded and drawn
+    // without opening the scene again.
+    const Meow2::AssetId mesh = m_world.scene()
+                                    .registry()
+                                    .get<Meow2::Renderer::MeshRenderer>(
+                                        *m_world.scene().registry().view<Meow2::Renderer::MeshRenderer>().begin())
+                                    .mesh;
+    m_world.newScene([this] { return m_renderer->resetScene() ? &m_renderer->scene() : nullptr; });
+    EXPECT_EQ(m_renderer->scene().meshCount(), 0U);
+    const entt::entity added = m_world.scene().create("Added");
+    m_world.hierarchy().add(added);
+    m_world.scene().registry().emplace<Meow2::Renderer::MeshRenderer>(added, Meow2::Renderer::MeshRenderer{mesh});
+    runFrame();
+    EXPECT_EQ(m_renderer->scene().meshCount(), 1U);
+    EXPECT_EQ(m_renderer->scene().instanceCount(), 1U) << "drawn in the same frame";
+    // One that no model has is tried once and doesn't stop the rest.
+    m_world.scene().registry().emplace<Meow2::Renderer::MeshRenderer>(
+        m_world.scene().create("Broken"), Meow2::Renderer::MeshRenderer{m_ids.next<Meow2::IdKind::Asset>()});
+    runFrame();
+    runFrame();
+    EXPECT_EQ(m_renderer->scene().instanceCount(), 1U);
     std::filesystem::remove_all(folder, ignored);
 }
 
@@ -846,6 +868,62 @@ TEST_F(EditorRendererTest, AutomaticExposureAdapts)
     twoD.autoExposure = true;
     frames(twoD, c_enough);
     EXPECT_EQ(changedPixels(copyPixels(m_editor), background), 0U);
+}
+
+// #302 (owner report: gizmos and outlines turned dark orange): the exposure multiplies light only. Gizmos, sprites and
+// a 2D scene's background keep their colours whatever it is.
+TEST_F(EditorRendererTest, OverlaysIgnoreTheExposure)
+{
+    constexpr Math::Color c_orange{.r = 0.7F, .g = 0.3F, .b = 0.05F, .a = 1.0F};
+    const auto square = [&c_orange](float left, float right)
+    {
+        return std::vector<Meow2::Renderer::DebugTriangle>{
+            {.corners = {Math::Vec3{left, 2.0F, 0.5F}, Math::Vec3{right, 2.0F, 0.5F}, Math::Vec3{right, 12.0F, 0.5F}},
+             .color = c_orange},
+            {.corners = {Math::Vec3{left, 2.0F, 0.5F}, Math::Vec3{right, 12.0F, 0.5F}, Math::Vec3{left, 12.0F, 0.5F}},
+             .color = c_orange}};
+    };
+    Math::CameraLens lens{};
+    lens.type = Math::ProjectionType::Orthographic;
+    lens.orthographicHeight = 4.0F;
+    lens.nearZ = 0.1F;
+    lens.farZ = 1000.0F;
+    const ViewportCamera camera{.transform = {.position = {100.0F, 50.0F, -10.0F}}, .lens = lens};
+    // A white texture, tinted green by the sprite.
+    const Meow2::Assets::Image white{.width = 1, .height = 1, .pixels = std::vector<std::byte>(4, std::byte{255})};
+    const Meow2::Result<std::uint32_t> texture = m_renderer->scene().addTexture(white, true, "White");
+    ASSERT_TRUE(texture) << texture.error().message;
+    runFrame(); // uploads it
+    const std::vector<Meow2::Renderer::SpriteQuad> sprites{
+        Meow2::Renderer::SpriteQuad{.origin = {99.5F, 49.5F, 0.0F},
+                                    .axisX = {1.0F, 0.0F, 0.0F},
+                                    .axisY = {0.0F, 1.0F, 0.0F},
+                                    .uv0 = {0.0F, 1.0F},
+                                    .uv1 = {1.0F, 0.0F},
+                                    .color = {0.1F, 0.6F, 0.2F, 1.0F},
+                                    .texture = m_renderer->scene().textureHeapIndex(*texture),
+                                    .filter = Meow2::Renderer::SpriteFilter::Nearest}};
+    const auto draw = [&](float exposure)
+    {
+        Meow2::Scene::Environment environment{};
+        environment.mode = Meow2::Scene::SceneMode::TwoD;
+        environment.exposure = exposure;
+        m_renderer->setEnvironment(environment);
+        m_renderer->setSprites(Meow2::Renderer::SpriteList{.sprites = sprites, .tilemaps = {}});
+        Meow2::Editor::ViewportOverlay overlay;
+        overlay.screenTriangles = square(2.0F, 12.0F);
+        m_renderer->setOverlay(m_editor, std::move(overlay));
+        runFrame(camera);
+        runFrame(camera);
+        return copyPixels(m_editor);
+    };
+    const std::vector<std::uint8_t> normal = draw(1.0F);
+    const std::size_t corner = (std::size_t{7} * c_size + 7) * 4;
+    EXPECT_GT(normal[corner], normal[corner + 1] + 40) << "orange";
+    const std::size_t centre = (std::size_t{c_size / 2} * c_size + c_size / 2) * 4;
+    EXPECT_GT(normal[centre + 1], normal[centre] + 40) << "the green sprite";
+    EXPECT_EQ(changedPixels(draw(5.0F), normal), 0U) << "a night scene's exposure";
+    EXPECT_EQ(changedPixels(draw(0.25F), normal), 0U) << "a bright scene's";
 }
 
 TEST_F(EditorRendererTest, FrontGridIn2DScenes)

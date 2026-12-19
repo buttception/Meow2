@@ -45,6 +45,7 @@ void GameWorld::adopt(Fresh fresh)
     m_materialLibrary.reset(); // the new scene's GPU scene starts empty: its materials are made again
     m_materialGpu = nullptr;
     m_models.clear();
+    m_triedMeshes.clear();
     m_instances.clear();
     m_bounds = {.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};
     ++m_revision;
@@ -57,6 +58,7 @@ Result<void> GameWorld::buildDefaultScene(Renderer::GpuScene* gpu)
     {
         const AssetId id = m_deps.ids.next<IdKind::Asset>();
         m_meshNames[id] = std::move(name);
+        m_triedMeshes.insert(id); // made here: no model file has it
         if (gpu == nullptr)
         {
             return id;
@@ -287,9 +289,59 @@ std::optional<Math::MinMax> spriteBounds(const Scene::Scene& scene, const Render
     return box;
 }
 
+void GameWorld::loadMissingModels(Renderer::GpuScene* gpu)
+{
+    bool missing = false;
+    for (const auto [entity, renderer] : m_scene->registry().view<Renderer::MeshRenderer>().each())
+    {
+        if (renderer.mesh.isValid() && m_meshes.find(renderer.mesh).empty() &&
+            m_triedMeshes.insert(renderer.mesh).second)
+        {
+            missing = true;
+        }
+    }
+    if (!missing)
+    {
+        return;
+    }
+    const Renderer::SceneModels models =
+        Renderer::importSceneModels(*m_scene, m_deps.assets, m_meshes, m_deps.log, &m_deps.jobs);
+    takeModels(models, gpu, "The scene");
+    ++m_revision; // the Inspector shows the meshes' names and material slots
+}
+
+void GameWorld::takeModels(const Renderer::SceneModels& models, Renderer::GpuScene* gpu, std::string_view what)
+{
+    for (const Renderer::SceneModelImport& model : models.models)
+    {
+        const std::optional<Assets::AssetRecord> record = m_deps.assets.find(model.model);
+        nameMeshes(record ? record->sourcePath : std::string{}, model.data, model.meshIds);
+        keepCollisionMeshes(model.data, model.meshIds);
+        if (record)
+        {
+            watchModel(record->sourcePath, model.meshIds);
+        }
+        m_triedMeshes.insert(model.meshIds.begin(), model.meshIds.end());
+    }
+    for (const std::string& warning : models.warnings)
+    {
+        MEOW2_LOG_WARN(m_deps.log, "{}: {}", what, warning);
+    }
+    if (gpu != nullptr)
+    {
+        if (Result<void> uploaded =
+                Renderer::uploadSceneModels(*gpu, models, m_meshes, m_deps.ids, m_deps.log, {.jobs = &m_deps.jobs});
+            !uploaded)
+        {
+            MEOW2_LOG_ERROR(m_deps.log, "{}: its models can't all be drawn: {}", what, uploaded.error());
+        }
+    }
+}
+
 void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> selected)
 {
     m_hierarchy->update();
+    loadMissingModels(gpu);
     if (gpu == nullptr)
     {
         return;
@@ -519,30 +571,12 @@ Result<Assets::SceneReadReport> GameWorld::openScene(std::string_view path, cons
     // The models its MeshRenderers name, found by their stable mesh IDs in the models' .meta files.
     const Renderer::SceneModels models =
         Renderer::importSceneModels(*m_scene, m_deps.assets, m_meshes, m_deps.log, &m_deps.jobs);
-    for (const Renderer::SceneModelImport& model : models.models)
-    {
-        const std::optional<Assets::AssetRecord> record = m_deps.assets.find(model.model);
-        nameMeshes(record ? record->sourcePath : std::string{}, model.data, model.meshIds);
-        keepCollisionMeshes(model.data, model.meshIds);
-        if (record)
-        {
-            watchModel(record->sourcePath, model.meshIds);
-        }
-    }
     const double importSeconds = seconds(importStart);
-    for (const std::string& warning : models.warnings)
-    {
-        MEOW2_LOG_WARN(m_deps.log, "{}: {}", path, warning);
-    }
     const Clock::time_point uploadStart = Clock::now();
-    if (gpu != nullptr)
+    takeModels(models, gpu, path);
+    for (const auto [entity, renderer] : m_scene->registry().view<Renderer::MeshRenderer>().each())
     {
-        if (Result<void> uploaded =
-                Renderer::uploadSceneModels(*gpu, models, m_meshes, m_deps.ids, m_deps.log, {.jobs = &m_deps.jobs});
-            !uploaded)
-        {
-            MEOW2_LOG_ERROR(m_deps.log, "{}: its models can't all be drawn: {}", path, uploaded.error());
-        }
+        m_triedMeshes.insert(renderer.mesh); // the ones that aren't there have been reported
     }
     // Where opening a scene's time goes: reading and decoding its models, then preparing and uploading them.
     MEOW2_LOG_INFO(m_deps.log, "{}: models read in {:.2f} s, uploaded in {:.2f} s", path, importSeconds,
@@ -594,6 +628,7 @@ Result<std::vector<entt::entity>> GameWorld::importModel(std::string_view source
     std::vector<entt::entity> entities{root};
     const std::vector<entt::entity> nodes = Renderer::instantiateModel(*m_scene, *m_hierarchy, *model, *meshIds, root);
     entities.insert(entities.end(), nodes.begin(), nodes.end());
+    m_triedMeshes.clear(); // a mesh that was missing may have come with it
     ++m_revision;
     return entities;
 }

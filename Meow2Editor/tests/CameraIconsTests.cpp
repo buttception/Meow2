@@ -189,12 +189,16 @@ TEST_F(EntityIconsTest, LightCommands)
     m_world.update(nullptr);
     const entt::entity entity = entityOf(spot);
     EXPECT_EQ(scene.registry().get<Scene::Light>(entity).type, Scene::LightType::Spot);
+    EXPECT_TRUE(scene.registry().get<Scene::Light>(entity).castShadows) << "one map: on from the start";
     const Math::Mat4& matrix = scene.registry().get<Scene::WorldTransform>(entity).matrix;
     EXPECT_NEAR(matrix._32, -1.0F, 1e-5F) << "shines down";
     EXPECT_FLOAT_EQ(matrix._42, 3.0F);
 
     const auto child = create({{u"kind"_s, u"point"_s}, {u"name"_s, u"Bulb"_s}, {u"parent"_s, spot}});
     ASSERT_TRUE(child);
+    EXPECT_FALSE(
+        scene.registry().get<Scene::Light>(entityOf(child.value().toObject().value(u"id").toString())).castShadows)
+        << "six maps: only when asked for";
     EXPECT_EQ(lights(), 2U);
     ASSERT_TRUE(m_commands.execute(
         u"component.setField",

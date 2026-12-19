@@ -1304,6 +1304,232 @@ TEST_F(GpuSceneTest, StaticShadowsAreCached)
     static_cast<void>(runFrame(frustum));
     EXPECT_EQ(m_scene->staticShadowRedraws(), first + 8U);
 }
+
+namespace
+{
+/// @brief A spot straight above the ground 6 m ahead, shining down through a 45° half angle.
+LightDesc spotAbove(float height, float size)
+{
+    return {.spot = true,
+            .position = {0.0F, c_groundTop + height, 6.0F},
+            .direction = {0.0F, -1.0F, 0.0F},
+            .intensity = 12.0F,
+            .range = 8.0F,
+            .innerAngle = 0.75F,
+            .outerAngle = 0.785F,
+            .castShadows = true,
+            .size = size,
+            .key = 1};
+}
+
+/// @brief The pixel a world point lands on, for a camera at the origin turned by `rotation`.
+std::array<std::uint32_t, 2> pixelFrom(const Math::Quat& rotation, const Math::Vec3& world)
+{
+    using namespace DirectX;
+    Math::Transform camera;
+    camera.rotation = rotation;
+    const Math::CameraMatrices matrices = Math::cameraMatrices(camera, Math::CameraLens{}, 1.0F);
+    const XMVECTOR clip =
+        XMVector4Transform(XMVectorSetW(Math::load(world), 1.0F), Math::load(matrices.viewProjection));
+    return {static_cast<std::uint32_t>((XMVectorGetX(clip) / XMVectorGetW(clip) * 0.5F + 0.5F) * c_size),
+            static_cast<std::uint32_t>((0.5F - XMVectorGetY(clip) / XMVectorGetW(clip) * 0.5F) * c_size)};
+}
+} // namespace
+
+// #302: a box under a spot light shadows the ground behind it, the same in forward and deferred shading.
+TEST_F(GpuSceneTest, SpotLightCastsAShadow)
+{
+    m_withShadows = true;
+    m_withDeferred = true;
+    makeScene(2);
+    m_cameraRotation = c_lookingDown;
+    m_scene->setLighting({.sunIntensity = 0.0F, .skyColor = {}, .groundColor = {}});
+    m_scene->setInstances(std::vector<InstanceDesc>{placed({0.0F, -1.5F, 6.0F}, {8.0F, 0.1F, 8.0F}),
+                                                    placed({1.0F, -0.7F, 6.0F}, {0.5F, 0.1F, 1.5F})});
+    // 2.5 m above the ground: the slab's shadow reaches from x = 1.1 to 1.8.
+    const auto shadowed = pixelOf({1.55F, c_groundTop, 6.0F});
+    const auto lit = pixelOf({-1.55F, c_groundTop, 6.0F}); // the same, on the side with no slab
+    const auto sumAt = [this](const std::array<std::uint32_t, 2>& at)
+    {
+        const auto pixel = pixelAt(at[0], at[1]);
+        return pixel[0] + pixel[1] + pixel[2];
+    };
+    for (const bool deferred : {false, true})
+    {
+        m_scene->setDeferred(deferred);
+        Math::Frustum frustum;
+        m_scene->setLights(std::vector<LightDesc>{spotAbove(2.5F, 0.02F)});
+        static_cast<void>(runFrame(frustum));
+        EXPECT_EQ(m_scene->drewDeferred(), deferred);
+        EXPECT_GT(sumAt(lit), 60);
+        EXPECT_LT(sumAt(shadowed), 5) << (deferred ? "deferred" : "forward");
+        EXPECT_EQ(m_scene->lightShadowStats().lights, 1U);
+        EXPECT_EQ(m_scene->lightShadowStats().maps, 1U);
+
+        // The same light without shadows lights both sides alike.
+        LightDesc open = spotAbove(2.5F, 0.02F);
+        open.castShadows = false;
+        m_scene->setLights(std::vector<LightDesc>{open});
+        static_cast<void>(runFrame(frustum));
+        EXPECT_NEAR(sumAt(shadowed), sumAt(lit), 12);
+        EXPECT_EQ(m_scene->lightShadowStats().lights, 0U);
+    }
+}
+
+// #302: a point light has a map for every direction: a small box on each side of it shadows the wall behind.
+TEST_F(GpuSceneTest, PointLightShadowsEveryDirection)
+{
+    m_withShadows = true;
+    makeScene(2);
+    m_scene->setLighting({.sunIntensity = 0.0F, .skyColor = {}, .groundColor = {}});
+    const std::array<Math::Vec3, 6> directions{{{1.0F, 0.0F, 0.0F},
+                                                {-1.0F, 0.0F, 0.0F},
+                                                {0.0F, 1.0F, 0.0F},
+                                                {0.0F, -1.0F, 0.0F},
+                                                {0.0F, 0.0F, 1.0F},
+                                                {0.0F, 0.0F, -1.0F}}};
+    for (const Math::Vec3& out : directions)
+    {
+        SCOPED_TRACE(std::format("direction {} {} {}", out.x, out.y, out.z));
+        // The camera looks down +Z at the light, or down -Z to see the wall on that side of it.
+        const float ahead = out.z < 0.0F ? -1.0F : 1.0F;
+        m_cameraRotation = ahead < 0.0F ? Math::fromAxisAngle(Math::Vec3{0.0F, 1.0F, 0.0F}, Math::c_pi) : Math::Quat{};
+        const Math::Vec3 light{0.0F, 0.0F, 4.0F * ahead};
+        const auto along = [&](float distance, const Math::Vec3& side)
+        {
+            return Math::Vec3{light.x + out.x * distance + side.x, light.y + out.y * distance + side.y,
+                              light.z + out.z * distance + side.z};
+        };
+        const bool wallAhead = out.z != 0.0F;
+        const Math::Vec3 wall{out.x != 0.0F ? 0.1F : 6.0F, out.y != 0.0F ? 0.1F : 6.0F, wallAhead ? 0.1F : 6.0F};
+        m_scene->setInstances(
+            std::vector<InstanceDesc>{placed(along(1.55F, {}), wall), placed(along(0.75F, {}), {0.3F, 0.3F, 0.3F})});
+        m_scene->setLights(std::vector<LightDesc>{
+            {.position = light, .intensity = 6.0F, .range = 5.0F, .castShadows = true, .size = 0.02F, .key = 1}});
+        Math::Frustum frustum;
+        static_cast<void>(runFrame(frustum));
+        const auto sumAt = [&](const Math::Vec3& world)
+        {
+            const auto at = pixelFrom(m_cameraRotation, world);
+            const auto pixel = pixelAt(at[0], at[1]);
+            return pixel[0] + pixel[1] + pixel[2];
+        };
+        // The box's shadow is 0.75 m across on the wall. Straight ahead the box hides its middle, so look beside it.
+        const Math::Vec3 inShadow = wallAhead ? Math::Vec3{0.28F, 0.0F, 0.0F} : Math::Vec3{};
+        const Math::Vec3 beside = wallAhead ? Math::Vec3{0.8F, 0.0F, 0.0F} : Math::Vec3{0.0F, 0.0F, 0.8F * ahead};
+        EXPECT_LT(sumAt(along(1.5F, inShadow)), 8);
+        EXPECT_GT(sumAt(along(1.5F, beside)), 60);
+        EXPECT_EQ(m_scene->lightShadowStats().maps, 6U);
+    }
+}
+
+// #302: a light's maps are drawn again only when it, or a caster they see, changes.
+TEST_F(GpuSceneTest, LocalShadowsAreCached)
+{
+    m_withShadows = true;
+    makeScene(3);
+    m_cameraRotation = c_lookingDown;
+    m_scene->setLighting({.sunIntensity = 0.0F, .skyColor = {}, .groundColor = {}});
+    const InstanceDesc ground = placed({0.0F, -1.5F, 6.0F}, {8.0F, 0.1F, 8.0F});
+    std::vector<InstanceDesc> instances{ground, placed({-1.0F, -0.7F, 6.0F}, {0.4F, 0.1F, 1.0F}),
+                                        placed({1.0F, -0.7F, 6.0F}, {0.4F, 0.1F, 1.0F}, true)};
+    m_scene->setInstances(instances);
+    LightDesc light = spotAbove(2.5F, 0.02F);
+    m_scene->setLights(std::vector<LightDesc>{light});
+    Math::Frustum frustum;
+    const auto drawn = [&]
+    {
+        static_cast<void>(runFrame(frustum));
+        const LightShadowStats stats = m_scene->lightShadowStats();
+        return std::pair{stats.staticDrawn, stats.mapsDrawn};
+    };
+    using Drawn = std::pair<std::uint32_t, std::uint32_t>;
+    EXPECT_EQ(drawn(), (Drawn{1U, 1U})) << "drawn once";
+    EXPECT_EQ(drawn(), (Drawn{0U, 0U})) << "nothing changed";
+
+    light.color = {1.0F, 0.2F, 0.2F, 1.0F};
+    light.intensity = 20.0F;
+    m_scene->setLights(std::vector<LightDesc>{light});
+    EXPECT_EQ(drawn(), (Drawn{0U, 0U})) << "its colour isn't in its map";
+
+    instances[2] = placed({1.0F, -0.7F, 6.5F}, {0.4F, 0.1F, 1.0F}, true);
+    m_scene->setInstances(instances);
+    EXPECT_EQ(drawn(), (Drawn{0U, 1U})) << "a movable caster: the static ones come from the cache";
+    EXPECT_EQ(drawn(), (Drawn{0U, 0U}));
+
+    instances[2] = placed({30.0F, 0.0F, 6.0F}, {0.4F, 0.1F, 1.0F}, true); // out of the cone
+    m_scene->setInstances(instances);
+    EXPECT_EQ(drawn(), (Drawn{0U, 1U})) << "its shadow goes";
+    instances[2] = placed({31.0F, 0.0F, 6.0F}, {0.4F, 0.1F, 1.0F}, true);
+    m_scene->setInstances(instances);
+    EXPECT_EQ(drawn(), (Drawn{0U, 0U})) << "moving where the light doesn't reach costs nothing";
+
+    instances[1] = placed({-1.0F, -0.7F, 6.5F}, {0.4F, 0.1F, 1.0F});
+    m_scene->setInstances(instances);
+    EXPECT_EQ(drawn(), (Drawn{1U, 1U})) << "a static caster moved";
+    light.position.x += 0.1F;
+    m_scene->setLights(std::vector<LightDesc>{light});
+    EXPECT_EQ(drawn(), (Drawn{1U, 1U})) << "the light moved";
+}
+
+// #302: a shadow's edge gets wider the farther what casts it is from the ground, for a lamp with a size and for a sun
+// with one; with no size it stays sharp.
+TEST_F(GpuSceneTest, PenumbraWidensWithDistance)
+{
+    m_withShadows = true;
+    makeScene(2);
+    m_cameraRotation = c_lookingDown;
+    m_scene->setShadows({.cascades = {.count = 4, .resolution = 1024}});
+    // A slab with its edge at x = 0, this high above the ground; how many pixels of the ground's row at z = 6 are
+    // neither lit nor dark.
+    const auto edgeWidth = [&](float height)
+    {
+        m_scene->setInstances(
+            std::vector<InstanceDesc>{placed({0.0F, -1.5F, 6.0F}, {12.0F, 0.1F, 12.0F}),
+                                      placed({-2.0F, c_groundTop + height, 6.0F}, {4.0F, 0.02F, 4.0F})});
+        Math::Frustum frustum;
+        static_cast<void>(runFrame(frustum));
+        const std::uint32_t row = pixelOf({0.0F, c_groundTop, 6.0F})[1];
+        const std::uint32_t from = pixelOf({-1.2F, c_groundTop, 6.0F})[0];
+        const std::uint32_t to = pixelOf({1.2F, c_groundTop, 6.0F})[0];
+        const int lit = pixelAt(to, row)[1];
+        EXPECT_GT(lit, 40);
+        std::uint32_t between = 0;
+        for (std::uint32_t x = from; x <= to; ++x)
+        {
+            const int value = pixelAt(x, row)[1];
+            between += value > lit / 5 && value < lit * 7 / 10 ? 1U : 0U;
+        }
+        return between;
+    };
+    m_scene->setLighting({.sunIntensity = 0.0F, .skyColor = {}, .groundColor = {}});
+    const auto lamp = [&](float size)
+    {
+        LightDesc light = spotAbove(3.0F, size);
+        light.intensity = 40.0F;
+        m_scene->setLights(std::vector<LightDesc>{light});
+    };
+    lamp(0.5F);
+    const std::uint32_t lampNear = edgeWidth(0.2F);
+    const std::uint32_t lampFar = edgeWidth(1.3F);
+    EXPECT_GE(lampFar, lampNear + 2U) << "lamp: " << lampNear << " pixels close up, " << lampFar << " far";
+    lamp(0.0F);
+    EXPECT_LE(edgeWidth(1.3F), 2U) << "a lamp with no size: a sharp edge";
+
+    m_scene->setLights({});
+    const auto sun = [&](float angle)
+    {
+        m_scene->setLighting(
+            {.sunDirection = {0.0F, 1.0F, 0.0F}, .skyColor = {}, .groundColor = {}, .sunAngle = angle});
+    };
+    sun(0.5F);
+    const std::uint32_t sunNear = edgeWidth(0.2F);
+    const std::uint32_t sunFar = edgeWidth(1.3F);
+    EXPECT_GE(sunFar, sunNear + 2U) << "sun: " << sunNear << " pixels close up, " << sunFar << " far";
+    sun(0.0F);
+    EXPECT_LE(edgeWidth(1.3F), 2U) << "the sun with no size: a sharp edge";
+}
+
 TEST_F(GpuSceneTest, ShadowGraphKeepsItsShape)
 {
     m_withShadows = true;

@@ -10,6 +10,7 @@
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
 #include <Meow2/Graphics/Renderer/RenderDevice.h>
 #include <Meow2/Graphics/Renderer/RenderGraph.h>
+#include <Meow2/Graphics/Renderer/ShadowAtlas.h>
 #include <Meow2/Graphics/Renderer/ShadowCascades.h>
 #include <Meow2/Graphics/Renderer/SkyAtmosphere.h>
 #include <Meow2/Graphics/Rhi/IRhiDevice.h>
@@ -25,6 +26,7 @@
 #include <queue>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -195,6 +197,17 @@ struct SceneLighting
     Math::Color skyColor{0.45F, 0.55F, 0.7F, 1.0F};     ///< Ambient light from above, linear.
     Math::Color groundColor{0.15F, 0.13F, 0.11F, 1.0F}; ///< Ambient light from below, linear.
     float exposure = 1.0F;                              ///< Scales the final colour before the tone curve.
+    float sunAngle = 0.0F; ///< Radians across the sun's disc, which softens its shadows with distance; 0: sharp edges.
+};
+
+/// @brief What the point and spot lights' shadows cost in a view's last frame. Plain data.
+struct LightShadowStats
+{
+    std::uint32_t lights = 0;      ///< Lights in view with a shadow.
+    std::uint32_t dropped = 0;     ///< Lights in view that should have one, but there was no room.
+    std::uint32_t maps = 0;        ///< Shadow maps those lights have (a point light has six).
+    std::uint32_t staticDrawn = 0; ///< Maps whose static casters were drawn (their light or a caster changed).
+    std::uint32_t mapsDrawn = 0;   ///< Maps put together again: those, and the ones a movable caster moved in.
 };
 
 /// @brief The GPU-driven path: one compute pass culls every instance and sorts the survivors into draw lists, and one
@@ -336,10 +349,7 @@ public:
     ///        MEOW2_MAX_LIGHTS of them, and works out which touch each tile of the screen on the GPU; forward,
     ///        deferred and blended surfaces are all lit from those tiles.
     /// @param lights The lights; copied.
-    void setLights(std::span<const LightDesc> lights)
-    {
-        m_lights.assign(lights.begin(), lights.end());
-    }
+    void setLights(std::span<const LightDesc> lights);
 
     /// @brief How many point and spot lights a view drew with, as of its last setView().
     /// @param viewId The view.
@@ -350,6 +360,16 @@ public:
     /// @param viewId The view.
     /// @return The lights left out (the farthest ones).
     [[nodiscard]] std::uint32_t lightsDropped(ViewId viewId = c_mainView) const;
+
+    /// @brief Turns the point and spot lights' shadows on or off (LightDesc::castShadows says which lights cast them).
+    ///        They need GpuSceneDesc::shadowShader.
+    /// @param enabled False: no point or spot light casts a shadow.
+    void setLightShadows(bool enabled);
+
+    /// @brief What a view's point and spot shadows cost, as of its last setView() and addPasses().
+    /// @param viewId The view.
+    /// @return The counts.
+    [[nodiscard]] LightShadowStats lightShadowStats(ViewId viewId = c_mainView) const;
 
     /// @brief How many point and spot lights setLights() gave.
     /// @return The lights, before culling.
@@ -616,6 +636,57 @@ public:
     }
 
 private:
+    /// @brief An instance that can cast a shadow, for finding the maps it's in.
+    struct ShadowCaster
+    {
+        Math::Sphere bounds{};  ///< Around it, in the instances' space.
+        std::uint64_t hash = 0; ///< Of its slot, placement, mesh and material.
+    };
+
+    /// @brief What a shadow map of a point or spot light was last drawn with, to see when it must be drawn again.
+    struct LightShadowMap
+    {
+        ShadowTile tile{};              ///< Its square of the atlas.
+        std::uint64_t light = 0;        ///< A fingerprint of what the light's maps depend on; 0: never drawn.
+        std::uint64_t statics = 0;      ///< Of the static casters it sees.
+        std::uint64_t movables = 0;     ///< Of the movable ones.
+        std::uint64_t seenStatics = 0;  ///< m_staticHash when `statics` was worked out.
+        std::uint64_t seenMovables = 0; ///< m_movableHash, likewise.
+        bool staticStale = true;        ///< Its static casters must be drawn.
+        bool stale = true;              ///< It must be put together again: the static ones copied, the movable drawn.
+    };
+
+    /// @brief One map to draw this frame.
+    struct LightShadowDraw
+    {
+        std::uint64_t key = 0;    ///< Its light.
+        std::uint32_t face = 0;   ///< Which of the light's maps.
+        std::uint32_t record = 0; ///< Its FrameConstants, and half its first CullConstants, in this frame's buffers.
+        ShadowTile tile{};        ///< Where it's drawn.
+        bool statics = false;     ///< Draw the static casters too (else only copy them and draw the movable ones).
+        bool movables = false;    ///< It sees movable casters.
+    };
+
+    /// @brief One view's point and spot shadows: an atlas of static casters kept from frame to frame, and the one
+    ///        lighting reads, put together from it and the movable casters. Made when a light in view first needs it.
+    struct LightShadows
+    {
+        ShadowAtlas atlas{};            ///< Who has which square, in both textures.
+        Rhi::TextureHandle staticMap{}; ///< Static casters.
+        Rhi::TextureHandle shadowMap{}; ///< Static and movable ones.
+        Rhi::ResourceState staticState = Rhi::ResourceState::Undefined;
+        Rhi::ResourceState shadowState = Rhi::ResourceState::Undefined;
+        GraphResource staticResource{};
+        GraphResource shadowResource{};
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> faceBuffers{};  ///< LightShadowHeader and faces.
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> frameBuffers{}; ///< A FrameConstants per map drawn.
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> cullBuffers{};  ///< Two CullConstants per map drawn.
+        std::unordered_map<std::uint64_t, std::array<LightShadowMap, c_maxShadowFaces>> maps; ///< By light.
+        std::vector<LightShadowDraw> draws;                                                   ///< This frame's.
+        LightShadowStats stats{};                                                             ///< lightShadowStats().
+        bool frame = false; ///< Whether the last setView() found lights with shadows.
+    };
+
     /// @brief Everything one camera needs that another doesn't: its constants, culling lists, meshlet task lists,
     ///        G-buffer, shadow cascades and caches, and this frame's blended order. One per view.
     struct View
@@ -686,6 +757,7 @@ private:
         std::uint32_t lightGroupsX = 0; ///< Compute groups that cover the tiles.
         std::uint32_t lightGroupsY = 0; ///< Ditto, down.
         bool frameLights = false;       ///< Whether its last setView() found lights (and the buffers for them).
+        LightShadows lightShadows;      ///< Its point and spot lights' shadow maps.
     };
 
     /// @brief One slot of the instance buffers, as the CPU keeps it.
@@ -703,6 +775,36 @@ private:
                      Shader::FrameConstants& constants);
     /// @brief Adds the pass that marks each tile's lights, before anything that shades.
     void addLightCullingPass(View& view, RenderGraph& graph, std::uint32_t frameSlot);
+
+    /// @brief Makes a view's shadow atlases and their buffers, if they aren't already.
+    /// @return False if one couldn't be made (its point and spot lights then cast no shadows this frame).
+    bool ensureLightShadows(Rhi::IRhiDevice& device, LightShadows& shadows);
+    /// @brief Destroys a view's shadow atlases and forgets every map in them.
+    static void destroyLightShadows(Rhi::IRhiDevice& device, LightShadows& shadows);
+    /// @brief Places the shadow maps of a view's lights, works out which must be drawn, and writes what their passes
+    /// and
+    ///        lighting read; sets the lights' LightData::shadow and `constants.lightShadows`.
+    void writeLightShadows(View& view, std::uint32_t frameSlot, Shader::FrameConstants& constants);
+    /// @brief Adds the passes that draw them: one for the static casters, one for the maps lighting reads. Always both
+    ///        (skipped with nothing to draw), so the graph keeps its shape.
+    void addLightShadowPasses(View& view, RenderGraph& graph, std::uint32_t frameSlot,
+                              const Shader::PushConstants& push);
+    /// @brief Writes the frame constants and cull records of one map to draw.
+    /// @param relative (World - the light) → the map's clip space.
+    void writeLightShadowDraw(const View& view, std::uint32_t frameSlot, const Shader::FrameConstants& constants,
+                              const LightShadowDraw& draw, const Math::Vec3& lightPosition, const Math::Mat4& relative,
+                              const Math::Frustum& frustum);
+    /// @brief Records filling one square of an atlas: with the same square of the map at heap index `source`, or with
+    ///        nothing in the way (0). `clear`: the whole atlas is cleared first.
+    void fillLightShadow(Rhi::IRhiCommandList& list, Rhi::TextureHandle target, const ShadowTile& tile,
+                         std::uint32_t source, bool clear) const;
+    /// @brief Records one set of casters into one square: cull against the map's frustum, then draw.
+    void recordLightShadow(const View& view, Rhi::IRhiCommandList& list, const LightShadowDraw& draw, bool movables,
+                           std::uint32_t cullIndex, const Shader::PushConstants& push) const;
+    /// @brief A fingerprint of the casters a map sees: its light's reach and its frustum.
+    /// @return 0 for none.
+    [[nodiscard]] static std::uint64_t castersSeen(std::span<const ShadowCaster> casters, const Math::Sphere& reach,
+                                                   const Math::Frustum& frustum);
 
     /// @brief The view with that id. @pre It exists (asserted).
     [[nodiscard]] View& view(ViewId id);
@@ -725,6 +827,8 @@ private:
     ///        static fingerprint (a changed static caster marks every view's cached shadow maps stale) and the meshlet
     ///        path's needs.
     void refreshDerived();
+    /// @brief Notes an opaque instance as a caster for the point and spot lights' shadow maps.
+    void addShadowCaster(std::uint32_t slot, const InstanceDesc& instance);
     /// @brief Adds the passes every view shares, once per frame: new textures copied, changed instances uploaded and
     ///        scattered into place.
     void addSharedPasses(RenderGraph& graph, std::uint32_t frameSlot);
@@ -744,6 +848,14 @@ private:
     ///        cull records for this frame slot; sets `constants.shadowBuffer`.
     void writeShadows(View& view, std::uint32_t frameSlot, const Math::Vec3& sunDirection,
                       Shader::FrameConstants& constants);
+    /// @brief The cull record of one set of casters in one shadow map.
+    /// @param view      Whose lists they're culled into.
+    /// @param constants Its frame constants (the materials).
+    /// @param frustum   What the map sees.
+    /// @param movable   The movable casters, or the static ones.
+    /// @return The record, for csCull.
+    [[nodiscard]] Shader::CullConstants casterCull(const View& view, const Shader::FrameConstants& constants,
+                                                   const Math::Frustum& frustum, bool movable) const;
     /// @brief Adds, per cascade, the static casters (if its cache is stale), the copy and the movable casters.
     void addShadowPasses(View& view, RenderGraph& graph, std::uint32_t frameSlot, const Shader::PushConstants& push);
     /// @brief The accesses every pass that reads instances needs: both instance buffers.
@@ -872,6 +984,12 @@ private:
     std::optional<DrawPipelines> m_shadowPipelines; ///< Depth only, psShadow; the indirect path.
     std::optional<PipelineId> m_copyDepthPipeline;  ///< Shadows.hlsl's psCopyDepth.
     std::uint64_t m_staticHash = 0;                 ///< Of the static instances, to see when they change.
+    std::uint64_t m_movableHash = 0;                ///< Of the movable ones; kept only while a light casts shadows.
+    std::vector<ShadowCaster> m_staticCasters;      ///< Likewise kept only then.
+    std::vector<ShadowCaster> m_movableCasters;     ///< Likewise.
+    bool m_lightShadowsWanted = true;               ///< setLightShadows().
+    bool m_lightsCast = false;                      ///< Whether one of m_lights casts shadows.
+    Rhi::SamplerHandle m_shadowSampler;             ///< Nearest, clamped: gathers texels of the shadow maps.
     Math::Sphere m_casters{};                       ///< Around every instance.
     bool m_hasMovable = false;                      ///< Whether any instance is MEOW2_INSTANCE_MOVABLE.
     DeviceUser m_deviceUser;                        ///< Last: stops its callbacks before the members they use go away.

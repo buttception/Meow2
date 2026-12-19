@@ -42,6 +42,8 @@ struct Environment
     float autoExposureMax = 8.0F; ///< The most it multiplies by, so night stays dark. At least autoExposureMin.
     float autoExposureToLight = 3.0F; ///< How fast it adapts when the picture gets brighter, per second.
     float autoExposureToDark = 1.0F; ///< How fast it adapts when the picture gets darker, per second (eyes are slower).
+    float sunSize = 0.0F; ///< Degrees across the sun's disc: the larger, the softer its shadows get with distance from
+                          ///< what casts them (the real sun: 0.53). 0: sharp edges, as before version 4.
 };
 
 /// @brief The unit direction towards the sun.

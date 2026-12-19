@@ -144,6 +144,8 @@ void GpuScene::writeShadows(View& view, std::uint32_t frameSlot, const Math::Vec
     shadows.resolution = view.shadowMapResolution;
     shadows.blend = c_cascadeBlend;
     shadows.depthBias = c_depthBias;
+    shadows.sunTangent = std::tan(std::clamp(m_lighting.sunAngle, 0.0F, 1.0F) * 0.5F);
+    shadows.samplerIndex = device.bindlessIndex(m_shadowSampler);
     std::memcpy(device.mappedMemory(view.shadowConstantBuffers[frameSlot]).data(), &shadows, sizeof(shadows));
 
     // What the casters' passes read: the camera's frame constants with the cascade's view-projection (the vertex
@@ -163,32 +165,38 @@ void GpuScene::writeShadows(View& view, std::uint32_t frameSlot, const Math::Vec
         std::memcpy(device.mappedMemory(view.shadowFrameBuffers[frameSlot][i]).data(), &caster, sizeof(caster));
 
         const Math::Frustum box = Math::frustumFromMatrix(XMLoadFloat4x4(&cascades[i].viewProjection));
-        for (std::uint32_t set = 0; set < 2; ++set)
-        {
-            Shader::CullConstants& cull = culls[i * 2 + set];
-            cull.plane0 = box.planes[0];
-            cull.plane1 = box.planes[1];
-            cull.plane2 = box.planes[2];
-            cull.plane3 = box.planes[3];
-            cull.plane4 = box.planes[4];
-            cull.plane5 = box.planes[5];
-            cull.instanceBuffer = device.bindlessIndex(m_transformBuffer);
-            cull.instanceInfoBuffer = device.bindlessIndex(m_infoBuffer);
-            cull.meshBuffer = device.bindlessIndex(m_meshBuffer);
-            cull.drawBuffer = device.bindlessStorageIndex(view.shadowDrawBuffer);
-            cull.countBuffer = device.bindlessStorageIndex(view.shadowCountBuffer);
-            cull.instanceCount = static_cast<std::uint32_t>(m_instances.size());
-            cull.materialBuffer = constants.materialBuffer;
-            cull.materialCount = constants.materialCount;
-            cull.drawCapacity = m_desc.instanceCapacity;
-            cull.origin = {0.0F, 0.0F, 0.0F, 0.0F}; // no cone culling: a parallel light has no apex
-            cull.meshlets = 0;                      // casters draw through the indirect path
-            cull.mobility = set == 0 ? 1U : 2U;     // static ones, then movable ones
-        }
+        culls[i * 2] = casterCull(view, constants, box, false);
+        culls[i * 2 + 1] = casterCull(view, constants, box, true);
     }
     std::memcpy(device.mappedMemory(view.shadowCullBuffers[frameSlot]).data(), culls.data(), sizeof(culls));
     constants.shadowBuffer = device.bindlessIndex(view.shadowConstantBuffers[frameSlot]);
     view.frameShadows = true;
+}
+
+Shader::CullConstants GpuScene::casterCull(const View& view, const Shader::FrameConstants& constants,
+                                           const Math::Frustum& frustum, bool movable) const
+{
+    Rhi::IRhiDevice& device = m_device.device();
+    Shader::CullConstants cull{};
+    cull.plane0 = frustum.planes[0];
+    cull.plane1 = frustum.planes[1];
+    cull.plane2 = frustum.planes[2];
+    cull.plane3 = frustum.planes[3];
+    cull.plane4 = frustum.planes[4];
+    cull.plane5 = frustum.planes[5];
+    cull.instanceBuffer = device.bindlessIndex(m_transformBuffer);
+    cull.instanceInfoBuffer = device.bindlessIndex(m_infoBuffer);
+    cull.meshBuffer = device.bindlessIndex(m_meshBuffer);
+    cull.drawBuffer = device.bindlessStorageIndex(view.shadowDrawBuffer);
+    cull.countBuffer = device.bindlessStorageIndex(view.shadowCountBuffer);
+    cull.instanceCount = static_cast<std::uint32_t>(m_instances.size());
+    cull.materialBuffer = constants.materialBuffer;
+    cull.materialCount = constants.materialCount;
+    cull.drawCapacity = m_desc.instanceCapacity;
+    cull.origin = {0.0F, 0.0F, 0.0F, 0.0F}; // no cone culling: that's for meshlets,
+    cull.meshlets = 0;                      // and casters draw through the indirect path
+    cull.mobility = movable ? 2U : 1U;
+    return cull;
 }
 
 void GpuScene::addShadowPasses(View& view, RenderGraph& graph, std::uint32_t frameSlot,
@@ -196,8 +204,6 @@ void GpuScene::addShadowPasses(View& view, RenderGraph& graph, std::uint32_t fra
 {
     using Rhi::ResourceState;
     Rhi::IRhiDevice& device = m_device.device();
-    view.shadowDrawResource = graph.import(view.shadowDrawBuffer, view.shadowDrawState, "Shadow draws");
-    view.shadowCountResource = graph.import(view.shadowCountBuffer, view.shadowCountState, "Shadow draw counts");
     const std::uint32_t cullIndex = device.bindlessIndex(view.shadowCullBuffers[frameSlot]);
     DrawPipelines casters = *m_shadowPipelines;
     casters.hasMeshLists = false;

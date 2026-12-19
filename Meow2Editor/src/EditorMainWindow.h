@@ -33,6 +33,7 @@
 
 class QAction;
 class QCloseEvent;
+class QDockWidget;
 class QMenu;
 
 namespace Meow2::Editor
@@ -103,9 +104,15 @@ struct EditorMainWindowDeps
 /// dropping unsaved changes (New, Open, a double-click in the Assets dock, closing) it asks Save / Discard / Cancel.
 /// The title shows the scene's file and a `*` while it has unsaved changes.
 ///
-/// It registers `view.showPanel {panel, visible}` (the console and game docks, the settings window), and its
-/// ViewportController the `viewport.*` commands; both are removed when it's destroyed. The dock layout is restored
-/// from `editor.layout` and saved there by saveLayout().
+/// **Windows:** everything inside it is a dock, the editor viewport (the Scene dock) too, so there's no central widget.
+/// Each can be closed (the cross on its tab or title) and opened again from the toolbar's Windows button or the Window
+/// menu. The first layout is Unity's: Hierarchy left, Scene and Game as tabs in the middle, Inspector right, Assets and
+/// Console below; the other windows start closed. While the Scene and Game docks share a place, Play brings the game to
+/// the front and Stop the scene.
+///
+/// It registers `view.showPanel {panel, visible}`, `view.panels` and `view.resetLayout`, and its ViewportController the
+/// `viewport.*` commands; all are removed when it's destroyed. The dock layout is restored from `editor.layout` and
+/// saved there by saveLayout().
 /// @par Thread safety
 /// Not thread-safe; GUI thread only, like every QWidget.
 /// @par Lifetime
@@ -119,7 +126,7 @@ public:
     /// @param parent Owning widget; null for a top-level window.
     explicit EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* parent = nullptr);
 
-    /// @brief Removes `view.showPanel` from the registry.
+    /// @brief Removes its commands from the registry.
     ~EditorMainWindow() override;
 
     EditorMainWindow(const EditorMainWindow&) = delete;            ///< A window isn't copied.
@@ -295,8 +302,27 @@ private:
     /// @brief Builds the menus and the toolbar from the command actions.
     void createMenusAndToolbar();
 
-    /// @brief Registers `view.showPanel`.
+    /// @brief Registers `view.showPanel`, `view.panels` and `view.resetLayout`.
     void registerViewCommands();
+
+    /// @brief A panel's widget by its `view.showPanel` name.
+    /// @param name Such as "console".
+    /// @return The dock or dialog; null for a name it doesn't know, or the Tile palette without a painter.
+    [[nodiscard]] QWidget* panelWidget(const QString& name) const;
+
+    /// @brief Puts every dock back where the first run has it (the class comment). The sizes follow in the next tick
+    ///        with the window shown, because they're shares of the window.
+    void applyDefaultLayout();
+
+    /// @brief The default layout's sizes, for the window as large as it is now.
+    void sizeDefaultLayout();
+
+    /// @brief Gives the tabs of docks that share a place a cross to close them. Qt makes those tab bars as docks are
+    ///        stacked, so this runs every tick; it changes only new ones.
+    void makeDockTabsClosable();
+
+    /// @brief When Play starts with the Scene and Game docks in one place, shows the game; the scene again on Stop.
+    void followPlayMode();
 
     /// @brief Refreshes the actions: enabled state, Undo/Redo labels, checked panels and camera mode, the render scale.
     void refreshActions();
@@ -307,6 +333,7 @@ private:
     EditorCommandRegistry& m_commands;
     Log::Logger& m_log;
     ViewportWidget* m_viewport;       ///< Owned by Qt (parent–child), never null.
+    QDockWidget* m_sceneDock;         ///< Holds m_viewport; owned by Qt, never null.
     ConsoleDock* m_console;           ///< Owned by Qt, never null.
     SettingsDialog* m_settingsDialog; ///< Owned by Qt, never null.
     ExportDialog* m_exportDialog;     ///< Owned by Qt, never null.
@@ -317,7 +344,11 @@ private:
     std::unique_ptr<PlayMode> m_playMode;                ///< Play and Stop; goes before the viewports.
     QAction* m_playAction = nullptr;                     ///< Play / Stop (Ctrl+P), checked while playing.
     QAction* m_pauseAction = nullptr;                    ///< Pause (Ctrl+Shift+P), checked while paused.
+    QAction* m_sceneAction = nullptr;                    ///< Checked while the Scene dock is shown.
     QAction* m_gameAction = nullptr;                     ///< Checked while the game dock is shown.
+    bool m_sizeDocks = false;                            ///< The default layout still needs its sizes (next tick).
+    bool m_wasPlaying = false;                           ///< followPlayMode() last saw the game playing.
+    bool m_raisedGame = false;                           ///< Play brought the game to the front: Stop goes back.
     QAction* m_orbitAction = nullptr;                    ///< Checked in Orbit mode.
     QAction* m_flyAction = nullptr;                      ///< Checked in Fly mode.
     QAction* m_translateAction = nullptr;                ///< Gizmo: move (W).

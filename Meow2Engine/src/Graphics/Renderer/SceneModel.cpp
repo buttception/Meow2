@@ -302,7 +302,10 @@ void gatherLights(Scene::Scene& scene, std::vector<LightDesc>& out)
                        .intensity = light.intensity,
                        .range = light.range,
                        .innerAngle = Math::toRadians(light.innerAngle),
-                       .outerAngle = Math::toRadians(light.outerAngle)};
+                       .outerAngle = Math::toRadians(light.outerAngle),
+                       .castShadows = light.castShadows,
+                       .size = light.size,
+                       .key = static_cast<std::uint64_t>(entt::to_integral(entity)) + 1}; // 0 means no name
         if (desc.spot)
         {
             // The entity's +Z in the world: the matrix's third row, without its scale. Scaled to nothing: no light.

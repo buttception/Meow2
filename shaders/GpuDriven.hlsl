@@ -789,7 +789,7 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
             const float3 colors[5] = {float3(1.0, 0.25, 0.2), float3(0.3, 0.9, 0.3), float3(0.3, 0.5, 1.0),
                                       float3(1.0, 0.9, 0.2), float3(0.4, 0.4, 0.4)};
             const uint index = min(shadowCascadeIndex(frame, shadows, input.worldPosition), 4u);
-            const float lit = sunShadow(frame, input.worldPosition, normal);
+            const float lit = sunShadow(frame, input.worldPosition, normal, uint2(input.position.xy));
             return float4(colors[index] * (0.35 + 0.65 * lit), 1.0); // grey past the last cascade
         }
         case MEOW2_DEBUG_VIEW_BLACK:
