@@ -53,8 +53,10 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPolygonF>
+#include <QTabBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QUrl>
 #include <string>
 #include <string_view>
@@ -117,6 +119,7 @@ QIcon transportIcon(TransportShape off, TransportShape on)
 constexpr QLatin1StringView c_consolePanel{"console"};
 constexpr QLatin1StringView c_settingsPanel{"settings"};
 constexpr QLatin1StringView c_exportPanel{"export"};
+constexpr QLatin1StringView c_scenePanel{"scene"};
 constexpr QLatin1StringView c_gamePanel{"game"};
 constexpr QLatin1StringView c_assetsPanel{"assets"};
 constexpr QLatin1StringView c_audioPanel{"audio"};
@@ -129,6 +132,9 @@ constexpr QLatin1StringView c_renderGraphPanel{"renderGraph"};
 constexpr QLatin1StringView c_tilePalettePanel{"tilePalette"};
 /// @brief Where the dock layout is kept (QMainWindow::saveState(), base64).
 constexpr std::string_view c_layoutKey = "editor.layout";
+/// @brief Goes up when a saved layout no longer fits the docks, so an older one is dropped for the default:
+///        1: the editor viewport became a dock and the default layout changed (#302).
+constexpr int c_layoutVersion = 1;
 } // namespace
 
 EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* parent)
@@ -136,6 +142,7 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     , m_commands(deps.commands)
     , m_log(deps.log)
     , m_viewport(new ViewportWidget(this)) // Qt parent–child: the window deletes them
+    , m_sceneDock(new QDockWidget(u"Scene"_s, this))
     , m_console(new ConsoleDock(deps.console, deps.settings.value(u"editor.console.followNewest"_s).toBool(), this))
     , m_settingsDialog(new SettingsDialog(deps.commands, deps.settings, this))
     , m_exportDialog(new ExportDialog(deps.commands, this))
@@ -154,7 +161,13 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     , m_renderGraphDock(new RenderGraphDock(deps.commands, deps.log, this))
 {
     m_viewport->setObjectName(u"EditorViewport"_s);
-    setCentralWidget(m_viewport);
+    // The editor viewport is a dock like every other window (owner request): it can be closed, moved, and share its
+    // place with the game view as a tab. The docks fill the window, so there's no central widget.
+    m_sceneDock->setObjectName(u"SceneDock"_s);
+    m_sceneDock->setWidget(m_viewport);
+    // The bottom docks run under the left and middle ones; the right side has the window's full height, as in Unity.
+    setCorner(Qt::BottomLeftCorner, Qt::BottomDockWidgetArea);
+    setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
     // Tabs of docks stacked in one place go on top (owner request), as in most editors; Qt's default is below.
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
     // GroupedDragging: a dock's tab can be dragged out of its tab bar, to another place or to float, and a group's
@@ -166,20 +179,9 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     // Scrolling a panel mustn't edit the fields it passes over (owner request): value widgets take the wheel only when
     // focused. On the application, so dialogs and every dock get it; removed when the window (its parent) goes.
     qApp->installEventFilter(new WheelGuard(this));
-    addDockWidget(Qt::RightDockWidgetArea, m_gameDock);
-    addDockWidget(Qt::BottomDockWidgetArea, m_console);
-    addDockWidget(Qt::LeftDockWidgetArea, m_hierarchyDock);
-    addDockWidget(Qt::LeftDockWidgetArea, m_assetsDock);
-    addDockWidget(Qt::RightDockWidgetArea, m_inspectorDock);
-    splitDockWidget(m_gameDock, m_inspectorDock, Qt::Vertical); // the game view above, the inspector below
-    tabifyDockWidget(m_inspectorDock, m_sceneSettingsDock);     // scene settings a tab beside the Inspector
-    tabifyDockWidget(m_sceneSettingsDock, m_debugDock);         // the debug tools there too
-    tabifyDockWidget(m_console, m_statsDock);                   // and the stats beside the console
-    tabifyDockWidget(m_statsDock, m_renderGraphDock);           // and the frame capture
-    tabifyDockWidget(m_renderGraphDock, m_audioDock);           // and the audio buses and voices
     if (deps.tilePainter != nullptr)
     {
-        // The Tile palette, a tab beside the Inspector: the selected Tilemap's tiles and the paint tools.
+        // The Tile palette: the selected Tilemap's tiles and the paint tools.
         AssetCommands* const assets = deps.assets;
         m_tilePaletteDock = new TilePaletteDock(
             {.commands = deps.commands,
@@ -194,11 +196,8 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                             : std::function<Result<QImage>(const QString&)>{},
              .log = deps.log},
             this);
-        addDockWidget(Qt::RightDockWidgetArea, m_tilePaletteDock);
-        tabifyDockWidget(m_debugDock, m_tilePaletteDock);
     }
-    m_console->raise();
-    m_inspectorDock->raise();
+    applyDefaultLayout();
     // Minimum sizes (owner request): a panel can't be squeezed until it stops working. The Inspector and Scene
     // settings also keep their width to their fields (their build()).
     m_viewport->setMinimumSize(320, 200); // room for the gizmo and the view-axis corner
@@ -260,7 +259,10 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     // A saved layout puts the docks back where the user left them; the defaults above are the first run's.
     if (const std::string layout = deps.settings.config().getString(c_layoutKey, ""); !layout.empty())
     {
-        restoreState(QByteArray::fromBase64(QByteArray::fromStdString(layout)));
+        if (restoreState(QByteArray::fromBase64(QByteArray::fromStdString(layout)), c_layoutVersion))
+        {
+            m_sizeDocks = false; // its sizes are the user's
+        }
     }
     m_inputSource->watch(m_viewport);
     m_inputSource->watch(&m_gameDock->viewport());
@@ -304,11 +306,18 @@ EditorMainWindow::~EditorMainWindow()
     m_playMode.reset();  // stops playing first: the scene goes back as it was
     m_viewports.reset(); // removes its commands while the widgets it uses still exist
     m_commands.remove(u"view.showPanel");
+    m_commands.remove(u"view.panels");
+    m_commands.remove(u"view.resetLayout");
     m_commands.remove(u"asset.open");
 }
 
 void EditorMainWindow::tick(float deltaSeconds)
 {
+    if (m_sizeDocks && isVisible())
+    {
+        m_sizeDocks = false;
+        sizeDefaultLayout();
+    }
     m_console->tick();
     m_hierarchyDock->refresh();
     m_inspectorDock->refresh();
@@ -339,7 +348,7 @@ void EditorMainWindow::tick(float deltaSeconds)
 
 void EditorMainWindow::saveLayout()
 {
-    m_settings.config().setString(c_layoutKey, saveState().toBase64().toStdString());
+    m_settings.config().setString(c_layoutKey, saveState(c_layoutVersion).toBase64().toStdString());
 }
 
 GameViewportDock& EditorMainWindow::gameDock()
@@ -355,6 +364,153 @@ PlayMode& EditorMainWindow::playMode()
 ViewportController& EditorMainWindow::viewports()
 {
     return *m_viewports;
+}
+
+void EditorMainWindow::applyDefaultLayout()
+{
+    // The docks that share each place, in tab order, the one in front first.
+    const std::vector<QDockWidget*> left{m_hierarchyDock};
+    const std::vector<QDockWidget*> middle{m_sceneDock, m_gameDock};
+    const std::vector<QDockWidget*> right{m_inspectorDock, m_sceneSettingsDock, m_debugDock, m_tilePaletteDock};
+    const std::vector<QDockWidget*> bottom{m_assetsDock, m_console, m_statsDock, m_renderGraphDock, m_audioDock};
+    for (const std::vector<QDockWidget*>* group : {&left, &middle, &right, &bottom})
+    {
+        for (QDockWidget* dock : *group)
+        {
+            if (dock != nullptr && dockWidgetArea(dock) != Qt::NoDockWidgetArea) // not on the first call
+            {
+                dock->setFloating(false);
+                removeDockWidget(dock); // hides it too
+            }
+        }
+    }
+    // The middle is in the left area, beside the Hierarchy: without a central widget the areas fill the window.
+    addDockWidget(Qt::LeftDockWidgetArea, m_hierarchyDock);
+    splitDockWidget(m_hierarchyDock, m_sceneDock, Qt::Horizontal);
+    addDockWidget(Qt::RightDockWidgetArea, m_inspectorDock);
+    addDockWidget(Qt::BottomDockWidgetArea, m_assetsDock);
+    // Qt stacks a dock only with one that isn't hidden, so on a reset each is shown before the next joins it. New docks
+    // aren't hidden, only not shown yet. Those that start closed are hidden at the end, so they keep their place:
+    // opened, they come up as a tab there.
+    const auto unhide = [](QDockWidget& dock)
+    {
+        if (dock.isHidden() && dock.testAttribute(Qt::WA_WState_ExplicitShowHide))
+        {
+            dock.show();
+        }
+    };
+    for (QDockWidget* dock : {static_cast<QDockWidget*>(m_hierarchyDock), m_sceneDock,
+                              static_cast<QDockWidget*>(m_inspectorDock), static_cast<QDockWidget*>(m_assetsDock)})
+    {
+        unhide(*dock);
+    }
+    for (const std::vector<QDockWidget*>* group : {&middle, &right, &bottom})
+    {
+        QDockWidget* last = group->front();
+        for (QDockWidget* dock : *group)
+        {
+            if (dock != nullptr && dock != last)
+            {
+                tabifyDockWidget(last, dock);
+                unhide(*dock);
+                last = dock;
+            }
+        }
+    }
+    for (QDockWidget* dock : {static_cast<QDockWidget*>(m_sceneSettingsDock), static_cast<QDockWidget*>(m_debugDock),
+                              static_cast<QDockWidget*>(m_tilePaletteDock), static_cast<QDockWidget*>(m_statsDock),
+                              static_cast<QDockWidget*>(m_renderGraphDock), static_cast<QDockWidget*>(m_audioDock)})
+    {
+        if (dock != nullptr)
+        {
+            dock->hide();
+        }
+    }
+    m_sceneDock->raise();
+    m_assetsDock->raise();
+    m_inspectorDock->raise();
+    if (!isVisible())
+    {
+        // Stacking onto a dock alone in its area, Qt makes a second tab bar and forgets the first, which would then
+        // show up over the docks with the window. Hidden, the forgotten ones stay so; Qt shows those it lays out.
+        for (QTabBar* bar : findChildren<QTabBar*>(Qt::FindDirectChildrenOnly))
+        {
+            bar->hide();
+        }
+    }
+    m_sizeDocks = true;
+}
+
+void EditorMainWindow::sizeDefaultLayout()
+{
+    // About Unity's shares, within what stays usable on a small and a very wide window.
+    const int side = std::clamp(width() * 16 / 100, 200, 340);
+    const int inspector = std::clamp(width() * 22 / 100, 300, 460);
+    resizeDocks({m_hierarchyDock, m_sceneDock, m_inspectorDock}, {side, width() - side - inspector, inspector},
+                Qt::Horizontal);
+    const int bottom = std::clamp(height() * 28 / 100, 160, 360);
+    resizeDocks({m_sceneDock, m_assetsDock}, {height() - bottom, bottom}, Qt::Vertical);
+}
+
+void EditorMainWindow::makeDockTabsClosable()
+{
+    QList<QTabBar*> bars = findChildren<QTabBar*>(Qt::FindDirectChildrenOnly);
+    for (QWidget* child : findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
+    {
+        if (child->inherits("QDockWidgetGroupWindow")) // docks floating together have a window and tabs of their own
+        {
+            bars += child->findChildren<QTabBar*>(Qt::FindDirectChildrenOnly);
+        }
+    }
+    for (QTabBar* bar : std::as_const(bars))
+    {
+        if (bar->tabsClosable())
+        {
+            continue;
+        }
+        bar->setTabsClosable(true);
+        connect(bar, &QTabBar::tabCloseRequested, this,
+                [this, bar](int index)
+                {
+                    // Qt keeps the dock's address in its tab. It's only compared with the docks there are, never
+                    // followed, so a Qt that changes this closes nothing rather than crash.
+                    const auto address = bar->tabData(index).value<quintptr>();
+                    for (QDockWidget* dock : findChildren<QDockWidget*>())
+                    {
+                        if (reinterpret_cast<quintptr>(dock) == address)
+                        {
+                            dock->close(); // as the cross in a title bar: a panel hides, an asset window goes away
+                            return;
+                        }
+                    }
+                });
+    }
+}
+
+void EditorMainWindow::followPlayMode()
+{
+    const bool playing = m_playMode->playing();
+    if (playing == m_wasPlaying)
+    {
+        return;
+    }
+    m_wasPlaying = playing;
+    if (playing && !m_gameDock->isHidden() && tabifiedDockWidgets(m_sceneDock).contains(m_gameDock))
+    {
+        // Only a game that was behind goes back behind on Stop.
+        m_raisedGame = m_gameDock->viewport().visibleRegion().isEmpty();
+        m_gameDock->raise();
+        m_gameDock->viewport().setFocus(); // the keys go to the game at once
+    }
+    else if (!playing && m_raisedGame)
+    {
+        m_raisedGame = false;
+        if (!m_sceneDock->isHidden())
+        {
+            m_sceneDock->raise();
+            m_viewport->setFocus();
+        }
+    }
 }
 
 void EditorMainWindow::updateDockTitles()
@@ -390,6 +546,8 @@ void EditorMainWindow::updateDockTitles()
 void EditorMainWindow::refreshActions()
 {
     updateDockTitles();
+    makeDockTabsClosable();
+    followPlayMode();
     for (const CommandAction& bound : m_commandActions)
     {
         bound.action->setEnabled(m_commands.isEnabled(bound.command));
@@ -401,6 +559,7 @@ void EditorMainWindow::refreshActions()
     m_pauseAction->setEnabled(m_playMode->playing());
     m_pauseAction->setChecked(m_playMode->paused());
     m_consoleAction->setChecked(m_console->isVisible());
+    m_sceneAction->setChecked(m_sceneDock->isVisible());
     m_gameAction->setChecked(m_gameDock->isVisible());
     m_assetsAction->setChecked(m_assetsDock->isVisible());
     m_hierarchyAction->setChecked(m_hierarchyDock->isVisible());
@@ -696,6 +855,10 @@ void EditorMainWindow::createMenusAndToolbar()
     m_consoleAction->setCheckable(true);
     connect(m_consoleAction, &QAction::triggered, this,
             [this](bool shown) { run(u"view.showPanel"_s, {{u"panel"_s, c_consolePanel}, {u"visible"_s, shown}}); });
+    m_sceneAction = new QAction(u"Scene view"_s, this);
+    m_sceneAction->setCheckable(true);
+    connect(m_sceneAction, &QAction::triggered, this,
+            [this](bool shown) { run(u"view.showPanel"_s, {{u"panel"_s, c_scenePanel}, {u"visible"_s, shown}}); });
     m_gameAction = new QAction(u"Game view"_s, this);
     m_gameAction->setCheckable(true);
     connect(m_gameAction, &QAction::triggered, this,
@@ -842,17 +1005,21 @@ void EditorMainWindow::createMenusAndToolbar()
     view->addAction(m_playAction);
     view->addAction(m_pauseAction);
     QMenu* window = menuBar()->addMenu(u"&Window"_s);
-    window->addAction(m_consoleAction);
+    window->addAction(m_sceneAction);
     window->addAction(m_gameAction);
-    window->addAction(m_assetsAction);
     window->addAction(m_hierarchyAction);
     window->addAction(m_inspectorAction);
+    window->addAction(m_assetsAction);
+    window->addAction(m_consoleAction);
+    window->addSeparator();
     window->addAction(m_sceneSettingsAction);
     window->addAction(m_debugAction);
     window->addAction(m_statsAction);
     window->addAction(m_audioAction);
     window->addAction(m_tilePaletteAction);
     window->addAction(m_renderGraphAction);
+    window->addSeparator();
+    window->addAction(addCommandAction(u"Reset layout"_s, u"view.resetLayout"_s));
     QMenu* help = menuBar()->addMenu(u"&Help"_s);
     // The line that connects Claude Code to this editor (its address and token); greyed out without --mcp.
     help->addAction(addCommandAction(u"Copy MCP setup"_s, u"mcp.copySetup"_s));
@@ -877,20 +1044,50 @@ void EditorMainWindow::createMenusAndToolbar()
     toolbar->addAction(m_playAction);
     toolbar->addAction(m_pauseAction);
     toolbar->addSeparator();
+    // The Window menu again, a click away: which windows are open, and the closed ones to open (owner request).
+    auto* windows = new QToolButton(toolbar);
+    windows->setObjectName(u"WindowsButton"_s);
+    windows->setText(u"Windows"_s);
+    windows->setToolTip(u"Open or close the editor's windows, or put them back where they were at first."_s);
+    windows->setPopupMode(QToolButton::InstantPopup);
+    windows->setMenu(window);
+    toolbar->addWidget(windows);
     toolbar->addAction(settings);
+}
+
+QWidget* EditorMainWindow::panelWidget(const QString& name) const
+{
+    const std::pair<QLatin1StringView, QWidget*> panels[] = {{c_assetsPanel, m_assetsDock},
+                                                             {c_audioPanel, m_audioDock},
+                                                             {c_consolePanel, m_console},
+                                                             {c_debugPanel, m_debugDock},
+                                                             {c_exportPanel, m_exportDialog},
+                                                             {c_gamePanel, m_gameDock},
+                                                             {c_hierarchyPanel, m_hierarchyDock},
+                                                             {c_inspectorPanel, m_inspectorDock},
+                                                             {c_renderGraphPanel, m_renderGraphDock},
+                                                             {c_scenePanel, m_sceneDock},
+                                                             {c_sceneSettingsPanel, m_sceneSettingsDock},
+                                                             {c_settingsPanel, m_settingsDialog},
+                                                             {c_statsPanel, m_statsDock},
+                                                             {c_tilePalettePanel, m_tilePaletteDock}};
+    const auto* const found = std::ranges::find(panels, name, &std::pair<QLatin1StringView, QWidget*>::first);
+    return found != std::ranges::end(panels) ? found->second : nullptr;
 }
 
 void EditorMainWindow::registerViewCommands()
 {
     QJsonObject panel = propertySchema(u"string"_s, u"Which panel."_s);
-    panel.insert(u"enum", QJsonArray{c_assetsPanel, c_audioPanel, c_consolePanel, c_debugPanel, c_exportPanel,
-                                     c_gamePanel, c_hierarchyPanel, c_inspectorPanel, c_renderGraphPanel,
-                                     c_sceneSettingsPanel, c_settingsPanel, c_statsPanel, c_tilePalettePanel});
+    const QJsonArray names{c_assetsPanel,        c_audioPanel,     c_consolePanel,   c_debugPanel,       c_exportPanel,
+                           c_gamePanel,          c_hierarchyPanel, c_inspectorPanel, c_renderGraphPanel, c_scenePanel,
+                           c_sceneSettingsPanel, c_settingsPanel,  c_statsPanel,     c_tilePalettePanel};
+    panel.insert(u"enum", names);
     [[maybe_unused]] const Result<void> added = m_commands.add(
         {.name = u"view.showPanel"_s,
          .description =
-             u"Shows or hides a panel: the Assets, Audio, console, Debug, game view, Hierarchy, Inspector, Render "
-             u"graph, Scene settings, Stats or Tile palette dock, or the Export game or settings window."_s,
+             u"Opens (in front) or closes a window: the Assets, Audio, console, Debug, game view, Hierarchy, "
+             u"Inspector, Render graph, scene view, Scene settings, Stats or Tile palette dock, or the Export game or "
+             u"settings window. view.panels says which are open."_s,
          .parameters = objectSchema({{.name = u"panel"_s, .schema = panel, .required = true},
                                      {.name = u"visible"_s,
                                       .schema = propertySchema(u"boolean"_s, u"Shown or hidden."_s),
@@ -899,23 +1096,11 @@ void EditorMainWindow::registerViewCommands()
         {
             const bool visible = parameters.value(u"visible").toBool();
             const QString name = parameters.value(u"panel").toString();
-            if (name == c_tilePalettePanel && m_tilePaletteDock == nullptr)
+            QWidget* widget = panelWidget(name);
+            if (widget == nullptr) // the schema refuses other names, so it's the one that can be missing
             {
                 return fail(ErrorCode::Unsupported, "this editor has no Tile palette");
             }
-            QWidget* widget = name == c_consolePanel         ? static_cast<QWidget*>(m_console)
-                              : name == c_gamePanel          ? static_cast<QWidget*>(m_gameDock)
-                              : name == c_assetsPanel        ? static_cast<QWidget*>(m_assetsDock)
-                              : name == c_hierarchyPanel     ? static_cast<QWidget*>(m_hierarchyDock)
-                              : name == c_inspectorPanel     ? static_cast<QWidget*>(m_inspectorDock)
-                              : name == c_sceneSettingsPanel ? static_cast<QWidget*>(m_sceneSettingsDock)
-                              : name == c_debugPanel         ? static_cast<QWidget*>(m_debugDock)
-                              : name == c_statsPanel         ? static_cast<QWidget*>(m_statsDock)
-                              : name == c_audioPanel         ? static_cast<QWidget*>(m_audioDock)
-                              : name == c_renderGraphPanel   ? static_cast<QWidget*>(m_renderGraphDock)
-                              : name == c_exportPanel        ? static_cast<QWidget*>(m_exportDialog)
-                              : name == c_tilePalettePanel   ? static_cast<QWidget*>(m_tilePaletteDock)
-                                                             : static_cast<QWidget*>(m_settingsDialog);
             if (widget == m_settingsDialog && visible)
             {
                 m_settingsDialog->refresh(); // an agent may have changed a setting since it was last open
@@ -932,6 +1117,37 @@ void EditorMainWindow::registerViewCommands()
             return CommandOutcome{};
         });
     MEOW2_ASSERT(added, "view.showPanel is registered once, by the one main window");
+
+    [[maybe_unused]] const Result<void> panels = m_commands.add(
+        {.name = u"view.panels"_s,
+         .description = u"Which windows are open, by view.showPanel's names: true also for one behind "
+                        u"another as a tab."_s,
+         .kind = CommandKind::Query},
+        [this, names](const QJsonObject&) -> Result<CommandOutcome>
+        {
+            QJsonObject open;
+            for (const QJsonValue& name : names)
+            {
+                const QWidget* const widget = panelWidget(name.toString());
+                // A dock behind another tab is open; the settings and export windows have no tabs.
+                const bool dock = qobject_cast<const QDockWidget*>(widget) != nullptr;
+                open.insert(name.toString(), widget != nullptr && (dock ? !widget->isHidden() : widget->isVisible()));
+            }
+            return CommandOutcome{.result = open};
+        });
+    MEOW2_ASSERT(panels, "view.panels is registered once, by the one main window");
+
+    [[maybe_unused]] const Result<void> reset =
+        m_commands.add({.name = u"view.resetLayout"_s,
+                        .description = u"Puts the editor's windows back where they were at first: Hierarchy left, "
+                                       u"scene and game view in the middle, Inspector right, Assets and console "
+                                       u"below, the rest closed."_s},
+                       [this](const QJsonObject&) -> Result<CommandOutcome>
+                       {
+                           applyDefaultLayout();
+                           return CommandOutcome{};
+                       });
+    MEOW2_ASSERT(reset, "view.resetLayout is registered once, by the one main window");
 
     [[maybe_unused]] const Result<void> open = m_commands.add(
         {.name = u"asset.open"_s,

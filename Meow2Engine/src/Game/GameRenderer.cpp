@@ -902,14 +902,12 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         }
         if (m_twoD)
         {
-            // A 2D scene: its background colour instead of the sky, divided by the exposure the tone map multiplies
-            // by, so it shows as chosen (debug views keep their own plain background).
+            // A 2D scene: its background colour instead of the sky, as chosen. The exposure multiplies light, in the
+            // shaders that compute it, so a plain colour has none to undo (debug views keep their own background).
             m_scene->setSkyPass(false);
             if (!debugging || !m_debug->active())
             {
-                const float unexpose = viewport.exposure > 0.0F ? 1.0F / viewport.exposure : 1.0F;
-                clear =
-                    Math::Color{m_background.r * unexpose, m_background.g * unexpose, m_background.b * unexpose, 1.0F};
+                clear = Math::Color{m_background.r, m_background.g, m_background.b, 1.0F};
             }
         }
         m_scene->setExposure(viewport.exposure);
@@ -974,11 +972,10 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             {
                 return;
             }
-            // Tested against the scene's depth, so 3D in front hides them. Divided by the exposure the tone map
-            // multiplies by, so they show at their texture's colour.
+            // Tested against the scene's depth, so 3D in front hides them. Unlit, so the exposure
+            // doesn't touch them: they show at their texture's colour.
             sortSpritesForView();
-            m_spritePass->addPass(graph, slot, matrices.viewProjection, m_sortedSprites,
-                                  viewport.exposure > 0.0F ? 1.0F / viewport.exposure : 1.0F, hdr, viewport.color,
+            m_spritePass->addPass(graph, slot, matrices.viewProjection, m_sortedSprites, 1.0F, hdr, viewport.color,
                                   m_scene->depthResource(viewport.view), viewport.depth);
         };
         if (!debugging)
@@ -1139,35 +1136,23 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                 viewport.debugLines = make();
                 viewport.screenLines = make();
             }
-            // Drawn before the tone map, which multiplies by the exposure: divided here, so the gizmos stay as bright
-            // in a dim scene as in a bright one.
-            const float unexpose = viewport.exposure > 0.0F ? 1.0F / viewport.exposure : 1.0F;
-            const auto shown = [unexpose](Math::Color color)
-            {
-                color.r *= unexpose;
-                color.g *= unexpose;
-                color.b *= unexpose;
-                return color;
-            };
-            const auto fill = [&shown](Renderer::DebugLines& target, const std::vector<Renderer::DebugLine>& lines,
-                                       const std::vector<Renderer::DebugTriangle>& triangles)
+            // Their own colours, whatever the scene's exposure: only lit surfaces are multiplied by it.
+            const auto fill = [](Renderer::DebugLines& target, const std::vector<Renderer::DebugLine>& lines,
+                                 const std::vector<Renderer::DebugTriangle>& triangles)
             {
                 target.clear();
-                for (Renderer::DebugLine line : lines)
+                for (const Renderer::DebugLine& line : lines)
                 {
-                    line.color = shown(line.color);
                     target.add(line);
                 }
-                for (Renderer::DebugTriangle triangle : triangles)
+                for (const Renderer::DebugTriangle& triangle : triangles)
                 {
-                    triangle.color = shown(triangle.color);
                     target.add(triangle);
                 }
             };
             fill(*viewport.debugLines, viewport.overlay.lines, viewport.overlay.triangles);
-            for (Renderer::DebugLine line : frozenLines)
+            for (const Renderer::DebugLine& line : frozenLines)
             {
-                line.color = shown(line.color);
                 viewport.debugLines->add(line);
             }
             viewport.debugLines->addPass(graph, slot, matrices.viewProjection, hdr, viewport.color);

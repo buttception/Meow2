@@ -116,7 +116,16 @@ QProgressBar::chunk { background: #E01E2D; }
 QSplitter::handle { background: #34343A; }
 QSplitter::handle:hover { background: #E01E2D; }
 QStatusBar { background: #000000; border-top: 1px solid #34343A; color: #8A8A90; }
-)");
+)")
+#if defined(MEOW2_EDITOR_SVG_ICONS)
+           // A grey cross, red under the mouse, on tabs and dock titles. Without Qt Svg they keep Fusion's own.
+           + QStringLiteral(R"(
+QTabBar::close-button { image: url(:/ui/Close.svg); subcontrol-position: right; }
+QTabBar::close-button:hover { image: url(:/ui/CloseHover.svg); }
+QDockWidget { titlebar-close-icon: url(:/ui/Close.svg); }
+)")
+#endif
+        ;
 }
 
 QFont editorMonospaceFont(double pointSize)

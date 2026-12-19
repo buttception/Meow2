@@ -28,9 +28,9 @@ namespace Meow2::Renderer
 /// - **Order:** in the order given; sortSprites() puts them back to front by layer, order and distance.
 /// - **Depth:** made with a depth format, it tests against the scene's depth without writing it, so opaque 3D in
 ///   front hides a sprite; made without, sprites draw over everything (a 2D scene has nothing in front).
-/// - **Colour:** texture × tint × `brightness`. Drawn into the HDR scene before the tone map, which multiplies by the
-///   exposure; a brightness of 1 / exposure shows sprites at their texture's colour (the tone curve leaves colours
-///   below about 0.76 alone).
+/// - **Colour:** texture × tint × `brightness`. Drawn into the HDR scene before the tone map. A brightness of 1
+///   shows sprites at their texture's colour whatever the scene's exposure, which only multiplies light (the tone
+///   curve leaves colours below about 0.76 alone).
 /// - **Samplers:** its own, linear or nearest (SpriteFilter), clamped at the texture's edges.
 /// @par Thread safety
 /// Not thread-safe; use on the main thread (the pass it adds records on any).
@@ -66,7 +66,7 @@ public:
     /// @param frameSlot      IRhiDevice::frameSlot().
     /// @param viewProjection The camera's view-projection matrix (FrameConstants::viewProjection).
     /// @param sprites        What to draw, in order.
-    /// @param brightness     Multiplies every colour (1 / exposure in an HDR scene).
+    /// @param brightness     Multiplies every colour; 1 keeps them.
     /// @param color          The target in the graph.
     /// @param colorTexture   The same texture.
     /// @param depth          The scene's depth in the graph; needed when made with a depth format, ignored without.

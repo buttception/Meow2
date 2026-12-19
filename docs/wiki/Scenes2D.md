@@ -43,7 +43,7 @@ Every sprite has a depth: its entity's Z (+Z is farther from the default camera)
 
   A layer is drawn at its place plus `(camera − (cameraX, cameraY)) × (1 − factor)`. The **game viewport** and Meow2Renderer apply it; the **editor viewport** shows layers where they were placed, so you can select, move and paint them. The nearest `Parallax2D` above a sprite wins (layers don't stack), only X and Y move, and the drawing order is unchanged: keep backgrounds on low sorting layers. It's only drawing: colliders in a layer don't move with it, so keep physics out of parallax layers. The `ParallaxLayers2D` test scene shows a sky, mountains, hills, the level and a foreground.
 - **Camera depth:** with a perspective camera, its distance from the plane and its field of view set how much of the plane at Z = 0 it shows: 2 d tan(fov / 2) high at distance d. A camera 10 m back with a 60° field of view shows about 11.5 m.
-- **Rendering:** the background colour is drawn instead of the sky, divided by the exposure so it shows as chosen. 3D meshes in a 2D scene are still drawn (lit by the sun); sprites draw over them in their own order.
+- **Rendering:** the background colour is drawn instead of the sky, as chosen: the exposure only multiplies light. 3D meshes in a 2D scene are still drawn (lit by the sun); sprites draw over them in their own order.
 - **Physics:** `RigidBody2D` and `Collider2D` components, joints and characters (below) are built into a Box2D world when Play starts and stepped with the 3D one; Stop puts the scene back. The selection's Collider2D shapes are drawn as green outlines.
 
 ## 2D physics components

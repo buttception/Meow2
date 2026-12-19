@@ -1016,14 +1016,12 @@ int main(int argc, char** argv)
                 }
                 if (sun.mode == Meow2::Scene::SceneMode::TwoD)
                 {
-                    // A 2D scene: its background instead of the sky, divided by the exposure the tone map applies
+                    // A 2D scene: its background instead of the sky, as chosen: the exposure only multiplies light
                     // (debug views keep their plain background).
                     view->gpu().setSkyPass(false);
                     if (!renderDebug || !renderDebug->active())
                     {
-                        const float unexpose = exposure > 0.0F ? 1.0F / exposure : 1.0F;
-                        clear = {sun.background.r * unexpose, sun.background.g * unexpose, sun.background.b * unexpose,
-                                 1.0F};
+                        clear = {sun.background.r, sun.background.g, sun.background.b, 1.0F};
                     }
                 }
                 view->gpu().setView(device.frameSlot(), frame, frustum);
@@ -1040,8 +1038,8 @@ int main(int argc, char** argv)
                                     depthTexture, swapchain->width(), swapchain->height());
                 }
                 // A scene file's sprites, after the grid (they don't write depth): those the camera (or the frozen
-                // culling frustum) sees, back to front, over the scene's depth; divided by the exposure the tone map
-                // multiplies by, so they keep their texture's colour.
+                // culling frustum) sees, back to front, over the scene's depth; unlit, so the exposure doesn't
+                // touch them and they keep their texture's colour.
                 if (spritePass)
                 {
                     spritePass->beginFrame(device.frameSlot());
@@ -1051,9 +1049,8 @@ int main(int argc, char** argv)
                     {
                         Meow2::Renderer::sortSprites(sprites, camera.position,
                                                      Meow2::Math::rotate(camera.rotation, Meow2::Math::c_forward));
-                        spritePass->addPass(graph, device.frameSlot(), frame.viewProjection, sprites,
-                                            exposure > 0.0F ? 1.0F / exposure : 1.0F, hdr, sceneColor,
-                                            view->gpu().depthResource(), depthTexture);
+                        spritePass->addPass(graph, device.frameSlot(), frame.viewProjection, sprites, 1.0F, hdr,
+                                            sceneColor, view->gpu().depthResource(), depthTexture);
                     }
                 }
                 if (renderDebug)

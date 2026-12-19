@@ -266,7 +266,7 @@ public:
     void setParallax(ViewportId viewport, bool parallax);
 
     /// @brief Shapes to draw over a viewport's scene each frame until changed (the gizmos), on top of everything,
-    ///        before the tone map. Their colours are divided by the exposure, so they keep their brightness.
+    ///        before the tone map. The exposure doesn't change them.
     /// @param viewport The viewport.
     /// @param overlay  The shapes; empty draws none.
     void setOverlay(ViewportId viewport, ViewportOverlay overlay);

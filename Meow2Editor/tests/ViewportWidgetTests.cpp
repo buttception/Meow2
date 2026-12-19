@@ -6,6 +6,7 @@
 
 #include <array>
 #include <QApplication>
+#include <QDockWidget>
 #include <QGuiApplication>
 
 namespace
@@ -13,10 +14,13 @@ namespace
 using ViewportTest = Meow2::Tests::EditorTest;
 } // namespace
 
-TEST_F(ViewportTest, IsTheCentralWidget)
+TEST_F(ViewportTest, IsInTheSceneDock)
 {
     Meow2::Editor::EditorMainWindow window{windowDeps()};
-    EXPECT_EQ(window.centralWidget(), &window.viewport());
+    const auto* dock = window.findChild<QDockWidget*>(u"SceneDock");
+    ASSERT_NE(dock, nullptr);
+    EXPECT_EQ(dock->widget(), &window.viewport());
+    EXPECT_EQ(window.centralWidget(), nullptr) << "the docks fill the window";
     EXPECT_TRUE(window.viewport().testAttribute(Qt::WA_NativeWindow));
     EXPECT_EQ(window.viewport().paintEngine(), nullptr) << "Qt never paints over the swapchain";
 }

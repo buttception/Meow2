@@ -167,6 +167,10 @@ endif()
 file(GLOB meow2AssetIcons CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/assets/icons/assets/*.svg")
 qt_add_resources(Meow2EditorCore "assetIcons" PREFIX "/icons" BASE "${PROJECT_SOURCE_DIR}/assets/icons/assets"
                  FILES ${meow2AssetIcons})
+# The theme's own small icons (:/ui/<Name>.svg), named by the style sheet.
+file(GLOB meow2UiIcons CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/assets/icons/ui/*.svg")
+qt_add_resources(Meow2EditorCore "uiIcons" PREFIX "/ui" BASE "${PROJECT_SOURCE_DIR}/assets/icons/ui"
+                 FILES ${meow2UiIcons})
 meow2_set_warnings(Meow2EditorCore)
 set_target_properties(Meow2EditorCore PROPERTIES FOLDER "Apps")
 meow2_source_groups(Meow2EditorCore)

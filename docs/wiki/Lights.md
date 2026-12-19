@@ -99,7 +99,7 @@ A compute pass (`AutoExposure.hlsl`) counts the scene's pixels in 256 bins by th
 
 - **Why not a plain average?** One lamp or a black corner would pull it. A histogram lets the extremes be left out.
 - **Why logarithmic?** Eyes judge ratios: 1 to 2 looks like the same step as 10 to 20.
-- **Why adapt on the CPU?** The exposure is multiplied in while shading (it keeps the RGBA16F target in range), and sprites and the sky need the number too. One value on the CPU serves all of them, and a few frames' delay can't be seen next to adaptation that takes a second.
+- **Why adapt on the CPU?** The exposure is multiplied in while shading (it keeps the RGBA16F target in range), and the sky needs the number too. One value on the CPU serves both, and a few frames' delay can't be seen next to adaptation that takes a second.
 
 ### Main types
 
