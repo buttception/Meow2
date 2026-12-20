@@ -355,6 +355,11 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
         return Unexpected<Error>{made.error()};
     }
 
+    if (Result<void> made = scene->createProbePipelines(); !made)
+    {
+        return Unexpected<Error>{made.error()};
+    }
+
     // Registered after the pipeline library, so its pipelines are back before the scene restores.
     GpuScene* const self = scene.get();
     scene->m_deviceUser = device.addUser(
@@ -550,6 +555,7 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
     view.frameLights = false;
     destroyLightShadows(device, view.lightShadows); // made again when a light needs them
     destroyRayShadows(device, view.rays);           // likewise
+    destroyProbes(device, view.probes);             // made again, and filled again, when bounced light is on
     // The new buffers and the next depth target start with no contents.
     for (Rhi::ResourceState* state :
          {&view.drawState, &view.countState, &view.depthState, &view.taskState, &view.taskCountState,
@@ -644,6 +650,8 @@ void GpuScene::destroyBuffers(Rhi::IRhiDevice& device)
     device.destroy(m_shadowSampler);
     m_shadowSampler = {};
     destroyRayScene(device);
+    device.destroy(m_probeSampler);
+    m_probeSampler = {};
     for (std::uint32_t slot = 0; slot < Rhi::c_maxFramesInFlight; ++slot)
     {
         device.destroy(m_updateBuffers[slot]);
@@ -1317,6 +1325,8 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
     constants.previousCameraPosition = view.hasPrevious ? view.previousCamera : view.camera;
     writeShadows(view, frameSlot, sun, constants);    // the cascades, and where lighting finds them
     writeLights(view, frameSlot, frustum, constants); // and their shadow maps
+    writeProbes(view, frameSlot, constants);          // and the light that bounces
+    view.showProbes = constants.probes != 0 && constants.debugView == MEOW2_DEBUG_VIEW_PROBES;
     std::memcpy(device.mappedMemory(view.frameBuffers[frameSlot]).data(), &constants, sizeof(constants));
 
     // Blended instances are drawn farthest first, so each mixes with what's behind it, by the distance from the
@@ -1724,6 +1734,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         {
             accesses.push_back({view.lightShadows.shadowResource, ResourceState::ShaderRead});
         }
+        addProbeReads(view, accesses);
         return accesses;
     };
     // Starts drawing into the targets: cleared for the first pass, kept for the others.
@@ -1767,6 +1778,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
     {
         addLightCullingPass(view, graph, frameSlot);
     }
+    addProbePasses(view, graph, frameSlot);
 
     // This frame's pipelines for each list, on its path.
     DrawPipelines current{};
@@ -1845,6 +1857,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         {
             lightingAccesses.push_back({view.lightShadows.shadowResource, ResourceState::ShaderRead});
         }
+        addProbeReads(view, lightingAccesses);
         for (const GraphResource resource : view.gBufferResources)
         {
             lightingAccesses.push_back({resource, ResourceState::ShaderRead});
@@ -1947,6 +1960,24 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                            list.endRendering();
                        },
                        .small = true});
+    }
+    if (view.showProbes && view.probes.frame)
+    {
+        Shader::PushConstants probePush = push;
+        probePush.userData = device.bindlessIndex(view.probes.constants[frameSlot]);
+        graph.addPass({.name = "Show probes",
+                       .accesses = targets(false),
+                       .record =
+                           [this, begin, probePush](Rhi::IRhiCommandList& list)
+                       {
+                           begin(list, std::nullopt, std::nullopt);
+                           list.setPipeline(m_pipelines.get(m_probePipelines->show));
+                           list.setPushConstants(probePush);
+                           list.draw(MEOW2_PROBES_PER_CASCADE * MEOW2_PROBE_CASCADES * 6); // a square each
+                           list.endRendering();
+                       },
+                       .small = true,
+                       .debug = true});
     }
     return colorResource;
 }
@@ -2096,6 +2127,7 @@ void GpuScene::addOverlayPass(RenderGraph& graph, std::string name, const DrawPi
     {
         accesses.push_back({view.lightShadows.shadowResource, Rhi::ResourceState::ShaderRead});
     }
+    addProbeReads(view, accesses);
     if (lists && view.frameUsesMeshlets)
     {
         accesses.push_back({view.taskArgsResource, Rhi::ResourceState::IndirectArgs});
@@ -2198,6 +2230,7 @@ void GpuScene::endFrame(const RenderGraph& graph)
         view.previousCamera = view.camera;
         view.hasPrevious = true;
         endRayShadows(view.rays, graph);
+        endProbes(view.probes, graph);
         if (view.frameShadows)
         {
             for (std::uint32_t i = 0; i < view.cascades.settings().count; ++i)

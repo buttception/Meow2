@@ -350,13 +350,15 @@ struct GpuMemoryStats
 /// @brief The GPU a device runs on. Plain data.
 struct RhiAdapterInfo
 {
-    std::string name;         ///< Product name.
-    std::string apiVersion;   ///< API version the driver supports, e.g. `1.3.280`.
-    bool discrete = false;    ///< A dedicated GPU rather than one built into the CPU.
-    bool software = false;    ///< Runs on the CPU, e.g. Mesa's lavapipe.
-    bool meshShaders = false; ///< Task and mesh shaders work (Vulkan's VK_EXT_mesh_shader, D3D12's mesh shader tier
-                              ///< 1). Optional: without them, draw with vertex pipelines.
-    bool rayQueries = false;  ///< Shaders can trace rays (`RayQuery`) against acceleration structures (Vulkan's
-                              ///< VK_KHR_ray_query, D3D12's raytracing tier 1.1). Optional.
+    std::string name;          ///< Product name.
+    std::string apiVersion;    ///< API version the driver supports, e.g. `1.3.280`.
+    bool discrete = false;     ///< A dedicated GPU rather than one built into the CPU.
+    bool software = false;     ///< Runs on the CPU, e.g. Mesa's lavapipe.
+    bool meshShaders = false;  ///< Task and mesh shaders work (Vulkan's VK_EXT_mesh_shader, D3D12's mesh shader tier
+                               ///< 1). Optional: without them, draw with vertex pipelines.
+    bool rayQueries = false;   ///< Shaders can trace rays (`RayQuery`) against acceleration structures (Vulkan's
+                               ///< VK_KHR_ray_query, D3D12's raytracing tier 1.1). Optional.
+    bool storageReads = false; ///< Shaders can read storage textures, not only write them (an `RWTexture2D` on the
+                               ///< right of an assignment). Optional; GPUs with ray queries can.
 };
 } // namespace Meow2::Rhi

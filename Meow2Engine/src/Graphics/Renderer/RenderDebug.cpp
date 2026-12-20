@@ -10,7 +10,7 @@ namespace Meow2::Renderer
 {
 namespace
 {
-constexpr std::array<DebugViewEntry, 25> c_views{{
+constexpr std::array<DebugViewEntry, 26> c_views{{
     {-1, "shaded", "Shaded", "Scene", false, "", "Shaded"},
     {MEOW2_DEBUG_VIEW_TRIANGLES, "triangles", "Triangles", "Geometry", false, "Drawn through the indirect path."},
     {MEOW2_DEBUG_VIEW_MESHLETS, "meshlets", "Meshlets", "Geometry", false,
@@ -54,9 +54,15 @@ constexpr std::array<DebugViewEntry, 25> c_views{{
      "Point and spot lights worked out at each pixel: grey 0, blue 1, green 8, yellow 16, red 24 or more.",
      "Lights per pixel",
      "Point and spot lights whose range covers each pixel: grey 0, blue 1, green 8, yellow 16, red 24 or more."},
-    {MEOW2_DEBUG_VIEW_BOUNCED, "bounced", "", "Lighting", false, "", "Bounced light",
+    {MEOW2_DEBUG_VIEW_BOUNCED, "bounced", "Bounced light", "Lighting", false,
+     "Only the light from around each surface: the sky seen from there, lit walls, glowing materials. Black: none, or "
+     "Bounced Light is off in Scene settings, or the GPU has no ray tracing.",
+     "Bounced light",
      "Only the light from glowing sprites and lit walls, on white sprites. Black: none, or Bounced Light is off in "
      "Scene settings."},
+    {MEOW2_DEBUG_VIEW_PROBES, "probes", "Light probes", "Lighting", false,
+     "Bounced light with the probes that hold it, as balls showing the light arriving there. Red: inside something "
+     "solid, so not used."},
 }};
 
 constexpr std::array<std::string_view, 3> c_wireframeNames{"off", "overlay", "only"};

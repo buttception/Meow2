@@ -77,6 +77,8 @@ struct GpuSceneDesc
     AssetId deferredShader{};  ///< `shaders/Deferred.hlsl`, for the deferred path (setDeferred()); unset: forward only.
     AssetId shadowShader{};    ///< `shaders/Shadows.hlsl`: the sun's shadow (setShadows()); unset: no shadows.
     AssetId rayShadowShader{}; ///< `shaders/RayShadows.hlsl`: ray-traced shadows (setRayShadows()); unset: none.
+    AssetId probeShader{};     ///< `shaders/Probes.hlsl`: bounced light (setBouncedLight()); unset: none. Needs
+                               ///< rayShadowShader too, which prepares what its rays hit.
     std::uint32_t instanceCapacity = 1;                   ///< Most instances; > 0.
     Rhi::RhiFormat colorFormat = Rhi::RhiFormat::Unknown; ///< Format of the colour target.
 };
@@ -388,6 +390,25 @@ public:
     /// @param viewId The view.
     /// @return The lights; 0 when every shadow came from the maps.
     [[nodiscard]] std::uint32_t rayShadowLights(ViewId viewId = c_mainView) const;
+
+    /// @brief Turns bounced light on or off: light probes on grids around each view's camera trace rays, so surfaces
+    ///        are lit by what the sun, the lamps and glowing materials light around them, and by the sky only as far as
+    ///        it can be seen from there. Without it the whole sky lights everything, indoors too.
+    ///
+    /// Works in deferred and forward shading. Needs bouncedLightSupported(). Off by default. After it's switched on,
+    /// or the light changes, it takes some dozens of frames to settle.
+    /// @param enabled  True for bounced light.
+    /// @param strength Multiplies the light that surfaces pass on and glow with; 1 is realistic, 0 leaves the sky.
+    void setBouncedLight(bool enabled, float strength = 1.0F)
+    {
+        m_bouncedLightWanted = enabled;
+        m_bounceStrength = strength;
+    }
+
+    /// @brief Whether bounced light can be drawn: the GPU has ray queries and can read storage textures, and
+    ///        GpuSceneDesc::probeShader and rayShadowShader were given.
+    /// @return True if setBouncedLight() has an effect.
+    [[nodiscard]] bool bouncedLightSupported() const;
 
     /// @brief What a view's point and spot shadows cost, as of its last setView() and addPasses().
     /// @param viewId The view.
@@ -754,6 +775,22 @@ private:
         std::uint32_t lights = 0; ///< rayShadowLights().
     };
 
+    /// @brief One view's light probes. Made when bounced light is first on, released when it's off.
+    struct Probes
+    {
+        TrackedTexture light{};    ///< Light arriving, per probe and direction.
+        TrackedTexture distance{}; ///< Distance to what's there, and its square.
+        TrackedBuffer states{};    ///< ProbeState per probe.
+        TrackedBuffer rays{};      ///< The frame's rays.
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> constants{}; ///< ProbeConstants and the lamps.
+        std::array<Shader::ProbeCascade, MEOW2_PROBE_CASCADES> cascades{};   ///< Where each grid was last updated.
+        std::array<std::uint32_t, 2> updated{};                              ///< The grids this frame updates.
+        std::uint32_t updates = 0;                                           ///< Frames traced.
+        bool cleared = false;                                                ///< `states` holds something sensible.
+        bool wanted = false;                                                 ///< The last setView() wrote `constants`.
+        bool frame = false; ///< addPasses() traced in the frame being built.
+    };
+
     /// @brief The most meshes a scene holds: the size of the buffers with a record per mesh.
     static constexpr std::uint32_t c_maxMeshes = 4096;
 
@@ -836,6 +873,8 @@ private:
         bool frameLights = false;       ///< Whether its last setView() found lights (and the buffers for them).
         LightShadows lightShadows;      ///< Its point and spot lights' shadow maps.
         RayShadows rays;                ///< Its ray-traced shadows.
+        Probes probes;                  ///< Its bounced light.
+        bool showProbes = false;        ///< The debug view that draws them is on.
         Math::Mat4 relative{};          ///< viewProjectionRelative of its last setView().
         Math::Mat4 projection{};        ///< Ditto, the projection.
         Math::Vec4 camera{};            ///< Ditto, cameraPosition.
@@ -910,6 +949,25 @@ private:
                                                    std::vector<GraphAccess>& results);
     /// @brief Takes over the states the frame left a view's ray textures in.
     static void endRayShadows(RayShadows& rays, const RenderGraph& graph);
+
+    /// @brief Makes the light probes' pipelines, if the shader was given and the GPU can run them.
+    [[nodiscard]] Result<void> createProbePipelines();
+    /// @brief Whether this frame's surfaces are lit by probes: supported, wanted, and something to trace against.
+    [[nodiscard]] bool probesWanted() const;
+    /// @brief Makes a view's probe textures and buffers, if they aren't already.
+    /// @return False when out of GPU memory.
+    [[nodiscard]] bool ensureProbes(Rhi::IRhiDevice& device, Probes& probes);
+    /// @brief Destroys them and forgets what they held.
+    static void destroyProbes(Rhi::IRhiDevice& device, Probes& probes);
+    /// @brief Moves the grids along with the camera, picks the lamps whose light bounces, and writes the view's
+    ///        ProbeConstants; sets `constants.probes`.
+    void writeProbes(View& view, std::uint32_t frameSlot, Shader::FrameConstants& constants);
+    /// @brief Adds the passes that trace the probes' rays and store their light, before anything that shades.
+    void addProbePasses(View& view, RenderGraph& graph, std::uint32_t frameSlot);
+    /// @brief Adds what a pass that shades reads of the probes.
+    static void addProbeReads(const View& view, std::vector<GraphAccess>& accesses);
+    /// @brief Takes over the states the frame left a view's probes in.
+    static void endProbes(Probes& probes, const RenderGraph& graph);
 
     /// @brief Records filling one square of an atlas: with the same square of the map at heap index `source`, or with
     ///        nothing in the way (0). `clear`: the whole atlas is cleared first.
@@ -1117,14 +1175,27 @@ private:
         std::array<PipelineId, 3> filters; ///< csFilter0..2.
         PipelineId keepDepth;              ///< csKeepDepth.
     };
-    bool m_rayShadowsWanted = false;               ///< setRayShadows().
-    std::optional<RayPipelines> m_rayPipelines;    ///< Only with ray queries.
-    std::vector<RayMesh> m_rayMeshes;              ///< By mesh.
-    std::vector<Rhi::BufferHandle> m_indexBuffers; ///< Each mesh's, owned by m_meshResources.
-    Rhi::AccelerationStructureHandle m_rayScene;   ///< Every instance.
-    TrackedBuffer m_raySceneBuffer{};              ///< The memory it's in; owned by the structure.
-    TrackedBuffer m_rayInstances{};                ///< The RayInstance records it's built from.
-    std::uint32_t m_rayCapacity = 0;               ///< Instances both have room for.
+    /// @brief Probes.hlsl's pipelines.
+    struct ProbePipelines
+    {
+        PipelineId trace;         ///< csTrace.
+        PipelineId blendLight;    ///< csBlendLight.
+        PipelineId blendDistance; ///< csBlendDistance.
+        PipelineId update;        ///< csUpdate.
+        PipelineId show;          ///< vsProbe and psProbe: the debug view.
+    };
+    bool m_bouncedLightWanted = false;              ///< setBouncedLight().
+    float m_bounceStrength = 1.0F;                  ///< Ditto.
+    std::optional<ProbePipelines> m_probePipelines; ///< Only with ray queries and storage reads.
+    Rhi::SamplerHandle m_probeSampler;              ///< Linear, clamped.
+    bool m_rayShadowsWanted = false;                ///< setRayShadows().
+    std::optional<RayPipelines> m_rayPipelines;     ///< Only with ray queries.
+    std::vector<RayMesh> m_rayMeshes;               ///< By mesh.
+    std::vector<Rhi::BufferHandle> m_indexBuffers;  ///< Each mesh's, owned by m_meshResources.
+    Rhi::AccelerationStructureHandle m_rayScene;    ///< Every instance.
+    TrackedBuffer m_raySceneBuffer{};               ///< The memory it's in; owned by the structure.
+    TrackedBuffer m_rayInstances{};                 ///< The RayInstance records it's built from.
+    std::uint32_t m_rayCapacity = 0;                ///< Instances both have room for.
     std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_rayInputs{};    ///< RayInstanceInputs.
     std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_rayAddresses{}; ///< Each mesh's structure address.
     Rhi::SamplerHandle m_raySampler;    ///< Linear, clamped: reads the denoiser's history.

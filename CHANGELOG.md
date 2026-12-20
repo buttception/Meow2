@@ -19,6 +19,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - The debug views and the wireframe show sprites and tilemaps: overdraw, normals, light alone, lights per pixel and more. 2D scenes offer only the views that mean something there (#307).
 - Sprites and tilemaps can glow (`emission`, with an optional map), and bloom in Scene settings lets bright parts shine over what's around them, in 2D and 3D scenes. (#307)
 - Bounced light for 2D scenes: turn on `bouncedLight` in Scene settings, and glowing sprites light what's around them without a lamp, lit walls pass their colour on, and colliders block it. It has no noise and doesn't lag. Off by default, with a strength and a debug view of its own. (#309)
+- Bounced light for 3D scenes: turn on `bouncedLight` in Scene settings, and sun through a window lights the whole room, coloured walls tint what's near them, glowing materials light their surroundings, and the sky no longer shines into closed rooms. It follows moving lights and objects. Off by default; needs a GPU with ray tracing, other GPUs draw scenes as before. Two debug views: the bounced light alone, and the probes that hold it. (#311)
 - A Lights debug view showing how many lights each part of the screen has, and the number of lights in the Stats dock. (#301)
 
 ### Changed

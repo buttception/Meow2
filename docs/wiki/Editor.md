@@ -361,6 +361,7 @@ None is recorded in the undo history: they change how the scene is *viewed*, not
 The Renderer's rendering debug tools, for the **editor viewport only** (the game view keeps showing the game), in the **Debug** dock (a tab beside the Inspector and Scene settings):
 
 - **View**: a button per debug view, grouped as in Meow2Renderer (Geometry, Surface, Material, Lighting); the chosen one in red, and a line under the buttons on how to read it (overdraw's colours, the cascades'). **Position** has a dashed outline: a debug-only pass makes its texture from depth ([Renderer → Debug views](Renderer.md)).
+  **Bounced light** and **Light probes** show the light that surfaces pass on, alone and with the probes that hold it ([Bounced light](BouncedLight.md)).
   A **2D scene** offers only the views that say something about sprites and tilemaps: Sprites (a colour per entity), Textures, Overdraw, Normals, UV, Mip level, Base colour, Emission, Alpha, Lighting only, Bounced light and Lights per pixel ([2D lighting](Lights2D.md)). A view chosen in a 3D scene comes back with the next 3D scene. In a 3D scene with sprites, views about meshes leave the sprites out.
 - **Wireframe**: off, overlay (edges over the scene, sprites' and tiles' rectangles too), only (edges on black, hidden lines removed).
 - **Culling**: **Freeze** keeps culling with the camera's view of the moment, so you can fly away and see what was culled; **Show frustum** draws that frozen view volume in yellow (200 m long: the far plane is infinite).

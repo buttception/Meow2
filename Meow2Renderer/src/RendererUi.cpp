@@ -265,13 +265,10 @@ StatsActions drawStatsWindow(const StatsInfo& info, const UiFonts& fonts, SunCon
             ImGui::SliderFloat("THRESHOLD", &sun->environment.bloomThreshold, 0.0F, 4.0F, "%.2f");
             ImGui::SliderFloat("SPREAD", &sun->environment.bloomSpread, 0.0F, 1.0F, "%.2f");
         }
-        if (sun->environment.mode == Scene::SceneMode::TwoD)
+        ImGui::Checkbox("BOUNCED LIGHT", &sun->environment.bouncedLight);
+        if (sun->environment.bouncedLight)
         {
-            ImGui::Checkbox("BOUNCED LIGHT", &sun->environment.bouncedLight);
-            if (sun->environment.bouncedLight)
-            {
-                ImGui::SliderFloat("BOUNCE", &sun->environment.bounceIntensity, 0.0F, 4.0F, "%.2f");
-            }
+            ImGui::SliderFloat("BOUNCE", &sun->environment.bounceIntensity, 0.0F, 4.0F, "%.2f");
         }
     }
 

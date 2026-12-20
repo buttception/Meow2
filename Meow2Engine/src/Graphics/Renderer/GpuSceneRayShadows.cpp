@@ -202,7 +202,7 @@ void GpuScene::addRayScenePasses(RenderGraph& graph, std::uint32_t frameSlot, bo
     // Noted even while nothing is traced, so switching rays on later finds the scene as it is.
     m_raySceneStale = m_raySceneStale || changed || m_rayMaterials != m_materialRevision ||
                       m_rayMaterialCount != m_materials.size() || m_rayMeshes.size() != m_meshes.size();
-    if (!raysWanted())
+    if (!raysWanted() && !probesWanted())
     {
         return;
     }

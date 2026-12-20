@@ -317,6 +317,7 @@ protected:
                                   .deferredShader = assetId("01a1b5e2-3c1c-8000-80a4-7b19d2e6c05d"),
                                   .shadowShader = assetId("01a1b5e2-3c1e-8000-80a4-7b19d2e6c05f"),
                                   .rayShadowShader = assetId("01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
+                                  .probeShader = assetId("01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
                                   .colorFormat = c_hdrFormat,
                                   .sky = m_sky.get(),
                                   .textures = {.compress = false, .cache = nullptr, .jobs = &m_jobs}},

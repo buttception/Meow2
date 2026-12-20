@@ -49,6 +49,11 @@ struct LightGrid
 /// @return The sphere, in the light's space.
 [[nodiscard]] Math::Sphere lightBounds(const LightDesc& light);
 
+/// @brief A light as shaders read it, without shadows.
+/// @param light The light.
+/// @return Its record.
+[[nodiscard]] Shader::LightData lightData(const LightDesc& light);
+
 /// @brief Picks a view's lights and sorts them into depth bins.
 ///
 /// Lights outside the frustum, or that emit nothing, are left out. The rest are sorted by view depth, so the lights

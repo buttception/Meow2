@@ -22,9 +22,11 @@ float outerAngleOf(const LightDesc& light)
     return std::clamp(light.outerAngle, 0.001F, c_widestSpot);
 }
 
-/// @brief The GPU's record of a light.
-Shader::LightData toGpu(const LightDesc& light, const Math::Sphere& bounds)
+} // namespace
+
+Shader::LightData lightData(const LightDesc& light)
 {
+    const Math::Sphere bounds = lightBounds(light);
     Shader::LightData out{};
     out.position = {light.position.x, light.position.y, light.position.z, light.range};
     out.color = {light.color.r * light.intensity, light.color.g * light.intensity, light.color.b * light.intensity,
@@ -42,7 +44,6 @@ Shader::LightData toGpu(const LightDesc& light, const Math::Sphere& bounds)
     }
     return out;
 }
-} // namespace
 
 Math::Sphere lightBounds(const LightDesc& light)
 {
@@ -112,7 +113,7 @@ void buildLightGrid(std::span<const LightDesc> lights, const Math::Mat4& view, c
     for (const Seen& light : seen)
     {
         const Math::Sphere bounds = lightBounds(lights[light.index]);
-        grid.lights.push_back(toGpu(lights[light.index], bounds));
+        grid.lights.push_back(lightData(lights[light.index]));
         grid.sources.push_back(light.index);
         farthest = std::max(farthest, light.depth + bounds.radius);
     }

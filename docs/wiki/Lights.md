@@ -1,6 +1,6 @@
 # Lights, shadows and automatic exposure
 
-Point and spot lights on entities, as many as a scene needs (up to 1024 in view), with shadows that soften with distance, and an exposure that follows how bright the picture is. Sprites in 2D scenes are lit by the same component in their own way: see [2D lighting](Lights2D.md), where bloom is too. The sun and the sky aren't lights here: they belong to the scene ([Scene settings](Editor.md#scene-settings)).
+Point and spot lights on entities, as many as a scene needs (up to 1024 in view), with shadows that soften with distance, and an exposure that follows how bright the picture is. Sprites in 2D scenes are lit by the same component in their own way: see [2D lighting](Lights2D.md), where bloom is too. Light that bounces off surfaces has its own page: [Bounced light](BouncedLight.md). The sun and the sky aren't lights here: they belong to the scene ([Scene settings](Editor.md#scene-settings)).
 
 ## Using lights
 

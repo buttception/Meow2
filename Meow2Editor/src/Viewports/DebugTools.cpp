@@ -177,7 +177,7 @@ void DebugTools::registerCommands()
          .description = u"What the editor viewport shows: the shaded scene or a debug view. Not undoable; saved. "
                         u"A 2D scene offers those that say something about sprites: shaded, instances, materials "
                         u"(textures), overdraw, shadingNormal, uv, mipLevel, baseColor, emissive, alpha, lighting, "
-                        u"lights, and bounced, which 3D scenes don't have."_s,
+                        u"lights and bounced."_s,
          .parameters = objectSchema({{.name = u"view"_s, .schema = view, .required = true}})},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {

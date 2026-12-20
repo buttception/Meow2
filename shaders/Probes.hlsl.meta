@@ -1,0 +1,25 @@
+id = "01a1b5e2-3c26-8000-80a4-7b19d2e6c067"
+
+[[entry]]
+name = "csTrace"
+stage = "compute"
+
+[[entry]]
+name = "csBlendLight"
+stage = "compute"
+
+[[entry]]
+name = "csBlendDistance"
+stage = "compute"
+
+[[entry]]
+name = "csUpdate"
+stage = "compute"
+
+[[entry]]
+name = "vsProbe"
+stage = "vertex"
+
+[[entry]]
+name = "psProbe"
+stage = "pixel"

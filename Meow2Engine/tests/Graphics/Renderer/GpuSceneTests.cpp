@@ -117,6 +117,7 @@ protected:
                               .deferredShader = optional(m_withDeferred, "01a1b5e2-3c1c-8000-80a4-7b19d2e6c05d"),
                               .shadowShader = optional(m_withShadows, "01a1b5e2-3c1e-8000-80a4-7b19d2e6c05f"),
                               .rayShadowShader = optional(m_withRays, "01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
+                              .probeShader = optional(m_withRays, "01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
                               .instanceCapacity = capacity,
                               .colorFormat = OffscreenTarget::format()});
         ASSERT_TRUE(scene) << scene.error().message;
@@ -167,6 +168,7 @@ protected:
     {
         Math::Transform camera;
         camera.rotation = m_cameraRotation;
+        camera.position = m_cameraPosition;
         const Math::CameraMatrices matrices = Math::cameraMatrices(camera, Math::CameraLens{}, 1.0F);
         frustum = m_cullFrustum.value_or(Math::frustumFromCamera(matrices)); // a frozen one, or the camera's
         Shader::FrameConstants frame{};
@@ -174,6 +176,7 @@ protected:
         frame.view = matrices.view;
         frame.projection = matrices.projection;
         frame.viewProjection = matrices.viewProjection;
+        frame.cameraPosition = {m_cameraPosition.x, m_cameraPosition.y, m_cameraPosition.z, 1.0F};
         const auto c_side = static_cast<float>(m_size);
         frame.viewport = {c_side, c_side, 1.0F / c_side, 1.0F / c_side}; // the light tiles cover it
         if (m_sky)
@@ -286,6 +289,7 @@ protected:
     std::array<std::uint32_t, MEOW2_TASK_COUNT_SIZE> m_lastMeshletCounts{}; ///< From the last meshlet-path frame.
     std::uint32_t m_debugView = 0;              ///< FrameConstants::debugView, for the DEBUG_VIEW = 1 pipelines.
     std::optional<Math::Frustum> m_cullFrustum; ///< Culls with this instead of the camera's (frozen culling).
+    Math::Vec3 m_cameraPosition{};              ///< Where the camera is.
     Math::Quat m_cameraRotation{};              ///< The camera at the origin; identity looks down +Z.
     std::optional<DrawPipelines> m_overlay;     ///< Drawn over the scene after its passes.
     Math::Color m_clear{.a = 1.0F};             ///< The colour the scene clears to.
@@ -1853,6 +1857,454 @@ TEST_F(RayShadowTest, StillSceneRebuildsNothing)
     m_scene->updateInstance(1, placed({0.5F, 0.0F, 6.0F}, {1.0F, 1.0F, 1.0F}));
     runFrames(1);
     EXPECT_TRUE(built());
+}
+
+/// @brief #310: light probes. Rooms are built around the camera (at the origin, looking ahead and down), so it sees
+///        their floor from inside. Skipped where the GPU can't trace rays.
+class BouncedLightTest : public RayShadowTest
+{
+protected:
+    /// @brief The inside of a room(): what's between its walls.
+    static constexpr float c_left = -3.0F;
+    static constexpr float c_right = 3.0F;
+    static constexpr float c_ceiling = 1.55F;
+    static constexpr float c_front = -1.0F;
+    static constexpr float c_back = 8.0F;
+
+    /// @brief A scene with bounced light on, ray-traced shadows off, and three rough materials: white, red, glowing.
+    void makeProbeScene(std::uint32_t capacity)
+    {
+        makeRayScene(capacity);
+        if (IsSkipped() || HasFatalFailure())
+        {
+            return;
+        }
+        if (!m_scene->bouncedLightSupported())
+        {
+            GTEST_SKIP() << "this GPU can't read storage textures";
+        }
+        m_scene->setRayShadows(false);
+        m_scene->setBouncedLight(true);
+        const Result<std::uint32_t> white =
+            m_scene->addMaterial({.baseColorFactor = {0.8F, 0.8F, 0.8F, 1.0F}, .metallic = 0.0F});
+        const Result<std::uint32_t> red =
+            m_scene->addMaterial({.baseColorFactor = {0.8F, 0.02F, 0.02F, 1.0F}, .metallic = 0.0F});
+        const Result<std::uint32_t> glowing = m_scene->addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                                                                    .metallic = 0.0F,
+                                                                    .emissiveFactor = {3.0F, 3.0F, 3.0F, 1.0F}});
+        ASSERT_TRUE(white && red && glowing);
+        m_white = *white;
+        m_red = *red;
+        m_glowing = *glowing;
+    }
+
+    /// @brief Draws the bounced light alone.
+    void showBounced()
+    {
+        const Result<DrawPipelines> views =
+            m_scene->makeDrawPipelines({.options = {{"DEBUG_VIEW", "1"}}, .name = "Views"});
+        ASSERT_TRUE(views) << views.error().message;
+        m_scene->setPipelineOverride(*views);
+        m_debugView = MEOW2_DEBUG_VIEW_BOUNCED;
+    }
+
+    /// @brief A bright, even sky and no sun.
+    void skyOnly()
+    {
+        m_scene->setLighting(
+            {.sunIntensity = 0.0F, .skyColor = {1.0F, 1.0F, 1.0F, 1.0F}, .groundColor = {1.0F, 1.0F, 1.0F, 1.0F}});
+    }
+
+    /// @brief A box from its corners.
+    static InstanceDesc box(const Math::Vec3& low, const Math::Vec3& high, std::uint32_t material)
+    {
+        InstanceDesc instance = placed({(low.x + high.x) * 0.5F, (low.y + high.y) * 0.5F, (low.z + high.z) * 0.5F},
+                                       {high.x - low.x, high.y - low.y, high.z - low.z});
+        instance.material = material;
+        return instance;
+    }
+
+    /// @brief Six walls without gaps: floor, ceiling, left, right, front, back.
+    [[nodiscard]] std::vector<InstanceDesc> room(float thickness) const
+    {
+        const float t = thickness;
+        const float floor = c_groundTop;
+        return {box({c_left - t, floor - t, c_front - t}, {c_right + t, floor, c_back + t}, m_white),
+                box({c_left - t, c_ceiling, c_front - t}, {c_right + t, c_ceiling + t, c_back + t}, m_white),
+                box({c_left - t, floor, c_front - t}, {c_left, c_ceiling, c_back + t}, m_white),
+                box({c_right, floor, c_front - t}, {c_right + t, c_ceiling, c_back + t}, m_white),
+                box({c_left, floor, c_front - t}, {c_right, c_ceiling, c_front}, m_white),
+                box({c_left, floor, c_back}, {c_right, c_ceiling, c_back + t}, m_white)};
+    }
+
+    /// @brief The average of R, G and B over the pixels around a world point.
+    [[nodiscard]] std::array<float, 3> colorAt(const Math::Vec3& world) const
+    {
+        constexpr int c_reach = 2;
+        const auto at = pixelOf(world, m_size);
+        std::array<float, 3> sum{};
+        for (int y = -c_reach; y <= c_reach; ++y)
+        {
+            for (int x = -c_reach; x <= c_reach; ++x)
+            {
+                const auto pixel = pixelAt(static_cast<std::uint32_t>(std::clamp(static_cast<int>(at[0]) + x, 0, 511)),
+                                           static_cast<std::uint32_t>(std::clamp(static_cast<int>(at[1]) + y, 0, 511)));
+                for (std::size_t i = 0; i < 3; ++i)
+                {
+                    sum[i] += static_cast<float>(pixel[i]) / 25.0F;
+                }
+            }
+        }
+        return sum;
+    }
+
+    /// @brief The bounced light at a world point, as a fraction of white: from the debug view of it alone.
+    [[nodiscard]] float bouncedAt(const Math::Vec3& world) const
+    {
+        return colorAt(world)[1] / 255.0F; // the target holds linear colours
+    }
+
+    /// @brief The brightest and the average pixel (R + G + B) of the whole picture.
+    [[nodiscard]] std::pair<int, float> brightest() const
+    {
+        const std::vector<std::uint8_t> pixels = image();
+        int most = 0;
+        double sum = 0.0;
+        for (std::size_t i = 0; i < pixels.size(); i += 4)
+        {
+            const int value = pixels[i] + pixels[i + 1] + pixels[i + 2];
+            most = std::max(most, value);
+            sum += value;
+        }
+        return {most, static_cast<float>(sum / static_cast<double>(pixels.size() / 4))};
+    }
+
+    static constexpr std::uint32_t c_settled = 120; ///< Frames until the light stands still.
+    std::uint32_t m_white = 0;                      ///< Rough white.
+    std::uint32_t m_red = 0;                        ///< Rough red.
+    std::uint32_t m_glowing = 0;                    ///< Black, glowing white.
+};
+
+// The sky doesn't light a closed room. Without bounced light it does.
+TEST_F(BouncedLightTest, ClosedRoomIsDark)
+{
+    makeProbeScene(6);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    skyOnly();
+    m_scene->setInstances(room(0.5F));
+    m_scene->setBouncedLight(false);
+    runFrames(1);
+    EXPECT_GT(brightest().second, 300.0F) << "the sky lights everything";
+    m_scene->setBouncedLight(true);
+    runFrames(c_settled);
+    const auto [most, average] = brightest();
+    EXPECT_LT(average, 6.0F);
+    EXPECT_LT(most, 30);
+}
+
+// Nor do the sun and the sky shine through walls of 5 cm, much thinner than the probes are apart: not along them, not
+// in the corners.
+TEST_F(BouncedLightTest, ThinWallKeepsLightOut)
+{
+    makeProbeScene(6);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    m_scene->setLighting({.sunDirection = {0.6F, 0.7F, 0.3F},
+                          .skyColor = {1.0F, 1.0F, 1.0F, 1.0F},
+                          .groundColor = {1.0F, 1.0F, 1.0F, 1.0F}});
+    showBounced();
+    // Probes stand on fixed points in the world, so where a room lies decides which of them are beside its walls.
+    const std::array<Math::Vec3, 5> places{Math::Vec3{0.0F, 0.0F, 0.0F}, Math::Vec3{0.2F, 0.1F, 0.3F},
+                                           Math::Vec3{0.35F, 0.25F, 0.15F}, Math::Vec3{0.5F, 0.4F, 0.6F},
+                                           Math::Vec3{0.65F, 0.55F, 0.45F}};
+    for (const float thickness : {0.05F, 0.2F})
+    {
+        for (const Math::Vec3& place : places)
+        {
+            SCOPED_TRACE(std::format("{} m thick, moved by {}, {}, {}", thickness, place.x, place.y, place.z));
+            std::vector<InstanceDesc> walls = room(thickness);
+            for (InstanceDesc& wall : walls)
+            {
+                wall.world._41 += place.x;
+                wall.world._42 += place.y;
+                wall.world._43 += place.z;
+            }
+            m_scene->setInstances(walls);
+            m_cameraPosition = place;
+            m_scene->setBouncedLight(false);
+            runFrames(1); // forgets the last room
+            m_scene->setBouncedLight(true);
+            runFrames(c_settled);
+            const std::vector<std::uint8_t> pixels = image();
+            float worst = 0.0F;
+            std::size_t worstAt = 0;
+            double sum = 0.0;
+            for (std::size_t i = 0; i < pixels.size(); i += 4)
+            {
+                const float value = static_cast<float>(pixels[i + 1]) / 255.0F;
+                worstAt = value > worst ? i / 4 : worstAt;
+                worst = std::max(worst, value);
+                sum += value;
+            }
+            EXPECT_LT(sum / static_cast<double>(pixels.size() / 4), 0.01) << "of the 1.0 outside";
+            EXPECT_LT(worst, 0.08F) << "at " << worstAt % m_size << ", " << worstAt / m_size;
+        }
+    }
+}
+
+// A lit red wall reddens the white floor beside it.
+TEST_F(BouncedLightTest, RedWallTintsTheFloor)
+{
+    makeProbeScene(2);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    m_scene->setLighting({.sunDirection = {1.0F, 1.0F, 0.0F}, .skyColor = {}, .groundColor = {}});
+    m_scene->setInstances(std::vector{box({-4.0F, -2.0F, 1.0F}, {6.0F, c_groundTop, 11.0F}, m_white),
+                                      box({-2.5F, c_groundTop, 1.0F}, {-2.0F, 1.5F, 11.0F}, m_red)});
+    showBounced();
+    runFrames(c_settled);
+    const std::array<float, 3> near = colorAt({-1.6F, c_groundTop, 6.0F});
+    const std::array<float, 3> far = colorAt({2.5F, c_groundTop, 6.0F});
+    EXPECT_GT(near[0], 60.0F) << "light from the wall";
+    EXPECT_GT(near[0], near[1] * 2.0F) << "red";
+    EXPECT_GT(near[0], far[0] * 1.3F) << "less farther away";
+}
+
+// A glowing box lights a dark room without a lamp, most close by.
+TEST_F(BouncedLightTest, GlowingMaterialLightsItsSurroundings)
+{
+    makeProbeScene(7);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    sunOff();
+    std::vector<InstanceDesc> instances = room(0.5F);
+    m_scene->setInstances(instances);
+    runFrames(c_settled);
+    const int dark = brightnessAt({0.0F, c_groundTop, 5.0F});
+    EXPECT_LT(dark, 6);
+    instances.push_back(box({1.6F, c_groundTop, 4.5F}, {2.4F, -0.6F, 5.3F}, m_glowing));
+    m_scene->setInstances(instances);
+    runFrames(c_settled);
+    const int near = brightnessAt({1.1F, c_groundTop, 4.9F});
+    const int far = brightnessAt({-2.2F, c_groundTop, 4.9F});
+    EXPECT_GT(near, 90);
+    EXPECT_GT(far, 15);
+    EXPECT_GT(near, far * 3 / 2);
+}
+
+// Sunlight through an opening lights the rest of the room, and is gone soon after the sun.
+TEST_F(BouncedLightTest, SunThroughAnOpening)
+{
+    makeProbeScene(7);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    std::vector<InstanceDesc> instances = room(0.3F);
+    // The right wall with a gap from z = 4 to 6.
+    instances[3] = box({c_right, c_groundTop, c_front - 0.3F}, {c_right + 0.3F, c_ceiling, 4.0F}, m_white);
+    instances.push_back(box({c_right, c_groundTop, 6.0F}, {c_right + 0.3F, c_ceiling, c_back + 0.3F}, m_white));
+    m_scene->setInstances(instances);
+    m_scene->setLighting({.sunDirection = {1.0F, 0.7F, 0.0F}, .skyColor = {}, .groundColor = {}});
+    runFrames(c_settled);
+    const Math::Vec3 shaded{-1.5F, c_groundTop, 5.0F};
+    const int lit = brightnessAt(shaded);
+    EXPECT_GT(lit, 40);
+    EXPECT_GT(brightnessAt({1.5F, c_groundTop, 5.0F}), lit * 3 / 2) << "in the sun itself";
+    m_scene->setBouncedLight(false);
+    runFrames(1);
+    EXPECT_LT(brightnessAt(shaded), 4) << "the sun doesn't reach it directly";
+
+    m_scene->setBouncedLight(true);
+    runFrames(c_settled);
+    sunOff();
+    runFrames(2 * c_settled);
+    EXPECT_LT(brightnessAt(shaded), lit / 4);
+}
+
+// A spot light's light bounces too: off the wall it shines on, onto the floor outside its cone.
+TEST_F(BouncedLightTest, LampBounces)
+{
+    makeProbeScene(6);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    sunOff();
+    m_scene->setInstances(room(0.3F));
+    m_scene->setLights(std::vector<LightDesc>{{.spot = true,
+                                               .position = {0.5F, 0.0F, 5.0F},
+                                               .direction = {-1.0F, 0.0F, 0.0F},
+                                               .intensity = 60.0F,
+                                               .range = 10.0F,
+                                               .innerAngle = 0.15F,
+                                               .outerAngle = 0.25F,
+                                               .castShadows = true}});
+    runFrames(c_settled);
+    const int lit = brightnessAt({-1.8F, c_groundTop, 5.0F});
+    EXPECT_GT(lit, 40);
+    m_scene->setBouncedLight(false);
+    runFrames(1);
+    EXPECT_LT(brightnessAt({-1.8F, c_groundTop, 5.0F}), 4) << "outside the cone";
+}
+
+// Open ground sees the whole sky, so probes or not, it looks nearly the same (a probe's few texels blur some of the
+// sunlit ground into the light from above, which makes it up to 10 of 255 brighter); with the real sky as well as with
+// two colours.
+TEST_F(BouncedLightTest, OpenGroundMatchesTheSky)
+{
+    makeProbeScene(1);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    m_scene->setInstances(std::vector{box({-60.0F, -2.0F, -60.0F}, {60.0F, c_groundTop, 60.0F}, m_white)});
+    for (const bool sky : {false, true})
+    {
+        SCOPED_TRACE(sky);
+        if (sky)
+        {
+            makeSky();
+            if (HasFatalFailure())
+            {
+                return;
+            }
+        }
+        m_scene->setBouncedLight(false);
+        runFrames(2);
+        std::vector<std::array<float, 3>> expected;
+        const std::array<Math::Vec3, 3> points{Math::Vec3{0.0F, c_groundTop, 3.0F}, Math::Vec3{1.5F, c_groundTop, 5.0F},
+                                               Math::Vec3{-2.0F, c_groundTop, 8.0F}};
+        for (const Math::Vec3& point : points)
+        {
+            expected.push_back(colorAt(point));
+        }
+        m_scene->setBouncedLight(true);
+        runFrames(c_settled);
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            const std::array<float, 3> found = colorAt(points.at(i));
+            for (std::size_t channel = 0; channel < 3; ++channel)
+            {
+                EXPECT_NEAR(found.at(channel), expected[i].at(channel), 12.0F) << "point " << i << ", " << channel;
+            }
+        }
+    }
+}
+
+// Forward shading reads the same probes.
+TEST_F(BouncedLightTest, ForwardMatchesDeferred)
+{
+    makeProbeScene(7);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    sunOff();
+    std::vector<InstanceDesc> instances = room(0.3F);
+    instances.push_back(box({1.6F, c_groundTop, 4.5F}, {2.4F, -0.6F, 5.3F}, m_glowing));
+    m_scene->setInstances(instances);
+    runFrames(c_settled);
+    const std::vector<std::uint8_t> deferred = image();
+    m_scene->setDeferred(false);
+    runFrames(1);
+    const std::vector<std::uint8_t> forward = image();
+    int different = 0;
+    for (std::size_t i = 0; i < forward.size(); ++i)
+    {
+        different += std::abs(forward[i] - deferred[i]) > 8 ? 1 : 0;
+    }
+    EXPECT_LT(different, 800) << "of " << forward.size() << ": edges";
+}
+
+// Probes stay where they are in the world while the camera turns and moves, so nothing flickers or starts over.
+TEST_F(BouncedLightTest, CameraMovesKeepTheLight)
+{
+    makeProbeScene(7);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    sunOff();
+    std::vector<InstanceDesc> instances = room(0.3F);
+    instances.push_back(box({1.6F, c_groundTop, 4.5F}, {2.4F, -0.6F, 5.3F}, m_glowing));
+    m_scene->setInstances(instances);
+    runFrames(c_settled);
+    const Math::Vec3 point{0.8F, c_groundTop, 4.9F};
+    const int before = brightnessAt(point);
+    ASSERT_GT(before, 40);
+    // Three cells and back, a step at a time.
+    for (int i = 0; i <= 18; ++i)
+    {
+        m_cameraPosition = {0.25F * static_cast<float>(i < 9 ? i : 18 - i), 0.0F, 0.0F};
+        runFrames(1);
+    }
+    EXPECT_NEAR(brightnessAt(point), before, before / 8);
+}
+
+// The strength scales what surfaces and glowing things send on, not the sky.
+TEST_F(BouncedLightTest, StrengthScalesTheBounce)
+{
+    makeProbeScene(7);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    sunOff();
+    std::vector<InstanceDesc> instances = room(0.3F);
+    instances.push_back(box({1.6F, c_groundTop, 4.5F}, {2.4F, -0.6F, 5.3F}, m_glowing));
+    m_scene->setInstances(instances);
+    showBounced();
+    const Math::Vec3 point{-1.0F, c_groundTop, 4.9F};
+    std::array<float, 3> light{};
+    for (std::size_t i = 0; i < light.size(); ++i)
+    {
+        m_scene->setBouncedLight(false);
+        runFrames(1); // forgets what was there
+        m_scene->setBouncedLight(true, static_cast<float>(i));
+        runFrames(c_settled);
+        light.at(i) = bouncedAt(point);
+    }
+    EXPECT_LT(light[0], 0.002F);
+    EXPECT_GT(light[1], 0.01F);
+    EXPECT_NEAR(light[2] / light[1], 2.0F, 0.25F);
+}
+
+// Off, there's nothing of it: the same picture as a scene that never had it, and no passes.
+TEST_F(BouncedLightTest, OffAddsNoPasses)
+{
+    makeProbeScene(7);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    m_scene->setInstances(room(0.3F));
+    const auto probePasses = [this]
+    {
+        return std::ranges::count_if(m_lastPasses,
+                                     [](const auto& pass) { return pass.first.find("robe") != std::string::npos; });
+    };
+    m_scene->setBouncedLight(false);
+    runFrames(1);
+    const std::vector<std::uint8_t> before = image();
+    EXPECT_EQ(probePasses(), 0);
+    m_scene->setBouncedLight(true);
+    runFrames(3);
+    EXPECT_EQ(probePasses(), 5);
+    EXPECT_NE(image(), before);
+    m_scene->setBouncedLight(false);
+    runFrames(1);
+    EXPECT_EQ(probePasses(), 0);
+    EXPECT_EQ(image(), before);
 }
 
 // The G-buffer's motion vectors: how far a surface moved since the last frame, in normalised device coordinates.
