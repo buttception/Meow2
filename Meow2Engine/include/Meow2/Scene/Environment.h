@@ -47,6 +47,12 @@ struct Environment
                           ///< the sky is drawn this wide too, but never smaller than the real one.
     bool rayTracedShadows = false; ///< Trace the shadows of the sun and the four lights largest on screen with rays
                                    ///< where the GPU can; elsewhere, and for other lights, shadow maps.
+    Math::Color ambient{1.0F, 1.0F, 1.0F, 1.0F}; ///< 2D: the light everywhere, on sprites that are `lit`. White shows
+                                                 ///< them as they are; darken it for lights to stand out.
+    bool bloom = false;          ///< Bright parts of the picture glow over what's around them, as in a camera's lens.
+    float bloomIntensity = 0.6F; ///< How strong the glow is; 0 and up.
+    float bloomThreshold = 1.0F; ///< How bright a colour must be to glow: 1 is white, 0 makes everything glow a little.
+    float bloomSpread = 0.7F;    ///< How far it reaches, 0 (close) to 1 (wide).
 };
 
 /// @brief The unit direction towards the sun.

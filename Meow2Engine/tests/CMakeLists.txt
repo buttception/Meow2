@@ -115,6 +115,7 @@ meow2_add_test_suite(
     MODULE    Renderer
     SOURCES   Graphics/Renderer/AutoExposureTests.cpp
               Graphics/Renderer/FramePacketTests.cpp Graphics/Renderer/LightGridTests.cpp
+              Graphics/Renderer/Lights2DTests.cpp
               Graphics/Renderer/MeshProcessingTests.cpp
               Graphics/Renderer/RenderGraphTests.cpp Graphics/Renderer/SceneModelTests.cpp
               Graphics/Renderer/ShadowAtlasTests.cpp Graphics/Renderer/ShadowCascadesTests.cpp Graphics/Renderer/SpritesTests.cpp)
@@ -145,6 +146,7 @@ endif()
 # per backend (Graphics/Rhi/RhiTestBackend.h), so every behaviour is checked on both: RhiGpu.* on Vulkan,
 # RhiGpuD3D12.* on D3D12.
 set(meow2RhiGpuTestSources
+    Graphics/Renderer/BloomTests.cpp
     Graphics/Renderer/FrameCaptureTests.cpp
     Graphics/Renderer/FrameResourcesTests.cpp Graphics/Renderer/GpuSceneTests.cpp
     Graphics/Renderer/RenderDeviceTests.cpp Graphics/Renderer/SkyAtmosphereTests.cpp
@@ -306,4 +308,4 @@ meow2_add_test_suite(
 meow2_add_test_suite(
     TARGET    Meow2EngineGameTests
     MODULE    Game
-    SOURCES   Game/GameSessionTests.cpp)
+    SOURCES   Game/GameSessionTests.cpp Game/LightOccluders2DTests.cpp)

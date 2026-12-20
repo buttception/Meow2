@@ -59,6 +59,7 @@ struct Collider2D
                                                   ///< and pass through from below and the sides.
     std::vector<float> points{};                  ///< Polygon and chain: x, y, x, y, … in the entity's local units.
     bool loop = false;                            ///< Chain: joins the last point back to the first.
+    bool blocksLight = true;                      ///< Casts shadows from 2D lights (a sensor never does).
 };
 
 /// @brief Holds its entity's 2D body to another entity's body, or to the world (Physics2D::JointType). A component:

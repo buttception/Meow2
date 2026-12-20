@@ -10,9 +10,18 @@
 #include <Meow2/Graphics/Rhi/IRhiDevice.h>
 
 #include <memory>
+#include <optional>
 
 namespace Meow2::Renderer
 {
+/// @brief The glow of a picture's bright parts (Bloom), for the tone map to add. Plain data.
+struct BloomInput
+{
+    GraphResource glow{};         ///< The glow in the graph.
+    Rhi::TextureHandle texture{}; ///< The same texture; any size.
+    float intensity = 1.0F;       ///< What it's multiplied by; ≥ 0.
+};
+
 /// @brief Turns the scene's HDR colour into what the display shows: the Khronos PBR Neutral tone curve, written to a
 ///        swapchain (whose sRGB view encodes it).
 ///
@@ -46,8 +55,9 @@ public:
     /// @param swapchain The acquired swapchain; when bigger than `texture` (a lower render scale), the image is scaled
     ///                  up with linear filtering.
     /// @param device    For the texture's heap index.
+    /// @param bloom     Its glow (Bloom::addPasses()), added before the tone curve; none without.
     void addPass(RenderGraph& graph, GraphResource hdr, Rhi::TextureHandle texture, Rhi::IRhiSwapchain& swapchain,
-                 Rhi::IRhiDevice& device);
+                 Rhi::IRhiDevice& device, const std::optional<BloomInput>& bloom = std::nullopt);
 
     /// @brief Adds the pass: reads `hdr`, writes a texture (headless rendering: screenshots, golden images).
     /// @param graph         The frame's graph, after every pass that writes `hdr`.
@@ -56,8 +66,10 @@ public:
     /// @param target        The texture to write, in the graph; in the format the pass was created for.
     /// @param targetTexture The same texture; when bigger than `texture`, the image is scaled up.
     /// @param device        For the texture's heap index.
+    /// @param bloom         Its glow, added before the tone curve; none without.
     void addPass(RenderGraph& graph, GraphResource hdr, Rhi::TextureHandle texture, GraphResource target,
-                 Rhi::TextureHandle targetTexture, Rhi::IRhiDevice& device);
+                 Rhi::TextureHandle targetTexture, Rhi::IRhiDevice& device,
+                 const std::optional<BloomInput>& bloom = std::nullopt);
 
 private:
     PipelineLibrary& m_pipelines; ///< Holds the pipeline.

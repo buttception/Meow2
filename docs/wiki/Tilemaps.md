@@ -17,6 +17,7 @@ Add a `Tilemap` to an entity in a 2D scene, pick its `tileset`, and paint its ce
 | `color` | A tint for every tile |
 | `sortingLayer`, `order` | Where the map sorts among sprites, as on a SpriteRenderer |
 | `filter` | `nearest` (default, for pixel art) or `linear` |
+| `lit`, `normalMap`, `emission`, `emissionMap` | Light, relief and glow, as on a sprite; the maps are laid out as the tileset ([2D lighting](Lights2D.md)) |
 
 - **Tiles are numbered** across the tileset left to right, top to bottom, from 0, stepping by the tile size plus the spacing. A number past the last tile draws nothing.
 - **The map's top-left corner is at the entity**, and rows go down: cell (column `c`, row `r`) covers x from `c` to `c + 1` and y from `−r − 1` to `−r`, times `cellSize`, in the entity's space. So moving, turning or scaling the entity moves the whole map.

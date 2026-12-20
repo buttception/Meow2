@@ -291,7 +291,7 @@ void gatherLights(Scene::Scene& scene, std::vector<LightDesc>& out)
     for (const auto [entity, light] : registry.view<Scene::Light>().each()) // one storage walked: see gatherInstances()
     {
         const Scene::WorldTransform* world = registry.try_get<Scene::WorldTransform>(entity);
-        if (world == nullptr || !light.enabled)
+        if (world == nullptr || !light.enabled || light.type == Scene::LightType::Global) // a 2D scene's only
         {
             continue;
         }

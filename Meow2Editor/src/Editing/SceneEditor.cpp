@@ -8,6 +8,7 @@
 #include <Meow2/Core/Assert.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
+#include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/Light.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
@@ -616,13 +617,19 @@ void SceneEditor::registerCommands()
         });
 
     QJsonObject lightKind = propertySchema(u"string"_s, u"Which light."_s);
-    lightKind[u"enum"_s] = QJsonArray{u"point"_s, u"spot"_s};
+    lightKind[u"enum"_s] = QJsonArray{u"point"_s, u"spot"_s, u"global"_s};
     add({.name = u"light.create"_s,
-         .description = u"Creates a light 3 m up: a point light (shines every way) or a spot light (a cone along its "
-                        u"+Z, turned to shine down). Change it with component.setField on its Light: color, intensity, "
-                        u"range (metres), innerAngle and outerAngle (a spot's half angles, degrees), enabled, "
-                        u"castShadows (on for a new spot, off for a new point light: it needs six shadow maps), size "
-                        u"(metres; larger is softer shadows). Returns its ID."_s,
+         .description =
+             u"Creates a light 3 m up: a point light (shines every way) or a spot light (a cone along its "
+             u"+Z, turned to shine down). Change it with component.setField on its Light: color, intensity, "
+             u"range (metres), innerAngle and outerAngle (a spot's half angles, degrees), enabled, "
+             u"castShadows (on for a new spot, off for a new point light: it needs six shadow maps), size "
+             u"(metres; larger is softer shadows). In a 2D scene lights light the sprites and tilemaps "
+             u"whose lit is on: a new one has intensity 1 (the sprite's own colour) and casts shadows from "
+             u"Collider2Ds, a spot shines along its +Y (turned to shine down), and limitLayers, firstLayer "
+             u"and lastLayer choose sorting layers. A global light (2D scenes only) lights everything alike. "
+             u"Darken the scene's Environment ambient (scene.setSetting) for lights to stand out. Returns "
+             u"its ID."_s,
          .parameters = objectSchema(
              {{.name = u"kind"_s, .schema = lightKind, .required = true},
               {.name = u"name"_s, .schema = propertySchema(u"string"_s, u"Its name."_s), .required = false},
@@ -636,10 +643,20 @@ void SceneEditor::registerCommands()
             {
                 return Unexpected<Error>{parent.error()};
             }
-            const bool spot = parameters.value(u"kind").toString() == u"spot";
+            const QString kind = parameters.value(u"kind").toString();
+            const bool spot = kind == u"spot";
+            const bool global = kind == u"global";
             Scene::Scene& scene = m_deps.world.scene();
+            const bool twoD = Scene::is2D(scene);
+            if (global && !twoD)
+            {
+                return fail(ErrorCode::InvalidArgument,
+                            "a global light only lights 2D scenes; a 3D scene has the sun and sky in Scene settings");
+            }
             const std::string name =
-                parameters.value(u"name").toString(spot ? u"Spot light"_s : u"Point light"_s).toStdString();
+                parameters.value(u"name")
+                    .toString(global ? u"Global light"_s : (spot ? u"Spot light"_s : u"Point light"_s))
+                    .toStdString();
             const entt::entity entity = scene.create(name);
             // Above the ground, so it lights something where it appears; under a parent, where the parent is.
             Math::Transform transform;
@@ -649,12 +666,21 @@ void SceneEditor::registerCommands()
             }
             if (spot)
             {
-                transform.rotation = Math::fromEuler({Math::toRadians(90.0F), 0.0F, 0.0F}); // +Z to straight down
+                // Straight down: its +Z in 3D, its +Y in 2D.
+                transform.rotation = twoD ? Math::fromEuler({0.0F, 0.0F, Math::toRadians(180.0F)})
+                                          : Math::fromEuler({Math::toRadians(90.0F), 0.0F, 0.0F});
             }
             m_deps.world.hierarchy().add(entity, transform, *parent);
-            scene.registry().emplace<Scene::Light>(
-                entity,
-                Scene::Light{.type = spot ? Scene::LightType::Spot : Scene::LightType::Point, .castShadows = spot});
+            Scene::Light light{.type = global ? Scene::LightType::Global
+                                              : (spot ? Scene::LightType::Spot : Scene::LightType::Point),
+                               .castShadows = spot};
+            if (twoD)
+            {
+                light.intensity = global ? 0.5F : 1.0F; // a multiple of a sprite's colour, not a lamp's brightness
+                light.castShadows = !global;            // one cheap map, not a point light's six
+                light.size = 0.1F;
+            }
+            scene.registry().emplace<Scene::Light>(entity, light);
             m_deps.world.markChanged();
             auto made = std::make_shared<std::vector<EntitySnapshot>>(snapshot(entity));
             const EntityId id = scene.idOf(entity);

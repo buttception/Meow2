@@ -5,9 +5,13 @@
 
 #include <Meow2/Core/Assert.h>
 
+#include <DirectXMath.h>
+
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace Meow2::Renderer
@@ -20,13 +24,61 @@ constexpr std::size_t c_headerBytes = 80;
 /// @brief One sprite as `shaders/Sprites.hlsl` reads it. Plain data.
 struct SpriteGpu
 {
-    Math::Vec4 origin; ///< w: the texture's heap index, as bits.
-    Math::Vec4 axisX;  ///< w: the sampler's heap index, as bits.
-    Math::Vec4 axisY;  ///< w: the entity, as bits (the pick's record).
-    Math::Vec4 uv;     ///< uv0, uv1.
-    Math::Vec4 color;  ///< Linear tint and opacity.
+    Math::Vec4 origin;             ///< w: the texture's heap index, as bits.
+    Math::Vec4 axisX;              ///< w: the sampler's heap index, as bits.
+    Math::Vec4 axisY;              ///< w: the entity, as bits (the pick's record).
+    Math::Vec4 uv;                 ///< uv0, uv1.
+    Math::Vec4 color;              ///< Linear tint and opacity.
+    std::uint32_t lit = 0;         ///< 1: drawn by the 2D lights.
+    std::uint32_t normalMap = 0;   ///< Heap index; 0: flat.
+    std::uint32_t emissionMap = 0; ///< Heap index; 0: the texture itself.
+    float emission = 0.0F;         ///< How brightly it glows.
+    std::int32_t sortingLayer = 0; ///< Decides which lights reach it.
+    std::array<std::uint32_t, 3> padding{};
 };
-static_assert(sizeof(SpriteGpu) == 80, "Sprites.hlsl reads 80 bytes per sprite");
+static_assert(sizeof(SpriteGpu) == 112, "Sprites.hlsl reads 112 bytes per sprite");
+
+/// @brief The lighting buffer's start, as `shaders/Sprites.hlsl` reads it; the lights, the cells and the shadow maps
+///        follow. Plain data.
+struct LightingHeader
+{
+    Math::Vec4 ambient;              ///< rgb: the light everywhere.
+    Math::Vec2 origin;               ///< LightGrid2D::origin.
+    float cellsPerUnit = 0.0F;       ///< 1 / LightGrid2D::cellSize.
+    std::uint32_t wide = 0;          ///< Cells across.
+    std::uint32_t high = 0;          ///< Cells up.
+    std::uint32_t words = 0;         ///< Words per cell.
+    std::uint32_t cellsOffset = 0;   ///< Where the cells start, bytes.
+    std::uint32_t shadowsOffset = 0; ///< Where the shadow maps start, bytes.
+};
+static_assert(sizeof(LightingHeader) == 48, "Sprites.hlsl reads 48 bytes");
+
+/// @brief The part of the world an orthographic camera sees, seen along Z; nothing for a perspective one, which sees
+///        more of it the farther away it is.
+std::optional<Math::MinMax> orthographicView(const Math::Mat4& viewProjection)
+{
+    using namespace DirectX;
+    if (viewProjection._14 != 0.0F || viewProjection._24 != 0.0F || viewProjection._34 != 0.0F)
+    {
+        return std::nullopt;
+    }
+    const XMMATRIX inverse = XMMatrixInverse(nullptr, XMLoadFloat4x4(&viewProjection));
+    XMVECTOR low = XMVectorReplicate(std::numeric_limits<float>::max());
+    XMVECTOR high = XMVectorNegate(low);
+    for (std::uint32_t corner = 0; corner < 8; ++corner)
+    {
+        const XMVECTOR at =
+            XMVector3TransformCoord(XMVectorSet((corner & 1U) != 0 ? 1.0F : -1.0F, (corner & 2U) != 0 ? 1.0F : -1.0F,
+                                                (corner & 4U) != 0 ? 1.0F : 0.0F, 1.0F),
+                                    inverse);
+        low = XMVectorMin(low, at);
+        high = XMVectorMax(high, at);
+    }
+    Math::MinMax box;
+    XMStoreFloat3(&box.min, low);
+    XMStoreFloat3(&box.max, high);
+    return box;
+}
 } // namespace
 
 SpritePass::SpritePass(RenderDevice& device, PipelineLibrary& pipelines, AssetId shader, Rhi::RhiFormat colorFormat,
@@ -159,13 +211,13 @@ void SpritePass::beginFrame(std::uint32_t frameSlot)
     m_used[frameSlot] = 0;
 }
 
-std::optional<std::uint32_t> SpritePass::upload(std::uint32_t frameSlot, const Math::Mat4& viewProjection,
-                                                std::span<const SpriteQuad> sprites, const Math::Vec4& parameters)
+std::optional<Rhi::BufferHandle> SpritePass::uploadBuffer(std::uint32_t frameSlot, std::uint64_t needed)
 {
     Rhi::IRhiDevice& device = m_device.device();
     // This call's own buffer: an earlier pass of the frame (another view) still reads its own when the GPU runs.
     const std::size_t call = m_used[frameSlot]++;
-    // A handful of views a frame at most; more means beginFrame() isn't being called, and the list would grow forever.
+    // A handful of views a frame at most, with two buffers each; more means beginFrame() isn't being called, and the
+    // list would grow forever.
     MEOW2_ASSERT(call < 64, "SpritePass::beginFrame() must be called once a frame");
     std::vector<Rhi::BufferHandle>& buffers = m_buffers[frameSlot];
     std::vector<std::uint64_t>& sizes = m_bufferBytes[frameSlot];
@@ -174,7 +226,6 @@ std::optional<std::uint32_t> SpritePass::upload(std::uint32_t frameSlot, const M
         buffers.resize(call + 1);
         sizes.resize(call + 1, 0);
     }
-    const std::uint64_t needed = c_headerBytes + sprites.size() * sizeof(SpriteGpu);
     Rhi::BufferHandle& buffer = buffers[call];
     if (!buffer.isSet() || sizes[call] < needed)
     {
@@ -193,8 +244,21 @@ std::optional<std::uint32_t> SpritePass::upload(std::uint32_t frameSlot, const M
         buffer = *made;
         sizes[call] = bytes;
     }
+    return buffer;
+}
+
+std::optional<std::uint32_t> SpritePass::upload(std::uint32_t frameSlot, const Math::Mat4& viewProjection,
+                                                std::span<const SpriteQuad> sprites, const Math::Vec4& parameters)
+{
+    Rhi::IRhiDevice& device = m_device.device();
+    const std::optional<Rhi::BufferHandle> buffer =
+        uploadBuffer(frameSlot, c_headerBytes + sprites.size() * sizeof(SpriteGpu));
+    if (!buffer)
+    {
+        return std::nullopt;
+    }
     // This slot's last frame is done (the device's beginFrame() waited for it), so its buffers can be rewritten.
-    std::byte* memory = device.mappedMemory(buffer).data();
+    std::byte* memory = device.mappedMemory(*buffer).data();
     std::memcpy(memory, &viewProjection, sizeof(Math::Mat4));
     std::memcpy(memory + sizeof(Math::Mat4), &parameters, sizeof(parameters));
     const float linear = std::bit_cast<float>(device.bindlessIndex(m_linear));
@@ -208,15 +272,85 @@ std::optional<std::uint32_t> SpritePass::upload(std::uint32_t frameSlot, const M
                       sprite.filter == SpriteFilter::Nearest ? nearest : linear},
             .axisY = {sprite.axisY.x, sprite.axisY.y, sprite.axisY.z, std::bit_cast<float>(sprite.entity)},
             .uv = {sprite.uv0.x, sprite.uv0.y, sprite.uv1.x, sprite.uv1.y},
-            .color = {sprite.color.r, sprite.color.g, sprite.color.b, sprite.color.a}};
+            .color = {sprite.color.r, sprite.color.g, sprite.color.b, sprite.color.a},
+            .lit = sprite.surface.lit ? 1U : 0U,
+            .normalMap = sprite.surface.normalMap,
+            .emissionMap = sprite.surface.emissionMap,
+            .emission = sprite.surface.emission,
+            .sortingLayer = sprite.sortingLayer};
     }
-    return device.bindlessIndex(buffer);
+    return device.bindlessIndex(*buffer);
+}
+
+std::optional<std::uint32_t> SpritePass::uploadLighting(std::uint32_t frameSlot, const Math::Mat4& viewProjection,
+                                                        std::span<const SpriteQuad> sprites,
+                                                        const SpriteLighting& lighting)
+{
+    // The grid covers what's lit and on screen, so its cells are as small as they can be.
+    constexpr float c_far = std::numeric_limits<float>::max();
+    Math::Vec2 low{c_far, c_far};
+    Math::Vec2 high{-c_far, -c_far};
+    for (const SpriteQuad& sprite : sprites)
+    {
+        if (sprite.surface.lit)
+        {
+            const Math::MinMax box = spriteQuadBounds(sprite);
+            low = {std::min(low.x, box.min.x), std::min(low.y, box.min.y)};
+            high = {std::max(high.x, box.max.x), std::max(high.y, box.max.y)};
+        }
+    }
+    if (const std::optional<Math::MinMax> view = orthographicView(viewProjection))
+    {
+        low = {std::max(low.x, view->min.x), std::max(low.y, view->min.y)};
+        high = {std::min(high.x, view->max.x), std::min(high.y, view->max.y)};
+    }
+    if (!(low.x <= high.x) || !(low.y <= high.y) || !std::isfinite(high.x - low.x) || !std::isfinite(high.y - low.y))
+    {
+        return std::nullopt; // nothing lit in view
+    }
+    buildLightGrid2D(lighting, low, high, m_lightGrid);
+    if (m_lightGrid.dropped > 0 && !m_warnedLights)
+    {
+        m_warnedLights = true; // once: it would be every frame
+        MEOW2_LOG_WARN(m_log, "{} 2D lights in view are left out: at most {} are drawn", m_lightGrid.dropped,
+                       c_maxLights2D);
+    }
+    const std::uint64_t lights = m_lightGrid.lights.size() * sizeof(Light2DGpu);
+    const std::uint64_t cells = m_lightGrid.cells.size() * sizeof(std::uint32_t);
+    const std::uint64_t shadows = m_lightGrid.shadowMaps.size() * sizeof(float);
+    const std::optional<Rhi::BufferHandle> buffer =
+        uploadBuffer(frameSlot, sizeof(LightingHeader) + lights + cells + shadows);
+    if (!buffer)
+    {
+        return std::nullopt;
+    }
+    const LightingHeader header{.ambient = {lighting.ambient.r, lighting.ambient.g, lighting.ambient.b, 0.0F},
+                                .origin = m_lightGrid.origin,
+                                .cellsPerUnit = 1.0F / m_lightGrid.cellSize,
+                                .wide = m_lightGrid.wide,
+                                .high = m_lightGrid.high,
+                                .words = m_lightGrid.words,
+                                .cellsOffset = static_cast<std::uint32_t>(sizeof(LightingHeader) + lights),
+                                .shadowsOffset = static_cast<std::uint32_t>(sizeof(LightingHeader) + lights + cells)};
+    std::byte* memory = m_device.device().mappedMemory(*buffer).data();
+    std::memcpy(memory, &header, sizeof(header));
+    const auto copy = [memory](std::uint64_t offset, const void* data, std::uint64_t bytes)
+    {
+        if (bytes > 0) // an empty vector's data() may be null, which memcpy doesn't allow
+        {
+            std::memcpy(memory + offset, data, bytes);
+        }
+    };
+    copy(sizeof(LightingHeader), m_lightGrid.lights.data(), lights);
+    copy(header.cellsOffset, m_lightGrid.cells.data(), cells);
+    copy(header.shadowsOffset, m_lightGrid.shadowMaps.data(), shadows);
+    return m_device.device().bindlessIndex(*buffer);
 }
 
 void SpritePass::addPass(RenderGraph& graph, std::uint32_t frameSlot, const Math::Mat4& viewProjection,
                          std::span<const SpriteQuad> sprites, float brightness, GraphResource color,
                          Rhi::TextureHandle colorTexture, std::optional<GraphResource> depth,
-                         Rhi::TextureHandle depthTexture)
+                         Rhi::TextureHandle depthTexture, const SpriteLighting* lighting)
 {
     if (sprites.empty() || !m_pipeline || (m_depthTested && !depth))
     {
@@ -231,8 +365,14 @@ void SpritePass::addPass(RenderGraph& graph, std::uint32_t frameSlot, const Math
         }
         sprites = sprites.first(c_maxSprites);
     }
+    std::uint32_t lights = 0; // 0: every sprite as it is
+    if (lighting != nullptr &&
+        std::ranges::any_of(sprites, [](const SpriteQuad& sprite) { return sprite.surface.lit; }))
+    {
+        lights = uploadLighting(frameSlot, viewProjection, sprites, *lighting).value_or(0);
+    }
     const std::optional<std::uint32_t> buffer =
-        upload(frameSlot, viewProjection, sprites, Math::Vec4{brightness, 0.0F, 0.0F, 0.0F});
+        upload(frameSlot, viewProjection, sprites, Math::Vec4{brightness, 0.0F, 0.0F, std::bit_cast<float>(lights)});
     if (!buffer)
     {
         return;

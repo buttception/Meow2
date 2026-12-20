@@ -78,7 +78,8 @@ std::array<std::int32_t, 4> spriteRegion(const SpriteRenderer& sprite, const Spr
 }
 
 void buildSpriteQuads(const SpriteRenderer& sprite, const SpriteAnimation* animation, const SpriteTexture& texture,
-                      const Math::Mat4& world, double seconds, std::uint32_t entity, std::vector<SpriteQuad>& out)
+                      const Math::Mat4& world, double seconds, std::uint32_t entity, std::vector<SpriteQuad>& out,
+                      const SpriteSurface& surface)
 {
     const std::array<std::int32_t, 4> region =
         spriteRegion(sprite, animation, {texture.width, texture.height}, seconds);
@@ -188,7 +189,8 @@ void buildSpriteQuads(const SpriteRenderer& sprite, const SpriteAnimation* anima
                         .filter = sprite.filter,
                         .sortingLayer = sprite.sortingLayer,
                         .order = sprite.order,
-                        .entity = entity};
+                        .entity = entity,
+                        .surface = surface};
         XMStoreFloat3(&quad.origin, corner);
         XMStoreFloat3(&quad.axisX, axisX);
         XMStoreFloat3(&quad.axisY, axisY);
@@ -213,7 +215,7 @@ namespace
 ///        row from the top (buildTilemapQuads() and SpriteGatherer's chunks).
 template <typename Add>
 void forEachTile(const Tilemap& map, const SpriteTexture& texture, const Math::Mat4& world, std::uint32_t entity,
-                 Add&& add)
+                 const SpriteSurface& surface, Add&& add)
 {
     if (map.tileWidth <= 0 || map.tileHeight <= 0 || map.spacing < 0 || !(map.cellSize > 0.0F) || texture.width == 0 ||
         texture.height == 0)
@@ -267,7 +269,8 @@ void forEachTile(const Tilemap& map, const SpriteTexture& texture, const Math::M
                         .filter = map.filter,
                         .sortingLayer = map.sortingLayer,
                         .order = map.order,
-                        .entity = entity};
+                        .entity = entity,
+                        .surface = surface};
         XMStoreFloat3(&quad.origin,
                       XMVector3TransformCoord(XMVectorSet(static_cast<float>(column) * cell,
                                                           -static_cast<float>(row + 1) * cell, 0.0F, 1.0F),
@@ -277,10 +280,29 @@ void forEachTile(const Tilemap& map, const SpriteTexture& texture, const Math::M
 }
 } // namespace
 
-void buildTilemapQuads(const Tilemap& map, const SpriteTexture& texture, const Math::Mat4& world, std::uint32_t entity,
-                       std::vector<SpriteQuad>& out)
+namespace
 {
-    forEachTile(map, texture, world, entity,
+/// @brief A SpriteRenderer's or Tilemap's light and glow, its maps found (a map that can't be had counts as none).
+template <typename Component>
+SpriteSurface surfaceOf(const Component& component, const SpriteTextureLookup& textures)
+{
+    const auto map = [&textures](AssetId id) -> std::uint32_t
+    {
+        const std::optional<SpriteTexture> found = id.isValid() ? textures(id) : std::nullopt;
+        return found ? found->heapIndex : 0;
+    };
+    const float emission = std::isfinite(component.emission) ? std::max(component.emission, 0.0F) : 0.0F;
+    return {.lit = component.lit,
+            .normalMap = component.lit ? map(component.normalMap) : 0,
+            .emissionMap = emission > 0.0F ? map(component.emissionMap) : 0,
+            .emission = emission};
+}
+} // namespace
+
+void buildTilemapQuads(const Tilemap& map, const SpriteTexture& texture, const Math::Mat4& world, std::uint32_t entity,
+                       std::vector<SpriteQuad>& out, const SpriteSurface& surface)
+{
+    forEachTile(map, texture, world, entity, surface,
                 [&out](std::int32_t, std::int32_t, const SpriteQuad& quad) { out.push_back(quad); });
 }
 
@@ -306,7 +328,7 @@ void gatherSprites(Scene::Scene& scene, const SpriteTextureLookup& textures, dou
                 continue;
             }
             buildSpriteQuads(sprite, registry.try_get<SpriteAnimation>(entity), *texture, world->matrix, seconds,
-                             static_cast<std::uint32_t>(entity), out);
+                             static_cast<std::uint32_t>(entity), out, surfaceOf(sprite, textures));
         }
     }
     if (!registry.storage<Tilemap>().empty())
@@ -320,7 +342,8 @@ void gatherSprites(Scene::Scene& scene, const SpriteTextureLookup& textures, dou
             }
             if (const std::optional<SpriteTexture> texture = textures(map.tileset))
             {
-                buildTilemapQuads(map, *texture, world->matrix, static_cast<std::uint32_t>(entity), out);
+                buildTilemapQuads(map, *texture, world->matrix, static_cast<std::uint32_t>(entity), out,
+                                  surfaceOf(map, textures));
             }
         }
     }
@@ -573,14 +596,15 @@ bool sameMatrix(const Math::Mat4& a, const Math::Mat4& b)
 
 /// @brief A tilemap's quads in chunks of SpriteGatherer::c_chunkCells × c_chunkCells cells.
 std::shared_ptr<const SpriteTilemap> buildTilemapChunks(const Tilemap& map, const SpriteTexture& texture,
-                                                        const Math::Mat4& world, std::uint32_t entity)
+                                                        const Math::Mat4& world, std::uint32_t entity,
+                                                        const SpriteSurface& surface)
 {
     auto built = std::make_shared<SpriteTilemap>();
     built->entity = entity;
     // Chunks found by key as tiles come, not a grid of width × height: like the cells, a huge size from a typo must
     // not cost anything for chunks that hold no tile.
     std::unordered_map<std::uint64_t, std::size_t> chunkOf;
-    forEachTile(map, texture, world, entity,
+    forEachTile(map, texture, world, entity, surface,
                 [&](std::int32_t column, std::int32_t row, const SpriteQuad& quad)
                 {
                     const auto key = (static_cast<std::uint64_t>(row / SpriteGatherer::c_chunkCells) << 32U) |
@@ -676,7 +700,8 @@ void SpriteGatherer::gather(Scene::Scene& scene, const SpriteTextureLookup& text
             {
                 SpriteLayer* layer = layerOf(entity);
                 buildSpriteQuads(sprite, registry.try_get<SpriteAnimation>(entity), *texture, world->matrix, seconds,
-                                 static_cast<std::uint32_t>(entity), layer != nullptr ? layer->sprites : out.sprites);
+                                 static_cast<std::uint32_t>(entity), layer != nullptr ? layer->sprites : out.sprites,
+                                 surfaceOf(sprite, textures));
             }
         }
     }
@@ -699,17 +724,19 @@ void SpriteGatherer::gather(Scene::Scene& scene, const SpriteTextureLookup& text
                 continue;
             }
             const auto number = static_cast<std::uint32_t>(entity);
+            const SpriteSurface surface = surfaceOf(map, textures); // its maps too: they may have been reloaded
             Cached& cached = m_tilemaps[number];
             const bool same = cached.built != nullptr && sameMatrix(cached.world, world->matrix) &&
                               cached.texture.heapIndex == texture->heapIndex &&
                               cached.texture.width == texture->width && cached.texture.height == texture->height &&
-                              sameTilemap(cached.map, map);
+                              cached.surface == surface && sameTilemap(cached.map, map);
             if (!same)
             {
                 cached.map = map;
                 cached.world = world->matrix;
                 cached.texture = *texture;
-                cached.built = buildTilemapChunks(map, *texture, world->matrix, number);
+                cached.surface = surface;
+                cached.built = buildTilemapChunks(map, *texture, world->matrix, number, surface);
                 ++m_tilemapBuilds;
             }
             cached.seen = true;
@@ -746,29 +773,55 @@ void registerSpriteComponents(Scene::ComponentRegistry& registry)
     using Scene::component;
     using Scene::field;
     using S = SpriteRenderer;
-    registry.add(
-        component<S>("SpriteRenderer", 1,
-                     {Scene::withAssetKind(field<S>("texture", [](S& c) -> auto& { return c.texture; }), "texture"),
-                      field<S>("color", [](S& c) -> auto& { return c.color; }),
-                      field<S>("regionX", [](S& c) -> auto& { return c.regionX; }),
-                      field<S>("regionY", [](S& c) -> auto& { return c.regionY; }),
-                      field<S>("regionWidth", [](S& c) -> auto& { return c.regionWidth; }),
-                      field<S>("regionHeight", [](S& c) -> auto& { return c.regionHeight; }),
-                      field<S>("pixelsPerUnit", [](S& c) -> auto& { return c.pixelsPerUnit; }),
-                      field<S>("pivotX", [](S& c) -> auto& { return c.pivotX; }),
-                      field<S>("pivotY", [](S& c) -> auto& { return c.pivotY; }),
-                      field<S>("flipX", [](S& c) -> auto& { return c.flipX; }),
-                      field<S>("flipY", [](S& c) -> auto& { return c.flipY; }),
-                      field<S>("sortingLayer", [](S& c) -> auto& { return c.sortingLayer; }),
-                      field<S>("order", [](S& c) -> auto& { return c.order; }),
-                      field<S>("filter", [](S& c) -> auto& { return c.filter; }),
-                      field<S>("drawMode", [](S& c) -> auto& { return c.drawMode; }),
-                      field<S>("width", [](S& c) -> auto& { return c.width; }),
-                      field<S>("height", [](S& c) -> auto& { return c.height; }),
-                      field<S>("borderLeft", [](S& c) -> auto& { return c.borderLeft; }),
-                      field<S>("borderRight", [](S& c) -> auto& { return c.borderRight; }),
-                      field<S>("borderTop", [](S& c) -> auto& { return c.borderTop; }),
-                      field<S>("borderBottom", [](S& c) -> auto& { return c.borderBottom; })}));
+    // Version 2 added light and glow, both off in older files so they look as they did; an older build drops them.
+    const auto addSurface = [](Scene::ComponentDesc desc)
+    {
+        desc.migrations.push_back({.from = 1,
+                                   .up =
+                                       [](Scene::FieldTable& table)
+                                   {
+                                       table.emplace("lit", false);
+                                       table.emplace("normalMap", std::string{});
+                                       table.emplace("emissionMap", std::string{});
+                                       table.emplace("emission", 0.0);
+                                   },
+                                   .down =
+                                       [](Scene::FieldTable& table)
+                                   {
+                                       for (const char* name : {"lit", "normalMap", "emissionMap", "emission"})
+                                       {
+                                           table.erase(name);
+                                       }
+                                   }});
+        return desc;
+    };
+    registry.add(addSurface(component<S>(
+        "SpriteRenderer", 2,
+        {Scene::withAssetKind(field<S>("texture", [](S& c) -> auto& { return c.texture; }), "texture"),
+         field<S>("color", [](S& c) -> auto& { return c.color; }),
+         field<S>("regionX", [](S& c) -> auto& { return c.regionX; }),
+         field<S>("regionY", [](S& c) -> auto& { return c.regionY; }),
+         field<S>("regionWidth", [](S& c) -> auto& { return c.regionWidth; }),
+         field<S>("regionHeight", [](S& c) -> auto& { return c.regionHeight; }),
+         field<S>("pixelsPerUnit", [](S& c) -> auto& { return c.pixelsPerUnit; }),
+         field<S>("pivotX", [](S& c) -> auto& { return c.pivotX; }),
+         field<S>("pivotY", [](S& c) -> auto& { return c.pivotY; }),
+         field<S>("flipX", [](S& c) -> auto& { return c.flipX; }),
+         field<S>("flipY", [](S& c) -> auto& { return c.flipY; }),
+         field<S>("sortingLayer", [](S& c) -> auto& { return c.sortingLayer; }),
+         field<S>("order", [](S& c) -> auto& { return c.order; }),
+         field<S>("filter", [](S& c) -> auto& { return c.filter; }),
+         field<S>("drawMode", [](S& c) -> auto& { return c.drawMode; }),
+         field<S>("width", [](S& c) -> auto& { return c.width; }),
+         field<S>("height", [](S& c) -> auto& { return c.height; }),
+         field<S>("borderLeft", [](S& c) -> auto& { return c.borderLeft; }),
+         field<S>("borderRight", [](S& c) -> auto& { return c.borderRight; }),
+         field<S>("borderTop", [](S& c) -> auto& { return c.borderTop; }),
+         field<S>("borderBottom", [](S& c) -> auto& { return c.borderBottom; }),
+         field<S>("lit", [](S& c) -> auto& { return c.lit; }),
+         Scene::withAssetKind(field<S>("normalMap", [](S& c) -> auto& { return c.normalMap; }), "texture"),
+         Scene::withAssetKind(field<S>("emissionMap", [](S& c) -> auto& { return c.emissionMap; }), "texture"),
+         field<S>("emission", [](S& c) -> auto& { return c.emission; })})));
     using A = SpriteAnimation;
     registry.add(component<A>("SpriteAnimation", 1,
                               {field<A>("columns", [](A& c) -> auto& { return c.columns; }),
@@ -779,20 +832,23 @@ void registerSpriteComponents(Scene::ComponentRegistry& registry)
                                field<A>("loop", [](A& c) -> auto& { return c.loop; }),
                                field<A>("playing", [](A& c) -> auto& { return c.playing; })}));
     using T = Tilemap;
-    registry.add(
-        component<T>("Tilemap", 1,
-                     {Scene::withAssetKind(field<T>("tileset", [](T& c) -> auto& { return c.tileset; }), "texture"),
-                      field<T>("tileWidth", [](T& c) -> auto& { return c.tileWidth; }),
-                      field<T>("tileHeight", [](T& c) -> auto& { return c.tileHeight; }),
-                      field<T>("spacing", [](T& c) -> auto& { return c.spacing; }),
-                      field<T>("width", [](T& c) -> auto& { return c.width; }),
-                      field<T>("height", [](T& c) -> auto& { return c.height; }),
-                      field<T>("cellSize", [](T& c) -> auto& { return c.cellSize; }),
-                      field<T>("color", [](T& c) -> auto& { return c.color; }),
-                      field<T>("sortingLayer", [](T& c) -> auto& { return c.sortingLayer; }),
-                      field<T>("order", [](T& c) -> auto& { return c.order; }),
-                      field<T>("filter", [](T& c) -> auto& { return c.filter; }),
-                      field<T>("tiles", [](T& c) -> auto& { return c.tiles; })}));
+    registry.add(addSurface(component<T>(
+        "Tilemap", 2,
+        {Scene::withAssetKind(field<T>("tileset", [](T& c) -> auto& { return c.tileset; }), "texture"),
+         field<T>("tileWidth", [](T& c) -> auto& { return c.tileWidth; }),
+         field<T>("tileHeight", [](T& c) -> auto& { return c.tileHeight; }),
+         field<T>("spacing", [](T& c) -> auto& { return c.spacing; }),
+         field<T>("width", [](T& c) -> auto& { return c.width; }),
+         field<T>("height", [](T& c) -> auto& { return c.height; }),
+         field<T>("cellSize", [](T& c) -> auto& { return c.cellSize; }),
+         field<T>("color", [](T& c) -> auto& { return c.color; }),
+         field<T>("sortingLayer", [](T& c) -> auto& { return c.sortingLayer; }),
+         field<T>("order", [](T& c) -> auto& { return c.order; }),
+         field<T>("filter", [](T& c) -> auto& { return c.filter; }),
+         field<T>("tiles", [](T& c) -> auto& { return c.tiles; }), field<T>("lit", [](T& c) -> auto& { return c.lit; }),
+         Scene::withAssetKind(field<T>("normalMap", [](T& c) -> auto& { return c.normalMap; }), "texture"),
+         Scene::withAssetKind(field<T>("emissionMap", [](T& c) -> auto& { return c.emissionMap; }), "texture"),
+         field<T>("emission", [](T& c) -> auto& { return c.emission; })})));
     using P = Parallax2D;
     registry.add(component<P>("Parallax2D", 1,
                               {field<P>("factorX", [](P& c) -> auto& { return c.factorX; }),

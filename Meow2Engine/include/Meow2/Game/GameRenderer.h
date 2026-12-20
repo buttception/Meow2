@@ -10,6 +10,7 @@
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
 #include <Meow2/Graphics/Renderer/AutoExposure.h>
+#include <Meow2/Graphics/Renderer/Bloom.h>
 #include <Meow2/Graphics/Renderer/DebugLines.h>
 #include <Meow2/Graphics/Renderer/DepthPositionView.h>
 #include <Meow2/Graphics/Renderer/FrameCapture.h>
@@ -287,6 +288,11 @@ public:
     /// @param sprites The sprites and tilemaps.
     void setSprites(const Renderer::SpriteList& sprites);
 
+    /// @brief What lights the `lit` ones in a 2D scene (GameWorld::spriteLighting()), copied; in a 3D one they're drawn
+    ///        as they are.
+    /// @param lighting The lights, what blocks them, and the ambient light.
+    void setSpriteLighting(const Renderer::SpriteLighting& lighting);
+
     /// @brief The selected sprites and Tilemaps (GameWorld::selectedSprites()): drawn into the outline's mask, so
     ///        they get the orange edge too, around their quads.
     /// @param entities Their entities (entt::entity's values); empty for none.
@@ -393,6 +399,7 @@ private:
         std::uint32_t maskHeight = 0;
         ViewportOverlay overlay;                                  ///< setOverlay().
         std::unique_ptr<Renderer::AutoExposure> autoExposure;     ///< Made when the scene first asks for it.
+        std::unique_ptr<Renderer::Bloom> bloom;                   ///< Made when the scene first asks for it.
         float exposure = 1.0F;                                    ///< What its frame is drawn with, all included.
         std::vector<GameUi::UiQuad> ui;                           ///< setUi().
         std::unique_ptr<Renderer::DebugLines> debugLines;         ///< Draws its world shapes; made on first use.
@@ -453,6 +460,7 @@ private:
     Math::Color m_background{0.19F, 0.3F, 0.47F, 1.0F}; ///< A 2D scene's background (setEnvironment()).
     float m_exposure = 1.0F;                            ///< Before the tone curve.
     std::optional<Renderer::AutoExposureSettings> m_autoExposure; ///< Set: each viewport adapts (3D scenes).
+    std::optional<Renderer::BloomSettings> m_bloom;               ///< Set: each viewport's bright parts glow.
     std::chrono::steady_clock::time_point m_lastFrame = std::chrono::steady_clock::now(); ///< renderFrame()'s last run.
     std::vector<Viewport> m_viewports;                                                    ///< By ViewportId.
 
@@ -474,6 +482,7 @@ private:
     std::unique_ptr<Renderer::SpritePass> m_spritePass;          ///< Draws the sprites; made on first use.
     std::unique_ptr<Renderer::UiPass> m_uiPass;                  ///< Draws the game UI; made on first use.
     Renderer::SpriteList m_sprites;                              ///< setSprites().
+    Renderer::SpriteLighting m_spriteLighting;                   ///< setSpriteLighting().
     std::vector<std::uint32_t> m_selectedSprites;                ///< setSelectedSprites(), sorted.
     std::vector<Renderer::SpriteQuad> m_sortedSprites;           ///< What a view sees, sorted for its camera (reused).
     std::optional<ViewportId> m_debugViewport;                   ///< setDebugViewport().

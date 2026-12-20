@@ -421,6 +421,7 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
     gpu->setInstances(m_instances); // only what moved (or changed selection) goes to the GPU
     Renderer::gatherLights(*m_scene, m_lights);
     gpu->setLights(m_lights);
+    gatherSpriteLighting(*m_scene, m_lightOccluders, m_spriteLighting);
 }
 
 std::vector<GameUi::UiQuad> GameWorld::buildUi(std::uint32_t width, std::uint32_t height,

@@ -11,6 +11,7 @@
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Game/LightOccluders2D.h>
 #include <Meow2/GameUi/UiDraw.h>
 #include <Meow2/GameUi/UiLayout.h>
 #include <Meow2/GameUi/UiWidgets.h>
@@ -221,6 +222,14 @@ public:
     [[nodiscard]] const Renderer::SpriteList& sprites() const
     {
         return m_sprites;
+    }
+
+    /// @brief What lights the scene's `lit` sprites when it's a 2D one, as of the last update() with a GPU scene: its
+    ///        lights, the colliders that block them, and its ambient light.
+    /// @return The lighting.
+    [[nodiscard]] const Renderer::SpriteLighting& spriteLighting() const
+    {
+        return m_spriteLighting;
     }
 
     /// @brief A number that changes whenever the scene does (a new or opened scene, an import, an edit command), so
@@ -487,6 +496,8 @@ private:
     std::vector<WatchedModel> m_models;                        ///< The scene's models.
     std::chrono::steady_clock::time_point m_lastReloadCheck{}; ///< reloadChangedModels()'s last look.
     std::vector<Renderer::LightDesc> m_lights;                 ///< Reused each update.
+    Renderer::SpriteLighting m_spriteLighting;                 ///< spriteLighting().
+    LightOccluders2D m_lightOccluders;                         ///< Fills m_spriteLighting's occluders.
     std::vector<Renderer::InstanceDesc> m_instances;           ///< Reused each update.
     std::vector<entt::entity> m_instanceEntities;              ///< The entity of each of m_instances (its slot).
     bool m_anySelected = false;                                ///< anySelectedInstance().

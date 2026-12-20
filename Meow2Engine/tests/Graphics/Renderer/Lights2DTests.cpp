@@ -1,0 +1,222 @@
+/// @file
+/// @brief Tests for 2D lights without a GPU: gathering them from a scene, the grid a view gets, and what blocks them
+///        (#306).
+
+#include <Meow2/Core/Id/UuidGenerator.h>
+#include <Meow2/Core/Jobs/JobSystem.h>
+#include <Meow2/Core/Log/LogSystem.h>
+#include <Meow2/Graphics/Renderer/Lights2D.h>
+#include <Meow2/Graphics/Renderer/SceneModel.h>
+#include <Meow2/Math/Quaternion.h>
+#include <Meow2/Math/Scalar.h>
+#include <Meow2/Scene/Light.h>
+#include <Meow2/Scene/Scene.h>
+#include <Meow2/Scene/TransformHierarchy.h>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <memory_resource>
+#include <numbers>
+#include <vector>
+
+namespace
+{
+using namespace Meow2;
+using namespace Meow2::Renderer;
+
+std::shared_ptr<const Occluder2D> box(float left, float bottom, float right, float top, bool clockwise = false)
+{
+    Occluder2D made;
+    made.outlines = {{{left, bottom}, {right, bottom}, {right, top}, {left, top}}};
+    if (clockwise)
+    {
+        std::ranges::reverse(made.outlines.front());
+    }
+    finishOccluder(made);
+    return std::make_shared<const Occluder2D>(std::move(made));
+}
+
+/// @brief How far a light's shadow map lets light go in a direction (degrees from +X); infinity where nothing blocks
+/// it.
+float reach(const std::vector<float>& map, float degrees)
+{
+    const auto index = static_cast<std::size_t>(degrees / 360.0F * static_cast<float>(c_shadowDirections2D));
+    return map[index] > 0.0F ? 1.0F / map[index] : std::numeric_limits<float>::infinity();
+}
+
+std::vector<float> mapOf(const Light2DDesc& light, const std::vector<std::shared_ptr<const Occluder2D>>& occluders)
+{
+    std::vector<float> map(c_shadowMapSize2D);
+    shadowMap2D(light, occluders, std::span<float, c_shadowMapSize2D>{map});
+    return map;
+}
+} // namespace
+
+TEST(Lights2D, GathersEachKind)
+{
+    Log::LogSystem logSystem{{.appName = "Test", .directory = {}, .console = false}};
+    Log::Logger log{logSystem.createLogger("Engine")};
+    Jobs::JobSystem jobs{{.threadCount = 2}, log};
+    UuidGenerator ids;
+    Scene::Scene scene{ids, *std::pmr::new_delete_resource()};
+    Scene::TransformHierarchy hierarchy{scene, jobs};
+    const auto add = [&](const Scene::Light& light, const Math::Transform& transform)
+    {
+        const entt::entity entity = scene.create("Light");
+        hierarchy.add(entity, transform);
+        scene.registry().emplace<Scene::Light>(entity, light);
+        return entity;
+    };
+    add({.type = Scene::LightType::Point, .color = {1.0F, 0.5F, 0.0F, 1.0F}, .intensity = 2.0F, .range = 4.0F},
+        {.position = {3.0F, 1.0F, -2.0F}});
+    add({.type = Scene::LightType::Spot,
+         .range = 4.0F,
+         .innerAngle = 10.0F,
+         .outerAngle = 120.0F,
+         .castShadows = true,
+         .limitLayers = true,
+         .firstLayer = -1,
+         .lastLayer = 2},
+        {.rotation = Math::fromEuler({0.0F, 0.0F, Math::toRadians(90.0F)})});
+    add({.type = Scene::LightType::Global, .intensity = 0.5F, .range = 0.0F, .castShadows = true}, {});
+    add({.enabled = false}, {});
+    add({.intensity = std::nanf("")}, {});
+    hierarchy.update();
+
+    std::vector<Light2DDesc> lights;
+    gatherLights2D(scene, lights);
+    ASSERT_EQ(lights.size(), 3U) << "the one that's off and the broken one are left out";
+    const auto kind = [&lights](Light2DKind wanted)
+    {
+        return *std::ranges::find(lights, wanted, &Light2DDesc::kind);
+    };
+    const Light2DDesc point = kind(Light2DKind::Point);
+    EXPECT_FLOAT_EQ(point.position.x, 3.0F);
+    EXPECT_FLOAT_EQ(point.position.z, -2.0F);
+    EXPECT_FLOAT_EQ(point.color.y, 1.0F) << "colour x intensity";
+    EXPECT_LT(point.firstLayer, -1000000) << "every sorting layer";
+    const Light2DDesc spot = kind(Light2DKind::Spot);
+    EXPECT_NEAR(spot.direction.x, -1.0F, 1e-5F) << "its +Y, a quarter turn counter-clockwise";
+    EXPECT_NEAR(spot.direction.y, 0.0F, 1e-5F);
+    EXPECT_NEAR(spot.outerAngle, Math::toRadians(120.0F), 1e-5F) << "wider than half a circle is fine in 2D";
+    EXPECT_EQ(spot.firstLayer, -1);
+    EXPECT_EQ(spot.lastLayer, 2);
+    EXPECT_FALSE(kind(Light2DKind::Global).castShadows) << "it comes from everywhere";
+
+    std::vector<LightDesc> in3D;
+    gatherLights(scene, in3D);
+    EXPECT_TRUE(std::ranges::none_of(in3D, [](const LightDesc& light) { return light.range == 0.0F; }))
+        << "a global light isn't a 3D one";
+}
+
+TEST(Lights2D, GridListsTheLightsThatReachACell)
+{
+    SpriteLighting lighting;
+    for (int i = 0; i < 40; ++i)
+    {
+        lighting.lights.push_back({.position = {static_cast<float>(i), 5.0F, 0.0F}, .range = 1.5F});
+    }
+    lighting.lights.push_back({.position = {500.0F, 0.0F, 0.0F}, .range = 10.0F}); // nowhere near
+    lighting.lights.push_back({.kind = Light2DKind::Global});
+    LightGrid2D grid;
+    buildLightGrid2D(lighting, {0.0F, 0.0F}, {40.0F, 10.0F}, grid);
+    ASSERT_EQ(grid.lights.size(), 41U);
+    EXPECT_EQ(grid.words, 2U);
+    EXPECT_EQ(grid.wide, c_maxLightCells2D);
+    EXPECT_LT(grid.high, c_maxLightCells2D) << "square cells";
+    EXPECT_TRUE(grid.shadowMaps.empty());
+    EXPECT_EQ(grid.lights.front().position.w, 0.0F) << "global ones first";
+
+    std::uint32_t most = 0;
+    for (std::uint32_t y = 0; y < grid.high; ++y)
+    {
+        for (std::uint32_t x = 0; x < grid.wide; ++x)
+        {
+            const Math::Vec2 middle{grid.origin.x + (static_cast<float>(x) + 0.5F) * grid.cellSize,
+                                    grid.origin.y + (static_cast<float>(y) + 0.5F) * grid.cellSize};
+            std::uint32_t here = 0;
+            for (std::uint32_t i = 0; i < grid.lights.size(); ++i)
+            {
+                const bool listed = (grid.cells[(y * grid.wide + x) * grid.words + i / 32] & (1U << (i % 32))) != 0;
+                const Math::Vec4& at = grid.lights[i].position;
+                if (at.w == 0.0F || std::hypot(middle.x - at.x, middle.y - at.y) < 1.0F / at.w)
+                {
+                    EXPECT_TRUE(listed) << "light " << i << " reaches the middle of " << x << ", " << y;
+                }
+                here += listed ? 1U : 0U;
+            }
+            most = std::max(most, here);
+        }
+    }
+    EXPECT_LE(most, 6U) << "a few of the 41";
+
+    // Too many: the farthest are left out, and counted.
+    lighting.lights.assign(c_maxLights2D + 7, {.position = {20.0F, 5.0F, 0.0F}, .range = 5.0F});
+    buildLightGrid2D(lighting, {0.0F, 0.0F}, {40.0F, 10.0F}, grid);
+    EXPECT_EQ(grid.lights.size(), c_maxLights2D);
+    EXPECT_EQ(grid.dropped, 7U);
+
+    // A single point in view must not divide by zero.
+    buildLightGrid2D(lighting, {1.0F, 1.0F}, {1.0F, 1.0F}, grid);
+    EXPECT_GE(grid.wide, 1U);
+    EXPECT_GT(grid.cellSize, 0.0F);
+}
+
+TEST(Lights2D, ShadowMapHoldsTheFarSideOfABox)
+{
+    const Light2DDesc light{.position = {0.0F, 0.0F, 0.0F}, .range = 20.0F};
+    for (const bool clockwise : {false, true})
+    {
+        const std::vector<float> map = mapOf(light, {box(4.0F, -1.0F, 6.0F, 1.0F, clockwise)});
+        EXPECT_NEAR(reach(map, 0.1F), 6.0F, 0.01F) << "lit through to its far side";
+        EXPECT_NEAR(reach(map, 359.8F), 6.0F, 0.01F) << "across the start of the circle";
+        EXPECT_TRUE(std::isinf(reach(map, 20.0F))) << "past its corner";
+        EXPECT_TRUE(std::isinf(reach(map, 180.0F)));
+        // The corner at (6, 1) is at 9.46 degrees, the one at (4, 1) at 14.04: between them the top blocks.
+        EXPECT_NEAR(reach(map, 12.0F), 1.0F / std::sin(12.0F * std::numbers::pi_v<float> / 180.0F), 0.1F);
+        // The last of the coarser versions holds the nearest of all.
+        const float nearest = *std::max_element(map.begin(), map.begin() + c_shadowDirections2D);
+        EXPECT_FLOAT_EQ(map[c_shadowMapSize2D - 2], nearest);
+    }
+    // Two walls: the nearer counts. A wall out of reach doesn't.
+    const std::vector<float> two = mapOf(light, {box(8.0F, -1.0F, 9.0F, 1.0F), box(4.0F, -1.0F, 6.0F, 1.0F)});
+    EXPECT_NEAR(reach(two, 0.1F), 6.0F, 0.01F);
+    EXPECT_TRUE(std::isinf(reach(mapOf(light, {box(30.0F, -1.0F, 31.0F, 1.0F)}), 0.1F)));
+}
+
+TEST(Lights2D, NoLightSlipsThroughCorners)
+{
+    // Rooms of many sizes round the light, each a ring (a hole in a solid block): no direction may escape.
+    for (int i = 0; i < 50; ++i)
+    {
+        const float half = 1.0F + 0.137F * static_cast<float>(i);
+        Occluder2D room;
+        room.outlines = {{{-half - 1.0F, -half - 1.0F},
+                          {half + 1.0F, -half - 1.0F},
+                          {half + 1.0F, half + 1.0F},
+                          {-half - 1.0F, half + 1.0F}},
+                         {{-half, -half}, {-half, half}, {half, half}, {half, -half}}}; // the hole: clockwise
+        finishOccluder(room);
+        const std::vector<float> map = mapOf({.position = {0.1F, 0.2F, 0.0F}, .range = 50.0F},
+                                             {std::make_shared<const Occluder2D>(std::move(room))});
+        EXPECT_GT(*std::min_element(map.begin(), map.begin() + c_shadowDirections2D), 0.0F) << half;
+    }
+}
+
+TEST(Lights2D, ALightInsideAShapeIsNotBlockedByIt)
+{
+    const std::vector<float> inside = mapOf({.range = 20.0F}, {box(-1.0F, -1.0F, 1.0F, 1.0F)});
+    EXPECT_EQ(*std::ranges::max_element(inside), 0.0F) << "a torch within its carrier's collider";
+
+    // An open line has no inside: it blocks from where it is, from both sides.
+    Occluder2D line;
+    line.outlines = {{{-5.0F, 2.0F}, {5.0F, 2.0F}}};
+    line.closed = false;
+    finishOccluder(line);
+    const auto shared = std::make_shared<const Occluder2D>(std::move(line));
+    EXPECT_NEAR(reach(mapOf({.range = 20.0F}, {shared}), 90.0F), 2.0F, 0.01F);
+    EXPECT_NEAR(reach(mapOf({.position = {0.0F, 5.0F, 0.0F}, .range = 20.0F}, {shared}), 270.0F), 3.0F, 0.01F);
+}
