@@ -978,6 +978,17 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             Renderer::sortSprites(m_sortedSprites, camera.transform.position, forward);
         };
         const bool anySprites = Renderer::spriteQuadCount(m_sprites) > 0;
+        const auto spriteInputs = [&]
+        {
+            return Renderer::SpritePassInputs{.frameSlot = slot,
+                                              .viewProjection = matrices.viewProjection,
+                                              .sprites = m_sortedSprites,
+                                              .color = hdr,
+                                              .colorTexture = viewport.color,
+                                              .depth = m_scene->depthResource(viewport.view),
+                                              .depthTexture = viewport.depth,
+                                              .lighting = m_twoD ? &m_spriteLighting : nullptr};
+        };
         const auto drawSprites = [&]
         {
             if (!anySprites)
@@ -987,6 +998,11 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             // Tested against the scene's depth, so 3D in front hides them. The exposure doesn't touch them: they
             // show at their texture's colour, or in a 2D scene as its lights light that.
             sortSpritesForView();
+            if (debugging)
+            {
+                m_debug->addSprites(*m_spritePass, graph, spriteInputs());
+                return;
+            }
             m_spritePass->addPass(graph, slot, matrices.viewProjection, m_sortedSprites, 1.0F, hdr, viewport.color,
                                   m_scene->depthResource(viewport.view), viewport.depth,
                                   m_twoD ? &m_spriteLighting : nullptr);
@@ -1016,7 +1032,8 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         std::optional<Renderer::GraphResource> position; // the Position view's texture, shown instead of the scene
         if (debugging)
         {
-            if (m_gridOn)
+            // Not under the overdraw's heat map, which would count its lines as layers.
+            if (m_gridOn && m_debug->state().view != static_cast<int>(MEOW2_DEBUG_VIEW_OVERDRAW))
             {
                 // A 2D scene's grid is the XY plane it plays in (the ground would be edge-on from the front), with
                 // cells following an orthographic view's height, which is what sets how much of it shows.
@@ -1035,6 +1052,10 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             drawSprites();
             addBloom();
             m_debug->addOverlays(graph, *m_scene, hdr, viewport.color, viewport.depth, slot, viewport.view);
+            if (anySprites)
+            {
+                m_debug->addSpriteOverlays(*m_spritePass, graph, spriteInputs());
+            }
             if (m_debug->state().view == static_cast<int>(MEOW2_DEBUG_VIEW_POSITION))
             {
                 if (!m_positionView)

@@ -57,6 +57,8 @@ The grid, gizmos and the game UI don't glow. With automatic exposure the thresho
 
 The `Lighting2D` scene in the test project shows all of it: torches, crystals and moonlight in a brick room.
 
+**Finding out why it looks wrong:** the Debug dock's **Lighting only** shows the light without the art, **Normals** the normal maps, **Emission** what glows, **Lights per pixel** where lights overlap (what costs), and **Overdraw** how many sprites lie on top of each other ([Editor](Editor.md)).
+
 ## How it works
 
 ### Which lights reach a pixel: a grid in the plane

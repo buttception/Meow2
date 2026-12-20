@@ -86,6 +86,9 @@ SpritePass::SpritePass(RenderDevice& device, PipelineLibrary& pipelines, AssetId
     : m_device(device)
     , m_pipelines(pipelines)
     , m_log(log)
+    , m_shader(shader)
+    , m_colorFormat(colorFormat)
+    , m_depthFormat(depthFormat)
     , m_depthTested(depthFormat != Rhi::RhiFormat::Unknown)
 {
     // Transparent: blended over what's there, both sides drawn (a flip is a mirrored quad), depth read but not
@@ -352,53 +355,130 @@ void SpritePass::addPass(RenderGraph& graph, std::uint32_t frameSlot, const Math
                          Rhi::TextureHandle colorTexture, std::optional<GraphResource> depth,
                          Rhi::TextureHandle depthTexture, const SpriteLighting* lighting)
 {
-    if (sprites.empty() || !m_pipeline || (m_depthTested && !depth))
+    if (m_pipeline)
+    {
+        addDraw(graph,
+                {.frameSlot = frameSlot,
+                 .viewProjection = viewProjection,
+                 .sprites = sprites,
+                 .color = color,
+                 .colorTexture = colorTexture,
+                 .depth = depth,
+                 .depthTexture = depthTexture,
+                 .lighting = lighting},
+                *m_pipeline, Math::Vec4{brightness, 0.0F, 0.0F, 0.0F}, "Sprites", false);
+    }
+}
+
+std::optional<PipelineId> SpritePass::debugPipeline(std::optional<PipelineId>& id, const char* entry,
+                                                    Rhi::BlendMode blend, Rhi::FillMode fill, bool tested,
+                                                    const char* name)
+{
+    if (!id && !m_debugFailed)
+    {
+        Result<PipelineId> made = m_pipelines.add(GraphicsPipelineRequest{.shader = m_shader,
+                                                                          .pixelEntry = entry,
+                                                                          .colorFormat = m_colorFormat,
+                                                                          .depthFormat = m_depthFormat,
+                                                                          .depthTest = tested && m_depthTested,
+                                                                          .depthWrite = false,
+                                                                          .cull = Rhi::CullMode::None,
+                                                                          .blend = blend,
+                                                                          .fill = fill,
+                                                                          .name = name});
+        if (made)
+        {
+            id = *made;
+        }
+        else
+        {
+            m_debugFailed = true;
+            MEOW2_LOG_ERROR(m_log, "{} pipeline not built: {}", name, made.error());
+        }
+    }
+    return id;
+}
+
+void SpritePass::addDebugPass(RenderGraph& graph, const SpritePassInputs& inputs, std::uint32_t view)
+{
+    // Overdraw adds up and ignores depth, as the meshes' does: it counts what's covered too.
+    const std::optional<PipelineId> pipeline =
+        view == MEOW2_DEBUG_VIEW_OVERDRAW ? debugPipeline(m_overdrawPipeline, "psDebug", Rhi::BlendMode::Additive,
+                                                          Rhi::FillMode::Solid, false, "Sprites overdraw")
+                                          : debugPipeline(m_viewPipeline, "psDebug", Rhi::BlendMode::Alpha,
+                                                          Rhi::FillMode::Solid, true, "Sprites debug view");
+    if (pipeline)
+    {
+        addDraw(graph, inputs, *pipeline, Math::Vec4{1.0F, std::bit_cast<float>(view), 0.0F, 0.0F},
+                "Sprites debug view", true);
+    }
+}
+
+void SpritePass::addWirePass(RenderGraph& graph, const SpritePassInputs& inputs)
+{
+    const std::optional<PipelineId> pipeline = debugPipeline(m_wirePipeline, "psWire", Rhi::BlendMode::None,
+                                                             Rhi::FillMode::Wireframe, true, "Sprites wireframe");
+    if (pipeline)
+    {
+        SpritePassInputs unlit = inputs;
+        unlit.lighting = nullptr; // edges only: no light to work out
+        addDraw(graph, unlit, *pipeline, Math::Vec4{1.0F, 0.0F, 0.0F, 0.0F}, "Sprites wireframe", true);
+    }
+}
+
+void SpritePass::addDraw(RenderGraph& graph, SpritePassInputs inputs, PipelineId pipeline, Math::Vec4 parameters,
+                         const char* name, bool debug)
+{
+    if (inputs.sprites.empty() || (m_depthTested && !inputs.depth))
     {
         return;
     }
-    if (sprites.size() > c_maxSprites)
+    if (inputs.sprites.size() > c_maxSprites)
     {
         if (!m_warnedFull)
         {
-            MEOW2_LOG_WARN(m_log, "{} sprites in one view; only the first {} are drawn", sprites.size(), c_maxSprites);
+            MEOW2_LOG_WARN(m_log, "{} sprites in one view; only the first {} are drawn", inputs.sprites.size(),
+                           c_maxSprites);
             m_warnedFull = true;
         }
-        sprites = sprites.first(c_maxSprites);
+        inputs.sprites = inputs.sprites.first(c_maxSprites);
     }
     std::uint32_t lights = 0; // 0: every sprite as it is
-    if (lighting != nullptr &&
-        std::ranges::any_of(sprites, [](const SpriteQuad& sprite) { return sprite.surface.lit; }))
+    if (inputs.lighting != nullptr &&
+        std::ranges::any_of(inputs.sprites, [](const SpriteQuad& sprite) { return sprite.surface.lit; }))
     {
-        lights = uploadLighting(frameSlot, viewProjection, sprites, *lighting).value_or(0);
+        lights = uploadLighting(inputs.frameSlot, inputs.viewProjection, inputs.sprites, *inputs.lighting).value_or(0);
     }
+    parameters.w = std::bit_cast<float>(lights);
     const std::optional<std::uint32_t> buffer =
-        upload(frameSlot, viewProjection, sprites, Math::Vec4{brightness, 0.0F, 0.0F, std::bit_cast<float>(lights)});
+        upload(inputs.frameSlot, inputs.viewProjection, inputs.sprites, parameters);
     if (!buffer)
     {
         return;
     }
     Shader::PushConstants push{};
     push.userData = *buffer;
-    const auto vertices = static_cast<std::uint32_t>(sprites.size() * 6);
-    std::vector<GraphAccess> accesses{{color, Rhi::ResourceState::ColorTarget}};
+    const auto vertices = static_cast<std::uint32_t>(inputs.sprites.size() * 6);
+    std::vector<GraphAccess> accesses{{inputs.color, Rhi::ResourceState::ColorTarget}};
     if (m_depthTested)
     {
-        accesses.push_back({*depth, Rhi::ResourceState::DepthTarget});
+        accesses.push_back({*inputs.depth, Rhi::ResourceState::DepthTarget});
     }
-    const bool depthTested = m_depthTested;
-    graph.addPass({.name = "Sprites",
+    const Rhi::RenderTargets targets{.color = inputs.colorTexture,
+                                     .depth = m_depthTested ? inputs.depthTexture : Rhi::TextureHandle{}};
+    graph.addPass({.name = name,
                    .accesses = std::move(accesses),
                    .record =
-                       [this, push, vertices, colorTexture, depthTexture, depthTested](Rhi::IRhiCommandList& list)
+                       [this, pipeline, push, vertices, targets](Rhi::IRhiCommandList& list)
                    {
-                       list.beginRendering(Rhi::RenderTargets{
-                           .color = colorTexture, .depth = depthTested ? depthTexture : Rhi::TextureHandle{}});
-                       list.setPipeline(m_pipelines.get(*m_pipeline));
+                       list.beginRendering(targets);
+                       list.setPipeline(m_pipelines.get(pipeline));
                        list.setPushConstants(push);
                        list.draw(vertices);
                        list.endRendering();
                    },
-                   .small = true});
+                   .small = true,
+                   .debug = debug});
 }
 
 void SpritePass::addPickPass(RenderGraph& graph, std::uint32_t frameSlot, const Math::Mat4& viewProjection,

@@ -12,6 +12,7 @@ namespace Meow2::RendererApp
 {
 /// @brief Draws the Debug window and applies what's clicked to the debug tools' state.
 /// @param debug The debug tools.
+/// @param twoD  Whether the scene is a 2D one, which offers only the views that say something about sprites.
 /// @param fonts The theme's fonts.
-void drawDebugWindow(Renderer::RenderDebug& debug, const UiFonts& fonts = {});
+void drawDebugWindow(Renderer::RenderDebug& debug, bool twoD, const UiFonts& fonts = {});
 } // namespace Meow2::RendererApp

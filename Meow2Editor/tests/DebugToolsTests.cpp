@@ -113,6 +113,35 @@ TEST_F(DebugDockTest, ButtonsIssueCommands)
     EXPECT_TRUE(hint->text().contains(u"Layers per pixel"_s)) << hint->text().toStdString();
 }
 
+// #306: a 2D scene offers only the views that say something about sprites, by their names there; a view chosen for a
+// 3D scene shows as shaded in it and comes back with the next 3D scene.
+TEST_F(DebugDockTest, OffersSpriteViewsIn2DScenes)
+{
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    Meow2::Editor::DebugDock& dock = window.debugDock();
+    ASSERT_TRUE(m_commands.execute(u"debug.setView", {{u"view"_s, u"roughness"_s}}));
+    ASSERT_TRUE(m_commands.execute(u"scene.new", {{u"discard"_s, true}, {u"mode"_s, u"2d"_s}}));
+    window.tick(0.016F);
+    for (const Meow2::Renderer::DebugViewEntry& entry : Meow2::Renderer::debugViewEntries())
+    {
+        const QString key = QString::fromUtf8(entry.key.data(), static_cast<qsizetype>(entry.key.size()));
+        EXPECT_EQ(dock.findChild<QToolButton*>(u"View."_s + key)->isHidden(), entry.spriteLabel.empty()) << entry.key;
+    }
+    EXPECT_EQ(dock.findChild<QToolButton*>(u"View.instances"_s)->text(), u"Sprites"_s);
+    EXPECT_TRUE(dock.findChild<QToolButton*>(u"View.shaded"_s)->isChecked());
+    EXPECT_EQ(debugState(m_commands).value(u"view").toString(), u"shaded"_s);
+    EXPECT_FALSE(m_commands.execute(u"debug.setView", {{u"view"_s, u"metallic"_s}})) << "says nothing about sprites";
+
+    ASSERT_TRUE(m_commands.execute(u"scene.new", {{u"discard"_s, true}, {u"mode"_s, u"3d"_s}}));
+    window.tick(0.016F);
+    EXPECT_FALSE(dock.findChild<QToolButton*>(u"View.metallic"_s)->isHidden());
+    EXPECT_EQ(dock.findChild<QToolButton*>(u"View.instances"_s)->text(), u"Instances"_s);
+    EXPECT_TRUE(dock.findChild<QToolButton*>(u"View.roughness"_s)->isChecked()) << "the choice is back";
+    ASSERT_TRUE(m_commands.execute(u"scene.new", {{u"discard"_s, true}, {u"mode"_s, u"2d"_s}}));
+    ASSERT_TRUE(m_commands.execute(u"debug.setView", {{u"view"_s, u"lights"_s}}));
+    EXPECT_EQ(debugState(m_commands).value(u"view").toString(), u"lights"_s);
+}
+
 TEST_F(StatsDockTest, ShowsFrameAndMemory)
 {
     Meow2::Editor::EditorMainWindow window{windowDeps()};

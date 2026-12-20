@@ -16,6 +16,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Editor: every window can be closed, the scene view too, with the cross on its tab or title, and opened again from **Windows** on the toolbar; Reset layout puts them all back. Over MCP: `view.panels` and `view.resetLayout`. (#303)
 - Ray-traced shadows: turn on `rayTracedShadows` in Scene settings, and the sun and the four lights largest on screen cast shadows traced with rays, soft in the right places and sharp where things touch. On GPUs without ray tracing the scene uses its shadow maps as before. (#305)
 - 2D lighting: tick `lit` on a sprite or tilemap in a 2D scene and it's lit by point, spot and global lights over an ambient colour. Colliders and tilemap walls cast soft shadows with no setup, lights can be limited to sorting layers, and normal maps give flat art relief. Existing scenes look the same. (#307)
+- The debug views and the wireframe show sprites and tilemaps: overdraw, normals, light alone, lights per pixel and more. 2D scenes offer only the views that mean something there (#307).
 - Sprites and tilemaps can glow (`emission`, with an optional map), and bloom in Scene settings lets bright parts shine over what's around them, in 2D and 3D scenes. (#307)
 - A Lights debug view showing how many lights each part of the screen has, and the number of lights in the Stats dock. (#301)
 

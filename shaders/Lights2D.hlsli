@@ -175,6 +175,31 @@ float3 lightSprite2D(uint lighting, float3 world, int layer, float3 normal, bool
     return total;
 }
 
+/// How many lights reach a sprite's point on its layer (not global ones, which are everywhere): the debug view. Shadows
+/// count, since they're worked out too.
+uint lightCount2D(uint lighting, float3 world, int layer)
+{
+    const ByteAddressBuffer buffer = heapBuffer(lighting);
+    const LightingHeader2D header = buffer.Load<LightingHeader2D>(0);
+    const int2 cell = clamp(int2(floor((world.xy - header.origin) * header.cellsPerUnit)), int2(0, 0),
+                            int2(header.wide, header.high) - 1);
+    const uint cellStart = header.cellsOffset + (cell.y * header.wide + cell.x) * header.words * 4;
+    uint count = 0;
+    for (uint word = 0; word < header.words; ++word)
+    {
+        uint mask = buffer.Load(cellStart + word * 4);
+        while (mask != 0)
+        {
+            const uint bit = firstbitlow(mask);
+            mask &= mask - 1;
+            const Light2D light = buffer.Load<Light2D>(48 + (word * 32 + bit) * 64);
+            const bool reaches = light.position.w > 0.0 && length(world.xy - light.position.xy) * light.position.w < 1.0;
+            count += reaches && layer >= light.firstLayer && layer <= light.lastLayer ? 1 : 0;
+        }
+    }
+    return count;
+}
+
 typedef uint Meow2CheckLightingHeader2D[sizeof(LightingHeader2D) == 48 ? 1 : -1];
 typedef uint Meow2CheckLight2D[sizeof(Light2D) == 64 ? 1 : -1];
 

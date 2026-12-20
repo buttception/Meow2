@@ -49,6 +49,7 @@ std::array<DebugLine, 12> frustumLines(const Shader::FrameConstants& frame, floa
         nearCorners[i] = unproject(inverse, c_corners[i][0], c_corners[i][1], 1.0F);
         farCorners[i] = unproject(inverse, c_corners[i][0], c_corners[i][1], farDepth);
     }
+    const bool orthographic = frame.projection._44 == 1.0F; // its sides are parallel: they don't meet at the eye
     const Math::Vec3 eye{frame.cameraPosition.x, frame.cameraPosition.y, frame.cameraPosition.z};
     std::array<DebugLine, 12> lines;
     for (std::size_t i = 0; i < 4; ++i)
@@ -56,7 +57,7 @@ std::array<DebugLine, 12> frustumLines(const Shader::FrameConstants& frame, floa
         const std::size_t next = (i + 1) % 4;
         lines[i] = {.from = nearCorners[i], .to = nearCorners[next], .color = color};
         lines[4 + i] = {.from = farCorners[i], .to = farCorners[next], .color = color};
-        lines[8 + i] = {.from = eye, .to = farCorners[i], .color = color};
+        lines[8 + i] = {.from = orthographic ? nearCorners[i] : eye, .to = farCorners[i], .color = color};
     }
     return lines;
 }

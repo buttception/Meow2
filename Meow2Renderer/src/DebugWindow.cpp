@@ -6,6 +6,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -14,7 +15,8 @@ namespace Meow2::RendererApp
 namespace
 {
 /// @brief The view buttons: one per view, grouped, the active one highlighted.
-void drawViewButtons(Renderer::RenderDebugState& state)
+/// @param twoD Whether the scene is a 2D one, which offers fewer.
+void drawViewButtons(Renderer::RenderDebugState& state, bool twoD)
 {
     // Every view is one click away: a row of equal buttons per group, wrapping to the window's width, the active one
     // in the accent colour.
@@ -22,8 +24,11 @@ void drawViewButtons(Renderer::RenderDebugState& state)
     float buttonWidth = 0.0F;
     for (const Renderer::DebugViewEntry& entry : Renderer::debugViewEntries())
     {
-        buttonWidth =
-            std::max(buttonWidth, ImGui::CalcTextSize(entry.label.data(), entry.label.data() + entry.label.size()).x);
+        if (const std::optional<Renderer::DebugViewText> text = Renderer::debugViewText(entry, twoD))
+        {
+            buttonWidth = std::max(buttonWidth,
+                                   ImGui::CalcTextSize(text->label.data(), text->label.data() + text->label.size()).x);
+        }
     }
     buttonWidth += style.FramePadding.x * 2.0F;
     const float available = ImGui::GetContentRegionAvail().x;
@@ -35,6 +40,11 @@ void drawViewButtons(Renderer::RenderDebugState& state)
     int column = 0;
     for (const Renderer::DebugViewEntry& entry : Renderer::debugViewEntries())
     {
+        const std::optional<Renderer::DebugViewText> text = Renderer::debugViewText(entry, twoD);
+        if (!text)
+        {
+            continue; // says nothing about sprites
+        }
         if (entry.group != group)
         {
             group = entry.group;
@@ -53,7 +63,7 @@ void drawViewButtons(Renderer::RenderDebugState& state)
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, UiColors::c_accentBright);
         }
         ImGui::PushID(entry.view);
-        if (ImGui::Button(std::string{entry.label}.c_str(), ImVec2{buttonWidth, 0.0F}))
+        if (ImGui::Button(std::string{text->label}.c_str(), ImVec2{buttonWidth, 0.0F}))
         {
             state.view = entry.view;
         }
@@ -79,7 +89,7 @@ void drawViewButtons(Renderer::RenderDebugState& state)
 }
 } // namespace
 
-void drawDebugWindow(Renderer::RenderDebug& debug, const UiFonts& fonts)
+void drawDebugWindow(Renderer::RenderDebug& debug, bool twoD, const UiFonts& fonts)
 {
     if (!ImGui::Begin("DEBUG###Debug"))
     {
@@ -89,12 +99,14 @@ void drawDebugWindow(Renderer::RenderDebug& debug, const UiFonts& fonts)
     Renderer::RenderDebugState& state = debug.state();
     drawWindowAccents();
     ImGui::SeparatorText("VIEW");
-    drawViewButtons(state);
-    if (const Renderer::DebugViewEntry* entry = Renderer::findDebugView(state.view);
-        entry != nullptr && !entry->hint.empty())
+    drawViewButtons(state, twoD);
+    const Renderer::DebugViewEntry* entry = Renderer::findDebugView(state.view);
+    if (const Renderer::DebugViewText text =
+            entry != nullptr ? Renderer::debugViewText(*entry, twoD).value_or({}) : Renderer::DebugViewText{};
+        !text.hint.empty())
     {
         ImGui::PushTextWrapPos(0.0F);
-        ImGui::TextColored(UiColors::c_textDim, "%.*s", static_cast<int>(entry->hint.size()), entry->hint.data());
+        ImGui::TextColored(UiColors::c_textDim, "%.*s", static_cast<int>(text.hint.size()), text.hint.data());
         ImGui::PopTextWrapPos();
     }
     ImGui::SeparatorText("WIREFRAME");

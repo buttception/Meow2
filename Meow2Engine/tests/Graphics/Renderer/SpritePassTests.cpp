@@ -108,6 +108,23 @@ protected:
                           .filter = filter};
     }
 
+    /// @brief Draws `sprites` as a debug view (MEOW2_DEBUG_VIEW_*), over the depth `depthClear` when given.
+    void drawView(std::uint32_t view, const std::vector<SpriteQuad>& sprites, const SpriteLighting* lighting = nullptr,
+                  std::optional<float> depthClear = std::nullopt)
+    {
+        m_view = view;
+        draw(sprites, depthClear, 1.0F, lighting);
+        m_view.reset();
+    }
+
+    /// @brief Draws the wireframe of `sprites`.
+    void drawWire(const std::vector<SpriteQuad>& sprites)
+    {
+        m_wire = true;
+        draw(sprites);
+        m_wire = false;
+    }
+
     /// @brief Clears the target to black (and the depth to `depthClear`, when tested), draws `sprites`, and reads it
     ///        back.
     void draw(const std::vector<SpriteQuad>& sprites, std::optional<float> depthClear = std::nullopt,
@@ -148,8 +165,27 @@ protected:
         DirectX::XMStoreFloat4x4(&identity, DirectX::XMMatrixIdentity());
         SpritePass& pass = depthClear ? *m_tested : *m_flat;
         pass.beginFrame(rhi.frameSlot());
-        pass.addPass(graph, rhi.frameSlot(), identity, sprites, brightness, color, colorTexture,
-                     depthClear ? std::optional{depth} : std::nullopt, depthTexture, lighting);
+        const SpritePassInputs inputs{.frameSlot = rhi.frameSlot(),
+                                      .viewProjection = identity,
+                                      .sprites = sprites,
+                                      .color = color,
+                                      .colorTexture = colorTexture,
+                                      .depth = depthClear ? std::optional{depth} : std::nullopt,
+                                      .depthTexture = depthTexture,
+                                      .lighting = lighting};
+        if (m_view)
+        {
+            pass.addDebugPass(graph, inputs, *m_view);
+        }
+        else if (m_wire)
+        {
+            pass.addWirePass(graph, inputs);
+        }
+        else
+        {
+            pass.addPass(graph, rhi.frameSlot(), identity, sprites, brightness, color, colorTexture, inputs.depth,
+                         depthTexture, lighting);
+        }
         graph.compile();
         if (depthClear)
         {
@@ -209,7 +245,9 @@ protected:
         return pixel(index(x), index(-y))[0];
     }
 
-    std::uint32_t m_white = 0; ///< litQuad()'s texture.
+    std::optional<std::uint32_t> m_view; ///< Draw this debug view instead (drawView()).
+    bool m_wire = false;                 ///< Draw the wireframe instead (drawWire()).
+    std::uint32_t m_white = 0;           ///< litQuad()'s texture.
 
     /// @brief A pixel of the last draw: R, G, B, A.
     [[nodiscard]] std::array<std::uint8_t, 4> pixel(std::uint32_t x, std::uint32_t y) const
@@ -323,6 +361,78 @@ TEST_F(SpritePassTest, LitByLightsAndAmbient)
     lighting.lights = {{.kind = Light2DKind::Global, .color = {0.5F, 0.5F, 0.5F}}};
     draw({sprite}, std::nullopt, 1.0F, &lighting);
     EXPECT_NEAR(at(-0.9F, 0.9F), 191, 2) << "a global light, everywhere";
+}
+
+// #306: the debug views say what a sprite is made of and what reaches it.
+TEST_F(SpritePassTest, DebugViewsShowOneProperty)
+{
+    const Math::Color white{1.0F, 1.0F, 1.0F, 1.0F};
+    // Overdraw: 1/16 a layer, see-through ones and those behind the depth too.
+    const Math::Color clear{1.0F, 1.0F, 1.0F, 0.0F};
+    drawView(MEOW2_DEBUG_VIEW_OVERDRAW, {quad(-1.0F, 1.0F, white), quad(0.0F, 1.0F, clear)});
+    EXPECT_NEAR(pixel(10, 32)[0], 16, 1) << "one layer";
+    EXPECT_NEAR(pixel(50, 32)[0], 32, 1) << "two";
+    drawView(MEOW2_DEBUG_VIEW_OVERDRAW, {quad(-1.0F, 1.0F, white, 0.25F)}, nullptr, 0.5F);
+    EXPECT_NEAR(pixel(10, 32)[0], 16, 1) << "hidden, and still drawn";
+
+    // Base colour isn't lit; the light alone is; emission glows by itself.
+    SpriteLighting lighting{.ambient = {0.25F, 0.25F, 0.25F, 1.0F}};
+    lighting.lights = {{.position = {0.0F, 0.0F, 0.0F}, .color = {0.5F, 0.5F, 0.5F}, .range = 0.5F}};
+    SpriteQuad sprite = litQuad();
+    sprite.color = {0.5F, 1.0F, 1.0F, 1.0F};
+    sprite.surface.emission = 0.25F;
+    drawView(MEOW2_DEBUG_VIEW_BASE_COLOR, {sprite}, &lighting);
+    EXPECT_NEAR(at(0.8F, 0.8F), 128, 1);
+    drawView(MEOW2_DEBUG_VIEW_LIGHTING, {sprite}, &lighting);
+    EXPECT_NEAR(at(0.8F, 0.8F), 64, 1) << "ambient, without the sprite's tint";
+    EXPECT_NEAR(at(0.0F, 0.0F), 191, 2);
+    drawView(MEOW2_DEBUG_VIEW_EMISSIVE, {sprite}, &lighting);
+    EXPECT_NEAR(at(0.0F, 0.0F), 32, 1);
+
+    // Lights per pixel: blue inside the light's range, dark grey outside it.
+    drawView(MEOW2_DEBUG_VIEW_LIGHTS, {sprite}, &lighting);
+    EXPECT_EQ(pixel(32, 32)[2], 255);
+    EXPECT_NEAR(pixel(60, 4)[2], 38, 1);
+
+    // Flat without a normal map: pale blue. Alpha is grey, whatever the colour.
+    drawView(MEOW2_DEBUG_VIEW_SHADING_NORMAL, {sprite}, &lighting);
+    EXPECT_NEAR(pixel(32, 32)[0], 128, 1);
+    EXPECT_NEAR(pixel(32, 32)[1], 128, 1);
+    EXPECT_EQ(pixel(32, 32)[2], 255);
+    sprite.color.a = 0.5F;
+    drawView(MEOW2_DEBUG_VIEW_ALPHA, {sprite}, &lighting);
+    EXPECT_NEAR(pixel(32, 32)[0], 128, 1);
+
+    // A colour per entity, and per texture.
+    SpriteQuad left = quad(-1.0F, 0.0F, white);
+    SpriteQuad right = quad(0.0F, 1.0F, white);
+    left.entity = 1;
+    right.entity = 2;
+    drawView(MEOW2_DEBUG_VIEW_INSTANCES, {left, right});
+    EXPECT_NE(pixel(10, 32), pixel(50, 32));
+    drawView(MEOW2_DEBUG_VIEW_MATERIALS, {left, right});
+    EXPECT_EQ(pixel(10, 32), pixel(50, 32)) << "the same texture";
+    // UV: green grows downwards, red to the right. Its mip 0 is red.
+    drawView(MEOW2_DEBUG_VIEW_UV, {quad(-1.0F, 1.0F, white)});
+    EXPECT_GT(pixel(60, 4)[0], 220);
+    EXPECT_LT(pixel(60, 4)[1], 30);
+    EXPECT_GT(pixel(4, 60)[1], 220);
+    drawView(MEOW2_DEBUG_VIEW_MIP_LEVEL, {quad(-1.0F, 1.0F, white)});
+    EXPECT_EQ(pixel(32, 32)[0], 255);
+    EXPECT_EQ(pixel(32, 32)[1], 0);
+}
+
+TEST_F(SpritePassTest, WireframeShowsEdgesOnly)
+{
+    drawWire({quad(-0.5F, 0.5F, Math::Color{1.0F, 1.0F, 1.0F, 1.0F})});
+    int edges = 0;
+    for (std::uint32_t x = 0; x < c_size; ++x)
+    {
+        edges += pixel(x, 20)[0] > 0 ? 1 : 0;
+    }
+    EXPECT_GE(edges, 2) << "its sides, and the diagonal between its triangles";
+    EXPECT_LE(edges, 6) << "nothing filled";
+    EXPECT_EQ(pixel(4, 20)[0], 0);
 }
 
 TEST_F(SpritePassTest, LitBySpots)
