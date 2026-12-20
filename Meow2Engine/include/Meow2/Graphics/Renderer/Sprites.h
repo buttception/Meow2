@@ -174,6 +174,7 @@ struct SpriteSurface
     float emission = 0.0F;         ///< SpriteRenderer::emission; ≥ 0.
 
     /// @brief Whether two surfaces look the same.
+    /// @return True if they do.
     [[nodiscard]] bool operator==(const SpriteSurface&) const = default;
 };
 
