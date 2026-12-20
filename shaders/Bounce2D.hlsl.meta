@@ -1,0 +1,29 @@
+id = "01a1b5e2-3c25-8000-80a4-7b19d2e6c066"
+
+[[entry]]
+name = "vsSolid"
+stage = "vertex"
+
+[[entry]]
+name = "psSolid"
+stage = "pixel"
+
+[[entry]]
+name = "csSeed"
+stage = "compute"
+
+[[entry]]
+name = "csSpread"
+stage = "compute"
+
+[[entry]]
+name = "csLight"
+stage = "compute"
+
+[[entry]]
+name = "csCascade"
+stage = "compute"
+
+[[entry]]
+name = "csResolve"
+stage = "compute"

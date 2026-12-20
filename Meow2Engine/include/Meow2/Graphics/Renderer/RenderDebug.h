@@ -42,9 +42,10 @@ enum class WireframeMode : std::uint8_t
 /// @brief One entry of the view menu. Plain data.
 struct DebugViewEntry
 {
-    int view = -1;            ///< MEOW2_DEBUG_VIEW_*, or -1 for the shaded scene.
-    std::string_view key{};   ///< Its name in commands and config files ("shaded", "baseColor", …); never changes.
-    std::string_view label{}; ///< Shown on its button.
+    int view = -1;          ///< MEOW2_DEBUG_VIEW_*, or -1 for the shaded scene.
+    std::string_view key{}; ///< Its name in commands and config files ("shaded", "baseColor", …); never changes.
+    std::string_view
+        label{}; ///< Shown on its button; empty when it's only about sprites, and 3D scenes don't offer it.
     std::string_view group{}; ///< Heading it's listed under.
     /// @brief Shown from a buffer a debug-only pass makes for it (the frame itself never has one): its button gets a
     ///        dotted outline. The Position view: deferred lighting rebuilds positions without storing them.
@@ -167,6 +168,10 @@ public:
     /// @param normal The scene's clear colour.
     /// @return The colour.
     [[nodiscard]] Math::Color clearColor(const Math::Color& normal) const;
+
+    /// @brief Whether addSprites() draws anything with the current choices.
+    /// @return False with only the wireframe shown, or a view that says nothing about sprites.
+    [[nodiscard]] bool drawsSprites() const;
 
     /// @brief Adds a view's sprites as the current choices show them: as usual, as a debug view, or not at all when the
     ///        view says nothing about sprites (or with only the wireframe shown). Their wireframe is

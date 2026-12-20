@@ -111,6 +111,33 @@ float4 psMain(VertexOutput input) : SV_Target
     return float4(result, color.a);
 }
 
+struct SurfaceOutput
+{
+    float4 reflected : SV_Target0;
+    float4 emitted : SV_Target1;
+};
+
+/// What sprites give bounced light to work with (Bounce2D.hlsl): how much of each colour they reflect, if light shows on
+/// them at all, and what they glow with. Blended as they're drawn, so a sprite in front hides what's behind.
+SurfaceOutput psSurface(VertexOutput input)
+{
+    const float4 color = sampleSprite(input);
+    const ByteAddressBuffer sprites = heapBuffer(g_push.userData);
+    const uint4 surface = sprites.Load4(80 + input.index * c_spriteBytes + 80);
+    const float emission = asfloat(surface.w);
+    float3 glow = color.rgb;
+    if (surface.z != 0)
+    {
+        const Texture2D<float4> map = ResourceDescriptorHeap[NonUniformResourceIndex(surface.z)];
+        const float4 texel = map.Sample(heapSampler(NonUniformResourceIndex(input.samplerIndex)), input.uv);
+        glow = texel.rgb * texel.a;
+    }
+    SurfaceOutput output;
+    output.reflected = float4(surface.x != 0 ? color.rgb : float3(0.0, 0.0, 0.0), color.a);
+    output.emitted = float4(emission > 0.0 ? glow * emission : float3(0.0, 0.0, 0.0), color.a);
+    return output;
+}
+
 /// The debug views (GpuDriven.hlsl's DEBUG_VIEW == 1 for sprites): one property instead of the lit colour, as display
 /// values. Parts that can't be seen are left out, so what's behind a sprite shows there, except in Overdraw, where they
 /// cost as much as the rest.
@@ -157,6 +184,9 @@ float4 psDebug(VertexOutput input) : SV_Target
             // On white. An unlit sprite shows at its own brightness, which is white too.
             return float4(lit ? lightSprite2D(lighting, input.world, layer, normal, mapped) : float3(1.0, 1.0, 1.0),
                           color.a);
+        case MEOW2_DEBUG_VIEW_BOUNCED:
+            return float4(lit ? bouncedLight2D(heapBuffer(lighting).Load<LightingHeader2D>(0), input.world)
+                              : float3(0.0, 0.0, 0.0), color.a);
         default:
             break;
     }

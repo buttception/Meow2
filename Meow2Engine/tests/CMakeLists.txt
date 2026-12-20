@@ -147,6 +147,7 @@ endif()
 # RhiGpuD3D12.* on D3D12.
 set(meow2RhiGpuTestSources
     Graphics/Renderer/BloomTests.cpp
+    Graphics/Renderer/Bounce2DTests.cpp
     Graphics/Renderer/FrameCaptureTests.cpp
     Graphics/Renderer/FrameResourcesTests.cpp Graphics/Renderer/GpuSceneTests.cpp
     Graphics/Renderer/RenderDeviceTests.cpp Graphics/Renderer/SkyAtmosphereTests.cpp

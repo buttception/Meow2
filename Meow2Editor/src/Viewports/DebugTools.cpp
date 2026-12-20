@@ -177,17 +177,19 @@ void DebugTools::registerCommands()
          .description = u"What the editor viewport shows: the shaded scene or a debug view. Not undoable; saved. "
                         u"A 2D scene offers those that say something about sprites: shaded, instances, materials "
                         u"(textures), overdraw, shadingNormal, uv, mipLevel, baseColor, emissive, alpha, lighting, "
-                        u"lights."_s,
+                        u"lights, and bounced, which 3D scenes don't have."_s,
          .parameters = objectSchema({{.name = u"view"_s, .schema = view, .required = true}})},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
             // The schema's enum already refused unknown keys.
             const Renderer::DebugViewEntry* entry =
                 Renderer::findDebugView(std::string_view{parameters.value(u"view").toString().toStdString()});
-            if (Scene::is2D(m_deps.world.scene()) && !Renderer::debugViewText(*entry, true))
+            const bool twoD = Scene::is2D(m_deps.world.scene());
+            if (!Renderer::debugViewText(*entry, twoD))
             {
                 return fail(ErrorCode::InvalidArgument,
-                            std::format("'{}' is about meshes: a 2D scene has nothing to show in it", entry->key));
+                            std::format("'{}' is about {}: a {} scene has nothing to show in it", entry->key,
+                                        twoD ? "meshes" : "sprites", twoD ? "2D" : "3D"));
             }
             m_state.view = entry->view;
             save();

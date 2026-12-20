@@ -4,6 +4,7 @@
 /// @brief 2D lighting: a scene's lights and what blocks them, turned into the light grid and shadow maps that
 ///        `shaders/Sprites.hlsl` lights sprites with.
 
+#include <Meow2/Math/Bounds.h>
 #include <Meow2/Math/Color.h>
 #include <Meow2/Math/Types.h>
 #include <Meow2/Scene/Scene.h>
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -79,6 +81,7 @@ struct SpriteLighting
     Math::Color ambient{1.0F, 1.0F, 1.0F, 1.0F};                ///< The light everywhere (Environment::ambient).
     std::vector<Light2DDesc> lights{};                          ///< The scene's lights.
     std::vector<std::shared_ptr<const Occluder2D>> occluders{}; ///< What blocks them.
+    float bounce = 0.0F; ///< How strong the light from glowing sprites and lit walls is (Bounce2D); 0: none.
 };
 
 /// @brief A 2D light as `shaders/Sprites.hlsl` reads it. Plain data.
@@ -130,6 +133,11 @@ void finishOccluder(Occluder2D& occluder);
 /// @param[out] out  c_shadowMapSize2D numbers; replaced.
 void shadowMap2D(const Light2DDesc& light, std::span<const std::shared_ptr<const Occluder2D>> occluders,
                  std::span<float, c_shadowMapSize2D> out);
+
+/// @brief The part of the world an orthographic camera sees.
+/// @param viewProjection The camera's view-projection matrix.
+/// @return The box around it; nothing for a perspective camera, which sees more of the world the farther away it is.
+[[nodiscard]] std::optional<Math::MinMax> orthographicView(const Math::Mat4& viewProjection);
 
 /// @brief The light grid and shadow maps for an area of the world: what the sprites in a view cover.
 /// @param lighting The lights and occluders.

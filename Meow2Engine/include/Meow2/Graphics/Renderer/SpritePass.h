@@ -20,7 +20,31 @@
 
 namespace Meow2::Renderer
 {
-/// @brief What one view's sprites are drawn with: SpritePass::addPass()'s arguments, for the debug passes. Plain data.
+/// @brief A map of bounced light over part of the world (Bounce2D), for shaders to look up. Plain data.
+struct BounceMap2D
+{
+    Math::Vec2 origin{};         ///< Its corner with the smallest X and Y, world units.
+    Math::Vec2 size{1.0F, 1.0F}; ///< Its width and height, world units; > 0.
+    std::uint32_t heapIndex = 0; ///< Its bindless index; 0: there's none.
+};
+
+/// @brief A view's 2D lights with bounced light among them, made by Bounce2D for its sprites. Plain data.
+struct BouncedLight2D
+{
+    GraphResource map{};        ///< The light in the graph; the sprites' pass reads it.
+    std::uint32_t lighting = 0; ///< Heap index of the lighting buffer (SpritePass::uploadLighting()).
+};
+
+/// @brief What SpritePass::addSurfacePass() draws into. Plain data.
+struct SpriteSurfaceTargets
+{
+    GraphResource reflected{};             ///< How much of each colour sprites reflect, in the graph.
+    Rhi::TextureHandle reflectedTexture{}; ///< The same texture, of SpritePass::c_surfaceFormat.
+    GraphResource emitted{};               ///< What they glow with.
+    Rhi::TextureHandle emittedTexture{};   ///< The same texture, of SpritePass::c_surfaceFormat.
+};
+
+/// @brief What one view's sprites are drawn with. Plain data.
 struct SpritePassInputs
 {
     std::uint32_t frameSlot = 0;              ///< IRhiDevice::frameSlot().
@@ -30,7 +54,9 @@ struct SpritePassInputs
     Rhi::TextureHandle colorTexture{};        ///< The same texture.
     std::optional<GraphResource> depth{};     ///< The scene's depth in the graph; needed with a depth format.
     Rhi::TextureHandle depthTexture{};        ///< The same texture.
-    const SpriteLighting* lighting = nullptr; ///< What lights the `lit` ones; null: nothing.
+    const SpriteLighting* lighting = nullptr; ///< What lights the `lit` ones (a 2D scene's); null: they're drawn as
+                                              ///< they are. Copied when the pass is added.
+    std::optional<BouncedLight2D> bounced{};  ///< Set: `lighting` as Bounce2D prepared it, with bounced light.
 };
 
 /// @brief Draws sprites in one instanced draw: six vertices per sprite, read from an upload buffer
@@ -76,21 +102,35 @@ public:
     SpritePass& operator=(const SpritePass&) = delete; ///< Not copyable: owns GPU objects.
 
     /// @brief Adds the pass that draws `sprites` into a colour target, if there are any. They're copied now.
+    /// @param graph      The frame's graph.
+    /// @param inputs     What to draw, where, and what lights it.
+    /// @param brightness Multiplies every colour; 1 keeps them.
+    void addPass(RenderGraph& graph, const SpritePassInputs& inputs, float brightness);
+
+    /// @brief The format of addSurfacePass()'s targets.
+    static constexpr Rhi::RhiFormat c_surfaceFormat = Rhi::RhiFormat::Rgba16Float;
+
+    /// @brief Adds the pass that draws what bounced light starts from (Bounce2D): what sprites reflect and what they
+    ///        glow with. The targets are cleared first. Its pipeline is built on first use.
     /// @param graph          The frame's graph.
     /// @param frameSlot      IRhiDevice::frameSlot().
-    /// @param viewProjection The camera's view-projection matrix (FrameConstants::viewProjection).
-    /// @param sprites        What to draw, in order.
-    /// @param brightness     Multiplies every colour; 1 keeps them.
-    /// @param color          The target in the graph.
-    /// @param colorTexture   The same texture.
-    /// @param depth          The scene's depth in the graph; needed when made with a depth format, ignored without.
-    /// @param depthTexture   The same texture.
-    /// @param lighting       What lights the sprites that are `lit` (a 2D scene's); null: they're drawn as they are.
-    ///                       Copied now.
-    void addPass(RenderGraph& graph, std::uint32_t frameSlot, const Math::Mat4& viewProjection,
-                 std::span<const SpriteQuad> sprites, float brightness, GraphResource color,
-                 Rhi::TextureHandle colorTexture, std::optional<GraphResource> depth = std::nullopt,
-                 Rhi::TextureHandle depthTexture = {}, const SpriteLighting* lighting = nullptr);
+    /// @param viewProjection From the world to the targets.
+    /// @param sprites        The sprites, in drawing order. Copied now.
+    /// @param targets        Where to.
+    /// @return False when it couldn't be added (logged).
+    [[nodiscard]] bool addSurfacePass(RenderGraph& graph, std::uint32_t frameSlot, const Math::Mat4& viewProjection,
+                                      std::span<const SpriteQuad> sprites, const SpriteSurfaceTargets& targets);
+
+    /// @brief Writes the light grid and shadow maps for an area of the world into one of this frame's buffers.
+    /// @param frameSlot IRhiDevice::frameSlot().
+    /// @param min       The area's corner with the smallest X and Y.
+    /// @param max       The opposite corner.
+    /// @param lighting  The lights and what blocks them.
+    /// @param bounced   The map of bounced light to add to them, if there is one.
+    /// @return The buffer's heap index, or nothing when it couldn't be made (logged).
+    [[nodiscard]] std::optional<std::uint32_t> uploadLighting(std::uint32_t frameSlot, Math::Vec2 min, Math::Vec2 max,
+                                                              const SpriteLighting& lighting,
+                                                              const BounceMap2D& bounced = {});
 
     /// @brief Adds a debug view of the sprites (psDebug) instead of addPass(). Its pipeline is built on first use.
     /// @param graph  The frame's graph.
@@ -163,11 +203,12 @@ private:
     /// @brief A buffer for this call in the frame slot, of at least `needed` bytes, to be written now.
     /// @return The buffer, or nothing when it couldn't be made.
     [[nodiscard]] std::optional<Rhi::BufferHandle> uploadBuffer(std::uint32_t frameSlot, std::uint64_t needed);
-    /// @brief Writes the light grid and shadow maps for the lit ones of `sprites` into a buffer.
+    /// @brief uploadLighting() for the part of a view that the lit ones of `sprites` cover.
     /// @return The buffer's heap index, or nothing when nothing lit is in view or it couldn't be made.
-    [[nodiscard]] std::optional<std::uint32_t> uploadLighting(std::uint32_t frameSlot, const Math::Mat4& viewProjection,
-                                                              std::span<const SpriteQuad> sprites,
-                                                              const SpriteLighting& lighting);
+    [[nodiscard]] std::optional<std::uint32_t> uploadViewLighting(std::uint32_t frameSlot,
+                                                                  const Math::Mat4& viewProjection,
+                                                                  std::span<const SpriteQuad> sprites,
+                                                                  const SpriteLighting& lighting);
     /// @brief Makes the samplers on a device.
     [[nodiscard]] Result<void> makeSamplers(Rhi::IRhiDevice& device);
     /// @brief Destroys the buffers and samplers (a backend switch, or the end).
@@ -189,6 +230,8 @@ private:
     std::optional<PipelineId> m_viewPipeline;               ///< psDebug, blended.
     std::optional<PipelineId> m_overdrawPipeline;           ///< psDebug, added up.
     std::optional<PipelineId> m_wirePipeline;               ///< psWire, edges.
+    std::optional<PipelineId> m_surfacePipeline;            ///< psSurface, built on first use.
+    bool m_surfaceFailed = false;                           ///< It couldn't be; not tried again.
     bool m_debugFailed = false;                             ///< One of them couldn't be built; not tried again.
     std::optional<PipelineId> m_pickPipeline;               ///< psPick, when made with a pick format.
     std::optional<PipelineId> m_maskPipeline;               ///< psMask, when made with a pick format.

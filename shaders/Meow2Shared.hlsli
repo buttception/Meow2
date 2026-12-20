@@ -288,7 +288,8 @@ struct UiDraw
 #define MEOW2_DEBUG_VIEW_CASCADES 22u       ///< Which shadow cascade covers each pixel (red, green, blue, yellow), darkened where
                                             ///< it's in shadow.
 #define MEOW2_DEBUG_VIEW_LIGHTS 23u         ///< How many point and spot lights are worked out per pixel: blue few, red many.
-#define MEOW2_DEBUG_VIEW_COUNT 24u          ///< How many.
+#define MEOW2_DEBUG_VIEW_BOUNCED 24u        ///< 2D scenes: the light from glowing sprites and lit walls alone (Sprites.hlsl).
+#define MEOW2_DEBUG_VIEW_COUNT 25u          ///< How many.
 
 /// One metallic-roughness material, in a buffer shaders read by index. Linear colours. A texture index of 0 means no
 /// texture (white, or a flat normal); each texture has its own sampler.

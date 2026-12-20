@@ -955,6 +955,16 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         // (frozen with it in the debug tools) before sorting, so a big level costs what's on screen, not all of it;
         // done once per view however many passes use it.
         bool spritesSorted = false;
+        const auto sortSpritesIn = [&](const Math::Frustum& seen, std::vector<Renderer::SpriteQuad>& out)
+        {
+            Math::Vec3 forward;
+            DirectX::XMStoreFloat3(&forward,
+                                   DirectX::XMVector3Rotate(DirectX::XMVectorSet(0.0F, 0.0F, 1.0F, 0.0F),
+                                                            DirectX::XMLoadFloat4(&camera.transform.rotation)));
+            Renderer::cullSprites(m_sprites, seen, out,
+                                  viewport.parallax ? std::optional{camera.transform.position} : std::nullopt);
+            Renderer::sortSprites(out, camera.transform.position, forward);
+        };
         const auto sortSpritesForView = [&]
         {
             if (!m_spritePass)
@@ -969,13 +979,28 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                 return;
             }
             spritesSorted = true;
-            Math::Vec3 forward;
-            DirectX::XMStoreFloat3(&forward,
-                                   DirectX::XMVector3Rotate(DirectX::XMVectorSet(0.0F, 0.0F, 1.0F, 0.0F),
-                                                            DirectX::XMLoadFloat4(&camera.transform.rotation)));
-            Renderer::cullSprites(m_sprites, frustum, m_sortedSprites,
-                                  viewport.parallax ? std::optional{camera.transform.position} : std::nullopt);
-            Renderer::sortSprites(m_sortedSprites, camera.transform.position, forward);
+            sortSpritesIn(frustum, m_sortedSprites);
+        };
+        // A 2D scene's bounced light, worked out from the sprites around the view as well as those in it.
+        std::optional<Renderer::BouncedLight2D> bounced;
+        const auto addBounce = [&]
+        {
+            const std::optional<Renderer::Bounce2DArea> area =
+                m_twoD && m_spriteLighting.bounce > 0.0F
+                    ? Renderer::bounce2DArea(matrices.viewProjection, viewport.sceneWidth, viewport.sceneHeight)
+                    : std::nullopt;
+            if (!area || m_sortedSprites.empty())
+            {
+                return;
+            }
+            if (!viewport.bounce)
+            {
+                viewport.bounce = std::make_unique<Renderer::Bounce2D>(
+                    *m_device, *m_pipelines, shaderId("01a1b5e2-3c25-8000-80a4-7b19d2e6c066"), m_deps.log);
+            }
+            const Math::Mat4 map = Renderer::bounce2DViewProjection(*area);
+            sortSpritesIn(Math::frustumFromMatrix(DirectX::XMLoadFloat4x4(&map)), m_bounceSprites);
+            bounced = viewport.bounce->addPasses(graph, *m_spritePass, slot, *area, m_bounceSprites, m_spriteLighting);
         };
         const bool anySprites = Renderer::spriteQuadCount(m_sprites) > 0;
         const auto spriteInputs = [&]
@@ -987,7 +1012,8 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                                               .colorTexture = viewport.color,
                                               .depth = m_scene->depthResource(viewport.view),
                                               .depthTexture = viewport.depth,
-                                              .lighting = m_twoD ? &m_spriteLighting : nullptr};
+                                              .lighting = m_twoD ? &m_spriteLighting : nullptr,
+                                              .bounced = bounced};
         };
         const auto drawSprites = [&]
         {
@@ -998,14 +1024,16 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             // Tested against the scene's depth, so 3D in front hides them. The exposure doesn't touch them: they
             // show at their texture's colour, or in a 2D scene as its lights light that.
             sortSpritesForView();
+            if (!debugging || m_debug->drawsSprites())
+            {
+                addBounce();
+            }
             if (debugging)
             {
                 m_debug->addSprites(*m_spritePass, graph, spriteInputs());
                 return;
             }
-            m_spritePass->addPass(graph, slot, matrices.viewProjection, m_sortedSprites, 1.0F, hdr, viewport.color,
-                                  m_scene->depthResource(viewport.view), viewport.depth,
-                                  m_twoD ? &m_spriteLighting : nullptr);
+            m_spritePass->addPass(graph, spriteInputs(), 1.0F);
         };
         // The glow of the scene and its sprites alone: what's drawn over them later (the grid, gizmos, outlines)
         // doesn't glow. Not with a debug view, whose colours aren't brightness.

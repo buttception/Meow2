@@ -53,6 +53,9 @@ struct Environment
     float bloomIntensity = 0.6F; ///< How strong the glow is; 0 and up.
     float bloomThreshold = 1.0F; ///< How bright a colour must be to glow: 1 is white, 0 makes everything glow a little.
     float bloomSpread = 0.7F;    ///< How far it reaches, 0 (close) to 1 (wide).
+    bool bouncedLight = false;   ///< 2D: glowing sprites light what's around them, and walls pass some of the light on
+                                 ///< them on, in their colour. Colliders block it as they do shadows.
+    float bounceIntensity = 1.0F; ///< How strong that light is; 0 and up.
 };
 
 /// @brief The unit direction towards the sun.

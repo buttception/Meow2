@@ -5,6 +5,7 @@
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/LogSystem.h>
+#include <Meow2/Graphics/Renderer/Bounce2D.h>
 #include <Meow2/Graphics/Renderer/Lights2D.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
@@ -53,7 +54,103 @@ std::vector<float> mapOf(const Light2DDesc& light, const std::vector<std::shared
     shadowMap2D(light, occluders, std::span<float, c_shadowMapSize2D>{map});
     return map;
 }
+
+/// @brief An orthographic camera's matrix at (x, y), `height` units high and twice as wide.
+Math::Mat4 cameraAt(float x, float y, float height)
+{
+    return {1.0F / height, 0.0F, 0.0F, 0.0F, 0.0F,        2.0F / height,      0.0F, 0.0F,
+            0.0F,          0.0F, 0.1F, 0.0F, -x / height, -2.0F * y / height, 0.5F, 1.0F};
+}
+
+/// @brief The sum of the triangles' windings at a point.
+float windingAt(const std::vector<SolidVertex2D>& vertices, Math::Vec2 at)
+{
+    const auto side = [&at](Math::Vec2 a, Math::Vec2 b)
+    {
+        return (b.x - a.x) * (at.y - a.y) - (b.y - a.y) * (at.x - a.x) > 0.0F;
+    };
+    float sum = 0.0F;
+    for (std::size_t i = 0; i < vertices.size(); i += 3)
+    {
+        const bool first = side(vertices[i].position, vertices[i + 1].position);
+        if (first == side(vertices[i + 1].position, vertices[i + 2].position) &&
+            first == side(vertices[i + 2].position, vertices[i].position))
+        {
+            sum += vertices[i].winding;
+        }
+    }
+    return sum;
+}
 } // namespace
+
+// #308: the map of bounced light covers the view with room to spare, and stays put while the camera moves.
+TEST(Bounce2D, AreaFollowsTheCameraInSteps)
+{
+    const std::optional<Bounce2DArea> area = bounce2DArea(cameraAt(3.0F, 2.0F, 10.0F), 1600, 800);
+    ASSERT_TRUE(area);
+    EXPECT_FLOAT_EQ(area->texelSize, 0.025F) << "a texel for 2 x 2 pixels";
+    EXPECT_EQ(area->width % 32, 0U);
+    EXPECT_LE(area->origin.x, 3.0F - 10.0F - 2.4F) << "an eighth of the longer side more";
+    EXPECT_GE(area->origin.x + static_cast<float>(area->width) * area->texelSize, 3.0F + 10.0F + 2.4F);
+    EXPECT_LE(area->origin.y, 2.0F - 5.0F - 2.4F);
+    EXPECT_GE(area->origin.y + static_cast<float>(area->height) * area->texelSize, 2.0F + 5.0F + 2.4F);
+
+    const float step = 32.0F * area->texelSize;
+    for (int i = 0; i < 200; ++i)
+    {
+        const std::optional<Bounce2DArea> moved =
+            bounce2DArea(cameraAt(3.0F + 0.037F * static_cast<float>(i), 2.0F, 10.0F), 1600, 800);
+        ASSERT_TRUE(moved);
+        EXPECT_EQ(moved->width, area->width) << "the textures aren't made again";
+        EXPECT_EQ(moved->height, area->height);
+        const float steps = (moved->origin.x - area->origin.x) / step;
+        EXPECT_NEAR(steps, std::round(steps), 0.01F);
+    }
+    EXPECT_LE(bounce2DArea(cameraAt(0.0F, 0.0F, 10.0F), 7680, 3840)->width, 2048U) << "large views get larger texels";
+
+    Math::Mat4 perspective = cameraAt(0.0F, 0.0F, 10.0F);
+    perspective._34 = 1.0F;
+    EXPECT_FALSE(bounce2DArea(perspective, 1600, 800));
+    EXPECT_FALSE(bounce2DArea(cameraAt(std::nanf(""), 0.0F, 10.0F), 1600, 800));
+}
+
+TEST(Bounce2D, SolidsCountOnceAndTheirHolesNot)
+{
+    // A room: a square with a square hole, as a tilemap's outline has it, and a slanted block that overlaps it.
+    Occluder2D room;
+    room.outlines = {{{-4.0F, -4.0F}, {4.0F, -4.0F}, {4.0F, 4.0F}, {-4.0F, 4.0F}},
+                     {{-3.0F, -3.0F}, {-3.0F, 3.0F}, {3.0F, 3.0F}, {3.0F, -3.0F}}};
+    finishOccluder(room);
+    Occluder2D slanted;
+    slanted.outlines = {{{0.0F, -3.5F}, {2.0F, -1.5F}, {0.0F, 0.5F}, {-2.0F, -1.5F}}};
+    finishOccluder(slanted);
+    Occluder2D line;
+    line.outlines = {{{-2.0F, 2.0F}, {2.0F, 2.0F}}};
+    line.closed = false;
+    finishOccluder(line);
+    const std::vector<std::shared_ptr<const Occluder2D>> occluders{std::make_shared<const Occluder2D>(room),
+                                                                   std::make_shared<const Occluder2D>(slanted),
+                                                                   std::make_shared<const Occluder2D>(line)};
+    const Bounce2DArea area{.origin = {-5.0F, -5.0F}, .texelSize = 0.1F, .width = 96, .height = 96};
+    std::vector<SolidVertex2D> vertices;
+    solidTriangles2D(occluders, area, vertices);
+    EXPECT_FLOAT_EQ(windingAt(vertices, {-3.55F, 0.13F}), 1.0F) << "in the wall";
+    EXPECT_FLOAT_EQ(windingAt(vertices, {0.17F, 3.52F}), 1.0F);
+    EXPECT_FLOAT_EQ(windingAt(vertices, {-2.51F, 1.03F}), 0.0F) << "in the room";
+    EXPECT_FLOAT_EQ(windingAt(vertices, {0.11F, -1.42F}), 1.0F) << "in the block";
+    EXPECT_FLOAT_EQ(windingAt(vertices, {1.71F, -0.63F}), 0.0F) << "beside its slanted side";
+    EXPECT_FLOAT_EQ(windingAt(vertices, {0.12F, -3.23F}), 2.0F) << "where both are";
+    EXPECT_FLOAT_EQ(windingAt(vertices, {4.41F, 0.12F}), 0.0F) << "outside";
+    EXPECT_FLOAT_EQ(windingAt(vertices, {0.13F, 2.01F}), 1.0F) << "on the line";
+    EXPECT_FLOAT_EQ(windingAt(vertices, {0.13F, 1.83F}), 0.0F) << "below it";
+
+    // Far away: nothing to draw. Cut by the area's edge: still right.
+    solidTriangles2D(occluders, {.origin = {50.0F, 0.0F}, .texelSize = 0.1F, .width = 96, .height = 96}, vertices);
+    EXPECT_TRUE(vertices.empty());
+    solidTriangles2D(occluders, {.origin = {-3.5F, 0.0F}, .texelSize = 0.1F, .width = 32, .height = 32}, vertices);
+    EXPECT_FLOAT_EQ(windingAt(vertices, {-3.25F, 1.13F}), 1.0F);
+    EXPECT_FLOAT_EQ(windingAt(vertices, {-2.25F, 1.13F}), 0.0F);
+}
 
 TEST(Lights2D, GathersEachKind)
 {

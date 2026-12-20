@@ -361,7 +361,7 @@ void registerSceneComponents(ComponentRegistry& registry)
     // A scene setting (in the registry's context, Environment.h), described here like a component so files, the
     // Scene settings dock and agents read and write its fields the same way.
     ComponentDesc environmentDesc = component<Environment>(
-        "Environment", 6,
+        "Environment", 7,
         {field<Environment>("sunElevation", [](Environment& c) -> auto& { return c.sunElevation; }),
          field<Environment>("sunAzimuth", [](Environment& c) -> auto& { return c.sunAzimuth; }),
          field<Environment>("sunColor", [](Environment& c) -> auto& { return c.sunColor; }),
@@ -380,7 +380,9 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Environment>("bloom", [](Environment& c) -> auto& { return c.bloom; }),
          field<Environment>("bloomIntensity", [](Environment& c) -> auto& { return c.bloomIntensity; }),
          field<Environment>("bloomThreshold", [](Environment& c) -> auto& { return c.bloomThreshold; }),
-         field<Environment>("bloomSpread", [](Environment& c) -> auto& { return c.bloomSpread; })});
+         field<Environment>("bloomSpread", [](Environment& c) -> auto& { return c.bloomSpread; }),
+         field<Environment>("bouncedLight", [](Environment& c) -> auto& { return c.bouncedLight; }),
+         field<Environment>("bounceIntensity", [](Environment& c) -> auto& { return c.bounceIntensity; })});
     // Version 2 added 2D scenes (`mode`, `background`): an older file is a 3D scene; an older build drops them, and
     // sees a 2D scene as a 3D one.
     environmentDesc.migrations.push_back({.from = 1,
@@ -455,6 +457,21 @@ void registerSceneComponents(ComponentRegistry& registry)
                  table.erase(name);
              }
          }});
+    // Version 7 added 2D bounced light, off in older files so they look as they did; an older build drops it.
+    environmentDesc.migrations.push_back({.from = 6,
+                                          .up =
+                                              [](FieldTable& table)
+                                          {
+                                              table.emplace("bouncedLight", false);
+                                              table.emplace("bounceIntensity",
+                                                            Detail::floatToDouble(Environment{}.bounceIntensity));
+                                          },
+                                          .down =
+                                              [](FieldTable& table)
+                                          {
+                                              table.erase("bouncedLight");
+                                              table.erase("bounceIntensity");
+                                          }});
     environmentDesc.setting = true;
     environmentDesc.settingOf = [](Scene& scene) -> void*
     {

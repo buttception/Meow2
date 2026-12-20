@@ -11,6 +11,7 @@
 #include <Meow2/Core/Result.h>
 #include <Meow2/Graphics/Renderer/AutoExposure.h>
 #include <Meow2/Graphics/Renderer/Bloom.h>
+#include <Meow2/Graphics/Renderer/Bounce2D.h>
 #include <Meow2/Graphics/Renderer/DebugLines.h>
 #include <Meow2/Graphics/Renderer/DepthPositionView.h>
 #include <Meow2/Graphics/Renderer/FrameCapture.h>
@@ -400,6 +401,7 @@ private:
         ViewportOverlay overlay;                                  ///< setOverlay().
         std::unique_ptr<Renderer::AutoExposure> autoExposure;     ///< Made when the scene first asks for it.
         std::unique_ptr<Renderer::Bloom> bloom;                   ///< Made when the scene first asks for it.
+        std::unique_ptr<Renderer::Bounce2D> bounce;               ///< Likewise: a 2D scene's bounced light.
         float exposure = 1.0F;                                    ///< What its frame is drawn with, all included.
         std::vector<GameUi::UiQuad> ui;                           ///< setUi().
         std::unique_ptr<Renderer::DebugLines> debugLines;         ///< Draws its world shapes; made on first use.
@@ -484,12 +486,13 @@ private:
     Renderer::SpriteList m_sprites;                              ///< setSprites().
     Renderer::SpriteLighting m_spriteLighting;                   ///< setSpriteLighting().
     std::vector<std::uint32_t> m_selectedSprites;                ///< setSelectedSprites(), sorted.
-    std::vector<Renderer::SpriteQuad> m_sortedSprites;           ///< What a view sees, sorted for its camera (reused).
-    std::optional<ViewportId> m_debugViewport;                   ///< setDebugViewport().
-    bool m_warnedLights = false;                                 ///< Said that a view has too many lights.
-    bool m_warnedShadows = false;                                ///< Said that a view has too many shadows.
-    bool m_gridOn = false;                                       ///< setGrid().
-    std::unique_ptr<Renderer::FrameCapture> m_capture;           ///< The frame capture (F9).
+    std::vector<Renderer::SpriteQuad> m_bounceSprites; ///< What's around a view, for its bounced light (reused).
+    std::vector<Renderer::SpriteQuad> m_sortedSprites; ///< What a view sees, sorted for its camera (reused).
+    std::optional<ViewportId> m_debugViewport;         ///< setDebugViewport().
+    bool m_warnedLights = false;                       ///< Said that a view has too many lights.
+    bool m_warnedShadows = false;                      ///< Said that a view has too many shadows.
+    bool m_gridOn = false;                             ///< setGrid().
+    std::unique_ptr<Renderer::FrameCapture> m_capture; ///< The frame capture (F9).
 
     /// @brief A screenshot copied in a frame slot, waiting for the slot to come round. Plain data.
     struct ShotInFlight
