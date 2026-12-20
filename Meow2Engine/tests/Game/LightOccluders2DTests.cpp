@@ -77,18 +77,20 @@ TEST_F(LightOccluders2DTest, EveryShapeHasItsOutline)
         m_scene.registry().destroy(entity);
         return found.size() == 1 ? *found.front() : Renderer::Occluder2D{};
     };
-    const Renderer::Occluder2D box = only({.offsetX = 1.0F, .width = 2.0F, .height = 4.0F},
-                                          {.position = {10.0F, 0.0F, 0.0F}, .scale = {2.0F, 1.0F, 1.0F}});
+    const Renderer::Occluder2D box =
+        only({.offsetX = 1.0F, .width = 2.0F, .height = 4.0F},
+             {.position = {10.0F, 0.0F, 0.0F}, .rotation = {}, .scale = {2.0F, 1.0F, 1.0F}});
     EXPECT_FLOAT_EQ(box.min.x, 10.0F);
     EXPECT_FLOAT_EQ(box.max.x, 14.0F);
     EXPECT_FLOAT_EQ(box.max.y, 2.0F);
     EXPECT_NEAR(area2(box), 2.0F * 4.0F * 4.0F, 1e-3F);
 
-    const Renderer::Occluder2D mirrored = only({.width = 2.0F, .height = 4.0F}, {.scale = {-1.0F, 1.0F, 1.0F}});
+    const Renderer::Occluder2D mirrored =
+        only({.width = 2.0F, .height = 4.0F}, {.position = {}, .rotation = {}, .scale = {-1.0F, 1.0F, 1.0F}});
     EXPECT_NEAR(area2(mirrored), 16.0F, 1e-3F) << "still counter-clockwise";
 
-    const Renderer::Occluder2D circle =
-        only({.shape = ColliderShape2D::Circle, .radius = 1.0F}, {.scale = {3.0F, 2.0F, 1.0F}});
+    const Renderer::Occluder2D circle = only({.shape = ColliderShape2D::Circle, .radius = 1.0F},
+                                             {.position = {}, .rotation = {}, .scale = {3.0F, 2.0F, 1.0F}});
     EXPECT_NEAR(circle.max.x, 3.0F, 0.05F) << "round, with the larger scale, as in physics";
     EXPECT_NEAR(circle.max.y, 3.0F, 0.05F);
 
@@ -133,14 +135,14 @@ TEST_F(LightOccluders2DTest, ATilemapsEdgesWithItsHoles)
 TEST_F(LightOccluders2DTest, OnlyWhatChangedIsBuiltAgain)
 {
     add({});
-    const entt::entity moving = add({}, {.position = {5.0F, 0.0F, 0.0F}});
+    const entt::entity moving = add({}, {.position = {5.0F, 0.0F, 0.0F}, .rotation = {}});
     add({.sensor = true});
     add({.blocksLight = false});
     EXPECT_EQ(gather().size(), 2U) << "neither the sensor nor the one that lets light through";
     EXPECT_EQ(m_occluders.builds(), 2U);
     gather();
     EXPECT_EQ(m_occluders.builds(), 2U);
-    m_hierarchy.setLocal(moving, {.position = {7.0F, 0.0F, 0.0F}});
+    m_hierarchy.setLocal(moving, {.position = {7.0F, 0.0F, 0.0F}, .rotation = {}});
     gather();
     EXPECT_EQ(m_occluders.builds(), 3U);
     m_scene.registry().destroy(moving);

@@ -76,9 +76,9 @@ struct Occluder2D
 ///        shared, never changed in place.
 struct SpriteLighting
 {
-    Math::Color ambient{1.0F, 1.0F, 1.0F, 1.0F};              ///< The light everywhere (Environment::ambient).
-    std::vector<Light2DDesc> lights;                          ///< The scene's lights.
-    std::vector<std::shared_ptr<const Occluder2D>> occluders; ///< What blocks them.
+    Math::Color ambient{1.0F, 1.0F, 1.0F, 1.0F};                ///< The light everywhere (Environment::ambient).
+    std::vector<Light2DDesc> lights{};                          ///< The scene's lights.
+    std::vector<std::shared_ptr<const Occluder2D>> occluders{}; ///< What blocks them.
 };
 
 /// @brief A 2D light as `shaders/Sprites.hlsl` reads it. Plain data.

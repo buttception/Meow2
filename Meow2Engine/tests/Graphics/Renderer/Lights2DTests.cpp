@@ -71,7 +71,7 @@ TEST(Lights2D, GathersEachKind)
         return entity;
     };
     add({.type = Scene::LightType::Point, .color = {1.0F, 0.5F, 0.0F, 1.0F}, .intensity = 2.0F, .range = 4.0F},
-        {.position = {3.0F, 1.0F, -2.0F}});
+        {.position = {3.0F, 1.0F, -2.0F}, .rotation = {}});
     add({.type = Scene::LightType::Spot,
          .range = 4.0F,
          .innerAngle = 10.0F,
@@ -80,7 +80,7 @@ TEST(Lights2D, GathersEachKind)
          .limitLayers = true,
          .firstLayer = -1,
          .lastLayer = 2},
-        {.rotation = Math::fromEuler({0.0F, 0.0F, Math::toRadians(90.0F)})});
+        {.position = {}, .rotation = Math::fromEuler({0.0F, 0.0F, Math::toRadians(90.0F)})});
     add({.type = Scene::LightType::Global, .intensity = 0.5F, .range = 0.0F, .castShadows = true}, {});
     add({.enabled = false}, {});
     add({.intensity = std::nanf("")}, {});
