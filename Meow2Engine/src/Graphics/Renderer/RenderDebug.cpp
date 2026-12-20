@@ -10,7 +10,7 @@ namespace Meow2::Renderer
 {
 namespace
 {
-constexpr std::array<DebugViewEntry, 24> c_views{{
+constexpr std::array<DebugViewEntry, 25> c_views{{
     {-1, "shaded", "Shaded", "Scene", false, "", "Shaded"},
     {MEOW2_DEBUG_VIEW_TRIANGLES, "triangles", "Triangles", "Geometry", false, "Drawn through the indirect path."},
     {MEOW2_DEBUG_VIEW_MESHLETS, "meshlets", "Meshlets", "Geometry", false,
@@ -54,6 +54,9 @@ constexpr std::array<DebugViewEntry, 24> c_views{{
      "Point and spot lights worked out at each pixel: grey 0, blue 1, green 8, yellow 16, red 24 or more.",
      "Lights per pixel",
      "Point and spot lights whose range covers each pixel: grey 0, blue 1, green 8, yellow 16, red 24 or more."},
+    {MEOW2_DEBUG_VIEW_BOUNCED, "bounced", "", "Lighting", false, "", "Bounced light",
+     "Only the light from glowing sprites and lit walls, on white sprites. Black: none, or Bounced Light is off in "
+     "Scene settings."},
 }};
 
 constexpr std::array<std::string_view, 3> c_wireframeNames{"off", "overlay", "only"};
@@ -78,15 +81,9 @@ std::optional<WireframeMode> wireframeModeFromName(std::string_view name)
 
 std::optional<DebugViewText> debugViewText(const DebugViewEntry& entry, bool twoD)
 {
-    if (!twoD)
-    {
-        return DebugViewText{.label = entry.label, .hint = entry.hint};
-    }
-    if (entry.spriteLabel.empty())
-    {
-        return std::nullopt;
-    }
-    return DebugViewText{.label = entry.spriteLabel, .hint = entry.spriteHint};
+    const DebugViewText text = twoD ? DebugViewText{.label = entry.spriteLabel, .hint = entry.spriteHint}
+                                    : DebugViewText{.label = entry.label, .hint = entry.hint};
+    return text.label.empty() ? std::nullopt : std::optional{text};
 }
 
 int offeredDebugView(int view, bool twoD)
@@ -274,17 +271,24 @@ Math::Color RenderDebug::clearColor(const Math::Color& normal) const
     return active() ? Math::Color{.r = 0.0F, .g = 0.0F, .b = 0.0F, .a = 1.0F} : normal;
 }
 
-void RenderDebug::addSprites(SpritePass& pass, RenderGraph& graph, const SpritePassInputs& inputs) const
+bool RenderDebug::drawsSprites() const
 {
     if (!active() || m_scene.failed) // failed: the scene is drawn as usual too
     {
-        pass.addPass(graph, inputs.frameSlot, inputs.viewProjection, inputs.sprites, 1.0F, inputs.color,
-                     inputs.colorTexture, inputs.depth, inputs.depthTexture, inputs.lighting);
-        return;
+        return true;
     }
     // The wireframe alone (view -1), and views about meshes, show no sprites.
     const DebugViewEntry* entry = m_state.view >= 0 ? findDebugView(m_state.view) : nullptr;
-    if (entry != nullptr && !entry->spriteLabel.empty())
+    return entry != nullptr && !entry->spriteLabel.empty();
+}
+
+void RenderDebug::addSprites(SpritePass& pass, RenderGraph& graph, const SpritePassInputs& inputs) const
+{
+    if (!active() || m_scene.failed)
+    {
+        pass.addPass(graph, inputs, 1.0F);
+    }
+    else if (drawsSprites())
     {
         pass.addDebugPass(graph, inputs, static_cast<std::uint32_t>(m_state.view));
     }

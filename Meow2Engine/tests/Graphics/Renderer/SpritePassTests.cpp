@@ -183,8 +183,7 @@ protected:
         }
         else
         {
-            pass.addPass(graph, rhi.frameSlot(), identity, sprites, brightness, color, colorTexture, inputs.depth,
-                         depthTexture, lighting);
+            pass.addPass(graph, inputs, brightness);
         }
         graph.compile();
         if (depthClear)

@@ -50,35 +50,12 @@ struct LightingHeader
     std::uint32_t words = 0;         ///< Words per cell.
     std::uint32_t cellsOffset = 0;   ///< Where the cells start, bytes.
     std::uint32_t shadowsOffset = 0; ///< Where the shadow maps start, bytes.
+    Math::Vec2 bounceOrigin{};       ///< BounceMap2D::origin.
+    Math::Vec2 bounceScale{};        ///< 1 / BounceMap2D::size.
+    std::uint32_t bounceMap = 0;     ///< BounceMap2D::heapIndex; 0: none.
+    std::array<std::uint32_t, 3> padding{};
 };
-static_assert(sizeof(LightingHeader) == 48, "Sprites.hlsl reads 48 bytes");
-
-/// @brief The part of the world an orthographic camera sees, seen along Z; nothing for a perspective one, which sees
-///        more of it the farther away it is.
-std::optional<Math::MinMax> orthographicView(const Math::Mat4& viewProjection)
-{
-    using namespace DirectX;
-    if (viewProjection._14 != 0.0F || viewProjection._24 != 0.0F || viewProjection._34 != 0.0F)
-    {
-        return std::nullopt;
-    }
-    const XMMATRIX inverse = XMMatrixInverse(nullptr, XMLoadFloat4x4(&viewProjection));
-    XMVECTOR low = XMVectorReplicate(std::numeric_limits<float>::max());
-    XMVECTOR high = XMVectorNegate(low);
-    for (std::uint32_t corner = 0; corner < 8; ++corner)
-    {
-        const XMVECTOR at =
-            XMVector3TransformCoord(XMVectorSet((corner & 1U) != 0 ? 1.0F : -1.0F, (corner & 2U) != 0 ? 1.0F : -1.0F,
-                                                (corner & 4U) != 0 ? 1.0F : 0.0F, 1.0F),
-                                    inverse);
-        low = XMVectorMin(low, at);
-        high = XMVectorMax(high, at);
-    }
-    Math::MinMax box;
-    XMStoreFloat3(&box.min, low);
-    XMStoreFloat3(&box.max, high);
-    return box;
-}
+static_assert(sizeof(LightingHeader) == 80, "Lights2D.hlsli reads 80 bytes");
 } // namespace
 
 SpritePass::SpritePass(RenderDevice& device, PipelineLibrary& pipelines, AssetId shader, Rhi::RhiFormat colorFormat,
@@ -285,9 +262,9 @@ std::optional<std::uint32_t> SpritePass::upload(std::uint32_t frameSlot, const M
     return device.bindlessIndex(*buffer);
 }
 
-std::optional<std::uint32_t> SpritePass::uploadLighting(std::uint32_t frameSlot, const Math::Mat4& viewProjection,
-                                                        std::span<const SpriteQuad> sprites,
-                                                        const SpriteLighting& lighting)
+std::optional<std::uint32_t> SpritePass::uploadViewLighting(std::uint32_t frameSlot, const Math::Mat4& viewProjection,
+                                                            std::span<const SpriteQuad> sprites,
+                                                            const SpriteLighting& lighting)
 {
     // The grid covers what's lit and on screen, so its cells are as small as they can be.
     constexpr float c_far = std::numeric_limits<float>::max();
@@ -311,7 +288,13 @@ std::optional<std::uint32_t> SpritePass::uploadLighting(std::uint32_t frameSlot,
     {
         return std::nullopt; // nothing lit in view
     }
-    buildLightGrid2D(lighting, low, high, m_lightGrid);
+    return uploadLighting(frameSlot, low, high, lighting);
+}
+
+std::optional<std::uint32_t> SpritePass::uploadLighting(std::uint32_t frameSlot, Math::Vec2 min, Math::Vec2 max,
+                                                        const SpriteLighting& lighting, const BounceMap2D& bounced)
+{
+    buildLightGrid2D(lighting, min, max, m_lightGrid);
     if (m_lightGrid.dropped > 0 && !m_warnedLights)
     {
         m_warnedLights = true; // once: it would be every frame
@@ -334,7 +317,10 @@ std::optional<std::uint32_t> SpritePass::uploadLighting(std::uint32_t frameSlot,
                                 .high = m_lightGrid.high,
                                 .words = m_lightGrid.words,
                                 .cellsOffset = static_cast<std::uint32_t>(sizeof(LightingHeader) + lights),
-                                .shadowsOffset = static_cast<std::uint32_t>(sizeof(LightingHeader) + lights + cells)};
+                                .shadowsOffset = static_cast<std::uint32_t>(sizeof(LightingHeader) + lights + cells),
+                                .bounceOrigin = bounced.origin,
+                                .bounceScale = {1.0F / bounced.size.x, 1.0F / bounced.size.y},
+                                .bounceMap = bounced.heapIndex};
     std::byte* memory = m_device.device().mappedMemory(*buffer).data();
     std::memcpy(memory, &header, sizeof(header));
     const auto copy = [memory](std::uint64_t offset, const void* data, std::uint64_t bytes)
@@ -350,24 +336,72 @@ std::optional<std::uint32_t> SpritePass::uploadLighting(std::uint32_t frameSlot,
     return m_device.device().bindlessIndex(*buffer);
 }
 
-void SpritePass::addPass(RenderGraph& graph, std::uint32_t frameSlot, const Math::Mat4& viewProjection,
-                         std::span<const SpriteQuad> sprites, float brightness, GraphResource color,
-                         Rhi::TextureHandle colorTexture, std::optional<GraphResource> depth,
-                         Rhi::TextureHandle depthTexture, const SpriteLighting* lighting)
+void SpritePass::addPass(RenderGraph& graph, const SpritePassInputs& inputs, float brightness)
 {
     if (m_pipeline)
     {
-        addDraw(graph,
-                {.frameSlot = frameSlot,
-                 .viewProjection = viewProjection,
-                 .sprites = sprites,
-                 .color = color,
-                 .colorTexture = colorTexture,
-                 .depth = depth,
-                 .depthTexture = depthTexture,
-                 .lighting = lighting},
-                *m_pipeline, Math::Vec4{brightness, 0.0F, 0.0F, 0.0F}, "Sprites", false);
+        addDraw(graph, inputs, *m_pipeline, Math::Vec4{brightness, 0.0F, 0.0F, 0.0F}, "Sprites", false);
     }
+}
+
+bool SpritePass::addSurfacePass(RenderGraph& graph, std::uint32_t frameSlot, const Math::Mat4& viewProjection,
+                                std::span<const SpriteQuad> sprites, const SpriteSurfaceTargets& targets)
+{
+    if (!m_surfacePipeline && !m_surfaceFailed)
+    {
+        Result<PipelineId> made = m_pipelines.add(GraphicsPipelineRequest{.shader = m_shader,
+                                                                          .pixelEntry = "psSurface",
+                                                                          .colorFormat = c_surfaceFormat,
+                                                                          .extraColorFormats = {c_surfaceFormat},
+                                                                          .depthFormat = Rhi::RhiFormat::Unknown,
+                                                                          .depthTest = false,
+                                                                          .depthWrite = false,
+                                                                          .cull = Rhi::CullMode::None,
+                                                                          .blend = Rhi::BlendMode::Alpha,
+                                                                          .name = "Sprites surface"});
+        if (made)
+        {
+            m_surfacePipeline = *made;
+        }
+        else
+        {
+            m_surfaceFailed = true;
+            MEOW2_LOG_ERROR(m_log, "Sprite surface pipeline not built: {}", made.error());
+        }
+    }
+    if (!m_surfacePipeline)
+    {
+        return false;
+    }
+    sprites = sprites.first(std::min<std::size_t>(sprites.size(), c_maxSprites));
+    const std::optional<std::uint32_t> buffer =
+        upload(frameSlot, viewProjection, sprites, Math::Vec4{1.0F, 0.0F, 0.0F, 0.0F});
+    if (!buffer)
+    {
+        return false;
+    }
+    Shader::PushConstants push{};
+    push.userData = *buffer;
+    const auto vertices = static_cast<std::uint32_t>(sprites.size() * 6);
+    graph.addPass({.name = "Bounced light surfaces",
+                   .accesses = {{targets.reflected, Rhi::ResourceState::ColorTarget},
+                                {targets.emitted, Rhi::ResourceState::ColorTarget}},
+                   .record =
+                       [this, push, vertices, targets](Rhi::IRhiCommandList& list)
+                   {
+                       list.beginRendering(Rhi::RenderTargets{.color = targets.reflectedTexture,
+                                                              .extraColors = {targets.emittedTexture},
+                                                              .clearColor = Math::Color{0.0F, 0.0F, 0.0F, 0.0F}});
+                       if (vertices > 0)
+                       {
+                           list.setPipeline(m_pipelines.get(*m_surfacePipeline));
+                           list.setPushConstants(push);
+                           list.draw(vertices);
+                       }
+                       list.endRendering();
+                   },
+                   .small = true});
+    return true;
 }
 
 std::optional<PipelineId> SpritePass::debugPipeline(std::optional<PipelineId>& id, const char* entry,
@@ -422,6 +456,7 @@ void SpritePass::addWirePass(RenderGraph& graph, const SpritePassInputs& inputs)
     {
         SpritePassInputs unlit = inputs;
         unlit.lighting = nullptr; // edges only: no light to work out
+        unlit.bounced.reset();
         addDraw(graph, unlit, *pipeline, Math::Vec4{1.0F, 0.0F, 0.0F, 0.0F}, "Sprites wireframe", true);
     }
 }
@@ -444,10 +479,15 @@ void SpritePass::addDraw(RenderGraph& graph, SpritePassInputs inputs, PipelineId
         inputs.sprites = inputs.sprites.first(c_maxSprites);
     }
     std::uint32_t lights = 0; // 0: every sprite as it is
-    if (inputs.lighting != nullptr &&
-        std::ranges::any_of(inputs.sprites, [](const SpriteQuad& sprite) { return sprite.surface.lit; }))
+    if (inputs.bounced)
     {
-        lights = uploadLighting(inputs.frameSlot, inputs.viewProjection, inputs.sprites, *inputs.lighting).value_or(0);
+        lights = inputs.bounced->lighting; // made for an area around the view
+    }
+    else if (inputs.lighting != nullptr &&
+             std::ranges::any_of(inputs.sprites, [](const SpriteQuad& sprite) { return sprite.surface.lit; }))
+    {
+        lights =
+            uploadViewLighting(inputs.frameSlot, inputs.viewProjection, inputs.sprites, *inputs.lighting).value_or(0);
     }
     parameters.w = std::bit_cast<float>(lights);
     const std::optional<std::uint32_t> buffer =
@@ -463,6 +503,10 @@ void SpritePass::addDraw(RenderGraph& graph, SpritePassInputs inputs, PipelineId
     if (m_depthTested)
     {
         accesses.push_back({*inputs.depth, Rhi::ResourceState::DepthTarget});
+    }
+    if (inputs.bounced)
+    {
+        accesses.push_back({inputs.bounced->map, Rhi::ResourceState::ShaderRead});
     }
     const Rhi::RenderTargets targets{.color = inputs.colorTexture,
                                      .depth = m_depthTested ? inputs.depthTexture : Rhi::TextureHandle{}};

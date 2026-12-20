@@ -18,6 +18,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - 2D lighting: tick `lit` on a sprite or tilemap in a 2D scene and it's lit by point, spot and global lights over an ambient colour. Colliders and tilemap walls cast soft shadows with no setup, lights can be limited to sorting layers, and normal maps give flat art relief. Existing scenes look the same. (#307)
 - The debug views and the wireframe show sprites and tilemaps: overdraw, normals, light alone, lights per pixel and more. 2D scenes offer only the views that mean something there (#307).
 - Sprites and tilemaps can glow (`emission`, with an optional map), and bloom in Scene settings lets bright parts shine over what's around them, in 2D and 3D scenes. (#307)
+- Bounced light for 2D scenes: turn on `bouncedLight` in Scene settings, and glowing sprites light what's around them without a lamp, lit walls pass their colour on, and colliders block it. It has no noise and doesn't lag. Off by default, with a strength and a debug view of its own. (#309)
 - A Lights debug view showing how many lights each part of the screen has, and the number of lights in the Stats dock. (#301)
 
 ### Changed

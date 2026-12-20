@@ -249,6 +249,31 @@ void shadowMap2D(const Light2DDesc& light, std::span<const std::shared_ptr<const
     }
 }
 
+std::optional<Math::MinMax> orthographicView(const Math::Mat4& viewProjection)
+{
+    using namespace DirectX;
+    if (viewProjection._14 != 0.0F || viewProjection._24 != 0.0F || viewProjection._34 != 0.0F)
+    {
+        return std::nullopt;
+    }
+    const XMMATRIX inverse = XMMatrixInverse(nullptr, XMLoadFloat4x4(&viewProjection));
+    XMVECTOR low = XMVectorReplicate(std::numeric_limits<float>::max());
+    XMVECTOR high = XMVectorNegate(low);
+    for (std::uint32_t corner = 0; corner < 8; ++corner)
+    {
+        const XMVECTOR at =
+            XMVector3TransformCoord(XMVectorSet((corner & 1U) != 0 ? 1.0F : -1.0F, (corner & 2U) != 0 ? 1.0F : -1.0F,
+                                                (corner & 4U) != 0 ? 1.0F : 0.0F, 1.0F),
+                                    inverse);
+        low = XMVectorMin(low, at);
+        high = XMVectorMax(high, at);
+    }
+    Math::MinMax box;
+    XMStoreFloat3(&box.min, low);
+    XMStoreFloat3(&box.max, high);
+    return box;
+}
+
 void buildLightGrid2D(const SpriteLighting& lighting, Math::Vec2 min, Math::Vec2 max, LightGrid2D& out)
 {
     MEOW2_PROFILE_ZONE();

@@ -169,7 +169,17 @@ TEST_F(LightOccluders2DTest, OnlyA2DScenesSpritesAreLit)
     EXPECT_TRUE(lighting.occluders.empty()) << "nothing casts shadows: nothing built";
     EXPECT_EQ(m_occluders.builds(), 0U);
 
+    environment.bouncedLight = true;
+    environment.bounceIntensity = 0.5F;
+    Scene::setEnvironment(m_scene, environment);
+    Game::gatherSpriteLighting(m_scene, m_occluders, lighting);
+    EXPECT_FLOAT_EQ(lighting.bounce, 0.5F);
+    EXPECT_EQ(lighting.occluders.size(), 1U) << "walls block bounced light too";
+    environment.bouncedLight = false;
+    Scene::setEnvironment(m_scene, environment);
+
     m_scene.registry().get<Scene::Light>(lamp).castShadows = true;
     Game::gatherSpriteLighting(m_scene, m_occluders, lighting);
     EXPECT_EQ(lighting.occluders.size(), 1U);
+    EXPECT_FLOAT_EQ(lighting.bounce, 0.0F);
 }

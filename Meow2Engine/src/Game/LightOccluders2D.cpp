@@ -232,12 +232,17 @@ void gatherSpriteLighting(Scene::Scene& scene, LightOccluders2D& occluders, Rend
     lighting.ambient = environment.ambient;
     lighting.lights.clear();
     lighting.occluders.clear();
+    lighting.bounce = 0.0F;
     if (environment.mode != Scene::SceneMode::TwoD)
     {
         return;
     }
     Renderer::gatherLights2D(scene, lighting.lights);
-    if (std::ranges::any_of(lighting.lights, &Renderer::Light2DDesc::castShadows))
+    if (environment.bouncedLight && environment.bounceIntensity > 0.0F && std::isfinite(environment.bounceIntensity))
+    {
+        lighting.bounce = environment.bounceIntensity;
+    }
+    if (lighting.bounce > 0.0F || std::ranges::any_of(lighting.lights, &Renderer::Light2DDesc::castShadows))
     {
         occluders.gather(scene, lighting.occluders);
     }

@@ -23,3 +23,7 @@ stage = "pixel"
 [[entry]]
 name = "psWire"
 stage = "pixel"
+
+[[entry]]
+name = "psSurface"
+stage = "pixel"

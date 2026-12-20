@@ -139,6 +139,8 @@ TEST_F(DebugDockTest, OffersSpriteViewsIn2DScenes)
     ASSERT_TRUE(m_commands.execute(u"scene.new", {{u"discard"_s, true}, {u"mode"_s, u"3d"_s}}));
     window.tick(0.016F);
     EXPECT_FALSE(dock.findChild<QToolButton*>(u"View.metallic"_s)->isHidden());
+    EXPECT_TRUE(dock.findChild<QToolButton*>(u"View.bounced"_s)->isHidden()) << "only about sprites (#308)";
+    EXPECT_FALSE(m_commands.execute(u"debug.setView", {{u"view"_s, u"bounced"_s}}));
     EXPECT_EQ(dock.findChild<QToolButton*>(u"View.instances"_s)->text(), u"Instances"_s);
     EXPECT_TRUE(dock.findChild<QToolButton*>(u"View.roughness"_s)->isChecked()) << "the choice is back";
     ASSERT_TRUE(m_commands.execute(u"scene.new", {{u"discard"_s, true}, {u"mode"_s, u"2d"_s}}));
