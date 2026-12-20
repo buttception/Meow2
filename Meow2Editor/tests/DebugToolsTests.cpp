@@ -104,6 +104,10 @@ TEST_F(DebugDockTest, ButtonsIssueCommands)
     EXPECT_TRUE(dock.findChild<QToolButton*>(u"View.geometryNormal"_s)->isChecked());
     EXPECT_FALSE(dock.findChild<QToolButton*>(u"View.shaded"_s)->isChecked()) << "one view at a time";
 
+    dock.findChild<QToolButton*>(u"View.geometryNormal"_s)->click();
+    EXPECT_TRUE(dock.findChild<QToolButton*>(u"View.geometryNormal"_s)->isChecked()) << "clicked again: still the view";
+    EXPECT_EQ(debugState(m_commands).value(u"view").toString(), u"geometryNormal"_s);
+
     // A change from elsewhere (an agent) shows at the next refresh, with the view's hint.
     ASSERT_TRUE(m_commands.execute(u"debug.setView", {{u"view"_s, u"overdraw"_s}}));
     window.tick(0.016F);

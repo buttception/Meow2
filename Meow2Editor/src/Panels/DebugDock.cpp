@@ -59,6 +59,7 @@ DebugDock::DebugDock(EditorCommandRegistry& commands, Log::Logger& log, QWidget*
     layout->addWidget(heading(u"VIEW"_s, content));
     QGridLayout* grid = nullptr;
     QLabel* groupLabel = nullptr;
+    auto* viewGroup = new QButtonGroup(this); // one checked at a time, and clicking it again keeps it
     std::string_view group;
     for (const Renderer::DebugViewEntry& entry : Renderer::debugViewEntries())
     {
@@ -76,6 +77,7 @@ DebugDock::DebugDock(EditorCommandRegistry& commands, Log::Logger& log, QWidget*
         auto* button = new QToolButton(content);
         button->setObjectName(u"View."_s + key);
         button->setCheckable(true);
+        viewGroup->addButton(button);
         button->setProperty("debugView", true);
         button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         if (entry.generated)
@@ -152,7 +154,11 @@ void DebugDock::run(const QString& command, const QJsonObject& parameters)
     {
         MEOW2_LOG_WARN(m_log, "{}: {}", command.toStdString(), ran.error());
     }
-    refresh(); // show the result at once, not at the next tick
+    // Show the result at once, not at the next tick, even when nothing changed: the click itself moved a button.
+    if (const Result<QJsonValue> state = m_commands.execute(u"debug.state"_s, {}))
+    {
+        show(state->toObject());
+    }
 }
 
 void DebugDock::refresh()
