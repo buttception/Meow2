@@ -102,7 +102,8 @@ void drawDebugWindow(Renderer::RenderDebug& debug, bool twoD, const UiFonts& fon
     drawViewButtons(state, twoD);
     const Renderer::DebugViewEntry* entry = Renderer::findDebugView(state.view);
     if (const Renderer::DebugViewText text =
-            entry != nullptr ? Renderer::debugViewText(*entry, twoD).value_or({}) : Renderer::DebugViewText{};
+            entry != nullptr ? Renderer::debugViewText(*entry, twoD).value_or(Renderer::DebugViewText{})
+                             : Renderer::DebugViewText{};
         !text.hint.empty())
     {
         ImGui::PushTextWrapPos(0.0F);
