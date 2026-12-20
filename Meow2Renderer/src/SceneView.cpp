@@ -195,6 +195,16 @@ std::vector<Renderer::SpriteQuad> SceneView::gatherSprites(double seconds, const
     return sprites;
 }
 
+const Renderer::SpriteLighting* SceneView::gatherSpriteLighting()
+{
+    if (!Scene::is2D(*m_world))
+    {
+        return nullptr;
+    }
+    Game::gatherSpriteLighting(*m_world, m_lightOccluders, m_spriteLighting);
+    return &m_spriteLighting;
+}
+
 std::vector<GameUi::UiQuad> SceneView::gatherUi(std::uint32_t width, std::uint32_t height)
 {
     std::vector<GameUi::UiQuad> quads;

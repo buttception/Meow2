@@ -386,6 +386,8 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
   - ✅ **PR 1 Lights, tiled rendering and automatic exposure** — #300 / PR #301: the `Light` component (point, spot) in the editor, scripts, MCP and glTF files; tiled light culling for deferred, forward (Forward+) and blended surfaces; exposure from a luminance histogram
   - ✅ **PR 2 Shadow maps with soft penumbras** — #302 / PR #303: spot and point light shadows in one atlas, static casters cached; penumbras that widen with distance (PCSS), for the sun too
   - ✅ **PR 3 Ray-traced shadows** — #304 / PR #305: ray queries on both backends, for the sun and the four lights largest on screen, denoised with AMD's FidelityFX shadow denoiser (owner decision 2026-12-19); the shadow maps stay as the fallback and for forward and blended surfaces; motion vectors in the G-buffer
+  - ✅ **2D lighting and bloom** (owner request 2026-12-20, ahead of DDGI) — #306 / PR #307: lit sprites and tilemaps, point, spot and global 2D lights, soft shadows from colliders, normal maps, emission; bloom for 2D and 3D scenes
+  - **2D global illumination** by radiance cascades
   - **PR 4 DDGI**: our own probe-based indirect light
   - Later: FSR and DLSS behind one upscaler step (approval needed)
 - **More shadows** (cascaded sun shadows with a static cache are in M6, #203): shadow casters through the meshlet path, hardware comparison samplers, virtual shadow maps if needed
@@ -472,3 +474,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-18 — M14: lights and shadows planned as four PRs (owner decisions: tiled deferred and Forward+, automatic exposure, soft penumbras, ray-traced shadows, DDGI; FSR and DLSS later); PR 1 done (#300 / PR #301).
 - 2026-12-19 — M14 PR 2: point and spot shadow maps in one atlas, and penumbras that widen with distance (#302 / PR #303).
 - 2026-12-19 — M14 PR 3: ray-traced shadows with AMD's denoiser, and motion vectors (#304 / PR #305).
+- 2026-12-20 — M14: 2D lighting and bloom ahead of DDGI (owner request, #306 / PR #307); radiance cascades for 2D planned after it.

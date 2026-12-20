@@ -385,6 +385,7 @@ int main(int argc, char** argv)
              {
                  renderer->setEnvironment(world.environment().value_or(Meow2::Scene::Environment{}));
                  renderer->setSprites(world.sprites());
+                 renderer->setSpriteLighting(world.spriteLighting());
                  renderer->resize(*viewport, width, height);
                  renderer->setVisible(*viewport, !window->minimized());
                  renderer->setUi(*viewport, std::move(ui));

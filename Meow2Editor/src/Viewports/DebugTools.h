@@ -30,7 +30,8 @@ struct DebugToolsDeps
 /// @brief The editor viewport's debug tools and the Stats dock's figures, behind commands so the Debug and Stats docks
 ///        and (PR 6) MCP all go the same way.
 ///
-/// - `debug.setView` {view}: a debug view by key (`shaded`, `baseColor`, …, Renderer::debugViewEntries());
+/// - `debug.setView` {view}: a debug view by key (`shaded`, `baseColor`, …, Renderer::debugViewEntries()); a 2D scene
+///   refuses those that say nothing about sprites, and shows shaded when one was chosen before it was opened;
 /// - `debug.setWireframe` {mode}: `off`, `overlay` or `only`;
 /// - `debug.setCulling` {freeze?, showFrustum?}: keep culling with the camera of the moment, and draw that frustum;
 /// - `debug.setGrid` {on}: the ground grid;

@@ -9,6 +9,7 @@
 
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Scene/Camera.h>
+#include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/Light.h>
 
 #include <gtest/gtest.h>
@@ -164,6 +165,20 @@ TEST(LightIcons, ShowKindStateAndReach)
         EXPECT_GE(std::min(a.z, b.z), 0.0F) << "a cone along +Z";
         EXPECT_LE(std::hypot(b.x, b.y), 3.5F + 1e-3F) << "as wide as the outer angle: 7 m x sin 30";
     }
+
+    // In a 2D scene it's a wedge in the plane, along +Y; a global light reaches everywhere, so it has no range.
+    const Meow2::Editor::IconShape flat = Meow2::Editor::lightIconShape(
+        {.type = Scene::LightType::Spot, .range = 7.0F, .innerAngle = 10.0F, .outerAngle = 30.0F}, true);
+    EXPECT_NEAR(farthest(flat), 7.0F, 1e-3F);
+    for (const auto& [a, b] : flat.selectedLines)
+    {
+        EXPECT_EQ(a.z, 0.0F);
+        EXPECT_GE(std::min(a.y, b.y), 0.0F);
+        EXPECT_LE(std::abs(b.x), 3.5F + 1e-3F);
+    }
+    const Meow2::Editor::IconShape global = Meow2::Editor::lightIconShape({.type = Scene::LightType::Global}, true);
+    EXPECT_TRUE(global.selectedLines.empty());
+    EXPECT_FALSE(global.edges.empty());
 }
 
 // #300: light.create makes both kinds, in one undoable step; the Inspector's fields are the Light's.
@@ -213,6 +228,22 @@ TEST_F(EntityIconsTest, LightCommands)
     ASSERT_TRUE(m_commands.execute(u"edit.redo"));
     EXPECT_EQ(lights(), 1U);
     EXPECT_FALSE(create({{u"kind"_s, u"laser"_s}}));
+    EXPECT_FALSE(create({{u"kind"_s, u"global"_s}})) << "a 3D scene has the sky";
+
+    // #306: in a 2D scene they light the plane: as bright as the sprite's own colour, shining down it.
+    Scene::Environment environment;
+    environment.mode = Scene::SceneMode::TwoD;
+    Scene::setEnvironment(scene, environment);
+    const auto flat = create({{u"kind"_s, u"spot"_s}});
+    ASSERT_TRUE(flat);
+    m_world.update(nullptr);
+    const entt::entity lamp = entityOf(flat.value().toObject().value(u"id").toString());
+    EXPECT_NEAR(scene.registry().get<Scene::WorldTransform>(lamp).matrix._22, -1.0F, 1e-5F);
+    EXPECT_FLOAT_EQ(scene.registry().get<Scene::Light>(lamp).intensity, 1.0F);
+    const auto global = create({{u"kind"_s, u"global"_s}});
+    ASSERT_TRUE(global);
+    EXPECT_EQ(scene.registry().get<Scene::Light>(entityOf(global.value().toObject().value(u"id").toString())).type,
+              Scene::LightType::Global);
     EXPECT_FALSE(create({{u"kind"_s, u"point"_s}, {u"parent"_s, u"nonsense"_s}}));
 }
 

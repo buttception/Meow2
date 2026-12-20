@@ -33,20 +33,22 @@ void registerPhysics2DComponents(Scene::ComponentRegistry& registry)
                                field<R>("continuous", [](R& c) -> auto& { return c.continuous; }),
                                field<R>("allowSleep", [](R& c) -> auto& { return c.allowSleep; })}));
     using C = Collider2D;
-    Scene::ComponentDesc collider = component<C>("Collider2D", 2,
-                                                 {field<C>("shape", [](C& c) -> auto& { return c.shape; }),
-                                                  field<C>("offsetX", [](C& c) -> auto& { return c.offsetX; }),
-                                                  field<C>("offsetY", [](C& c) -> auto& { return c.offsetY; }),
-                                                  field<C>("width", [](C& c) -> auto& { return c.width; }),
-                                                  field<C>("height", [](C& c) -> auto& { return c.height; }),
-                                                  field<C>("radius", [](C& c) -> auto& { return c.radius; }),
-                                                  field<C>("density", [](C& c) -> auto& { return c.density; }),
-                                                  field<C>("friction", [](C& c) -> auto& { return c.friction; }),
-                                                  field<C>("restitution", [](C& c) -> auto& { return c.restitution; }),
-                                                  field<C>("sensor", [](C& c) -> auto& { return c.sensor; }),
-                                                  field<C>("oneWay", [](C& c) -> auto& { return c.oneWay; }),
-                                                  field<C>("points", [](C& c) -> auto& { return c.points; }),
-                                                  field<C>("loop", [](C& c) -> auto& { return c.loop; })});
+    Scene::ComponentDesc collider =
+        component<C>("Collider2D", 3,
+                     {field<C>("shape", [](C& c) -> auto& { return c.shape; }),
+                      field<C>("offsetX", [](C& c) -> auto& { return c.offsetX; }),
+                      field<C>("offsetY", [](C& c) -> auto& { return c.offsetY; }),
+                      field<C>("width", [](C& c) -> auto& { return c.width; }),
+                      field<C>("height", [](C& c) -> auto& { return c.height; }),
+                      field<C>("radius", [](C& c) -> auto& { return c.radius; }),
+                      field<C>("density", [](C& c) -> auto& { return c.density; }),
+                      field<C>("friction", [](C& c) -> auto& { return c.friction; }),
+                      field<C>("restitution", [](C& c) -> auto& { return c.restitution; }),
+                      field<C>("sensor", [](C& c) -> auto& { return c.sensor; }),
+                      field<C>("oneWay", [](C& c) -> auto& { return c.oneWay; }),
+                      field<C>("points", [](C& c) -> auto& { return c.points; }),
+                      field<C>("loop", [](C& c) -> auto& { return c.loop; }),
+                      field<C>("blocksLight", [](C& c) -> auto& { return c.blocksLight; })});
     // Version 2 added polygons, chains and tilemap outlines (`points`, `loop`, three shapes). An older build sees one
     // of those as a box of the collider's size.
     collider.migrations.push_back({.from = 1,
@@ -69,6 +71,14 @@ void registerPhysics2DComponents(Scene::ComponentRegistry& registry)
                                        {
                                            shape->second = std::string{"box"};
                                        }
+                                   }});
+    // Version 3 added 2D shadows; an older build has none to block.
+    collider.migrations.push_back({.from = 2,
+                                   .up = [](Scene::FieldTable& table) { table.emplace("blocksLight", true); },
+                                   .down =
+                                       [](Scene::FieldTable& table)
+                                   {
+                                       table.erase("blocksLight");
                                    }});
     registry.add(std::move(collider));
     using J = Joint2D;

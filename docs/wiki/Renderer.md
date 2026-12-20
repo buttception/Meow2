@@ -50,6 +50,8 @@ Window positions, sizes and docking are kept in the config (`renderer.uiLayout`,
 
 Every window but the console is a tab of one panel on the left, the console is along the bottom, and the middle stays clear for the scene; drag tabs anywhere, and the layout is kept.
 
+In a 2D scene only the views that say something about sprites are offered ([Editor](Editor.md)).
+
 **Debug views** (the Debug window's VIEW): triangles, meshlets, instances and materials in their own colours, overdraw as a heat map (layers per pixel: blue 1, green 2, yellow 4, red 8, white 16+), depth, the mesh's and the shading normal, tangents, UVs, mip level (red 0 … magenta 5+), base colour, metallic, roughness, occlusion, emissive, alpha, and lighting only (a white surface), diffuse only and specular only. **Cascades** colours each pixel by the sun's shadow cascade that covers it (red, green, blue, yellow; grey past the last), darker where it's in shadow. **Position** (outlined dotted) shows a texture made only for it: a debug pass, **Position from depth**, rebuilds each pixel's position from depth with the same `positionFromDepth()` deferred lighting uses, and the view shows it as 1 m colour bands (x red, y green, z blue). Lighting never reads that texture (it rebuilds positions itself, without storing them), so the pass runs only while the view is selected; in the render graph it and its texture are dashed. Its raw values are in the Pass view (watch Position from depth). 16-bit floats: about a millimetre near the origin, half a metre 1 km out.
 
 ### Settings

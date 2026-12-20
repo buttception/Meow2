@@ -2,7 +2,8 @@
 /// the Khronos PBR Neutral tone curve, into the swapchain, whose sRGB view encodes the result.
 /// g_push.instance is the heap index of the HDR texture. At the same size it's read texel for texel; when it's smaller (a
 /// lower render scale), g_push.frameBuffer holds the target's size (16 bits each) and g_push.instanceBuffer a linear
-/// sampler, and the image is sampled up to fill the target.
+/// sampler, and the image is sampled up to fill the target. g_push.userData is the glow to add before the curve: its
+/// texture's heap index, and its strength as a 16-bit float in the high half; 0 for none.
 ///
 /// DEBUG_OUTPUT = 1 is Meow2Renderer's debug present (games never build it): g_push.userData 0 shows debug-view
 /// colours as they are (no tone curve), 1 turns an overdraw count into a heat map, 2 shows a position texture as
@@ -57,7 +58,28 @@ float4 psMain(VertexOutput input) : SV_Target
     {
         texel = hdr.Load(int3(input.position.xy, 0));
     }
-    const float3 color = texel.rgb;
+    float3 color = texel.rgb;
+#if !DEBUG_OUTPUT
+    if (g_push.userData != 0)
+    {
+        // The glow of bright parts (Bloom.hlsl), at half the picture's size and blurred: sampled up.
+        const Texture2D<float4> glow = ResourceDescriptorHeap[g_push.userData & 0xFFFF];
+        float2 size = float2(g_push.frameBuffer & 0xFFFF, g_push.frameBuffer >> 16);
+        if (g_push.frameBuffer == 0)
+        {
+            uint width = 0;
+            uint height = 0;
+            hdr.GetDimensions(width, height);
+            size = float2(width, height);
+        }
+        uint glowWidth = 0;
+        uint glowHeight = 0;
+        glow.GetDimensions(glowWidth, glowHeight);
+        const float2 halfGlow = 0.5 / float2(glowWidth, glowHeight);
+        const float2 glowUv = clamp(input.position.xy / size, halfGlow, 1.0 - halfGlow);
+        color += glow.SampleLevel(heapSampler(0), glowUv, 0.0).rgb * f16tof32(g_push.userData >> 16);
+    }
+#endif
 #if DEBUG_OUTPUT
     if (g_push.userData == 2)
     {

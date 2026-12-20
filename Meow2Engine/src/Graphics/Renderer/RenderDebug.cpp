@@ -11,38 +11,49 @@ namespace Meow2::Renderer
 namespace
 {
 constexpr std::array<DebugViewEntry, 24> c_views{{
-    {-1, "shaded", "Shaded", "Scene"},
+    {-1, "shaded", "Shaded", "Scene", false, "", "Shaded"},
     {MEOW2_DEBUG_VIEW_TRIANGLES, "triangles", "Triangles", "Geometry", false, "Drawn through the indirect path."},
     {MEOW2_DEBUG_VIEW_MESHLETS, "meshlets", "Meshlets", "Geometry", false,
      "A colour per meshlet. Grey: drawn by the indirect path (meshlets off, or no mesh shaders)."},
-    {MEOW2_DEBUG_VIEW_INSTANCES, "instances", "Instances", "Geometry"},
-    {MEOW2_DEBUG_VIEW_MATERIALS, "materials", "Materials", "Geometry"},
+    {MEOW2_DEBUG_VIEW_INSTANCES, "instances", "Instances", "Geometry", false, "", "Sprites",
+     "A colour per entity; a whole tilemap is one."},
+    {MEOW2_DEBUG_VIEW_MATERIALS, "materials", "Materials", "Geometry", false, "", "Textures", "A colour per texture."},
     {MEOW2_DEBUG_VIEW_OVERDRAW, "overdraw", "Overdraw", "Geometry", false,
-     "Layers per pixel: blue 1, green 2, yellow 4, red 8, white 16+."},
+     "Layers per pixel: blue 1, green 2, yellow 4, red 8, white 16+.", "Overdraw",
+     "Sprites per pixel, see-through parts too: blue 1, green 2, yellow 4, red 8, white 16+."},
     {MEOW2_DEBUG_VIEW_DEPTH, "depth", "Depth", "Geometry"},
     {MEOW2_DEBUG_VIEW_POSITION, "position", "Position", "Geometry", true,
      "Each pixel's position rebuilt from depth, as deferred lighting does, in 1 m bands (x red, y green, z blue). "
      "Made by a debug-only pass (dashed in the render graph): lighting never stores positions."},
     {MEOW2_DEBUG_VIEW_GEOMETRY_NORMAL, "geometryNormal", "Geometry normal", "Surface"},
-    {MEOW2_DEBUG_VIEW_SHADING_NORMAL, "shadingNormal", "Shading normal", "Surface"},
+    {MEOW2_DEBUG_VIEW_SHADING_NORMAL, "shadingNormal", "Shading normal", "Surface", false, "", "Normals",
+     "From the normal map of lit sprites: pale blue is flat, or has none."},
     {MEOW2_DEBUG_VIEW_TANGENT, "tangent", "Tangent", "Surface"},
-    {MEOW2_DEBUG_VIEW_UV, "uv", "UV", "Surface"},
+    {MEOW2_DEBUG_VIEW_UV, "uv", "UV", "Surface", false, "", "UV",
+     "Where in its texture each pixel comes from: red to the right, green down."},
     {MEOW2_DEBUG_VIEW_MIP_LEVEL, "mipLevel", "Mip level", "Surface", false,
+     "Mip 0 red, 1 yellow, 2 green, 3 cyan, 4 blue, 5+ magenta.", "Mip level",
      "Mip 0 red, 1 yellow, 2 green, 3 cyan, 4 blue, 5+ magenta."},
-    {MEOW2_DEBUG_VIEW_BASE_COLOR, "baseColor", "Base colour", "Material"},
+    {MEOW2_DEBUG_VIEW_BASE_COLOR, "baseColor", "Base colour", "Material", false, "", "Base colour",
+     "Texture and tint, without light or glow."},
     {MEOW2_DEBUG_VIEW_METALLIC, "metallic", "Metallic", "Material"},
     {MEOW2_DEBUG_VIEW_ROUGHNESS, "roughness", "Roughness", "Material"},
     {MEOW2_DEBUG_VIEW_OCCLUSION, "occlusion", "Occlusion", "Material"},
-    {MEOW2_DEBUG_VIEW_EMISSIVE, "emissive", "Emissive", "Material"},
-    {MEOW2_DEBUG_VIEW_ALPHA, "alpha", "Alpha", "Material"},
-    {MEOW2_DEBUG_VIEW_LIGHTING, "lighting", "Lighting only", "Lighting"},
+    {MEOW2_DEBUG_VIEW_EMISSIVE, "emissive", "Emissive", "Material", false, "", "Emission",
+     "What glows, without light."},
+    {MEOW2_DEBUG_VIEW_ALPHA, "alpha", "Alpha", "Material", false, "", "Alpha",
+     "Opacity: white is solid, grey see-through."},
+    {MEOW2_DEBUG_VIEW_LIGHTING, "lighting", "Lighting only", "Lighting", false, "", "Lighting only",
+     "The light on white sprites: ambient, lights, shadows, normal maps. White: full brightness or more, or not lit."},
     {MEOW2_DEBUG_VIEW_DIFFUSE, "diffuse", "Diffuse only", "Lighting"},
     {MEOW2_DEBUG_VIEW_SPECULAR, "specular", "Specular only", "Lighting"},
     {MEOW2_DEBUG_VIEW_CASCADES, "cascades", "Cascades", "Lighting", false,
      "The sun's shadow cascades, nearest first: red, green, blue, yellow; grey past the last. Darker where in "
      "shadow."},
     {MEOW2_DEBUG_VIEW_LIGHTS, "lights", "Lights per pixel", "Lighting", false,
-     "Point and spot lights worked out at each pixel: grey 0, blue 1, green 8, yellow 16, red 24 or more."},
+     "Point and spot lights worked out at each pixel: grey 0, blue 1, green 8, yellow 16, red 24 or more.",
+     "Lights per pixel",
+     "Point and spot lights whose range covers each pixel: grey 0, blue 1, green 8, yellow 16, red 24 or more."},
 }};
 
 constexpr std::array<std::string_view, 3> c_wireframeNames{"off", "overlay", "only"};
@@ -63,6 +74,25 @@ std::optional<WireframeMode> wireframeModeFromName(std::string_view name)
         }
     }
     return std::nullopt;
+}
+
+std::optional<DebugViewText> debugViewText(const DebugViewEntry& entry, bool twoD)
+{
+    if (!twoD)
+    {
+        return DebugViewText{.label = entry.label, .hint = entry.hint};
+    }
+    if (entry.spriteLabel.empty())
+    {
+        return std::nullopt;
+    }
+    return DebugViewText{.label = entry.spriteLabel, .hint = entry.spriteHint};
+}
+
+int offeredDebugView(int view, bool twoD)
+{
+    const DebugViewEntry* entry = findDebugView(view);
+    return entry != nullptr && debugViewText(*entry, twoD) ? view : -1;
 }
 
 std::span<const DebugViewEntry> debugViewEntries()
@@ -242,6 +272,30 @@ std::optional<Shader::FrameConstants> RenderDebug::frozenCamera() const
 Math::Color RenderDebug::clearColor(const Math::Color& normal) const
 {
     return active() ? Math::Color{.r = 0.0F, .g = 0.0F, .b = 0.0F, .a = 1.0F} : normal;
+}
+
+void RenderDebug::addSprites(SpritePass& pass, RenderGraph& graph, const SpritePassInputs& inputs) const
+{
+    if (!active() || m_scene.failed) // failed: the scene is drawn as usual too
+    {
+        pass.addPass(graph, inputs.frameSlot, inputs.viewProjection, inputs.sprites, 1.0F, inputs.color,
+                     inputs.colorTexture, inputs.depth, inputs.depthTexture, inputs.lighting);
+        return;
+    }
+    // The wireframe alone (view -1), and views about meshes, show no sprites.
+    const DebugViewEntry* entry = m_state.view >= 0 ? findDebugView(m_state.view) : nullptr;
+    if (entry != nullptr && !entry->spriteLabel.empty())
+    {
+        pass.addDebugPass(graph, inputs, static_cast<std::uint32_t>(m_state.view));
+    }
+}
+
+void RenderDebug::addSpriteOverlays(SpritePass& pass, RenderGraph& graph, const SpritePassInputs& inputs) const
+{
+    if (m_state.wireframe != WireframeMode::Off && !m_scene.failed)
+    {
+        pass.addWirePass(graph, inputs);
+    }
 }
 
 void RenderDebug::addOverlays(RenderGraph& graph, GpuScene& scene, GraphResource color, Rhi::TextureHandle texture,

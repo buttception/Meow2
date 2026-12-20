@@ -275,6 +275,11 @@ void GameRenderer::setHasSelection(bool any)
     m_hasSelection = any;
 }
 
+void GameRenderer::setSpriteLighting(const Renderer::SpriteLighting& lighting)
+{
+    m_spriteLighting = lighting;
+}
+
 void GameRenderer::setSprites(const Renderer::SpriteList& sprites)
 {
     m_sprites = sprites; // the tilemaps are shared, only the separate sprites are copied
@@ -551,6 +556,7 @@ void GameRenderer::setEnvironment(const Scene::Environment& environment)
         }
     }
     m_autoExposure = adapt ? std::optional{Renderer::autoExposureSettings(environment)} : std::nullopt;
+    m_bloom = Renderer::bloomSettings(environment);
     m_scene->setLighting({.sunDirection = m_sunDirection,
                           .sunColor = environment.sunColor,
                           .sunIntensity = m_sunIntensity,
@@ -972,26 +978,62 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             Renderer::sortSprites(m_sortedSprites, camera.transform.position, forward);
         };
         const bool anySprites = Renderer::spriteQuadCount(m_sprites) > 0;
+        const auto spriteInputs = [&]
+        {
+            return Renderer::SpritePassInputs{.frameSlot = slot,
+                                              .viewProjection = matrices.viewProjection,
+                                              .sprites = m_sortedSprites,
+                                              .color = hdr,
+                                              .colorTexture = viewport.color,
+                                              .depth = m_scene->depthResource(viewport.view),
+                                              .depthTexture = viewport.depth,
+                                              .lighting = m_twoD ? &m_spriteLighting : nullptr};
+        };
         const auto drawSprites = [&]
         {
             if (!anySprites)
             {
                 return;
             }
-            // Tested against the scene's depth, so 3D in front hides them. Unlit, so the exposure
-            // doesn't touch them: they show at their texture's colour.
+            // Tested against the scene's depth, so 3D in front hides them. The exposure doesn't touch them: they
+            // show at their texture's colour, or in a 2D scene as its lights light that.
             sortSpritesForView();
+            if (debugging)
+            {
+                m_debug->addSprites(*m_spritePass, graph, spriteInputs());
+                return;
+            }
             m_spritePass->addPass(graph, slot, matrices.viewProjection, m_sortedSprites, 1.0F, hdr, viewport.color,
-                                  m_scene->depthResource(viewport.view), viewport.depth);
+                                  m_scene->depthResource(viewport.view), viewport.depth,
+                                  m_twoD ? &m_spriteLighting : nullptr);
+        };
+        // The glow of the scene and its sprites alone: what's drawn over them later (the grid, gizmos, outlines)
+        // doesn't glow. Not with a debug view, whose colours aren't brightness.
+        std::optional<Renderer::BloomInput> bloom;
+        const auto addBloom = [&]
+        {
+            if (!m_bloom || (debugging && m_debug->active()))
+            {
+                return;
+            }
+            if (!viewport.bloom)
+            {
+                viewport.bloom = std::make_unique<Renderer::Bloom>(
+                    *m_device, *m_pipelines, shaderId("01a1b5e2-3c24-8000-80a4-7b19d2e6c065"), m_deps.log);
+            }
+            bloom = viewport.bloom->addPasses(graph, hdr, viewport.color, viewport.sceneWidth, viewport.sceneHeight,
+                                              *m_bloom);
         };
         if (!debugging)
         {
             drawSprites();
+            addBloom();
         }
         std::optional<Renderer::GraphResource> position; // the Position view's texture, shown instead of the scene
         if (debugging)
         {
-            if (m_gridOn)
+            // Not under the overdraw's heat map, which would count its lines as layers.
+            if (m_gridOn && m_debug->state().view != static_cast<int>(MEOW2_DEBUG_VIEW_OVERDRAW))
             {
                 // A 2D scene's grid is the XY plane it plays in (the ground would be edge-on from the front), with
                 // cells following an orthographic view's height, which is what sets how much of it shows.
@@ -1008,7 +1050,12 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                                   viewport.depth, viewport.sceneWidth, viewport.sceneHeight, plane, scale);
             }
             drawSprites();
+            addBloom();
             m_debug->addOverlays(graph, *m_scene, hdr, viewport.color, viewport.depth, slot, viewport.view);
+            if (anySprites)
+            {
+                m_debug->addSpriteOverlays(*m_spritePass, graph, spriteInputs());
+            }
             if (m_debug->state().view == static_cast<int>(MEOW2_DEBUG_VIEW_POSITION))
             {
                 if (!m_positionView)
@@ -1181,7 +1228,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             Renderer::ToneMapPass* toneMap = presented ? nullptr : toneMapFor(viewport.swapchain->format());
             if (toneMap != nullptr)
             {
-                toneMap->addPass(graph, hdr, viewport.color, *viewport.swapchain, device);
+                toneMap->addPass(graph, hdr, viewport.color, *viewport.swapchain, device, bloom);
             }
             if (!viewport.ui.empty())
             {
@@ -1198,7 +1245,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             Renderer::ToneMapPass* toneMap = presented ? nullptr : toneMapFor(Renderer::OffscreenTarget::format());
             if (toneMap != nullptr)
             {
-                toneMap->addPass(graph, hdr, viewport.color, target, viewport.offscreen->texture(), device);
+                toneMap->addPass(graph, hdr, viewport.color, target, viewport.offscreen->texture(), device, bloom);
             }
             if (!viewport.ui.empty())
             {

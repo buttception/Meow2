@@ -258,6 +258,13 @@ StatsActions drawStatsWindow(const StatsInfo& info, const UiFonts& fonts, SunCon
         ImGui::SliderFloat("INTENSITY", &sun->intensity, 0.1F, 20.0F, "%.1f", ImGuiSliderFlags_Logarithmic);
         ImGui::SliderFloat("EXPOSURE", &sun->exposure, 0.1F, 8.0F, "%.2f", ImGuiSliderFlags_Logarithmic);
         ImGui::Checkbox("AUTO EXPOSURE", &sun->environment.autoExposure);
+        ImGui::Checkbox("BLOOM", &sun->environment.bloom);
+        if (sun->environment.bloom)
+        {
+            ImGui::SliderFloat("GLOW", &sun->environment.bloomIntensity, 0.0F, 3.0F, "%.2f");
+            ImGui::SliderFloat("THRESHOLD", &sun->environment.bloomThreshold, 0.0F, 4.0F, "%.2f");
+            ImGui::SliderFloat("SPREAD", &sun->environment.bloomSpread, 0.0F, 1.0F, "%.2f");
+        }
     }
 
     // Section headers stay grey: ImGui gives them the colour of selected rows, which the theme makes red.

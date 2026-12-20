@@ -4,8 +4,10 @@
 #include "Editing/LightIcons.h"
 
 #include <Meow2/Math/Scalar.h>
+#include <Meow2/Scene/Environment.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <utility>
@@ -51,13 +53,62 @@ void addCone(Lines& lines, float range, float degrees, bool sides)
         }
     }
 }
+
+/// @brief A 2D spot's wedge in the plane: the arc it reaches and, for `sides`, its two edges.
+void addWedge(Lines& lines, float range, float degrees, bool sides)
+{
+    const float half = Math::toRadians(std::clamp(degrees, 0.0F, 180.0F));
+    const auto at = [range](float angle)
+    {
+        return Math::Vec3{range * std::sin(angle), range * std::cos(angle), 0.0F};
+    };
+    constexpr int c_segments = 32;
+    for (int i = 0; i < c_segments; ++i)
+    {
+        const auto angle = [half](int step)
+        {
+            return half * (2.0F * static_cast<float>(step) / static_cast<float>(c_segments) - 1.0F);
+        };
+        lines.emplace_back(at(angle(i)), at(angle(i + 1)));
+    }
+    if (sides)
+    {
+        lines.emplace_back(Math::Vec3{}, at(-half));
+        lines.emplace_back(Math::Vec3{}, at(half));
+    }
+}
 } // namespace
 
-IconShape lightIconShape(const Scene::Light& light)
+IconShape lightIconShape(const Scene::Light& light, bool twoD)
 {
     IconShape shape;
     const float range = std::isfinite(light.range) ? std::max(light.range, 0.0F) : 0.0F;
-    if (light.type == Scene::LightType::Spot)
+    if (light.type == Scene::LightType::Global)
+    {
+        // A sun: a ring with eight rays in the plane. It reaches everywhere, so there's no range to show.
+        addCircle(shape.edges, 16, [](float c, float s) { return Math::Vec3{0.22F * c, 0.22F * s, 0.0F}; });
+        for (int i = 0; i < 8; ++i)
+        {
+            const float angle = std::numbers::pi_v<float> * 0.25F * static_cast<float>(i);
+            const float c = std::cos(angle);
+            const float s = std::sin(angle);
+            shape.edges.emplace_back(Math::Vec3{0.32F * c, 0.32F * s, 0.0F}, Math::Vec3{0.5F * c, 0.5F * s, 0.0F});
+        }
+    }
+    else if (twoD && light.type == Scene::LightType::Spot)
+    {
+        // A lampshade from the side, opening along +Y.
+        const std::array<Math::Vec3, 4> shade{Math::Vec3{-0.12F, -0.35F, 0.0F}, Math::Vec3{0.12F, -0.35F, 0.0F},
+                                              Math::Vec3{0.4F, 0.2F, 0.0F}, Math::Vec3{-0.4F, 0.2F, 0.0F}};
+        for (std::size_t i = 0; i < shade.size(); ++i)
+        {
+            shape.edges.emplace_back(shade[i], shade[(i + 1) % shade.size()]);
+        }
+        shape.edges.emplace_back(Math::Vec3{0.0F, 0.2F, 0.0F}, Math::Vec3{0.0F, 0.6F, 0.0F}); // the way it shines
+        addWedge(shape.selectedLines, range, light.outerAngle, true);
+        addWedge(shape.selectedLines, range, std::min(light.innerAngle, light.outerAngle), false);
+    }
+    else if (light.type == Scene::LightType::Spot)
     {
         // A lampshade: narrow at the light, opening the way it shines.
         constexpr float c_back = 0.12F;
@@ -90,10 +141,13 @@ IconShape lightIconShape(const Scene::Light& light)
         }
         addCircle(shape.selectedLines, 64,
                   [range](float c, float s) { return Math::Vec3{range * c, range * s, 0.0F}; });
-        addCircle(shape.selectedLines, 64,
-                  [range](float c, float s) { return Math::Vec3{range * c, 0.0F, range * s}; });
-        addCircle(shape.selectedLines, 64,
-                  [range](float c, float s) { return Math::Vec3{0.0F, range * c, range * s}; });
+        if (!twoD)
+        {
+            addCircle(shape.selectedLines, 64,
+                      [range](float c, float s) { return Math::Vec3{range * c, 0.0F, range * s}; });
+            addCircle(shape.selectedLines, 64,
+                      [range](float c, float s) { return Math::Vec3{0.0F, range * c, range * s}; });
+        }
     }
     if (light.enabled)
     {
@@ -115,6 +169,6 @@ void registerLightIcon(EntityIcons& icons)
 {
     icons.add<Scene::Light>("Light",
                             [](Scene::Scene& scene, entt::entity entity, const IconContext&) -> std::optional<IconShape>
-                            { return lightIconShape(scene.registry().get<Scene::Light>(entity)); });
+                            { return lightIconShape(scene.registry().get<Scene::Light>(entity), Scene::is2D(scene)); });
 }
 } // namespace Meow2::Editor

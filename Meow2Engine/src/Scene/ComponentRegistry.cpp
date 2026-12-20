@@ -307,7 +307,7 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Camera>("farZ", [](Camera& c) -> auto& { return c.lens.farZ; }),
          field<Camera>("main", [](Camera& c) -> auto& { return c.main; })}));
     ComponentDesc lightDesc =
-        component<Light>("Light", 2,
+        component<Light>("Light", 3,
                          {field<Light>("type", [](Light& c) -> auto& { return c.type; }),
                           field<Light>("color", [](Light& c) -> auto& { return c.color; }),
                           field<Light>("intensity", [](Light& c) -> auto& { return c.intensity; }),
@@ -316,7 +316,10 @@ void registerSceneComponents(ComponentRegistry& registry)
                           field<Light>("outerAngle", [](Light& c) -> auto& { return c.outerAngle; }),
                           field<Light>("enabled", [](Light& c) -> auto& { return c.enabled; }),
                           field<Light>("castShadows", [](Light& c) -> auto& { return c.castShadows; }),
-                          field<Light>("size", [](Light& c) -> auto& { return c.size; })});
+                          field<Light>("size", [](Light& c) -> auto& { return c.size; }),
+                          field<Light>("limitLayers", [](Light& c) -> auto& { return c.limitLayers; }),
+                          field<Light>("firstLayer", [](Light& c) -> auto& { return c.firstLayer; }),
+                          field<Light>("lastLayer", [](Light& c) -> auto& { return c.lastLayer; })});
     // Version 2 added shadows, off in older files so they look as they did; an older build drops them.
     lightDesc.migrations.push_back({.from = 1,
                                     .up =
@@ -331,11 +334,34 @@ void registerSceneComponents(ComponentRegistry& registry)
                                         table.erase("castShadows");
                                         table.erase("size");
                                     }});
+    // Version 3 added 2D lighting: global lights and sorting layers. An older build sees a global light as a point
+    // light that's off, since it would otherwise light 3D things around it.
+    lightDesc.migrations.push_back({.from = 2,
+                                    .up =
+                                        [](FieldTable& table)
+                                    {
+                                        table.emplace("limitLayers", false);
+                                        table.emplace("firstLayer", std::int64_t{0});
+                                        table.emplace("lastLayer", std::int64_t{0});
+                                    },
+                                    .down =
+                                        [](FieldTable& table)
+                                    {
+                                        table.erase("limitLayers");
+                                        table.erase("firstLayer");
+                                        table.erase("lastLayer");
+                                        const auto type = table.find("type");
+                                        if (type != table.end() && type->second == FieldValue{std::string{"global"}})
+                                        {
+                                            type->second = std::string{"point"};
+                                            table.insert_or_assign("enabled", false);
+                                        }
+                                    }});
     registry.add(std::move(lightDesc));
     // A scene setting (in the registry's context, Environment.h), described here like a component so files, the
     // Scene settings dock and agents read and write its fields the same way.
     ComponentDesc environmentDesc = component<Environment>(
-        "Environment", 5,
+        "Environment", 6,
         {field<Environment>("sunElevation", [](Environment& c) -> auto& { return c.sunElevation; }),
          field<Environment>("sunAzimuth", [](Environment& c) -> auto& { return c.sunAzimuth; }),
          field<Environment>("sunColor", [](Environment& c) -> auto& { return c.sunColor; }),
@@ -349,7 +375,12 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Environment>("autoExposureToLight", [](Environment& c) -> auto& { return c.autoExposureToLight; }),
          field<Environment>("autoExposureToDark", [](Environment& c) -> auto& { return c.autoExposureToDark; }),
          field<Environment>("sunSize", [](Environment& c) -> auto& { return c.sunSize; }),
-         field<Environment>("rayTracedShadows", [](Environment& c) -> auto& { return c.rayTracedShadows; })});
+         field<Environment>("rayTracedShadows", [](Environment& c) -> auto& { return c.rayTracedShadows; }),
+         field<Environment>("ambient", [](Environment& c) -> auto& { return c.ambient; }),
+         field<Environment>("bloom", [](Environment& c) -> auto& { return c.bloom; }),
+         field<Environment>("bloomIntensity", [](Environment& c) -> auto& { return c.bloomIntensity; }),
+         field<Environment>("bloomThreshold", [](Environment& c) -> auto& { return c.bloomThreshold; }),
+         field<Environment>("bloomSpread", [](Environment& c) -> auto& { return c.bloomSpread; })});
     // Version 2 added 2D scenes (`mode`, `background`): an older file is a 3D scene; an older build drops them, and
     // sees a 2D scene as a 3D one.
     environmentDesc.migrations.push_back({.from = 1,
@@ -403,6 +434,27 @@ void registerSceneComponents(ComponentRegistry& registry)
                                           {
                                               table.erase("rayTracedShadows");
                                           }});
+    // Version 6 added 2D ambient light (white: lit sprites look as unlit ones) and bloom, off in older files.
+    environmentDesc.migrations.push_back(
+        {.from = 5,
+         .up =
+             [](FieldTable& table)
+         {
+             const Environment defaults{};
+             table.emplace("ambient", std::vector<double>{1.0, 1.0, 1.0, 1.0});
+             table.emplace("bloom", false);
+             table.emplace("bloomIntensity", Detail::floatToDouble(defaults.bloomIntensity));
+             table.emplace("bloomThreshold", Detail::floatToDouble(defaults.bloomThreshold));
+             table.emplace("bloomSpread", Detail::floatToDouble(defaults.bloomSpread));
+         },
+         .down =
+             [](FieldTable& table)
+         {
+             for (const char* name : {"ambient", "bloom", "bloomIntensity", "bloomThreshold", "bloomSpread"})
+             {
+                 table.erase(name);
+             }
+         }});
     environmentDesc.setting = true;
     environmentDesc.settingOf = [](Scene& scene) -> void*
     {

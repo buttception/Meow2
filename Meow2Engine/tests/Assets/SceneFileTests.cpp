@@ -18,6 +18,7 @@
 #include <memory_resource>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -188,7 +189,7 @@ TEST_F(SceneFileTest, EntitiesSortedAndOneBlockEach)
     }
     ASSERT_EQ(ids.size(), 2U);
     EXPECT_TRUE(std::ranges::is_sorted(ids)) << "IDs grow with creation time, so the text sorts the same way";
-    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 5\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
+    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 6\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
               std::string::npos)
         << text;
     EXPECT_NE(text.find("[entity.LocalTransform]\nposition = [1.5, 0.0, 0.25]\nrotation = [0.0, 0.0, 0.0, 1.0]\n"
@@ -395,7 +396,7 @@ TEST_F(SceneFileTest, TwoDSceneSetting)
     Scene::setEnvironment(*original.scene, environment);
     const std::string text = write(original);
     EXPECT_NE(text.find("mode = \"2d\""), std::string::npos) << text;
-    EXPECT_NE(text.find("Environment = 5"), std::string::npos) << text;
+    EXPECT_NE(text.find("Environment = 6"), std::string::npos) << text;
 
     const std::unique_ptr<World> loaded = load(text);
     EXPECT_TRUE(Scene::is2D(*loaded->scene));
@@ -421,11 +422,17 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
                                                                         .outerAngle = 35.0F,
                                                                         .enabled = false,
                                                                         .castShadows = true,
-                                                                        .size = 0.25F});
+                                                                        .size = 0.25F,
+                                                                        .limitLayers = true,
+                                                                        .firstLayer = -3,
+                                                                        .lastLayer = 4});
     const EntityId id = original.scene->idOf(lamp);
     Scene::Environment environment;
     environment.autoExposure = true;
     environment.autoExposureMax = 4.0F;
+    environment.bloom = true;
+    environment.bloomThreshold = 1.5F;
+    environment.ambient = {0.0F, 0.0F, 0.25F, 1.0F};
     environment.sunSize = 2.0F;
     environment.rayTracedShadows = true;
     Scene::setEnvironment(*original.scene, environment);
@@ -445,7 +452,13 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     EXPECT_FALSE(light.enabled);
     EXPECT_TRUE(light.castShadows);
     EXPECT_FLOAT_EQ(light.size, 0.25F);
+    EXPECT_TRUE(light.limitLayers);
+    EXPECT_EQ(light.firstLayer, -3);
+    EXPECT_EQ(light.lastLayer, 4);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).sunSize, 2.0F);
+    EXPECT_TRUE(Scene::environment(*loaded->scene).bloom);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).bloomThreshold, 1.5F);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).ambient.b, 0.25F);
     EXPECT_TRUE(Scene::environment(*loaded->scene).rayTracedShadows);
     EXPECT_TRUE(Scene::environment(*loaded->scene).autoExposure);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).autoExposureMax, 4.0F);
@@ -473,8 +486,16 @@ TEST_F(SceneFileTest, OldLightsCastNoShadowsAndTheSunStaysSharp)
         ASSERT_NE(at, std::string::npos) << from << " in\n" << text;
         text.replace(at, from.size(), to);
     };
-    replace("Environment = 5", "Environment = 3");
-    replace("Light = 2", "Light = 1");
+    replace("Environment = 6", "Environment = 3");
+    replace("Light = 3", "Light = 1");
+    // Every line of a field that came later, whatever its value.
+    for (const std::string_view field : {"limitLayers", "firstLayer", "lastLayer", "ambient", "bloom", "bloomIntensity",
+                                         "bloomThreshold", "bloomSpread"})
+    {
+        const std::size_t at = text.find(std::format("\n{} = ", field));
+        ASSERT_NE(at, std::string::npos) << field;
+        text.erase(at, text.find('\n', at + 1) - at);
+    }
     replace("castShadows = false\n", "");
     replace("size = 0.05\n", "");
     replace("sunSize = 0.0\n", "");
@@ -489,6 +510,16 @@ TEST_F(SceneFileTest, OldLightsCastNoShadowsAndTheSunStaysSharp)
     EXPECT_FLOAT_EQ(light.size, 0.05F);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).sunElevation, 40.0F);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).sunSize, 0.0F);
+}
+
+// #306: a 2D scene from before 2D lights looks as it did: its sprites aren't lit, and nothing glows.
+TEST_F(SceneFileTest, OlderScenesAreNotLitAndDoNotGlow)
+{
+    const std::unique_ptr<World> old = load("format = \"meow2.scene\"\nversion = 1\n[components]\nEnvironment = 5\n"
+                                            "[settings.Environment]\nmode = \"2d\"\n");
+    const Scene::Environment environment = Scene::environment(*old->scene);
+    EXPECT_FALSE(environment.bloom);
+    EXPECT_FLOAT_EQ(environment.ambient.r, 1.0F);
 }
 
 // #304: a scene from before ray-traced shadows opens with the shadow maps it was made with.

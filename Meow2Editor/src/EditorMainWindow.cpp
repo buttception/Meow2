@@ -969,6 +969,7 @@ void EditorMainWindow::createMenusAndToolbar()
     QMenu* createLight = edit->addMenu(u"Create light"_s);
     createLight->addAction(addCommandAction(u"Point light"_s, u"light.create"_s, {{u"kind"_s, u"point"_s}}));
     createLight->addAction(addCommandAction(u"Spot light"_s, u"light.create"_s, {{u"kind"_s, u"spot"_s}}));
+    createLight->addAction(addCommandAction(u"Global light (2D)"_s, u"light.create"_s, {{u"kind"_s, u"global"_s}}));
     // Game UI: elements go under the scene's first canvas, which is made when there's none (ui.create).
     QMenu* createUi = edit->addMenu(u"Create UI"_s);
     for (const auto& [label, kind] :

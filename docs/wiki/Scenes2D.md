@@ -44,6 +44,7 @@ Every sprite has a depth: its entity's Z (+Z is farther from the default camera)
   A layer is drawn at its place plus `(camera − (cameraX, cameraY)) × (1 − factor)`. The **game viewport** and Meow2Renderer apply it; the **editor viewport** shows layers where they were placed, so you can select, move and paint them. The nearest `Parallax2D` above a sprite wins (layers don't stack), only X and Y move, and the drawing order is unchanged: keep backgrounds on low sorting layers. It's only drawing: colliders in a layer don't move with it, so keep physics out of parallax layers. The `ParallaxLayers2D` test scene shows a sky, mountains, hills, the level and a foreground.
 - **Camera depth:** with a perspective camera, its distance from the plane and its field of view set how much of the plane at Z = 0 it shows: 2 d tan(fov / 2) high at distance d. A camera 10 m back with a 60° field of view shows about 11.5 m.
 - **Rendering:** the background colour is drawn instead of the sky, as chosen: the exposure only multiplies light. 3D meshes in a 2D scene are still drawn (lit by the sun); sprites draw over them in their own order.
+- **Lighting:** sprites and tilemaps that are `lit` are drawn by the scene's lights and ambient light, with shadows from colliders ([2D lighting](Lights2D.md)).
 - **Physics:** `RigidBody2D` and `Collider2D` components, joints and characters (below) are built into a Box2D world when Play starts and stepped with the 3D one; Stop puts the scene back. The selection's Collider2D shapes are drawn as green outlines.
 
 ## 2D physics components
@@ -85,6 +86,7 @@ The local test project (`F:/Meow2/TestProject`, `Scenes/2D/`) has a scene for ea
 | `Platformer2D` | tiled ground, a brick wall, one-way wooden platforms, a stone ramp, crates, bouncing balls, spinning coins (sensors) and the pixel hero (a capsule with fixed rotation); press Play |
 | `Tilemap2D` | one 24 × 12 Tilemap with its tilemap collider: walls, grass, a stone shelf, a stepped pyramid, a block with a hole (its own outline; a ball sits inside), two ice cells touching only at a corner (separate outlines); crates, balls and the hero to drop on it. Play builds 6 outlines and 11 bodies |
 | `Character2D` | Platformer2D with the hero as a `CharacterController2D` (A, D and Space in Play), a crate swinging on a rope from the sky, one hinged at its corner, and two crates welded together |
+| `Lighting2D` | a dark brick room lit by three torches, glowing crystals and a moonbeam: shadows from the tilemap, the hero and a crate, normal maps, emission and bloom ([2D lighting](Lights2D.md)) |
 | `ParallaxLayers2D` | an orthographic camera over a level, behind it a sky that stays still (factor 0), mountains (0.2) and hills (0.5) repeating across, and a foreground (1.5) in front; the game viewport scrolls them at their speeds, the editor viewport shows them as placed |
 
 ## How it works

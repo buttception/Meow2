@@ -8,6 +8,7 @@
 //   turns their counts into mesh dispatches; asMain culls each meshlet against the frustum and by its normal cone, and
 //   msMain draws the ones left.
 #include "Common.hlsli"
+#include "DebugColors.hlsli"
 #include "Lighting.hlsli" // shading, shared with Deferred.hlsl
 
 #ifndef GBUFFER
@@ -532,15 +533,6 @@ float4 sampleMaterial(uint texture, uint sampler, float2 uv, float4 fallback)
     return image.Sample(heapSampler(NonUniformResourceIndex(sampler)), uv);
 }
 
-#if DEBUG_VIEW == 1
-/// A colour from a number, so neighbouring numbers differ (triangles, instances, materials).
-float3 hashColor(uint value)
-{
-    const uint hash = (value + 1u) * 2654435761u;
-    return float3(hash & 255, (hash >> 8) & 255, (hash >> 16) & 255) / 255.0;
-}
-#endif
-
 /// The sun's shadow casters (depth only, no colour target): only alpha-masked materials need a pixel shader, to cut out
 /// what their alpha says is empty, so leaves and fences cast the shadow of their shape, not of their quads.
 void psShadow(VertexOutput input)
@@ -584,7 +576,7 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
 {
 #if DEBUG_VIEW == 2
     // The wireframe overlay (a line-fill pipeline): every edge in the bright accent, whatever the material.
-    return float4(1.0, 0.353, 0.4, 1.0);
+    return float4(c_wireColor, 1.0);
 #endif
     const FrameConstants frame = frameConstants();
 
@@ -739,12 +731,9 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
         {
             if (mipLevel < 0.0)
             {
-                return float4(0.25, 0.25, 0.25, 1.0); // no texture
+                return float4(c_noneColor, 1.0); // no texture
             }
-            const float3 colors[6] = {float3(1, 0, 0), float3(1, 1, 0), float3(0, 1, 0), float3(0, 1, 1), float3(0, 0, 1),
-                                      float3(1, 0, 1)};
-            const uint level = min(uint(mipLevel), 4u);
-            return float4(lerp(colors[level], colors[level + 1], frac(mipLevel)), 1.0);
+            return float4(mipColor(mipLevel), 1.0);
         }
         case MEOW2_DEBUG_VIEW_BASE_COLOR:
             return float4(baseColor.rgb, 1.0);
@@ -788,14 +777,7 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
                     count += countbits(lightMask(frame, surface.pixel, word, first, last));
                 }
             }
-            // Grey for none, then blue (1) through green (8) and yellow to red (24 or more).
-            const float3 steps[4] = {float3(0.1, 0.3, 1.0), float3(0.1, 0.8, 0.3), float3(1.0, 0.9, 0.2),
-                                     float3(1.0, 0.15, 0.1)};
-            const float heat = saturate((float(count) - 1.0) / 23.0) * 3.0;
-            const uint step = min(uint(heat), 2u);
-            const float3 shown =
-                count == 0 ? float3(0.15, 0.15, 0.15) : lerp(steps[step], steps[step + 1], heat - float(step));
-            return float4(shown * (0.5 + 0.5 * saturate(dot(normal, view))), 1.0);
+            return float4(lightCountColor(count) * (0.5 + 0.5 * saturate(dot(normal, view))), 1.0);
         }
         case MEOW2_DEBUG_VIEW_CASCADES:
         {

@@ -67,6 +67,10 @@ struct SpriteRenderer
     std::int32_t borderRight = 0;                     ///< Sliced: the right column's width in region pixels.
     std::int32_t borderTop = 0;                       ///< Sliced: the top row's height in region pixels.
     std::int32_t borderBottom = 0;                    ///< Sliced: the bottom row's height in region pixels.
+    bool lit = false; ///< In a 2D scene: drawn by its lights (Scene::Light, Environment::ambient) instead of as it is.
+    AssetId normalMap{};   ///< Lit: which way its surface faces, laid over the same region (green up, as in glTF).
+    AssetId emissionMap{}; ///< What glows, laid over the same region; with none, the texture itself.
+    float emission = 0.0F; ///< How brightly it glows, whatever the light; above 1 it shows as bloom. 0: not at all.
 };
 
 /// @brief Plays a sprite sheet on the entity's SpriteRenderer: the region (or the whole texture) is a grid of
@@ -108,6 +112,10 @@ struct Tilemap
     std::int32_t sortingLayer = 0;               ///< As SpriteRenderer::sortingLayer.
     std::int32_t order = 0;                      ///< As SpriteRenderer::order.
     SpriteFilter filter = SpriteFilter::Nearest; ///< Pixel art by default.
+    bool lit = false; ///< In a 2D scene: drawn by its lights (Scene::Light, Environment::ambient) instead of as it is.
+    AssetId normalMap{};   ///< Lit: which way its surface faces, laid out as the tileset (green up, as in glTF).
+    AssetId emissionMap{}; ///< What glows, laid out as the tileset; with none, the tileset itself.
+    float emission = 0.0F; ///< How brightly it glows, whatever the light; above 1 it shows as bloom. 0: not at all.
 };
 
 /// @brief Makes an entity's sprites and tilemaps, and those of everything under it, move at their own speed as the
@@ -157,6 +165,19 @@ struct SpriteTexture
 ///        isn't drawn).
 using SpriteTextureLookup = std::function<std::optional<SpriteTexture>(AssetId)>;
 
+/// @brief How light and glow show on a sprite, with its maps as bindless indices. Plain data.
+struct SpriteSurface
+{
+    bool lit = false;              ///< SpriteRenderer::lit.
+    std::uint32_t normalMap = 0;   ///< SpriteTexture::heapIndex of its normal map; 0: flat.
+    std::uint32_t emissionMap = 0; ///< SpriteTexture::heapIndex of its emission map; 0: the texture itself.
+    float emission = 0.0F;         ///< SpriteRenderer::emission; ≥ 0.
+
+    /// @brief Whether two surfaces look the same.
+    /// @return True if they do.
+    [[nodiscard]] bool operator==(const SpriteSurface&) const = default;
+};
+
 /// @brief One rectangle to draw: its corner and two edges in world space, its part of a texture, its tint, and what
 ///        it sorts by. A Simple sprite is one; a Sliced one up to nine. Plain data.
 struct SpriteQuad
@@ -172,6 +193,7 @@ struct SpriteQuad
     std::int32_t sortingLayer = 0;              ///< SpriteRenderer::sortingLayer.
     std::int32_t order = 0;                     ///< SpriteRenderer::order.
     std::uint32_t entity = 0; ///< The entity's runtime number: the last tie-break, so ties keep one order.
+    SpriteSurface surface{};  ///< How light and glow show on it.
 };
 
 /// @brief A sprite's part of its texture, in pixels: the region (or the whole texture), and the animation's frame of
@@ -192,8 +214,10 @@ struct SpriteQuad
 /// @param seconds   The time its animation has played.
 /// @param entity    The entity's runtime number (SpriteQuad::entity).
 /// @param[out] out  The quads are added here; nothing is for an empty region or a size not above 0.
+/// @param surface   How light shows on them (spriteSurface()).
 void buildSpriteQuads(const SpriteRenderer& sprite, const SpriteAnimation* animation, const SpriteTexture& texture,
-                      const Math::Mat4& world, double seconds, std::uint32_t entity, std::vector<SpriteQuad>& out);
+                      const Math::Mat4& world, double seconds, std::uint32_t entity, std::vector<SpriteQuad>& out,
+                      const SpriteSurface& surface = {});
 
 /// @brief The quads that draw a tilemap: one per non-empty cell whose tile is in the tileset.
 /// @param map     The map.
@@ -201,8 +225,9 @@ void buildSpriteQuads(const SpriteRenderer& sprite, const SpriteAnimation* anima
 /// @param world   Its entity's local-to-world matrix.
 /// @param entity  The entity's runtime number (SpriteQuad::entity).
 /// @param[out] out The quads are added here.
+/// @param surface How light shows on them.
 void buildTilemapQuads(const Tilemap& map, const SpriteTexture& texture, const Math::Mat4& world, std::uint32_t entity,
-                       std::vector<SpriteQuad>& out);
+                       std::vector<SpriteQuad>& out, const SpriteSurface& surface = {});
 
 /// @brief Every SpriteRenderer and Tilemap of a scene as quads, for entities with a WorldTransform and a texture the
 ///        lookup finds.
@@ -335,6 +360,7 @@ private:
         Tilemap map;                                ///< The component as it was.
         Math::Mat4 world{};                         ///< Its world matrix.
         SpriteTexture texture{};                    ///< Its tileset's GPU texture.
+        SpriteSurface surface{};                    ///< Its light and glow, with its maps' GPU textures.
         std::shared_ptr<const SpriteTilemap> built; ///< Its quads.
         bool seen = false;                          ///< Found in this frame's gather (the others are dropped).
     };

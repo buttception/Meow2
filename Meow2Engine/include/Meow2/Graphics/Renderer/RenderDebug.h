@@ -10,6 +10,7 @@
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
 #include <Meow2/Graphics/Renderer/RenderGraph.h>
+#include <Meow2/Graphics/Renderer/SpritePass.h>
 #include <Meow2/Math/Bounds.h>
 
 #include <optional>
@@ -49,7 +50,31 @@ struct DebugViewEntry
     ///        dotted outline. The Position view: deferred lighting rebuilds positions without storing them.
     bool generated = false;
     std::string_view hint{}; ///< How to read it, shown under the buttons while it's on; empty if it needs none.
+    /// @brief Its label in a 2D scene; empty when it says nothing about sprites, which then aren't drawn in it, and
+    ///        2D scenes don't offer it.
+    std::string_view spriteLabel{};
+    std::string_view spriteHint{}; ///< As `hint`, in a 2D scene.
 };
+
+/// @brief What a view looks like in a scene's menu. Plain data.
+struct DebugViewText
+{
+    std::string_view label{}; ///< Shown on its button.
+    std::string_view hint{};  ///< How to read it; empty if it needs none.
+};
+
+/// @brief What a view is called in a 2D or 3D scene.
+/// @param entry The view.
+/// @param twoD  Whether the scene is a 2D one.
+/// @return Its label and hint, or nothing when that kind of scene doesn't offer it.
+[[nodiscard]] std::optional<DebugViewText> debugViewText(const DebugViewEntry& entry, bool twoD);
+
+/// @brief The view a scene can show for the one chosen: the same, or shaded when a 2D scene doesn't offer it. So a
+///        choice made in a 3D scene comes back with the next 3D scene.
+/// @param view The chosen view: MEOW2_DEBUG_VIEW_*, or -1 for the shaded scene.
+/// @param twoD Whether the scene is a 2D one.
+/// @return The view to show.
+[[nodiscard]] int offeredDebugView(int view, bool twoD);
 
 /// @brief The view menu, in order: the shaded scene, then the debug views by group.
 /// @return Every entry.
@@ -142,6 +167,20 @@ public:
     /// @param normal The scene's clear colour.
     /// @return The colour.
     [[nodiscard]] Math::Color clearColor(const Math::Color& normal) const;
+
+    /// @brief Adds a view's sprites as the current choices show them: as usual, as a debug view, or not at all when the
+    ///        view says nothing about sprites (or with only the wireframe shown). Their wireframe is
+    ///        addSpriteOverlays().
+    /// @param pass   Draws them.
+    /// @param graph  The frame's graph, after GpuScene::addPasses().
+    /// @param inputs What SpritePass::addPass() takes.
+    void addSprites(SpritePass& pass, RenderGraph& graph, const SpritePassInputs& inputs) const;
+
+    /// @brief Adds the sprites' wireframe, if one is on. After the bloom, like addOverlays(), so edges don't glow.
+    /// @param pass   Draws them.
+    /// @param graph  The frame's graph.
+    /// @param inputs As addSprites().
+    void addSpriteOverlays(SpritePass& pass, RenderGraph& graph, const SpritePassInputs& inputs) const;
 
     /// @brief Adds the wireframe pass, if one is on.
     /// @param graph     The frame's graph, after GpuScene::addPasses().

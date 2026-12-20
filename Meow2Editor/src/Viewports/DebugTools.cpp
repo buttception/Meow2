@@ -9,7 +9,9 @@
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Memory/MemTag.h>
 #include <Meow2/Core/Memory/TrackingAllocator.h>
+#include <Meow2/Scene/Environment.h>
 
+#include <format>
 #include <QJsonArray>
 #include <string>
 
@@ -61,7 +63,9 @@ void DebugTools::apply()
 {
     if (m_deps.renderer != nullptr)
     {
-        m_deps.renderer->debugState() = m_state;
+        Renderer::RenderDebugState state = m_state;
+        state.view = Renderer::offeredDebugView(m_state.view, Scene::is2D(m_deps.world.scene()));
+        m_deps.renderer->debugState() = state;
         m_deps.renderer->setGrid(m_grid);
     }
 }
@@ -82,8 +86,11 @@ void DebugTools::save()
 
 QJsonObject DebugTools::stateJson() const
 {
-    const Renderer::DebugViewEntry* entry = Renderer::findDebugView(m_state.view);
+    const bool twoD = Scene::is2D(m_deps.world.scene());
+    const Renderer::DebugViewEntry* entry =
+        Renderer::findDebugView(Renderer::offeredDebugView(m_state.view, twoD)); // what's shown
     return QJsonObject{
+        {u"twoD"_s, twoD},
         {u"view"_s, toQString(entry != nullptr ? entry->key : std::string_view{"shaded"})},
         {u"wireframe"_s, toQString(Renderer::wireframeModeName(m_state.wireframe))},
         {u"freezeCulling"_s, m_state.freezeCulling},
@@ -167,13 +174,21 @@ void DebugTools::registerCommands()
     view.insert(u"enum", viewKeys);
     [[maybe_unused]] const Result<void> setView = commands.add(
         {.name = u"debug.setView"_s,
-         .description = u"What the editor viewport shows: the shaded scene or a debug view. Not undoable; saved."_s,
+         .description = u"What the editor viewport shows: the shaded scene or a debug view. Not undoable; saved. "
+                        u"A 2D scene offers those that say something about sprites: shaded, instances, materials "
+                        u"(textures), overdraw, shadingNormal, uv, mipLevel, baseColor, emissive, alpha, lighting, "
+                        u"lights."_s,
          .parameters = objectSchema({{.name = u"view"_s, .schema = view, .required = true}})},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
             // The schema's enum already refused unknown keys.
             const Renderer::DebugViewEntry* entry =
                 Renderer::findDebugView(std::string_view{parameters.value(u"view").toString().toStdString()});
+            if (Scene::is2D(m_deps.world.scene()) && !Renderer::debugViewText(*entry, true))
+            {
+                return fail(ErrorCode::InvalidArgument,
+                            std::format("'{}' is about meshes: a 2D scene has nothing to show in it", entry->key));
+            }
             m_state.view = entry->view;
             save();
             return CommandOutcome{.result = stateJson()};

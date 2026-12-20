@@ -693,6 +693,28 @@ TEST_F(EditorRendererTest, PicksSpritesAndDrawsThemPerViewport)
     EXPECT_GT(pixels[centre], 150) << "the front sprite's red";
     EXPECT_LT(pixels[centre + 1], 60);
 
+    // The debug views show sprites too, or leave them out when they say nothing about them.
+    m_renderer->setDebugViewport(m_editor);
+    const auto middle = [&](int view)
+    {
+        m_renderer->debugState().view = view;
+        m_renderer->setSprites(Meow2::Renderer::SpriteList{.sprites = sprites, .tilemaps = {}});
+        runFrame(camera);
+        const std::vector<std::uint8_t> shown = copyPixels(m_editor);
+        return std::array<int, 3>{shown[centre], shown[centre + 1], shown[centre + 2]};
+    };
+    EXPECT_NE(middle(static_cast<int>(MEOW2_DEBUG_VIEW_UV)), (std::array<int, 3>{0, 0, 0}));
+    const std::array<int, 3> overdraw = middle(static_cast<int>(MEOW2_DEBUG_VIEW_OVERDRAW));
+    EXPECT_GT(overdraw[1], overdraw[2]) << "three layers: between green and yellow";
+    EXPECT_EQ(middle(static_cast<int>(MEOW2_DEBUG_VIEW_ROUGHNESS)), (std::array<int, 3>{0, 0, 0}));
+    m_renderer->debugState().wireframe = Meow2::Renderer::WireframeMode::Only;
+    middle(-1);
+    EXPECT_GT(litPixels(m_editor), 0U) << "the sprites' edges";
+    EXPECT_LT(litPixels(m_editor), c_size * c_size / 8);
+    m_renderer->debugState().wireframe = Meow2::Renderer::WireframeMode::Off;
+    middle(-1);
+    EXPECT_FALSE(m_renderer->debugFailed());
+
     m_renderer->requestPick(m_editor, c_size / 2, c_size / 2);
     std::optional<Meow2::Editor::PickResult> picked;
     for (int frame = 0; frame < 4 && !picked; ++frame)

@@ -5,9 +5,8 @@
 
 #include "Panels/FittingScrollArea.h"
 
-#include <Meow2/Graphics/Renderer/RenderDebug.h>
-
 #include <algorithm>
+#include <optional>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QGridLayout>
@@ -59,26 +58,26 @@ DebugDock::DebugDock(EditorCommandRegistry& commands, Log::Logger& log, QWidget*
 
     layout->addWidget(heading(u"VIEW"_s, content));
     QGridLayout* grid = nullptr;
+    QLabel* groupLabel = nullptr;
+    auto* viewGroup = new QButtonGroup(this); // one checked at a time, and clicking it again keeps it
     std::string_view group;
-    int index = 0;
     for (const Renderer::DebugViewEntry& entry : Renderer::debugViewEntries())
     {
         if (entry.group != group)
         {
             group = entry.group;
-            auto* groupLabel = new QLabel(toQString(group), content);
+            groupLabel = new QLabel(toQString(group), content);
             groupLabel->setStyleSheet(u"color: #8A8A90;"_s);
             layout->addWidget(groupLabel);
             grid = new QGridLayout();
             grid->setSpacing(4);
             layout->addLayout(grid);
-            index = 0;
         }
         const QString key = toQString(entry.key);
         auto* button = new QToolButton(content);
         button->setObjectName(u"View."_s + key);
-        button->setText(toQString(entry.label));
         button->setCheckable(true);
+        viewGroup->addButton(button);
         button->setProperty("debugView", true);
         button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         if (entry.generated)
@@ -88,9 +87,7 @@ DebugDock::DebugDock(EditorCommandRegistry& commands, Log::Logger& log, QWidget*
                                u"nothing in the frame uses it."_s);
         }
         connect(button, &QToolButton::clicked, this, [this, key] { run(u"debug.setView"_s, {{u"view"_s, key}}); });
-        grid->addWidget(button, index / c_viewColumns, index % c_viewColumns);
-        m_views.emplace_back(key, button);
-        ++index;
+        m_views.push_back({.entry = &entry, .button = button, .grid = grid, .group = groupLabel});
     }
     m_hint = new QLabel(content);
     m_hint->setObjectName(u"ViewHint"_s);
@@ -138,6 +135,7 @@ DebugDock::DebugDock(EditorCommandRegistry& commands, Log::Logger& log, QWidget*
                        u"the XY plane: the X axis red, the Y axis green."_s);
     connect(m_grid, &QCheckBox::clicked, this, [this](bool on) { run(u"debug.setGrid"_s, {{u"on"_s, on}}); });
     layout->addWidget(m_grid);
+    offerViews(false); // places the view buttons; needs all of them and the grid's box
 
     m_failed = new QLabel(u"Debug pipelines failed to build; see the console."_s, content);
     m_failed->setStyleSheet(u"color: #FF5A66;"_s);
@@ -156,7 +154,11 @@ void DebugDock::run(const QString& command, const QJsonObject& parameters)
     {
         MEOW2_LOG_WARN(m_log, "{}: {}", command.toStdString(), ran.error());
     }
-    refresh(); // show the result at once, not at the next tick
+    // Show the result at once, not at the next tick, even when nothing changed: the click itself moved a button.
+    if (const Result<QJsonValue> state = m_commands.execute(u"debug.state"_s, {}))
+    {
+        show(state->toObject());
+    }
 }
 
 void DebugDock::refresh()
@@ -169,16 +171,50 @@ void DebugDock::refresh()
     show(state->toObject());
 }
 
+void DebugDock::offerViews(bool twoD)
+{
+    const QGridLayout* grid = nullptr;
+    int index = 0;
+    for (const ViewButton& view : m_views)
+    {
+        if (view.grid != grid)
+        {
+            grid = view.grid;
+            index = 0;
+            view.group->hide(); // until one of its views is offered
+        }
+        const std::optional<Renderer::DebugViewText> text = Renderer::debugViewText(*view.entry, twoD);
+        view.grid->removeWidget(view.button);
+        view.button->setVisible(text.has_value());
+        if (text)
+        {
+            view.button->setText(toQString(text->label));
+            view.grid->addWidget(view.button, index / c_viewColumns, index % c_viewColumns);
+            view.group->show();
+            ++index;
+        }
+    }
+    m_grid->setText(twoD ? u"Grid"_s : u"Ground grid"_s);
+}
+
 void DebugDock::show(const QJsonObject& state)
 {
+    const bool twoD = state.value(u"twoD").toBool();
+    if (twoD != m_shown.value(u"twoD").toBool())
+    {
+        offerViews(twoD);
+    }
     m_shown = state;
     const QString view = state.value(u"view").toString();
-    for (const auto& [key, button] : m_views)
+    for (const ViewButton& shown : m_views)
     {
-        button->setChecked(key == view); // setChecked doesn't emit clicked: no command runs from here
+        shown.button->setChecked(toQString(shown.entry->key) ==
+                                 view); // setChecked doesn't emit clicked: no command runs from here
     }
     const Renderer::DebugViewEntry* entry = Renderer::findDebugView(std::string_view{view.toStdString()});
-    m_hint->setText(entry != nullptr ? toQString(entry->hint) : QString{});
+    const std::optional<Renderer::DebugViewText> text =
+        entry != nullptr ? Renderer::debugViewText(*entry, twoD) : std::nullopt;
+    m_hint->setText(text ? toQString(text->hint) : QString{});
     m_hint->setVisible(!m_hint->text().isEmpty());
     const QString wireframe = state.value(u"wireframe").toString();
     for (const auto& [mode, radio] : m_wireframe)

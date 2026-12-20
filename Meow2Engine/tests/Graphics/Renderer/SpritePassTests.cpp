@@ -81,6 +81,10 @@ protected:
         Rhi::IRhiDevice& rhi = m_render->device();
         rhi.waitIdle();
         rhi.destroy(m_texture);
+        for (const Rhi::TextureHandle texture : m_made)
+        {
+            rhi.destroy(texture);
+        }
         rhi.destroy(m_upload);
         rhi.destroy(m_depth);
         m_target.reset();
@@ -104,10 +108,27 @@ protected:
                           .filter = filter};
     }
 
+    /// @brief Draws `sprites` as a debug view (MEOW2_DEBUG_VIEW_*), over the depth `depthClear` when given.
+    void drawView(std::uint32_t view, const std::vector<SpriteQuad>& sprites, const SpriteLighting* lighting = nullptr,
+                  std::optional<float> depthClear = std::nullopt)
+    {
+        m_view = view;
+        draw(sprites, depthClear, 1.0F, lighting);
+        m_view.reset();
+    }
+
+    /// @brief Draws the wireframe of `sprites`.
+    void drawWire(const std::vector<SpriteQuad>& sprites)
+    {
+        m_wire = true;
+        draw(sprites);
+        m_wire = false;
+    }
+
     /// @brief Clears the target to black (and the depth to `depthClear`, when tested), draws `sprites`, and reads it
     ///        back.
     void draw(const std::vector<SpriteQuad>& sprites, std::optional<float> depthClear = std::nullopt,
-              float brightness = 1.0F)
+              float brightness = 1.0F, const SpriteLighting* lighting = nullptr)
     {
         Rhi::IRhiDevice& rhi = m_render->device();
         Result<Rhi::IRhiCommandList*> list = rhi.beginFrame(); // runs first: the texture upload
@@ -144,8 +165,27 @@ protected:
         DirectX::XMStoreFloat4x4(&identity, DirectX::XMMatrixIdentity());
         SpritePass& pass = depthClear ? *m_tested : *m_flat;
         pass.beginFrame(rhi.frameSlot());
-        pass.addPass(graph, rhi.frameSlot(), identity, sprites, brightness, color, colorTexture,
-                     depthClear ? std::optional{depth} : std::nullopt, depthTexture);
+        const SpritePassInputs inputs{.frameSlot = rhi.frameSlot(),
+                                      .viewProjection = identity,
+                                      .sprites = sprites,
+                                      .color = color,
+                                      .colorTexture = colorTexture,
+                                      .depth = depthClear ? std::optional{depth} : std::nullopt,
+                                      .depthTexture = depthTexture,
+                                      .lighting = lighting};
+        if (m_view)
+        {
+            pass.addDebugPass(graph, inputs, *m_view);
+        }
+        else if (m_wire)
+        {
+            pass.addWirePass(graph, inputs);
+        }
+        else
+        {
+            pass.addPass(graph, rhi.frameSlot(), identity, sprites, brightness, color, colorTexture, inputs.depth,
+                         depthTexture, lighting);
+        }
         graph.compile();
         if (depthClear)
         {
@@ -162,6 +202,52 @@ protected:
         ASSERT_TRUE(rhi.endFrame(*lists));
         rhi.waitIdle();
     }
+
+    /// @brief Makes a 2 × 1 texture of these RGBA texels.
+    /// @return Its heap index.
+    std::uint32_t texture(const std::array<std::uint8_t, 8>& texels)
+    {
+        Rhi::IRhiDevice& rhi = m_render->device();
+        const Rhi::TextureHandle made =
+            rhi.createTexture({.width = 2, .height = 1, .format = Rhi::RhiFormat::Rgba8Unorm, .name = "Test"}).value();
+        const Rhi::BufferHandle upload = rhi.createBuffer({.size = 8, .memory = Rhi::RhiMemory::Upload}).value();
+        std::memcpy(rhi.mappedMemory(upload).data(), texels.data(), texels.size());
+        Rhi::IRhiCommandList* list = rhi.beginFrame().value();
+        list->barrier(made, Rhi::ResourceState::Undefined, Rhi::ResourceState::CopyTarget);
+        list->copyBufferToTexture(upload, made);
+        list->barrier(made, Rhi::ResourceState::CopyTarget, Rhi::ResourceState::ShaderRead);
+        EXPECT_TRUE(rhi.endFrame());
+        rhi.destroy(upload);
+        m_made.push_back(made);
+        return rhi.bindlessIndex(made);
+    }
+
+    /// @brief A white sprite over the whole target that the lights draw.
+    [[nodiscard]] SpriteQuad litQuad()
+    {
+        SpriteQuad made = quad(-1.0F, 1.0F, Math::Color{1.0F, 1.0F, 1.0F, 1.0F});
+        if (m_white == 0)
+        {
+            m_white = texture({255, 255, 255, 255, 255, 255, 255, 255});
+        }
+        made.texture = m_white;
+        made.surface.lit = true;
+        return made;
+    }
+
+    /// @brief The red of the last draw at a place in the world (−1 to 1 both ways, Y up).
+    [[nodiscard]] int at(float x, float y) const
+    {
+        const auto index = [](float from)
+        {
+            return static_cast<std::uint32_t>((from + 1.0F) * 0.5F * static_cast<float>(c_size));
+        };
+        return pixel(index(x), index(-y))[0];
+    }
+
+    std::optional<std::uint32_t> m_view; ///< Draw this debug view instead (drawView()).
+    bool m_wire = false;                 ///< Draw the wireframe instead (drawWire()).
+    std::uint32_t m_white = 0;           ///< litQuad()'s texture.
 
     /// @brief A pixel of the last draw: R, G, B, A.
     [[nodiscard]] std::array<std::uint8_t, 4> pixel(std::uint32_t x, std::uint32_t y) const
@@ -186,6 +272,7 @@ protected:
     Rhi::TextureHandle m_depth{};
     Rhi::ResourceState m_depthState = Rhi::ResourceState::Undefined;
     bool m_uploaded = false;
+    std::vector<Rhi::TextureHandle> m_made; ///< texture()'s.
     std::unique_ptr<OffscreenTarget> m_target;
 };
 } // namespace
@@ -240,5 +327,213 @@ TEST_F(SpritePassTest, TestsTheScenesDepth)
     draw({quad(-1.0F, 1.0F, white, 0.9F), quad(-1.0F, 1.0F, Math::Color{0.0F, 1.0F, 0.0F, 1.0F}, 0.6F)}, 0.5F);
     EXPECT_EQ(pixel(10, 32)[0], 0) << "the later sprite, green × red = black, covers the nearer one";
     EXPECT_EQ(pixel(10, 32)[3], 255);
+}
+
+// #306: lit sprites show what ambient light and the lights that reach them, on their sorting layer, give; others
+//       are drawn as they are.
+TEST_F(SpritePassTest, LitByLightsAndAmbient)
+{
+    SpriteLighting lighting{.ambient = {0.25F, 0.25F, 0.25F, 1.0F}};
+    lighting.lights = {{.position = {0.0F, 0.0F, 0.0F}, .color = {0.5F, 0.0F, 0.0F}, .range = 0.5F}};
+    SpriteQuad sprite = litQuad();
+    draw({sprite}, std::nullopt, 1.0F, &lighting);
+    EXPECT_NEAR(at(0.0F, 0.0F), 191, 2) << "ambient and the light's middle";
+    EXPECT_NEAR(pixel(32, 32)[1], 64, 1) << "a red light";
+    // That pixel's middle is at 0.2656, -0.0156, so 0.532 of the range: (1 - 0.532^2)^2 = 0.514 of the light.
+    EXPECT_NEAR(at(0.25F, 0.0F), 64 + 66, 2) << "about half way out";
+    EXPECT_NEAR(at(0.8F, 0.8F), 64, 1) << "out of reach: ambient only";
+
+    draw({sprite}, std::nullopt, 1.0F, nullptr);
+    EXPECT_EQ(at(0.8F, 0.8F), 255) << "no lighting (a 3D scene)";
+    sprite.surface.lit = false;
+    draw({sprite}, std::nullopt, 1.0F, &lighting);
+    EXPECT_EQ(at(0.8F, 0.8F), 255) << "not lit";
+
+    sprite.surface.lit = true;
+    lighting.lights.front().firstLayer = 1;
+    lighting.lights.front().lastLayer = 3;
+    draw({sprite}, std::nullopt, 1.0F, &lighting);
+    EXPECT_NEAR(at(0.0F, 0.0F), 64, 1) << "layer 0 isn't one of its";
+    sprite.sortingLayer = 3;
+    draw({sprite}, std::nullopt, 1.0F, &lighting);
+    EXPECT_NEAR(at(0.0F, 0.0F), 191, 2);
+
+    lighting.lights = {{.kind = Light2DKind::Global, .color = {0.5F, 0.5F, 0.5F}}};
+    draw({sprite}, std::nullopt, 1.0F, &lighting);
+    EXPECT_NEAR(at(-0.9F, 0.9F), 191, 2) << "a global light, everywhere";
+}
+
+// #306: the debug views say what a sprite is made of and what reaches it.
+TEST_F(SpritePassTest, DebugViewsShowOneProperty)
+{
+    const Math::Color white{1.0F, 1.0F, 1.0F, 1.0F};
+    // Overdraw: 1/16 a layer, see-through ones and those behind the depth too.
+    const Math::Color clear{1.0F, 1.0F, 1.0F, 0.0F};
+    drawView(MEOW2_DEBUG_VIEW_OVERDRAW, {quad(-1.0F, 1.0F, white), quad(0.0F, 1.0F, clear)});
+    EXPECT_NEAR(pixel(10, 32)[0], 16, 1) << "one layer";
+    EXPECT_NEAR(pixel(50, 32)[0], 32, 1) << "two";
+    drawView(MEOW2_DEBUG_VIEW_OVERDRAW, {quad(-1.0F, 1.0F, white, 0.25F)}, nullptr, 0.5F);
+    EXPECT_NEAR(pixel(10, 32)[0], 16, 1) << "hidden, and still drawn";
+
+    // Base colour isn't lit; the light alone is; emission glows by itself.
+    SpriteLighting lighting{.ambient = {0.25F, 0.25F, 0.25F, 1.0F}};
+    lighting.lights = {{.position = {0.0F, 0.0F, 0.0F}, .color = {0.5F, 0.5F, 0.5F}, .range = 0.5F}};
+    SpriteQuad sprite = litQuad();
+    sprite.color = {0.5F, 1.0F, 1.0F, 1.0F};
+    sprite.surface.emission = 0.25F;
+    drawView(MEOW2_DEBUG_VIEW_BASE_COLOR, {sprite}, &lighting);
+    EXPECT_NEAR(at(0.8F, 0.8F), 128, 1);
+    drawView(MEOW2_DEBUG_VIEW_LIGHTING, {sprite}, &lighting);
+    EXPECT_NEAR(at(0.8F, 0.8F), 64, 1) << "ambient, without the sprite's tint";
+    EXPECT_NEAR(at(0.0F, 0.0F), 191, 2);
+    drawView(MEOW2_DEBUG_VIEW_EMISSIVE, {sprite}, &lighting);
+    EXPECT_NEAR(at(0.0F, 0.0F), 32, 1);
+
+    // Lights per pixel: blue inside the light's range, dark grey outside it.
+    drawView(MEOW2_DEBUG_VIEW_LIGHTS, {sprite}, &lighting);
+    EXPECT_EQ(pixel(32, 32)[2], 255);
+    EXPECT_NEAR(pixel(60, 4)[2], 38, 1);
+
+    // Flat without a normal map: pale blue. Alpha is grey, whatever the colour.
+    drawView(MEOW2_DEBUG_VIEW_SHADING_NORMAL, {sprite}, &lighting);
+    EXPECT_NEAR(pixel(32, 32)[0], 128, 1);
+    EXPECT_NEAR(pixel(32, 32)[1], 128, 1);
+    EXPECT_EQ(pixel(32, 32)[2], 255);
+    sprite.color.a = 0.5F;
+    drawView(MEOW2_DEBUG_VIEW_ALPHA, {sprite}, &lighting);
+    EXPECT_NEAR(pixel(32, 32)[0], 128, 1);
+
+    // A colour per entity, and per texture.
+    SpriteQuad left = quad(-1.0F, 0.0F, white);
+    SpriteQuad right = quad(0.0F, 1.0F, white);
+    left.entity = 1;
+    right.entity = 2;
+    drawView(MEOW2_DEBUG_VIEW_INSTANCES, {left, right});
+    EXPECT_NE(pixel(10, 32), pixel(50, 32));
+    drawView(MEOW2_DEBUG_VIEW_MATERIALS, {left, right});
+    EXPECT_EQ(pixel(10, 32), pixel(50, 32)) << "the same texture";
+    // UV: green grows downwards, red to the right. Its mip 0 is red.
+    drawView(MEOW2_DEBUG_VIEW_UV, {quad(-1.0F, 1.0F, white)});
+    EXPECT_GT(pixel(60, 4)[0], 220);
+    EXPECT_LT(pixel(60, 4)[1], 30);
+    EXPECT_GT(pixel(4, 60)[1], 220);
+    drawView(MEOW2_DEBUG_VIEW_MIP_LEVEL, {quad(-1.0F, 1.0F, white)});
+    EXPECT_EQ(pixel(32, 32)[0], 255);
+    EXPECT_EQ(pixel(32, 32)[1], 0);
+}
+
+TEST_F(SpritePassTest, WireframeShowsEdgesOnly)
+{
+    drawWire({quad(-0.5F, 0.5F, Math::Color{1.0F, 1.0F, 1.0F, 1.0F})});
+    int edges = 0;
+    for (std::uint32_t x = 0; x < c_size; ++x)
+    {
+        edges += pixel(x, 20)[0] > 0 ? 1 : 0;
+    }
+    EXPECT_GE(edges, 2) << "its sides, and the diagonal between its triangles";
+    EXPECT_LE(edges, 6) << "nothing filled";
+    EXPECT_EQ(pixel(4, 20)[0], 0);
+}
+
+TEST_F(SpritePassTest, LitBySpots)
+{
+    SpriteLighting lighting{.ambient = {0.0F, 0.0F, 0.0F, 1.0F}};
+    lighting.lights = {{.kind = Light2DKind::Spot,
+                        .position = {0.0F, 0.0F, 0.0F},
+                        .direction = {0.0F, 1.0F},
+                        .range = 4.0F,
+                        .innerAngle = 0.5F,
+                        .outerAngle = 0.8F}};
+    draw({litQuad()}, std::nullopt, 1.0F, &lighting);
+    EXPECT_GT(at(0.0F, 0.5F), 200) << "where it points";
+    EXPECT_EQ(at(0.0F, -0.5F), 0) << "behind it";
+    EXPECT_EQ(at(0.8F, 0.1F), 0) << "beside it";
+    const int edge = at(0.38F, 0.5F); // 0.65 radians: half way through the soft edge
+    EXPECT_GT(edge, 60);
+    EXPECT_LT(edge, 190);
+}
+
+TEST_F(SpritePassTest, LitWithSoftShadows)
+{
+    Occluder2D box;
+    box.outlines = {{{0.0F, -0.1F}, {0.2F, -0.1F}, {0.2F, 0.1F}, {0.0F, 0.1F}}};
+    finishOccluder(box);
+    SpriteLighting lighting{.ambient = {0.0F, 0.0F, 0.0F, 1.0F}};
+    lighting.occluders = {std::make_shared<const Occluder2D>(std::move(box))};
+    lighting.lights = {{.position = {-0.5F, 0.0F, 0.0F}, .range = 10.0F, .castShadows = true}};
+    draw({litQuad()}, std::nullopt, 1.0F, &lighting);
+    EXPECT_GT(at(0.1F, 0.0F), 230) << "the box itself is lit";
+    EXPECT_EQ(at(0.6F, 0.0F), 0) << "behind it";
+    EXPECT_GT(at(0.6F, 0.6F), 230) << "beside its shadow";
+    EXPECT_GT(at(-0.9F, 0.0F), 230) << "on the light's other side, where the circle of directions starts and ends";
+    // Pixels neither lit nor dark down the right side: the soft edge's width.
+    const auto soft = [this](float x)
+    {
+        int count = 0;
+        for (std::uint32_t y = 0; y < c_size; ++y)
+        {
+            const int value = at(x, -1.0F + (static_cast<float>(y) + 0.5F) * 2.0F / static_cast<float>(c_size));
+            count += value > 20 && value < 220 ? 1 : 0;
+        }
+        return count;
+    };
+    EXPECT_LE(soft(0.9F), 4) << "a point makes sharp edges";
+    lighting.lights.front().size = 0.15F;
+    draw({litQuad()}, std::nullopt, 1.0F, &lighting);
+    EXPECT_GE(soft(0.9F), 8) << "a larger lamp soft ones";
+    EXPECT_GT(soft(0.9F), soft(0.3F)) << "softer the farther from what blocks it";
+
+    lighting.lights.front().castShadows = false;
+    draw({litQuad()}, std::nullopt, 1.0F, &lighting);
+    EXPECT_GT(at(0.6F, 0.0F), 230);
+}
+
+TEST_F(SpritePassTest, LitByItsNormalMap)
+{
+    SpriteLighting lighting{.ambient = {0.0F, 0.0F, 0.0F, 1.0F}};
+    lighting.lights = {{.position = {-1.0F, 0.0F, 0.0F}, .color = {0.5F, 0.5F, 0.5F}, .range = 8.0F}};
+    SpriteQuad sprite = litQuad();
+    draw({sprite}, std::nullopt, 1.0F, &lighting);
+    const int plainLeft = at(-0.5F, 0.0F);
+    const int plainRight = at(0.5F, 0.0F);
+
+    sprite.surface.normalMap = texture({128, 128, 255, 255, 128, 128, 255, 255});
+    draw({sprite}, std::nullopt, 1.0F, &lighting);
+    EXPECT_NEAR(at(0.5F, 0.0F), plainRight, 2) << "a flat map changes nothing";
+
+    // The left half leans right, away from the light; the right half leans left, towards it.
+    sprite.surface.normalMap = texture({230, 128, 200, 255, 25, 128, 200, 255});
+    draw({sprite}, std::nullopt, 1.0F, &lighting);
+    EXPECT_LT(at(-0.5F, 0.0F), plainLeft - 10);
+    EXPECT_GT(at(0.5F, 0.0F), plainRight + 10);
+    std::swap(sprite.uv0.x, sprite.uv1.x);
+    draw({sprite}, std::nullopt, 1.0F, &lighting);
+    EXPECT_LT(at(-0.5F, 0.0F), plainLeft - 10) << "flipped: the other half's texel, leaning the other way";
+    EXPECT_GT(at(0.5F, 0.0F), plainRight + 10);
+
+    // Leaning up, with the light above: green is up, also on a sprite turned upside down by its axes, not its UVs.
+    sprite = litQuad();
+    sprite.surface.normalMap = texture({128, 230, 200, 255, 128, 230, 200, 255});
+    lighting.lights.front().position = {0.0F, 1.0F, 0.0F};
+    draw({sprite}, std::nullopt, 1.0F, &lighting);
+    const int towards = at(0.0F, -0.5F);
+    sprite.origin = {1.0F, 1.0F, 0.5F};
+    sprite.axisX = {-2.0F, 0.0F, 0.0F};
+    sprite.axisY = {0.0F, -2.0F, 0.0F};
+    draw({sprite}, std::nullopt, 1.0F, &lighting);
+    EXPECT_GT(towards, at(0.0F, -0.5F) + 20);
+}
+
+TEST_F(SpritePassTest, LitOrNotItGlows)
+{
+    const SpriteLighting dark{.ambient = {0.0F, 0.0F, 0.0F, 1.0F}};
+    SpriteQuad sprite = litQuad();
+    sprite.surface.emission = 0.5F;
+    draw({sprite}, std::nullopt, 1.0F, &dark);
+    EXPECT_NEAR(at(0.0F, 0.0F), 128, 2) << "its own texture";
+    sprite.surface.emissionMap = texture({255, 255, 255, 255, 255, 255, 255, 0});
+    draw({sprite}, std::nullopt, 1.0F, &dark);
+    EXPECT_NEAR(at(-0.5F, 0.0F), 128, 2);
+    EXPECT_EQ(at(0.5F, 0.0F), 0) << "see-through parts of the map don't";
 }
 } // namespace Meow2::Renderer

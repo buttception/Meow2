@@ -11,6 +11,7 @@
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Game/LightOccluders2D.h>
 #include <Meow2/GameUi/UiDraw.h>
 #include <Meow2/GameUi/UiLayout.h>
 #include <Meow2/Graphics/Renderer/FontLibrary.h>
@@ -156,6 +157,10 @@ public:
     [[nodiscard]] std::vector<Renderer::SpriteQuad> gatherSprites(double seconds, const Math::Frustum& frustum,
                                                                   const Math::Vec3& camera);
 
+    /// @brief What lights its sprites, gathered now.
+    /// @return The lights, occluders and ambient light of a 2D scene, until the next call; null for a 3D one.
+    [[nodiscard]] const Renderer::SpriteLighting* gatherSpriteLighting();
+
     /// @brief The scene's game UI laid out for a screen, as quads for UiPass; fonts and textures are loaded into the
     ///        GPU scene the first time.
     /// @param width  The screen's width in pixels.
@@ -262,6 +267,8 @@ private:
     std::vector<GameUi::UiElement> m_uiElements;            ///< The last UI layout, reused.
     std::unordered_set<AssetId> m_failedSpriteTextures;     ///< Reported once each.
     Renderer::SpriteGatherer m_spriteGatherer;              ///< Builds tilemaps only when they change.
+    Renderer::SpriteLighting m_spriteLighting;              ///< The last gatherSpriteLighting(), reused.
+    Game::LightOccluders2D m_lightOccluders;                ///< Builds occluders only when they change.
     Renderer::SpriteList m_sprites;                         ///< The last gather, reused.
     Math::Vec3 m_center{0.0F, 0.0F, 0.0F};
     float m_radius = 1.0F;

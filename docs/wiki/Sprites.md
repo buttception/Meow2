@@ -32,6 +32,8 @@ The texture's own import settings apply (texture viewer): for pixel art, turn co
 | `drawMode` | `simple` (the region stretched over the sprite) or `sliced` (9-slice, below). |
 | `width`, `height` | Sliced: the sprite's size in world units. |
 | `borderLeft`, `borderRight`, `borderTop`, `borderBottom` | Sliced: the border widths in region pixels. |
+| `lit`, `normalMap` | In a 2D scene: drawn by its lights, with relief from a normal map ([2D lighting](Lights2D.md)). |
+| `emission`, `emissionMap` | How brightly it glows whatever the light, and which parts ([2D lighting](Lights2D.md#glow-and-bloom)). |
 
 The sprite lies in the entity's local XY plane, facing −Z, towards a camera looking along +Z (the engine's forward). The entity's transform moves, turns and scales it, and its parents carry it along.
 
@@ -57,7 +59,7 @@ The frame is chosen when drawing, from the app's clock, so the SpriteRenderer is
 3. **Sorting** (`sortSprites()`, per camera, after culling): by sorting layer, then order, then farthest first along the camera's forward direction, then entity. Transparent things must be drawn back to front to blend correctly, and each viewport has its own camera.
 4. **Drawing** (`SpritePass`): the quads go into an upload buffer of this frame slot, one per pass added in the frame (so each of the editor's viewports draws with its own camera; `beginFrame()` makes them free again each frame), which grows to the next power of two and is reused after that. One draw call of six vertices per sprite builds each rectangle in the vertex shader from that buffer. The pixel shader samples each sprite's texture through the bindless heap (`NonUniformResourceIndex`), multiplies by the tint and blends it over the scene.
    - **Depth:** tested (`GREATER_EQUAL`, reversed Z) against the scene's depth, but not written, so 3D in front hides a sprite while sprites among themselves are ordered by the sort.
-   - **Colour:** sprites are drawn unlit into the HDR scene, so the exposure, which multiplies light in the shaders that compute it, doesn't touch them (`brightness` is 1). The tone curve (Khronos PBR Neutral) leaves colours below about 0.76 unchanged, so a sprite shows at its texture's colour.
+   - **Colour:** sprites are drawn into the HDR scene as they are, or in 2D scenes lit by 2D lights, so the exposure, which multiplies light in the shaders that compute it, doesn't touch them (`brightness` is 1). The tone curve (Khronos PBR Neutral) leaves colours below about 0.76 unchanged, so a sprite shows at its texture's colour.
    - **Samplers:** its own, linear and nearest, clamped at the texture's edges. After a backend switch they're made again on the new device.
 5. **In the apps**: the editor's `GameWorld::update()` gathers, and `GameRenderer` culls, sorts and draws them in each viewport after the scene, once per viewport for drawing, picking and the selection outline together. In the editor viewport they're drawn after the ground grid, so the grid doesn't show through them. The scene's bounds and F framing take a tilemap's box and the selection takes its entity, never walking its tiles. Meow2Renderer draws a scene file's sprites the same way (`SceneView::gatherSprites()` gathers and culls).
 
@@ -76,7 +78,7 @@ So the cost follows what's on screen plus the number of separate sprites, not th
 
 ## Why it's done this way
 
-- **Quads built on the CPU, drawn in one call.** A 2D game has thousands of sprites that change often (animation, movement). Building 80 bytes per sprite on the CPU and drawing them all in one call is simple and fast: 100 000 sprites are 8 MB of upload a frame, far below what a GPU takes. It handles 9-slice and atlases with the same data.
+- **Quads built on the CPU, drawn in one call.** A 2D game has thousands of sprites that change often (animation, movement). Building 112 bytes per sprite on the CPU and drawing them all in one call is simple and fast: 100 000 sprites are 11 MB of upload a frame, far below what a GPU takes. It handles 9-slice and atlases with the same data.
 - **Not through the GPU scene's instance buffer**, as the M9 plan first said. That buffer is built for meshes with stable slots, culling, shadows and meshlets; sprites have none of these and change differently (an animation frame is a UV change, not a transform). Putting them through it would make every sprite a mesh instance and tie their order to the mesh passes.
 - **Culling on the CPU, before sorting.** Sorting is what grew with a level: every quad, every view, every frame. Culling first makes it, and the upload, as big as the screen. Testing a quad's box against six planes is far cheaper than sorting it, and on the CPU the sorted list stays the one list drawing and picking share.
 - **Chunks of 32 × 32 for tilemaps.** One test skips up to 1024 tiles; smaller chunks mean more boxes to test, bigger ones more tiles tested one by one along the screen's edges. Chunks are found as tiles come rather than from a grid of the map's size, so a mistyped size of a million columns costs nothing.
@@ -85,7 +87,7 @@ So the cost follows what's on screen plus the number of separate sprites, not th
 - **Sorted, not depth-written.** Alpha-blended sprites have soft and see-through edges; with depth writes, a sprite drawn first would cut holes in sprites behind it. Sorting back to front by layer, order and distance is what Unity, Godot and every 2D engine do; the scene's depth still hides sprites behind 3D objects.
 - **The frame chosen at draw time.** Writing the animation frame into the component each frame would mark the scene changed, add an undo step per frame, and save the frame into files.
 - **Textures through the material library**, so a texture used by a material and a sprite is uploaded once, and import settings and hot reload work the same for both.
-- **Unlit.** 2D sprites are usually painted with their lighting. Lit sprites (normal maps, 2D lights) can be added as another pipeline later.
+- **Unlit unless asked.** 2D sprites are usually painted with their lighting. Lit ones are drawn in the same call, with a flag per sprite, so they keep their place in the order ([2D lighting](Lights2D.md#how-it-works)).
 
 ## Not yet
 

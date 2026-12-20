@@ -33,6 +33,7 @@
 #include <Meow2/Core/Version.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Graphics/Renderer/AutoExposure.h>
+#include <Meow2/Graphics/Renderer/Bloom.h>
 #include <Meow2/Graphics/Renderer/DebugLines.h>
 #include <Meow2/Graphics/Renderer/DepthPositionView.h>
 #include <Meow2/Graphics/Renderer/FontLibrary.h>
@@ -315,6 +316,7 @@ int main(int argc, char** argv)
     std::unique_ptr<Meow2::Renderer::InfiniteGrid> grid;              // the ground grid (renderer.grid)
     std::unique_ptr<Meow2::Renderer::DebugLines> debugLines;          // the frozen camera's frustum
     std::unique_ptr<Meow2::Renderer::AutoExposure> autoExposure;      // used when the scene asks for it
+    std::unique_ptr<Meow2::Renderer::Bloom> bloom;                    // likewise
     std::unique_ptr<Meow2::Renderer::SpritePass> spritePass;          // the scene's sprites
     std::unique_ptr<Meow2::Renderer::UiPass> uiPass;                  // the scene's game UI, after the tone map
     std::unique_ptr<Meow2::Renderer::DepthPositionView> positionView; // the Position debug view's texture
@@ -449,6 +451,8 @@ int main(int argc, char** argv)
                                                                assetId("01a24c62-5a10-8000-80a8-ab5e98d7d172"), appLog);
             positionView = std::make_unique<Meow2::Renderer::DepthPositionView>(
                 *renderDevice, *pipelines, assetId("01a1b5e2-3c1d-8000-80a4-7b19d2e6c05e"), appLog);
+            bloom = std::make_unique<Meow2::Renderer::Bloom>(*renderDevice, *pipelines,
+                                                             assetId("01a1b5e2-3c24-8000-80a4-7b19d2e6c065"), appLog);
             autoExposure = std::make_unique<Meow2::Renderer::AutoExposure>(
                 *renderDevice, *pipelines, assetId("01a1b5e2-3c21-8000-80a4-7b19d2e6c062"), appLog);
             screenshot = std::make_unique<Meow2::RendererApp::FrameScreenshot>(*renderDevice, appLog);
@@ -652,11 +656,11 @@ int main(int argc, char** argv)
     };
     const auto renderFrame =
         [&renderDevice, &swapchain, &window, &appLog, &view, &viewDeps, &ui, &sky, &sun, &jobs, &depthTexture,
-         &sceneColor, &toneMap, &renderDebug, &inspector, &grid, &debugLines, &autoExposure, &spritePass, &uiPass,
-         &positionView, &screenshot, &logDirectory, &makeDepth, &renderDoc, &clock, &pendingSwap, &pendingScene,
-         &sceneError, &sceneStatus, &scenesWindow, &consoleWindow, &settingsWindow, &config, &orbit, &fly, &cameraState,
-         &startCamera, &cameraScene, &posedAnimation, &input, &frameTimes, &showUi, &sampleRoot, &switchScene,
-         captureFrame, captureAtFrame, swapAtFrame, switchSceneAtFrame, screenshotAtFrame, screenshotPath,
+         &sceneColor, &toneMap, &renderDebug, &inspector, &grid, &debugLines, &autoExposure, &bloom, &spritePass,
+         &uiPass, &positionView, &screenshot, &logDirectory, &makeDepth, &renderDoc, &clock, &pendingSwap,
+         &pendingScene, &sceneError, &sceneStatus, &scenesWindow, &consoleWindow, &settingsWindow, &config, &orbit,
+         &fly, &cameraState, &startCamera, &cameraScene, &posedAnimation, &input, &frameTimes, &showUi, &sampleRoot,
+         &switchScene, captureFrame, captureAtFrame, swapAtFrame, switchSceneAtFrame, screenshotAtFrame, screenshotPath,
          cubeCount = static_cast<std::uint32_t>(
              std::clamp<std::int64_t>(config.getInt("renderer.instances", 100'000), 1, 1'000'000))]
     {
@@ -835,7 +839,11 @@ int main(int argc, char** argv)
                 }
                 if (renderDebug)
                 {
-                    Meow2::RendererApp::drawDebugWindow(*renderDebug, ui->fonts());
+                    Meow2::RendererApp::drawDebugWindow(
+                        *renderDebug,
+                        view && view->environment().value_or(Meow2::Scene::Environment{}).mode ==
+                                    Meow2::Scene::SceneMode::TwoD,
+                        ui->fonts());
                 }
                 if (inspector)
                 {
@@ -1014,6 +1022,9 @@ int main(int argc, char** argv)
                 Meow2::Math::Color clear = c_clear;
                 if (renderDebug)
                 {
+                    // A 2D scene shows a view it can't offer as shaded.
+                    renderDebug->state().view = Meow2::Renderer::offeredDebugView(
+                        renderDebug->state().view, sun.mode == Meow2::Scene::SceneMode::TwoD);
                     renderDebug->apply(view->gpu(), frame); // the view mode, its pipelines, the sky pass
                     frustum = renderDebug->cullingFrustum(frustum, frame);
                     clear = renderDebug->clearColor(c_clear);
@@ -1036,7 +1047,9 @@ int main(int argc, char** argv)
                     autoExposure->addPasses(graph, device.frameSlot(), hdr, sceneColor, swapchain->width(),
                                             swapchain->height(), exposure);
                 }
-                if (grid && Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_gridSetting))
+                // Not under the overdraw's heat map, which would count its lines as layers.
+                if (grid && Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_gridSetting) &&
+                    !(renderDebug && renderDebug->state().view == static_cast<int>(MEOW2_DEBUG_VIEW_OVERDRAW)))
                 {
                     grid->addPasses(graph, device.frameSlot(), frame, hdr, sceneColor, view->gpu().depthResource(),
                                     depthTexture, swapchain->width(), swapchain->height());
@@ -1044,22 +1057,50 @@ int main(int argc, char** argv)
                 // A scene file's sprites, after the grid (they don't write depth): those the camera (or the frozen
                 // culling frustum) sees, back to front, over the scene's depth; unlit, so the exposure doesn't
                 // touch them and they keep their texture's colour.
+                std::vector<Meow2::Renderer::SpriteQuad> sprites;
+                Meow2::Renderer::SpritePassInputs spriteInputs{};
                 if (spritePass)
                 {
                     spritePass->beginFrame(device.frameSlot());
-                    std::vector<Meow2::Renderer::SpriteQuad> sprites =
-                        view->gatherSprites(clock.totalSeconds(), frustum, camera.position);
+                    sprites = view->gatherSprites(clock.totalSeconds(), frustum, camera.position);
                     if (!sprites.empty())
                     {
                         Meow2::Renderer::sortSprites(sprites, camera.position,
                                                      Meow2::Math::rotate(camera.rotation, Meow2::Math::c_forward));
-                        spritePass->addPass(graph, device.frameSlot(), frame.viewProjection, sprites, 1.0F, hdr,
-                                            sceneColor, view->gpu().depthResource(), depthTexture);
+                        spriteInputs = {.frameSlot = device.frameSlot(),
+                                        .viewProjection = frame.viewProjection,
+                                        .sprites = sprites,
+                                        .color = hdr,
+                                        .colorTexture = sceneColor,
+                                        .depth = view->gpu().depthResource(),
+                                        .depthTexture = depthTexture,
+                                        .lighting = view->gatherSpriteLighting()};
+                        if (renderDebug)
+                        {
+                            renderDebug->addSprites(*spritePass, graph, spriteInputs); // as usual without a view
+                        }
+                        else
+                        {
+                            spritePass->addPass(graph, spriteInputs.frameSlot, spriteInputs.viewProjection, sprites,
+                                                1.0F, hdr, sceneColor, spriteInputs.depth, depthTexture,
+                                                spriteInputs.lighting);
+                        }
                     }
+                }
+                std::optional<Meow2::Renderer::BloomInput> glow;
+                if (const std::optional<Meow2::Renderer::BloomSettings> settings =
+                        Meow2::Renderer::bloomSettings(sun.environment);
+                    settings && bloom && !(renderDebug && renderDebug->active()))
+                {
+                    glow = bloom->addPasses(graph, hdr, sceneColor, swapchain->width(), swapchain->height(), *settings);
                 }
                 if (renderDebug)
                 {
                     renderDebug->addOverlays(graph, view->gpu(), hdr, sceneColor, depthTexture, device.frameSlot());
+                    if (!sprites.empty())
+                    {
+                        renderDebug->addSpriteOverlays(*spritePass, graph, spriteInputs);
+                    }
                 }
                 if (debugLines)
                 {
@@ -1090,7 +1131,7 @@ int main(int argc, char** argv)
                                               position ? positionView->texture() : sceneColor, *swapchain, device)) &&
                     toneMap)
                 {
-                    toneMap->addPass(graph, hdr, sceneColor, *swapchain, device);
+                    toneMap->addPass(graph, hdr, sceneColor, *swapchain, device, glow);
                 }
                 // The game UI over the finished image, in the swapchain's pixels (no exposure or tone curve).
                 if (uiPass)

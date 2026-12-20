@@ -56,6 +56,7 @@ target_sources(Meow2Engine
         src/Game/GameInput.cpp
         src/Game/GameRenderer.cpp
         src/Game/GameSession.cpp
+        src/Game/LightOccluders2D.cpp
         src/Game/GameWorld.cpp
         src/GameUi/UiComponents.cpp
         src/GameUi/UiDraw.cpp
@@ -66,6 +67,7 @@ target_sources(Meow2Engine
         src/GameUi/UiWidgets.cpp
         src/Core/Version.cpp
         src/Graphics/Renderer/AutoExposure.cpp
+        src/Graphics/Renderer/Bloom.cpp
         src/Graphics/Renderer/FontLibrary.cpp
         src/Graphics/Renderer/FrameCapture.cpp
         src/Graphics/Renderer/FrameFlow.cpp
@@ -86,6 +88,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/RenderGraph.cpp
         src/Graphics/Renderer/SceneModel.cpp
         src/Graphics/Renderer/LightGrid.cpp
+        src/Graphics/Renderer/Lights2D.cpp
         src/Graphics/Renderer/ShadowAtlas.cpp
         src/Graphics/Renderer/ShadowCascades.cpp
         src/Graphics/Renderer/SkyAtmosphere.cpp
@@ -187,6 +190,7 @@ target_sources(Meow2Engine
             include/Meow2/Game/GameInput.h
             include/Meow2/Game/GameRenderer.h
             include/Meow2/Game/GameSession.h
+            include/Meow2/Game/LightOccluders2D.h
             include/Meow2/Game/GameWorld.h
             include/Meow2/GameUi/UiComponents.h
             include/Meow2/GameUi/UiDraw.h
@@ -201,6 +205,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/FramePacket.h
             include/Meow2/Graphics/Renderer/DebugLines.h
             include/Meow2/Graphics/Renderer/AutoExposure.h
+            include/Meow2/Graphics/Renderer/Bloom.h
             include/Meow2/Graphics/Renderer/DepthPositionView.h
             include/Meow2/Graphics/Renderer/FrameResources.h
             include/Meow2/Graphics/Renderer/GpuScene.h
@@ -213,6 +218,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/RenderGraph.h
             include/Meow2/Graphics/Renderer/SceneModel.h
             include/Meow2/Graphics/Renderer/LightGrid.h
+            include/Meow2/Graphics/Renderer/Lights2D.h
             include/Meow2/Graphics/Renderer/ShadowAtlas.h
             include/Meow2/Graphics/Renderer/ShadowCascades.h
             include/Meow2/Graphics/Renderer/SkyAtmosphere.h

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <Meow2/Core/Log/Logger.h>
+#include <Meow2/Graphics/Renderer/Lights2D.h>
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
 #include <Meow2/Graphics/Renderer/RenderDevice.h>
 #include <Meow2/Graphics/Renderer/RenderGraph.h>
@@ -19,6 +20,19 @@
 
 namespace Meow2::Renderer
 {
+/// @brief What one view's sprites are drawn with: SpritePass::addPass()'s arguments, for the debug passes. Plain data.
+struct SpritePassInputs
+{
+    std::uint32_t frameSlot = 0;              ///< IRhiDevice::frameSlot().
+    Math::Mat4 viewProjection{};              ///< The camera's view-projection matrix.
+    std::span<const SpriteQuad> sprites{};    ///< What to draw, in order. Copied when the pass is added.
+    GraphResource color{};                    ///< The target in the graph.
+    Rhi::TextureHandle colorTexture{};        ///< The same texture.
+    std::optional<GraphResource> depth{};     ///< The scene's depth in the graph; needed with a depth format.
+    Rhi::TextureHandle depthTexture{};        ///< The same texture.
+    const SpriteLighting* lighting = nullptr; ///< What lights the `lit` ones; null: nothing.
+};
+
 /// @brief Draws sprites in one instanced draw: six vertices per sprite, read from an upload buffer
 ///        (`shaders/Sprites.hlsl`), each sampling its own texture through the bindless heap.
 ///
@@ -71,10 +85,25 @@ public:
     /// @param colorTexture   The same texture.
     /// @param depth          The scene's depth in the graph; needed when made with a depth format, ignored without.
     /// @param depthTexture   The same texture.
+    /// @param lighting       What lights the sprites that are `lit` (a 2D scene's); null: they're drawn as they are.
+    ///                       Copied now.
     void addPass(RenderGraph& graph, std::uint32_t frameSlot, const Math::Mat4& viewProjection,
                  std::span<const SpriteQuad> sprites, float brightness, GraphResource color,
                  Rhi::TextureHandle colorTexture, std::optional<GraphResource> depth = std::nullopt,
-                 Rhi::TextureHandle depthTexture = {});
+                 Rhi::TextureHandle depthTexture = {}, const SpriteLighting* lighting = nullptr);
+
+    /// @brief Adds a debug view of the sprites (psDebug) instead of addPass(). Its pipeline is built on first use.
+    /// @param graph  The frame's graph.
+    /// @param inputs As addPass()'s.
+    /// @param view   MEOW2_DEBUG_VIEW_*; one of those that say something about sprites
+    ///               (DebugViewEntry::spriteLabel).
+    void addDebugPass(RenderGraph& graph, const SpritePassInputs& inputs, std::uint32_t view);
+
+    /// @brief Adds the wireframe of the sprites: the edges of every rectangle, a tilemap's tiles too. Its pipeline is
+    ///        built on first use.
+    /// @param graph  The frame's graph.
+    /// @param inputs As addPass()'s.
+    void addWirePass(RenderGraph& graph, const SpritePassInputs& inputs);
 
     /// @brief Starts a frame: this frame slot's buffers are free again (beginFrame() of the device waited for its
     ///        last frame). Call once a frame, before the first addPass() or addPickPass().
@@ -113,12 +142,38 @@ public:
                      std::span<const SpriteQuad> sprites, GraphResource target, Rhi::TextureHandle targetTexture);
 
 private:
+    /// @brief A debugging pipeline, built on first use.
+    /// @param id     Where it's kept.
+    /// @param entry  The pixel shader.
+    /// @param blend  How it's blended.
+    /// @param fill   Filled, or edges.
+    /// @param tested Tested against the scene's depth, when the pass is.
+    /// @param name   Shown in tools.
+    /// @return It, or nothing when it couldn't be built (logged once).
+    [[nodiscard]] std::optional<PipelineId> debugPipeline(std::optional<PipelineId>& id, const char* entry,
+                                                          Rhi::BlendMode blend, Rhi::FillMode fill, bool tested,
+                                                          const char* name);
+    /// @brief Adds a pass that draws `inputs` with a pipeline.
+    /// @param parameters The header's float4; w (the lighting) is filled in.
+    /// @param name       The pass's name.
+    /// @param debug      Whether it's a debugging tool's pass.
+    void addDraw(RenderGraph& graph, SpritePassInputs inputs, PipelineId pipeline, Math::Vec4 parameters,
+                 const char* name, bool debug);
+
+    /// @brief A buffer for this call in the frame slot, of at least `needed` bytes, to be written now.
+    /// @return The buffer, or nothing when it couldn't be made.
+    [[nodiscard]] std::optional<Rhi::BufferHandle> uploadBuffer(std::uint32_t frameSlot, std::uint64_t needed);
+    /// @brief Writes the light grid and shadow maps for the lit ones of `sprites` into a buffer.
+    /// @return The buffer's heap index, or nothing when nothing lit is in view or it couldn't be made.
+    [[nodiscard]] std::optional<std::uint32_t> uploadLighting(std::uint32_t frameSlot, const Math::Mat4& viewProjection,
+                                                              std::span<const SpriteQuad> sprites,
+                                                              const SpriteLighting& lighting);
     /// @brief Makes the samplers on a device.
     [[nodiscard]] Result<void> makeSamplers(Rhi::IRhiDevice& device);
     /// @brief Destroys the buffers and samplers (a backend switch, or the end).
     void release(Rhi::IRhiDevice& device);
     /// @brief Writes the header and `sprites` into this call's buffer for the frame slot, grown as needed.
-    /// @param parameters The header's float4 (brightness, pick buffer and pixel as bits).
+    /// @param parameters The header's float4 (brightness; the pick buffer, its pixel and the lighting buffer as bits).
     /// @return The buffer's heap index, or nothing when it couldn't be made.
     [[nodiscard]] std::optional<std::uint32_t> upload(std::uint32_t frameSlot, const Math::Mat4& viewProjection,
                                                       std::span<const SpriteQuad> sprites,
@@ -128,10 +183,19 @@ private:
     PipelineLibrary& m_pipelines;
     Log::Logger& m_log;
     std::optional<PipelineId> m_pipeline;
-    std::optional<PipelineId> m_pickPipeline; ///< psPick, when made with a pick format.
-    std::optional<PipelineId> m_maskPipeline; ///< psMask, when made with a pick format.
-    bool m_depthTested = false;               ///< Made with a depth format.
-    bool m_warnedFull = false;                ///< c_maxSprites was reported.
+    AssetId m_shader;                                       ///< For the debugging pipelines.
+    Rhi::RhiFormat m_colorFormat = Rhi::RhiFormat::Unknown; ///< Likewise.
+    Rhi::RhiFormat m_depthFormat = Rhi::RhiFormat::Unknown; ///< Likewise.
+    std::optional<PipelineId> m_viewPipeline;               ///< psDebug, blended.
+    std::optional<PipelineId> m_overdrawPipeline;           ///< psDebug, added up.
+    std::optional<PipelineId> m_wirePipeline;               ///< psWire, edges.
+    bool m_debugFailed = false;                             ///< One of them couldn't be built; not tried again.
+    std::optional<PipelineId> m_pickPipeline;               ///< psPick, when made with a pick format.
+    std::optional<PipelineId> m_maskPipeline;               ///< psMask, when made with a pick format.
+    bool m_depthTested = false;                             ///< Made with a depth format.
+    bool m_warnedFull = false;                              ///< c_maxSprites was reported.
+    bool m_warnedLights = false;                            ///< c_maxLights2D was reported.
+    LightGrid2D m_lightGrid;                                ///< The last view's, reused.
     /// @brief Per frame slot, one buffer per pass added in a frame (reused frame after frame).
     std::array<std::vector<Rhi::BufferHandle>, Rhi::c_maxFramesInFlight> m_buffers{};
     std::array<std::vector<std::uint64_t>, Rhi::c_maxFramesInFlight> m_bufferBytes{}; ///< Their sizes.
