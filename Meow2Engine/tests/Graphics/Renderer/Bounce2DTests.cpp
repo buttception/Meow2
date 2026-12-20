@@ -241,11 +241,18 @@ TEST_F(Bounce2DTest, SolidsBlockItAndShowItOnTheirNearSide)
     draw(sprites, lighting);
     EXPECT_EQ(at(6.0F, 0.0F)[0], 0) << "behind a wall across the whole map";
     EXPECT_GT(at(0.3F, 0.0F)[0], 20) << "the wall's near side is lit";
-    EXPECT_GT(at(0.3F, 0.0F)[0], at(1.5F, 0.0F)[0]) << "fainter deeper inside";
+    EXPECT_LT(at(1.0F, 0.0F)[0], at(0.3F, 0.0F)[0] / 3) << "only its rim";
+    EXPECT_LE(at(1.5F, 0.0F)[0], 3) << "not through to its middle";
 
     lighting.occluders = {solid(0.0F, -12.5F, 0.02F, 12.5F)};
     draw(sprites, lighting);
     EXPECT_LE(at(6.0F, 0.0F)[0], 1) << "a wall thinner than a texel";
+    for (const float beside : {0.45F, 0.6F, 0.8F, 1.0F, 1.5F})
+    {
+        EXPECT_LE(at(beside, 0.0F)[0], 2) << "right behind it, at " << beside;
+        EXPECT_LE(at(beside, 5.0F)[0], 2) << "and further along, at " << beside;
+    }
+    EXPECT_GT(at(-0.6F, 0.0F)[0], 20) << "its near side is still lit";
 
     lighting.occluders = {solid(0.0F, -12.5F, 3.0F, 0.0F)};
     draw(sprites, lighting);

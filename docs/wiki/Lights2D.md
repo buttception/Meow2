@@ -60,7 +60,7 @@ Scene settings → `bouncedLight` (off by default) lets light travel on from whe
 | `Environment` field | Default | What it does |
 |---|---|---|
 | `bouncedLight` | off | On, light bounces |
-| `bounceIntensity` | 1 | How strong it is. 1 is physically right for a flat world; 2 or 3 makes a stronger mood |
+| `bounceIntensity` | 1 | How strong it is. 1 is realistic; above it, scenes get brighter than the light in them can explain |
 
 With it on, set `ambient` darker: the bounced light now fills the shadows, with a reason for each. The Debug dock's **Bounced light** shows it alone.
 
@@ -142,7 +142,7 @@ The steps each frame:
 4. **The way to the nearest surface** from every texel, by *jump flooding*: ask eight texels at a distance of 64 for the nearest they know, then at 32, 16 … 1. Rays then step that far at once.
 5. **The lamps' light in front of walls,** with their shadows. It's taken from the open side a ray came from: a wall lit from one side must not shine on the other.
 6. **The cascades,** 4 to 0.
-7. **Smoothing,** and carrying the light 1 or 2 units into solids so that walls show it.
+7. **Smoothing,** and carrying the light a quarter of a unit into solids, so that walls show a lit rim. Smoothing doesn't reach across thin walls.
 
 **Thin walls.** The simple way to join cascades lets light slip through walls where one cascade's ray ends beside the start of the next one's. Here each ray is followed to the start of each of the four neighbouring probes' rays (the *bilinear fix*): four times the tracing, and no leaks or rings round small lamps.
 

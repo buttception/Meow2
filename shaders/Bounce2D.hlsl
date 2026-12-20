@@ -43,7 +43,8 @@ static const float c_searchRange = 100.0;   ///< Without a surface in `nearest` 
 static const uint c_maxSteps = 48;          ///< Per ray and cascade.
 static const float c_leastGlow = 0.1;       ///< Sprites glowing less than this are left out: they'd block light.
 static const float c_brightest = 1000.0;
-static const float c_reachIntoSolids = 1.5; ///< World units into a solid after which the light is down to a third.
+static const float c_reachIntoSolids = 0.25; ///< World units into a solid after which the light is down to a third:
+                                             ///< a wall shows a lit rim, and doesn't look lit from inside.
 
 BounceConstants bounceConstants()
 {
@@ -339,6 +340,11 @@ void csResolve(uint3 id : SV_DispatchThreadID)
             if (any(at < 0) || any(at >= size))
             {
                 continue;
+            }
+            const int2 halfway = int2(floor(middle + float2(x, y) * apart * 0.5));
+            if (gathered.Load(int3(clamp(halfway, int2(0, 0), size - 1), 0)).a < 0.5)
+            {
+                continue; // across a thin wall
             }
             const float4 light = gathered.Load(int3(at, 0)); // 0 in solids, which then don't count
             sum += light * ((3.0 - abs(float(x))) * (3.0 - abs(float(y))));
