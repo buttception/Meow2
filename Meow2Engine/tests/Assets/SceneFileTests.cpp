@@ -435,6 +435,7 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     environment.bouncedLight = true;
     environment.bounceIntensity = 0.75F;
     environment.bounceQuality = Scene::BounceQuality::High;
+    environment.bounceTracing = Scene::BounceTracing::Software;
     environment.ambient = {0.0F, 0.0F, 0.25F, 1.0F};
     environment.sunSize = 2.0F;
     environment.rayTracedShadows = true;
@@ -465,6 +466,8 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).bounceIntensity, 0.75F);
     EXPECT_EQ(Scene::environment(*loaded->scene).bounceQuality, Scene::BounceQuality::High);
     EXPECT_NE(text.find("bounceQuality = \"high\""), std::string::npos);
+    EXPECT_EQ(Scene::environment(*loaded->scene).bounceTracing, Scene::BounceTracing::Software);
+    EXPECT_NE(text.find("bounceTracing = \"software\""), std::string::npos);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).ambient.b, 0.25F);
     EXPECT_TRUE(Scene::environment(*loaded->scene).rayTracedShadows);
     EXPECT_TRUE(Scene::environment(*loaded->scene).autoExposure);
@@ -498,7 +501,7 @@ TEST_F(SceneFileTest, OldLightsCastNoShadowsAndTheSunStaysSharp)
     // Every line of a field that came later, whatever its value.
     for (const std::string_view field :
          {"limitLayers", "firstLayer", "lastLayer", "ambient", "bloom", "bloomIntensity", "bloomThreshold",
-          "bloomSpread", "bouncedLight", "bounceIntensity", "bounceQuality"})
+          "bloomSpread", "bouncedLight", "bounceIntensity", "bounceQuality", "bounceTracing"})
     {
         const std::size_t at = text.find(std::format("\n{} = ", field));
         ASSERT_NE(at, std::string::npos) << field;
@@ -546,6 +549,7 @@ TEST_F(SceneFileTest, OlderScenesGetMediumBounceQuality)
                                             "[settings.Environment]\nbouncedLight = true\n");
     EXPECT_TRUE(Scene::environment(*old->scene).bouncedLight);
     EXPECT_EQ(Scene::environment(*old->scene).bounceQuality, Scene::BounceQuality::Medium);
+    EXPECT_EQ(Scene::environment(*old->scene).bounceTracing, Scene::BounceTracing::Auto);
 }
 
 // #304: a scene from before ray-traced shadows opens with the shadow maps it was made with.

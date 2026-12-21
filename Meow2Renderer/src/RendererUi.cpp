@@ -274,6 +274,11 @@ StatsActions drawStatsWindow(const StatsInfo& info, const UiFonts& fonts, SunCon
             {
                 sun->environment.bounceQuality = static_cast<Meow2::Scene::BounceQuality>(quality);
             }
+            int tracing = static_cast<int>(sun->environment.bounceTracing);
+            if (ImGui::Combo("TRACING", &tracing, "Auto\0Voxels\0"))
+            {
+                sun->environment.bounceTracing = static_cast<Meow2::Scene::BounceTracing>(tracing);
+            }
         }
     }
 

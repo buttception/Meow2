@@ -6,10 +6,18 @@
 // 2. csBlendLight and csBlendDistance mix the rays into the probe's textures, a direction per texel.
 // 3. csUpdate moves probes out of walls and notes which can't be used.
 //
+// SOFTWARE_TRACE 1 traces through the scene as voxels (Voxels.hlsli), for GPUs without ray tracing; 0 with ray queries.
+// csVoxelClear, csVoxelize and csVoxelDistance build a voxel level (GpuSceneVoxels.cpp).
+//
 // Each pass handles one cascade per dispatch. g_push.frameBuffer: the view's FrameConstants; g_push.userData: its
 // ProbeConstants; g_push.instance: the cascade; g_push.instanceBuffer: which part of the ray buffer is the cascade's.
 #include "Lighting.hlsli"
 #include "Vertices.hlsli"
+#include "Voxels.hlsli"
+
+#ifndef SOFTWARE_TRACE
+#define SOFTWARE_TRACE 0
+#endif
 
 /// What the ray buffer holds for each ray: the light as three half floats, the distance as the fourth (negative when it
 /// hit a surface from behind).
@@ -106,6 +114,48 @@ uint rayOffset(uint probe, uint ray, uint count)
     return ((g_push.instanceBuffer * MEOW2_PROBES_PER_CASCADE + probe) * count + ray) * c_rayBytes;
 }
 
+/// What a ray found, however it was traced.
+struct SceneHit
+{
+    bool found;      ///< A surface.
+    float distance;  ///< How far along the ray.
+    bool behind;     ///< Hit from behind: the ray started inside something solid (never for double-sided surfaces).
+    float3 normal;   ///< Facing where the ray came from.
+    float3 color;    ///< Its base colour: what it passes on of the light that falls on it.
+    float3 emissive; ///< What it glows with.
+};
+
+#if SOFTWARE_TRACE
+
+/// The first surface along a ray, through the voxels.
+SceneHit castRay(FrameConstants frame, ProbeConstants probes, float3 origin, float3 direction, float reach)
+{
+    const VoxelHit voxel = marchVoxels(probes, origin, direction, reach, false);
+    SceneHit hit;
+    hit.found = voxel.found;
+    hit.distance = voxel.distance;
+    hit.behind = voxel.behind;
+    hit.normal = voxel.normal;
+    hit.color = min(voxel.color, 0.95); // some light is always lost, or it would add up without end
+    hit.emissive = voxel.glow;
+    return hit;
+}
+
+/// Whether nothing is in the way.
+bool clearPath(FrameConstants frame, ProbeConstants probes, float3 origin, float3 direction, float reach)
+{
+    return !marchVoxels(probes, origin, direction, reach, true).found;
+}
+
+/// How far off a surface a shadow ray starts: out of the voxels the surface goes through.
+float shadowOffset(FrameConstants frame, ProbeConstants probes, float3 position)
+{
+    const uint level = voxelLevelAt(probes, position, 0);
+    return level < MEOW2_PROBE_CASCADES ? probes.voxelLevels[level].size * 1.5 : 0.01;
+}
+
+#else
+
 /// What a ray reached.
 struct RayHit
 {
@@ -152,6 +202,12 @@ RayHit traceRay(FrameConstants frame, ProbeConstants probes, float3 origin, floa
 bool clearPath(FrameConstants frame, ProbeConstants probes, float3 origin, float3 direction, float reach)
 {
     return !traceRay(frame, probes, origin, direction, reach, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH).found;
+}
+
+/// How far off a surface a shadow ray starts.
+float shadowOffset(FrameConstants frame, ProbeConstants probes, float3 position)
+{
+    return 0.002 + 0.0005 * length(position - frame.cameraPosition.xyz);
 }
 
 /// A surface where a ray hit it.
@@ -224,6 +280,26 @@ HitSurface hitSurface(FrameConstants frame, ProbeConstants probes, RayHit hit, f
     return surface;
 }
 
+/// The first surface along a ray, through the ray-tracing structure.
+SceneHit castRay(FrameConstants frame, ProbeConstants probes, float3 origin, float3 direction, float reach)
+{
+    const RayHit ray = traceRay(frame, probes, origin, direction, reach, RAY_FLAG_NONE);
+    SceneHit hit = (SceneHit)0;
+    hit.found = ray.found;
+    if (ray.found)
+    {
+        const HitSurface surface = hitSurface(frame, probes, ray, direction);
+        hit.distance = ray.distance;
+        hit.behind = surface.behind;
+        hit.normal = surface.normal;
+        hit.color = surface.color;
+        hit.emissive = surface.emissive;
+    }
+    return hit;
+}
+
+#endif
+
 /// The light of one lamp on a surface, without shadows.
 float3 lampLight(LightData light, float3 position, float3 normal, out float3 toLamp)
 {
@@ -243,7 +319,7 @@ float3 lampLight(LightData light, float3 position, float3 normal, out float3 toL
 /// and stands for them all (weighted to come out right on average), so many lamps cost one shadow ray.
 float3 directLight(FrameConstants frame, ProbeConstants probes, float3 position, float3 normal, inout uint seed)
 {
-    const float3 origin = position + normal * (0.002 + 0.0005 * length(position - frame.cameraPosition.xyz));
+    const float3 origin = position + normal * shadowOffset(frame, probes, position);
     float3 light = 0.0;
     const float3 toSun = frame.sunDirection.xyz;
     const float facing = dot(normal, toSun);
@@ -321,15 +397,14 @@ void csTrace(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
 
     float3 light;
     float distance = c_farAway;
-    const RayHit hit = traceRay(frame, probes, origin, direction, c_farAway, RAY_FLAG_NONE);
-    if (!hit.found)
+    const SceneHit surface = castRay(frame, probes, origin, direction, c_farAway);
+    if (!surface.found)
     {
         light = skyLight(frame, direction);
     }
     else
     {
-        const HitSurface surface = hitSurface(frame, probes, hit, direction);
-        distance = max(hit.distance, 1e-3);
+        distance = max(surface.distance, 1e-3);
         if (surface.behind)
         {
             light = 0.0;
@@ -337,7 +412,7 @@ void csTrace(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
         }
         else
         {
-            const float3 position = origin + direction * hit.distance;
+            const float3 position = origin + direction * surface.distance;
             const ProbeLight before = probeLight(probes, position, surface.normal, -direction, surface.normal);
             // Past the last grid, the sky's light, as for surfaces on screen. Inside it, what the probes don't know (yet)
             // counts as dark: light that isn't there would go on bouncing between a closed room's walls for seconds.
@@ -550,7 +625,7 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
     {
         const float3 aside = float3(nextUnit(seed), nextUnit(seed), nextUnit(seed)) * 2.0 - 1.0;
         const float3 direction = normalize(middle + aside * (i == 0 ? 0.0 : 0.3 / float(1u << i)));
-        const RayHit hit = traceRay(frame, probes, stands, direction, nearest + slack, RAY_FLAG_NONE);
+        const SceneHit hit = castRay(frame, probes, stands, direction, nearest + slack);
         known = known || (check && hit.found && abs(hit.distance - planeDistance) < slack);
         if (hit.found && hit.distance < nearest)
         {
@@ -562,14 +637,14 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
     {
         // The ray again, for the normal: which way the surface faces has to be exact to tell its two sides apart a metre
         // along it.
-        const RayHit hit = traceRay(frame, probes, stands, nearestDirection, c_farAway, RAY_FLAG_NONE);
+        const SceneHit hit = castRay(frame, probes, stands, nearestDirection, c_farAway);
         if (hit.found)
         {
-            planeDirection = -hitSurface(frame, probes, hit, nearestDirection).normal;
+            planeDirection = -hit.normal;
             planeDistance = hit.distance * dot(planeDirection, nearestDirection);
             // Past a building's edge there's nothing straight ahead along the normal. The plane through the edge, facing
             // the probe, keeps apart what's on either side of it.
-            const RayHit ahead = traceRay(frame, probes, stands, planeDirection, c_farAway, RAY_FLAG_NONE);
+            const SceneHit ahead = castRay(frame, probes, stands, planeDirection, c_farAway);
             if (!ahead.found || ahead.distance > planeDistance * 1.2 + 0.01 * cascade.spacing)
             {
                 planeDirection = nearestDirection;
@@ -656,6 +731,287 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
     }
     state.flags = (state.flags & ((1u << MEOW2_PROBE_BOOST_SHIFT) - 1u)) | (boost << MEOW2_PROBE_BOOST_SHIFT);
     states.Store<ProbeState>(at, state);
+}
+
+// ---- Building a voxel level (SOFTWARE_TRACE) ----------------------------------------------------------------------
+// g_push.userData: the VoxelBuildConstants; g_push.frameBuffer: the view's FrameConstants (instances, materials).
+
+VoxelBuildConstants loadBuild()
+{
+    return loadElement<VoxelBuildConstants>(g_push.userData, 0);
+}
+
+/// Empties the level: one thread per voxel.
+[numthreads(64, 1, 1)]
+void csVoxelClear(uint3 id : SV_DispatchThreadID)
+{
+    const VoxelBuildConstants build = loadBuild();
+    if (id.x >= MEOW2_VOXELS_PER_LEVEL)
+    {
+        return;
+    }
+    RWByteAddressBuffer voxels = ResourceDescriptorHeap[build.voxelsStorage];
+    for (uint word = 0; word < MEOW2_VOXEL_WORDS; ++word)
+    {
+        voxels.Store(voxelWord(build.level0, word, id.x) * 4, 0u);
+    }
+}
+
+/// Whether a triangle (in voxel units, relative to a voxel's centre) overlaps the voxel: the separating axis test of
+/// Akenine-Möller ("Fast 3D Triangle-Box Overlap Testing", 2001) for a box of half-size 0.5.
+bool overlapsVoxel(float3 a, float3 b, float3 c, float3 normal)
+{
+    const float3 edges[3] = {b - a, c - b, a - c};
+    const float3 axes[3] = {float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, 1)};
+    // The nine cross products of the box's axes and the edges.
+    for (uint i = 0; i < 3; ++i)
+    {
+        for (uint j = 0; j < 3; ++j)
+        {
+            const float3 axis = cross(axes[i], edges[j]);
+            const float pa = dot(a, axis);
+            const float pb = dot(b, axis);
+            const float pc = dot(c, axis);
+            const float radius = 0.5 * (abs(axis.x) + abs(axis.y) + abs(axis.z));
+            if (min(min(pa, pb), pc) > radius || max(max(pa, pb), pc) < -radius)
+            {
+                return false;
+            }
+        }
+    }
+    // The box's own axes.
+    if (any(min(min(a, b), c) > 0.5) || any(max(max(a, b), c) < -0.5))
+    {
+        return false;
+    }
+    // The triangle's plane.
+    return abs(dot(normal, a)) <= 0.5 * (abs(normal.x) + abs(normal.y) + abs(normal.z));
+}
+
+/// Writes a surface into a voxel. The colour and glow keep the largest value written (so of two surfaces in one voxel,
+/// the brighter glow wins); the plane is the first written, and a later surface facing another way marks the voxel an
+/// edge (MEOW2_VOXEL_EDGE), or thin (MEOW2_VOXEL_THIN) if it faces the opposite way: both sides of a wall in one voxel.
+void writeVoxel(RWByteAddressBuffer voxels, uint level, uint index, uint2 words, uint flags, float3 normal, uint plane)
+{
+    // The flags are or-ed in after the colour, so a later colour without them never wins over them.
+    voxels.InterlockedMax(voxelWord(level, 0, index) * 4, words.x);
+    if (flags != 0)
+    {
+        voxels.InterlockedOr(voxelWord(level, 0, index) * 4, flags);
+    }
+    voxels.InterlockedMax(voxelWord(level, 2, index) * 4, words.y);
+    uint before;
+    voxels.InterlockedCompareExchange(voxelWord(level, 1, index) * 4, 0u, plane, before);
+    const float agree = before != 0 ? dot(unpackVoxelNormal(before), normal) : 1.0;
+    if (agree < 0.95)
+    {
+        voxels.InterlockedOr(voxelWord(level, 0, index) * 4, agree < -0.3 ? MEOW2_VOXEL_THIN : MEOW2_VOXEL_EDGE);
+    }
+}
+
+/// Turns triangles into voxels: one group per VoxelWork item, one thread per triangle. The triangle is walked over the
+/// plane its normal points most along, and each column under it gets the few voxels its plane passes through there,
+/// each checked exactly (so a thin wall is never missed, and a large floor costs one row of columns).
+[numthreads(MEOW2_VOXEL_WORK_TRIANGLES, 1, 1)]
+void csVoxelize(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
+{
+    const VoxelBuildConstants build = loadBuild();
+    const uint item = group.y * MEOW2_TASK_GROUPS_X + group.x;
+    if (item >= build.workCount)
+    {
+        return;
+    }
+    const VoxelWork work = loadElement<VoxelWork>(build.work, item);
+    if (thread >= work.count)
+    {
+        return;
+    }
+    const FrameConstants frame = frameConstants();
+    const InstanceInfo info = loadElement<InstanceInfo>(frame.instanceInfoBuffer, work.instance);
+    const InstanceTransform transform = loadElement<InstanceTransform>(build.transformBuffer, work.instance);
+    const MeshDraw mesh = loadElement<MeshDraw>(build.meshBuffer, info.mesh);
+    const uint primitive = work.firstTriangle + thread;
+
+    // The material at the triangle's middle: a voxel is far coarser than a texel anyway.
+    float3 corners[3];
+    float3 local = 0.0;
+    float2 uv = 0.0;
+    float4 color = 0.0;
+    for (uint corner = 0; corner < 3; ++corner)
+    {
+        const PackedVertex vertex = hitVertex(mesh, primitive, corner);
+        const float4 position = float4(unpackPosition(vertex, mesh), 1.0);
+        corners[corner] = float3(dot(transform.world0, position), dot(transform.world1, position),
+                                 dot(transform.world2, position));
+        local += unpackOctahedral(vertex.normal) / 3.0;
+        uv += unpackUv(vertex) / 3.0;
+        color += unpackColor(vertex) / 3.0;
+    }
+    uint flags = 0;
+    float3 glow = 0.0;
+    if (info.material < frame.materialCount)
+    {
+        const MaterialData material = loadElement<MaterialData>(frame.materialBuffer, info.material);
+        if ((material.flags & MEOW2_MATERIAL_BLEND) != 0)
+        {
+            return; // see-through: receives bounced light, passes none on (as with ray tracing)
+        }
+        color *= material.baseColorFactor *
+                 sampleHit(material.baseColorTexture, material.baseColorSampler,
+                           transformUv(material.baseColorUv0, material.baseColorUv1, uv), 6.0);
+        if ((material.flags & MEOW2_MATERIAL_ALPHA_MASK) != 0 && color.a < material.parameters.x)
+        {
+            return;
+        }
+        if ((material.flags & MEOW2_MATERIAL_DOUBLE_SIDED) != 0)
+        {
+            flags |= MEOW2_VOXEL_DOUBLE_SIDED;
+        }
+        glow = material.emissiveFactor.rgb *
+               sampleHit(material.emissiveTexture, material.emissiveSampler,
+                         transformUv(material.emissiveUv0, material.emissiveUv1, uv), 4.0).rgb;
+    }
+    else
+    {
+        const uint hash = info.material * 2654435761u; // the colour psMain makes up
+        color.rgb = float3(hash & 255, (hash >> 8) & 255, (hash >> 16) & 255) / 255.0;
+    }
+    // The normal as hitSurface() makes it: through the inverse transpose, flipped for mirrored instances.
+    const float3 ax = float3(transform.world0.x, transform.world1.x, transform.world2.x);
+    const float3 ay = float3(transform.world0.y, transform.world1.y, transform.world2.y);
+    const float3 az = float3(transform.world0.z, transform.world1.z, transform.world2.z);
+    const float side = (info.flags & MEOW2_INSTANCE_MIRRORED) != 0 ? -1.0 : 1.0;
+    const float3 normal =
+        normalize(side * (local.x * cross(ay, az) + local.y * cross(az, ax) + local.z * cross(ax, ay)));
+    const uint2 words = uint2(MEOW2_VOXEL_OCCUPIED | packVoxelColor(color.rgb), packVoxelGlow(glow));
+
+    const VoxelLevel level = build.level;
+    const float3 origin = float3(voxelOrigin(level));
+    const float3 a = corners[0] / level.size - origin;
+    const float3 b = corners[1] / level.size - origin;
+    const float3 c = corners[2] / level.size - origin;
+    const float3 plane = cross(b - a, c - a);
+    if (dot(plane, plane) < 1e-12)
+    {
+        return; // no area
+    }
+    const float3 low = max(floor(min(min(a, b), c)), 0.0);
+    const float3 high = min(floor(max(max(a, b), c)), float3(c_voxelCounts - 1));
+    if (any(low > high))
+    {
+        return; // outside the level
+    }
+    // Walk the two axes across the plane's main direction; along it, only the voxels the plane crosses.
+    const float3 along = abs(plane);
+    const uint w = along.x >= along.y && along.x >= along.z ? 0 : (along.y >= along.z ? 1 : 2);
+    const uint u = (w + 1) % 3;
+    const uint v = (w + 2) % 3;
+    const float offset = dot(plane, a);
+    RWByteAddressBuffer voxels = ResourceDescriptorHeap[build.voxelsStorage];
+    for (float iu = low[u]; iu <= high[u]; iu += 1.0)
+    {
+        for (float iv = low[v]; iv <= high[v]; iv += 1.0)
+        {
+            // The plane's depth at the column's four corners.
+            float lowest = 1e30;
+            float highest = -1e30;
+            for (uint k = 0; k < 4; ++k)
+            {
+                const float pu = iu + float(k & 1);
+                const float pv = iv + float(k >> 1);
+                const float depth = (offset - plane[u] * pu - plane[v] * pv) / plane[w];
+                lowest = min(lowest, depth);
+                highest = max(highest, depth);
+            }
+            const float first = max(floor(lowest), low[w]);
+            const float last = min(floor(highest), high[w]);
+            for (float iw = first; iw <= last; iw += 1.0)
+            {
+                float3 voxel;
+                voxel[u] = iu;
+                voxel[v] = iv;
+                voxel[w] = iw;
+                const float3 centre = voxel + 0.5;
+                if (overlapsVoxel(a - centre, b - centre, c - centre, plane))
+                {
+                    // The triangle's plane, along the stored normal, from the voxel's centre.
+                    const uint packed = packVoxelNormal(normal, dot(normal, a - centre));
+                    writeVoxel(voxels, build.level0, voxelIndex(int3(voxel)), words, flags, normal, packed);
+                }
+            }
+        }
+    }
+}
+
+/// The distance to the nearest voxel a surface goes through, in three passes along x, y and z (g_push.instanceBuffer):
+/// along x from the voxels, then the largest of that and the step along y, then along z, which gives the L-infinity
+/// distance, up to MEOW2_VOXEL_FAR. One thread per four voxels along x (a uint of distance bytes).
+[numthreads(64, 1, 1)]
+void csVoxelDistance(uint3 id : SV_DispatchThreadID)
+{
+    const VoxelBuildConstants build = loadBuild();
+    const uint word = id.x;
+    if (word >= MEOW2_VOXELS_PER_LEVEL / 4)
+    {
+        return;
+    }
+    const uint first = word * 4;
+    const int3 voxel = int3(first % MEOW2_VOXELS_X, first / (MEOW2_VOXELS_X * MEOW2_VOXELS_X),
+                            (first / MEOW2_VOXELS_X) % MEOW2_VOXELS_X);
+    const int reach = int(MEOW2_VOXEL_FAR);
+    uint4 result = uint4(reach, reach, reach, reach);
+    RWByteAddressBuffer scratch = ResourceDescriptorHeap[build.scratchStorage];
+    const uint pass = g_push.instanceBuffer;
+    if (pass == 0)
+    {
+        RWByteAddressBuffer voxels = ResourceDescriptorHeap[build.voxelsStorage];
+        for (int k = -reach; k < reach + 4; ++k)
+        {
+            const int x = voxel.x + k;
+            if (x < 0 || x >= int(MEOW2_VOXELS_X))
+            {
+                continue;
+            }
+            const uint stored = voxels.Load(voxelWord(build.level0, 0, voxelIndex(int3(x, voxel.y, voxel.z))) * 4);
+            if ((stored & MEOW2_VOXEL_OCCUPIED) != 0)
+            {
+                for (int j = 0; j < 4; ++j)
+                {
+                    result[j] = min(result[j], uint(abs(k - j)));
+                }
+            }
+        }
+    }
+    else
+    {
+        // Along y (pass 1, from the first half of the scratch) or z (pass 2, from the second half).
+        const int3 stepBy = pass == 1 ? int3(0, 1, 0) : int3(0, 0, 1);
+        const int count = int(pass == 1 ? MEOW2_VOXELS_Y : MEOW2_VOXELS_X);
+        const int at = pass == 1 ? voxel.y : voxel.z;
+        const uint source = pass == 1 ? 0 : MEOW2_VOXELS_PER_LEVEL;
+        for (int k = -reach; k <= reach; ++k)
+        {
+            if (at + k < 0 || at + k >= count)
+            {
+                continue;
+            }
+            const uint bytes = scratch.Load(source + voxelIndex(voxel + stepBy * k));
+            for (int j = 0; j < 4; ++j)
+            {
+                result[j] = min(result[j], max(uint(abs(k)), (bytes >> (j * 8)) & 255));
+            }
+        }
+    }
+    const uint packed = result.x | (result.y << 8) | (result.z << 16) | (result.w << 24);
+    if (pass == 2)
+    {
+        RWByteAddressBuffer distances = ResourceDescriptorHeap[build.distancesStorage];
+        distances.Store(build.level0 * MEOW2_VOXELS_PER_LEVEL + first, packed);
+    }
+    else
+    {
+        scratch.Store(pass * MEOW2_VOXELS_PER_LEVEL + first, packed);
+    }
 }
 
 // ---- The debug view that shows the probes as balls -----------------------------------------------------------------

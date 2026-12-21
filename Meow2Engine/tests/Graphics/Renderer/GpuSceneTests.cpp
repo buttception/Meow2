@@ -1885,6 +1885,8 @@ protected:
         }
         m_scene->setRayShadows(false);
         m_scene->setBouncedLight(true);
+        m_scene->setBouncedLightSettings({.software = m_voxels});
+        ASSERT_EQ(m_scene->bouncedLightTracesVoxels(), m_voxels);
         const Result<std::uint32_t> white =
             m_scene->addMaterial({.baseColorFactor = {0.8F, 0.8F, 0.8F, 1.0F}, .metallic = 0.0F});
         const Result<std::uint32_t> red =
@@ -2039,15 +2041,35 @@ protected:
         return {std::sqrt(variance / static_cast<double>(count)) / std::max(average, 1e-6), average};
     }
 
+    void runClosedRoomIsDark();                     ///< The test of that name, with ray queries or through voxels.
+    void runThinWallKeepsLightOut();                ///< The test of that name, with ray queries or through voxels.
+    void runRedWallTintsTheFloor();                 ///< The test of that name, with ray queries or through voxels.
+    void runGlowingMaterialLightsItsSurroundings(); ///< The test of that name, with ray queries or through voxels.
+    void runSunThroughAnOpening();                  ///< The test of that name, with ray queries or through voxels.
+    void runOffAddsNoPasses();                      ///< The test of that name, with ray queries or through voxels.
+    void runSettledLightStaysStill();               ///< The test of that name, with ray queries or through voxels.
+    void runFollowsChangesQuickly();                ///< The test of that name, with ray queries or through voxels.
+
     static constexpr std::uint32_t c_settled = 120; ///< Frames until the light stands still.
     std::uint32_t m_white = 0;                      ///< Rough white.
     std::uint32_t m_red = 0;                        ///< Rough red.
     std::uint32_t m_glowing = 0;                    ///< Black, glowing white.
     std::uint32_t m_bright = 0;                     ///< Black, glowing brightly; made by glowingBoxRoom().
+    bool m_voxels = false;                          ///< Trace through voxels (BouncedLightSettings::software).
+};
+
+/// @brief The same tests with rays traced through voxels, the path of GPUs without ray tracing.
+class VoxelBouncedLightTest : public BouncedLightTest
+{
+protected:
+    VoxelBouncedLightTest()
+    {
+        m_voxels = true;
+    }
 };
 
 // The sky doesn't light a closed room. Without bounced light it does.
-TEST_F(BouncedLightTest, ClosedRoomIsDark)
+void BouncedLightTest::runClosedRoomIsDark()
 {
     makeProbeScene(6);
     if (IsSkipped() || HasFatalFailure())
@@ -2066,9 +2088,19 @@ TEST_F(BouncedLightTest, ClosedRoomIsDark)
     EXPECT_LT(most, 30);
 }
 
+TEST_F(BouncedLightTest, ClosedRoomIsDark)
+{
+    runClosedRoomIsDark();
+}
+
+TEST_F(VoxelBouncedLightTest, ClosedRoomIsDark)
+{
+    runClosedRoomIsDark();
+}
+
 // Nor do the sun and the sky shine through walls of 5 cm, much thinner than the probes are apart: not along them, not
-// in the corners.
-TEST_F(BouncedLightTest, ThinWallKeepsLightOut)
+// in the corners. Through voxels (25 cm across here), walls of 20 cm: thinner ones can let light through at a corner.
+void BouncedLightTest::runThinWallKeepsLightOut()
 {
     makeProbeScene(6);
     if (IsSkipped() || HasFatalFailure())
@@ -2083,7 +2115,7 @@ TEST_F(BouncedLightTest, ThinWallKeepsLightOut)
     const std::array<Math::Vec3, 5> places{Math::Vec3{0.0F, 0.0F, 0.0F}, Math::Vec3{0.2F, 0.1F, 0.3F},
                                            Math::Vec3{0.35F, 0.25F, 0.15F}, Math::Vec3{0.5F, 0.4F, 0.6F},
                                            Math::Vec3{0.65F, 0.55F, 0.45F}};
-    for (const float thickness : {0.05F, 0.2F})
+    for (const float thickness : m_voxels ? std::vector{0.2F} : std::vector{0.05F, 0.2F})
     {
         for (const Math::Vec3& place : places)
         {
@@ -2118,8 +2150,18 @@ TEST_F(BouncedLightTest, ThinWallKeepsLightOut)
     }
 }
 
+TEST_F(BouncedLightTest, ThinWallKeepsLightOut)
+{
+    runThinWallKeepsLightOut();
+}
+
+TEST_F(VoxelBouncedLightTest, ThinWallKeepsLightOut)
+{
+    runThinWallKeepsLightOut();
+}
+
 // A lit red wall reddens the white floor beside it.
-TEST_F(BouncedLightTest, RedWallTintsTheFloor)
+void BouncedLightTest::runRedWallTintsTheFloor()
 {
     makeProbeScene(2);
     if (IsSkipped() || HasFatalFailure())
@@ -2138,8 +2180,18 @@ TEST_F(BouncedLightTest, RedWallTintsTheFloor)
     EXPECT_GT(near[0], far[0] * 1.3F) << "less farther away";
 }
 
+TEST_F(BouncedLightTest, RedWallTintsTheFloor)
+{
+    runRedWallTintsTheFloor();
+}
+
+TEST_F(VoxelBouncedLightTest, RedWallTintsTheFloor)
+{
+    runRedWallTintsTheFloor();
+}
+
 // A glowing box lights a dark room without a lamp, most close by.
-TEST_F(BouncedLightTest, GlowingMaterialLightsItsSurroundings)
+void BouncedLightTest::runGlowingMaterialLightsItsSurroundings()
 {
     makeProbeScene(7);
     if (IsSkipped() || HasFatalFailure())
@@ -2162,8 +2214,18 @@ TEST_F(BouncedLightTest, GlowingMaterialLightsItsSurroundings)
     EXPECT_GT(near, far * 3 / 2);
 }
 
+TEST_F(BouncedLightTest, GlowingMaterialLightsItsSurroundings)
+{
+    runGlowingMaterialLightsItsSurroundings();
+}
+
+TEST_F(VoxelBouncedLightTest, GlowingMaterialLightsItsSurroundings)
+{
+    runGlowingMaterialLightsItsSurroundings();
+}
+
 // Sunlight through an opening lights the rest of the room, and is gone soon after the sun.
-TEST_F(BouncedLightTest, SunThroughAnOpening)
+void BouncedLightTest::runSunThroughAnOpening()
 {
     makeProbeScene(7);
     if (IsSkipped() || HasFatalFailure())
@@ -2179,7 +2241,9 @@ TEST_F(BouncedLightTest, SunThroughAnOpening)
     runFrames(c_settled);
     const Math::Vec3 shaded{-1.5F, c_groundTop, 5.0F};
     const int lit = brightnessAt(shaded);
-    EXPECT_GT(lit, 40);
+    // Through voxels less (30 against 42 with ray tracing): where two faces share a voxel, at the opening's edges, it's
+    // solid wherever a ray enters it, so the opening lets in as if up to a voxel narrower on each side.
+    EXPECT_GT(lit, m_voxels ? 25 : 40);
     EXPECT_GT(brightnessAt({1.5F, c_groundTop, 5.0F}), lit * 3 / 2) << "in the sun itself";
     m_scene->setBouncedLight(false);
     runFrames(1);
@@ -2190,6 +2254,16 @@ TEST_F(BouncedLightTest, SunThroughAnOpening)
     sunOff();
     runFrames(2 * c_settled);
     EXPECT_LT(brightnessAt(shaded), lit / 4);
+}
+
+TEST_F(BouncedLightTest, SunThroughAnOpening)
+{
+    runSunThroughAnOpening();
+}
+
+TEST_F(VoxelBouncedLightTest, SunThroughAnOpening)
+{
+    runSunThroughAnOpening();
 }
 
 // A spot light's light bounces too: off the wall it shines on, onto the floor outside its cone.
@@ -2341,7 +2415,7 @@ TEST_F(BouncedLightTest, StrengthScalesTheBounce)
 }
 
 // Off, there's nothing of it: the same picture as a scene that never had it, and no passes.
-TEST_F(BouncedLightTest, OffAddsNoPasses)
+void BouncedLightTest::runOffAddsNoPasses()
 {
     makeProbeScene(7);
     if (IsSkipped() || HasFatalFailure())
@@ -2368,10 +2442,20 @@ TEST_F(BouncedLightTest, OffAddsNoPasses)
     EXPECT_EQ(image(), before);
 }
 
+TEST_F(BouncedLightTest, OffAddsNoPasses)
+{
+    runOffAddsNoPasses();
+}
+
+TEST_F(VoxelBouncedLightTest, OffAddsNoPasses)
+{
+    runOffAddsNoPasses();
+}
+
 // A small, bright glowing box in a closed room is the hardest case for probes: few of their rays find it, so each
 // update's light differs a lot from the last. Averaged over many updates (and with the rays of successive updates
 // filling each other's gaps) the light still stands still, at every quality.
-TEST_F(BouncedLightTest, SettledLightStaysStill)
+void BouncedLightTest::runSettledLightStaysStill()
 {
     makeProbeScene(8);
     if (IsSkipped() || HasFatalFailure())
@@ -2384,7 +2468,7 @@ TEST_F(BouncedLightTest, SettledLightStaysStill)
     for (const std::uint32_t rays : {64U, 128U, 256U})
     {
         SCOPED_TRACE(rays);
-        m_scene->setBouncedLightSettings({.rays = rays});
+        m_scene->setBouncedLightSettings({.rays = rays, .software = m_voxels});
         m_scene->setBouncedLight(false);
         runFrames(1);
         m_scene->setBouncedLight(true);
@@ -2395,9 +2479,19 @@ TEST_F(BouncedLightTest, SettledLightStaysStill)
     }
 }
 
+TEST_F(BouncedLightTest, SettledLightStaysStill)
+{
+    runSettledLightStaysStill();
+}
+
+TEST_F(VoxelBouncedLightTest, SettledLightStaysStill)
+{
+    runSettledLightStaysStill();
+}
+
 // Where something changes, the probes take in new light quickly for a while: a glowing box taken out of the room stops
 // lighting it within a few frames, and lights it again as quickly when it's put back.
-TEST_F(BouncedLightTest, FollowsChangesQuickly)
+void BouncedLightTest::runFollowsChangesQuickly()
 {
     makeProbeScene(8);
     if (IsSkipped() || HasFatalFailure())
@@ -2419,6 +2513,40 @@ TEST_F(BouncedLightTest, FollowsChangesQuickly)
     m_scene->setInstances(lit);
     runFrames(20);
     EXPECT_GT(averageGreen(), settled * 0.5);
+}
+
+TEST_F(BouncedLightTest, FollowsChangesQuickly)
+{
+    runFollowsChangesQuickly();
+}
+
+TEST_F(VoxelBouncedLightTest, FollowsChangesQuickly)
+{
+    runFollowsChangesQuickly();
+}
+
+// Tracing through voxels needs no ray-tracing structure: none is built, and the voxels follow the scene's changes.
+TEST_F(VoxelBouncedLightTest, BuildsNoRayScene)
+{
+    makeProbeScene(8);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    m_scene->setInstances(room(0.3F));
+    const auto count = [this](std::string_view part)
+    {
+        return std::ranges::count_if(m_lastPasses,
+                                     [&](const auto& pass) { return pass.first.find(part) != std::string::npos; });
+    };
+    runFrames(1);
+    EXPECT_EQ(count("ray scene") + count("ray instances"), 0);
+    EXPECT_EQ(count("Voxelize"), 1) << "one level a frame";
+    runFrames(8);
+    EXPECT_EQ(count("Voxelize"), 0) << "every level made, and nothing changed";
+    m_scene->setInstances(glowingBoxRoom());
+    runFrames(1);
+    EXPECT_EQ(count("Voxelize"), 1) << "made again where the scene changed";
 }
 
 // The G-buffer's motion vectors: how far a surface moved since the last frame, in normalised device coordinates.

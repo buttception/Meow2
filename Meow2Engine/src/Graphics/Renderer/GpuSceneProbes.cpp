@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <tuple>
 #include <utility>
@@ -99,6 +100,39 @@ Math::Aabb lampBox(const LightDesc& light)
     return {.center = light.position, .extents = {light.range, light.range, light.range}};
 }
 
+/// @brief Bytes of a view's voxels: every level's words.
+constexpr std::uint64_t c_voxelBytes =
+    std::uint64_t{MEOW2_VOXELS_PER_LEVEL} * MEOW2_VOXEL_WORDS * MEOW2_PROBE_CASCADES * sizeof(std::uint32_t);
+
+/// @brief Bytes of a view's voxel distances: a byte per voxel.
+constexpr std::uint64_t c_voxelDistanceBytes = std::uint64_t{MEOW2_VOXELS_PER_LEVEL} * MEOW2_PROBE_CASCADES;
+
+/// @brief Probe cells of margin around a grid's probes in its voxel level, across (x, z) and up (y): room for rays to
+///        travel before they move to a coarser level, and for the grid to move before the level is made again.
+constexpr std::int32_t c_marginAcross = 4;
+constexpr std::int32_t c_marginUp = 2;
+
+/// @brief Voxels a grid may move away from its level before the level is made again: half the margin.
+constexpr std::int32_t c_driftAcross = c_marginAcross / 2 * MEOW2_VOXELS_PER_CELL;
+constexpr std::int32_t c_driftUp = c_marginUp / 2 * MEOW2_VOXELS_PER_CELL;
+
+/// @brief A box so large that it touches every level: changes without a place.
+constexpr float c_everywhere = 1e30F;
+
+/// @brief The box a voxel level covers.
+Math::Aabb levelBox(const Shader::VoxelLevel& level)
+{
+    const auto low = [&](std::uint32_t origin)
+    {
+        return static_cast<float>(std::bit_cast<std::int32_t>(origin)) * level.size;
+    };
+    const Math::Vec3 lowest{low(level.originX), low(level.originY), low(level.originZ)};
+    const Math::Vec3 extent{static_cast<float>(MEOW2_VOXELS_X) * level.size,
+                            static_cast<float>(MEOW2_VOXELS_Y) * level.size,
+                            static_cast<float>(MEOW2_VOXELS_X) * level.size};
+    return Math::aabbFromMinMax(lowest, {lowest.x + extent.x, lowest.y + extent.y, lowest.z + extent.z});
+}
+
 /// @brief Probe tiles across and down the light and distance textures.
 constexpr std::uint32_t c_tilesWide = MEOW2_PROBES_X * MEOW2_PROBES_Z;
 constexpr std::uint32_t c_tilesHigh = MEOW2_PROBES_Y * MEOW2_PROBE_CASCADES;
@@ -135,25 +169,45 @@ float lampImportance(const LightDesc& light, const Math::Vec4& camera)
 Result<void> GpuScene::createProbePipelines()
 {
     const Rhi::RhiAdapterInfo& adapter = m_device.device().adapter();
-    if (!m_desc.probeShader.isValid() || !m_rayPipelines || !adapter.rayQueries || !adapter.storageReads)
+    if (!m_desc.probeShader.isValid() || !adapter.storageReads)
     {
         return {};
     }
+    // Everything but tracing comes from the voxel variant, which has no ray queries, so it runs on every GPU.
+    const std::vector<Assets::ShaderOptionChoice> voxels{{"SOFTWARE_TRACE", "1"}};
     ProbePipelines made{};
-    for (const auto& [id, entry, name] : {std::tuple{&made.trace, "csTrace", "Trace probe rays"},
+    for (const auto& [id, entry, name] : {std::tuple{&made.voxelTrace, "csTrace", "Trace probe rays"},
+                                          std::tuple{&made.voxelUpdate, "csUpdate", "Update probes"},
                                           std::tuple{&made.blendLight, "csBlendLight", "Blend probe light"},
                                           std::tuple{&made.blendDistance, "csBlendDistance", "Blend probe distance"},
-                                          std::tuple{&made.update, "csUpdate", "Update probes"}})
+                                          std::tuple{&made.voxelClear, "csVoxelClear", "Clear voxels"},
+                                          std::tuple{&made.voxelize, "csVoxelize", "Voxelize"},
+                                          std::tuple{&made.voxelDistance, "csVoxelDistance", "Voxel distances"}})
     {
-        Result<PipelineId> pipeline =
-            m_pipelines.add(ComputePipelineRequest{.shader = m_desc.probeShader, .entry = entry, .name = name});
+        Result<PipelineId> pipeline = m_pipelines.add(
+            ComputePipelineRequest{.shader = m_desc.probeShader, .options = voxels, .entry = entry, .name = name});
         if (!pipeline)
         {
             return Unexpected<Error>{pipeline.error()};
         }
         *id = *pipeline;
     }
+    if (m_rayPipelines && adapter.rayQueries)
+    {
+        for (const auto& [id, entry, name] : {std::tuple{&made.trace, "csTrace", "Trace probe rays"},
+                                              std::tuple{&made.update, "csUpdate", "Update probes"}})
+        {
+            Result<PipelineId> pipeline = m_pipelines.add(ComputePipelineRequest{
+                .shader = m_desc.probeShader, .options = {{"SOFTWARE_TRACE", "0"}}, .entry = entry, .name = name});
+            if (!pipeline)
+            {
+                return Unexpected<Error>{pipeline.error()};
+            }
+            *id = *pipeline;
+        }
+    }
     Result<PipelineId> show = m_pipelines.add(GraphicsPipelineRequest{.shader = m_desc.probeShader,
+                                                                      .options = voxels,
                                                                       .vertexEntry = "vsProbe",
                                                                       .pixelEntry = "psProbe",
                                                                       .colorFormat = m_desc.colorFormat,
@@ -173,7 +227,14 @@ bool GpuScene::bouncedLightSupported() const
 {
     // Asked each time: a backend switch can bring a device that can't.
     const Rhi::RhiAdapterInfo& adapter = m_device.device().adapter();
-    return m_probePipelines.has_value() && m_rayPipelines.has_value() && adapter.rayQueries && adapter.storageReads;
+    return m_probePipelines.has_value() && adapter.storageReads;
+}
+
+bool GpuScene::bouncedLightTracesVoxels() const
+{
+    const Rhi::RhiAdapterInfo& adapter = m_device.device().adapter();
+    const bool hardware = m_probePipelines && m_probePipelines->trace && m_rayPipelines && adapter.rayQueries;
+    return !hardware || m_bounceSettings.software;
 }
 
 bool GpuScene::probesWanted() const
@@ -233,6 +294,29 @@ bool GpuScene::ensureProbes(Rhi::IRhiDevice& device, Probes& probes)
         probes.rays = {};
     }
     probes.rayCapacity = m_bounceSettings.rays;
+    if (bouncedLightTracesVoxels())
+    {
+        // About 23 MB, only while tracing through voxels.
+        const bool made =
+            buffer(probes.voxels.buffer, c_voxelBytes, Rhi::RhiMemory::GpuOnly, "Voxels") &&
+            buffer(probes.distances.buffer, c_voxelDistanceBytes, Rhi::RhiMemory::GpuOnly, "Voxel distances") &&
+            buffer(probes.scratch.buffer, std::uint64_t{MEOW2_VOXELS_PER_LEVEL} * 2, Rhi::RhiMemory::GpuOnly,
+                   "Voxel scratch");
+        bool constants = made;
+        for (Rhi::BufferHandle& build : probes.voxelBuild)
+        {
+            constants = constants && buffer(build, sizeof(Shader::VoxelBuildConstants), Rhi::RhiMemory::Upload,
+                                            "Voxel build constants");
+        }
+        if (!constants)
+        {
+            return false;
+        }
+    }
+    else if (probes.voxels.buffer.isSet())
+    {
+        destroyVoxels(device, probes);
+    }
     return texture(probes.light, MEOW2_PROBE_LIGHT_SIZE, Rhi::RhiFormat::Rgba16Float, "Probe light") &&
            texture(probes.distance, MEOW2_PROBE_DISTANCE_SIZE, Rhi::RhiFormat::Rg16Float, "Probe distance") &&
            buffer(probes.states.buffer, c_probes * MEOW2_PROBE_CASCADES * sizeof(Shader::ProbeState),
@@ -241,8 +325,28 @@ bool GpuScene::ensureProbes(Rhi::IRhiDevice& device, Probes& probes)
                   Rhi::RhiMemory::GpuOnly, "Probe rays");
 }
 
+void GpuScene::destroyVoxels(Rhi::IRhiDevice& device, Probes& probes)
+{
+    for (TrackedBuffer* buffer : {&probes.voxels, &probes.distances, &probes.scratch})
+    {
+        device.destroy(buffer->buffer);
+        *buffer = {};
+    }
+    for (std::size_t i = 0; i < probes.voxelBuild.size(); ++i)
+    {
+        device.destroy(probes.voxelBuild.at(i));
+        device.destroy(probes.voxelWork.at(i));
+        probes.voxelBuild.at(i) = {};
+        probes.voxelWork.at(i) = {};
+        probes.voxelWorkBytes.at(i) = 0;
+    }
+    probes.levelsReady = 0;
+    probes.levelsStale = 0;
+}
+
 void GpuScene::destroyProbes(Rhi::IRhiDevice& device, Probes& probes)
 {
+    destroyVoxels(device, probes);
     device.destroy(probes.light.texture);
     device.destroy(probes.distance.texture);
     device.destroy(probes.states.buffer);
@@ -263,7 +367,7 @@ Math::Aabb GpuScene::instanceBox(const InstanceDesc& desc) const
     return Math::transformAabb(m_meshes[desc.mesh].bounds, DirectX::XMLoadFloat4x4(&desc.world));
 }
 
-void GpuScene::noteProbeChange(const Math::Aabb& box, float restart)
+void GpuScene::noteProbeChange(const Math::Aabb& box, float restart, bool geometry)
 {
     if (!m_bouncedLightWanted)
     {
@@ -272,10 +376,14 @@ void GpuScene::noteProbeChange(const Math::Aabb& box, float restart)
     if (m_probeChanges.size() >= c_maxChangeRecords)
     {
         m_probeChanges.clear();
-        m_probeChanges.push_back({.serial = ++m_probeChangeSerial, .restart = c_lightRestart, .everywhere = true});
+        m_probeChanges.push_back({.serial = ++m_probeChangeSerial,
+                                  .box = {.center = {}, .extents = {c_everywhere, c_everywhere, c_everywhere}},
+                                  .restart = c_lightRestart,
+                                  .everywhere = true,
+                                  .geometry = true});
         return;
     }
-    m_probeChanges.push_back({.serial = ++m_probeChangeSerial, .box = box, .restart = restart});
+    m_probeChanges.push_back({.serial = ++m_probeChangeSerial, .box = box, .restart = restart, .geometry = geometry});
 }
 
 void GpuScene::noteInstanceChange(const InstanceDesc& desc)
@@ -287,13 +395,16 @@ void GpuScene::noteInstanceChange(const InstanceDesc& desc)
         {
             if (m_bouncedLightWanted)
             {
-                m_probeChanges.push_back(
-                    {.serial = ++m_probeChangeSerial, .restart = c_lightRestart, .everywhere = true});
+                m_probeChanges.push_back({.serial = ++m_probeChangeSerial,
+                                          .box = instanceBox(desc),
+                                          .restart = c_lightRestart,
+                                          .everywhere = true,
+                                          .geometry = true});
             }
             return;
         }
     }
-    noteProbeChange(instanceBox(desc), c_instanceRestart);
+    noteProbeChange(instanceBox(desc), c_instanceRestart, true);
 }
 
 void GpuScene::noteLightingChanges()
@@ -301,13 +412,18 @@ void GpuScene::noteLightingChanges()
     if (m_sky != m_probeSky || m_materialRevision != m_probeMaterials || m_bounceStrength != m_probeStrength ||
         lightingDiffers(m_lighting, m_probeLighting))
     {
+        const bool materials = m_materialRevision != m_probeMaterials; // the voxels hold their colours
         m_probeLighting = m_lighting;
         m_probeSky = m_sky;
         m_probeMaterials = m_materialRevision;
         m_probeStrength = m_bounceStrength;
         if (m_bouncedLightWanted)
         {
-            m_probeChanges.push_back({.serial = ++m_probeChangeSerial, .restart = c_lightRestart, .everywhere = true});
+            m_probeChanges.push_back({.serial = ++m_probeChangeSerial,
+                                      .box = {.center = {}, .extents = {c_everywhere, c_everywhere, c_everywhere}},
+                                      .restart = c_lightRestart,
+                                      .everywhere = true,
+                                      .geometry = materials});
         }
     }
     // The lamps, matched by key (or by place in the list for those without). What's kept for one that changed only a
@@ -400,6 +516,11 @@ void GpuScene::writeProbes(View& view, std::uint32_t frameSlot, Shader::FrameCon
         const Math::MinMax corners = Math::toMinMax(record.box);
         for (std::uint32_t i = 0; i < MEOW2_PROBE_CASCADES; ++i)
         {
+            if (record.geometry && (probes.levelsReady & (1U << i)) != 0 &&
+                Math::intersects(record.box, levelBox(probes.levels.at(i))))
+            {
+                probes.levelsStale |= 1U << i;
+            }
             if (record.everywhere || probes.pending.at(i).size() >= MEOW2_PROBE_CHANGES / 2)
             {
                 probes.restartAll.at(i) = true; // too many to list: all start over
@@ -471,6 +592,11 @@ void GpuScene::writeProbes(View& view, std::uint32_t frameSlot, Shader::FrameCon
     out.newest = m_bounceSettings.newest;
     out.changeCount = static_cast<std::uint32_t>(changes.size());
     out.restartAll = restartAll;
+    probes.traced = bouncedLightTracesVoxels();
+    if (probes.traced)
+    {
+        planVoxels(view, frameSlot, out);
+    }
     std::byte* mapped = device.mappedMemory(probes.constants[frameSlot]).data();
     std::memcpy(mapped, &out, sizeof(out)); // the scene's structure follows in addProbePasses()
     mapped += sizeof(out);
@@ -496,7 +622,7 @@ void GpuScene::addProbePasses(View& view, RenderGraph& graph, std::uint32_t fram
     {
         return;
     }
-    if (!m_raySceneReady)
+    if (!probes.traced && !m_raySceneReady)
     {
         // Nothing to trace against after all (out of GPU memory): shading must not read the probes either.
         const std::uint32_t none = 0;
@@ -505,9 +631,12 @@ void GpuScene::addProbePasses(View& view, RenderGraph& graph, std::uint32_t fram
         return;
     }
     probes.frame = true;
-    const std::uint32_t scene = device.bindlessIndex(m_rayScene);
-    std::memcpy(device.mappedMemory(probes.constants[frameSlot]).data() + offsetof(Shader::ProbeConstants, scene),
-                &scene, sizeof(scene));
+    if (!probes.traced)
+    {
+        const std::uint32_t scene = device.bindlessIndex(m_rayScene);
+        std::memcpy(device.mappedMemory(probes.constants[frameSlot]).data() + offsetof(Shader::ProbeConstants, scene),
+                    &scene, sizeof(scene));
+    }
 
     probes.light.resource = graph.import(probes.light.texture, probes.light.state, "Probe light");
     probes.distance.resource = graph.import(probes.distance.texture, probes.distance.state, "Probe distance");
@@ -520,6 +649,10 @@ void GpuScene::addProbePasses(View& view, RenderGraph& graph, std::uint32_t fram
          .small = true,
          .skipped = probes.cleared});
     probes.cleared = true;
+    if (probes.traced)
+    {
+        addVoxelPasses(view, graph, frameSlot);
+    }
 
     Shader::PushConstants push{};
     push.frameBuffer = device.bindlessIndex(view.frameBuffers[frameSlot]);
@@ -548,20 +681,193 @@ void GpuScene::addProbePasses(View& view, RenderGraph& graph, std::uint32_t fram
     };
     const GraphAccess readStates{probes.states.resource, ResourceState::ShaderRead};
     const GraphAccess readRays{probes.rays.resource, ResourceState::ShaderRead};
+    // What rays are traced through: the voxels, or the ray-tracing structure.
+    std::vector<GraphAccess> scene;
+    if (probes.traced)
+    {
+        scene = {{probes.voxels.resource, ResourceState::ShaderRead},
+                 {probes.distances.resource, ResourceState::ShaderRead}};
+    }
+    else
+    {
+        scene = {{m_raySceneBuffer.resource, ResourceState::AccelerationRead}};
+    }
     std::vector<GraphAccess> traceAccesses = instanceReads();
-    traceAccesses.insert(traceAccesses.end(), {{m_raySceneBuffer.resource, ResourceState::AccelerationRead},
-                                               {probes.light.resource, ResourceState::ShaderRead},
+    traceAccesses.insert(traceAccesses.end(), scene.begin(), scene.end());
+    traceAccesses.insert(traceAccesses.end(), {{probes.light.resource, ResourceState::ShaderRead},
                                                {probes.distance.resource, ResourceState::ShaderRead},
                                                readStates,
                                                {probes.rays.resource, ResourceState::ShaderWrite}});
-    addPass("Trace probe rays", m_probePipelines->trace, MEOW2_PROBES_PER_CASCADE,
-            m_bounceSettings.rays / MEOW2_PROBE_RAY_GROUP, std::move(traceAccesses));
+    const PipelineId trace = probes.traced ? m_probePipelines->voxelTrace : *m_probePipelines->trace;
+    const PipelineId update = probes.traced ? m_probePipelines->voxelUpdate : *m_probePipelines->update;
+    addPass("Trace probe rays", trace, MEOW2_PROBES_PER_CASCADE, m_bounceSettings.rays / MEOW2_PROBE_RAY_GROUP,
+            std::move(traceAccesses));
     addPass("Blend probe light", m_probePipelines->blendLight, c_tilesWide, MEOW2_PROBES_Y,
             {readStates, readRays, {probes.light.resource, ResourceState::ShaderWrite}});
     addPass("Blend probe distance", m_probePipelines->blendDistance, c_tilesWide, MEOW2_PROBES_Y,
             {readStates, readRays, {probes.distance.resource, ResourceState::ShaderWrite}});
-    addPass("Update probes", m_probePipelines->update, MEOW2_PROBES_PER_CASCADE / c_updateGroupSize, 1,
-            {readRays, {probes.states.resource, ResourceState::ShaderWrite}});
+    std::vector<GraphAccess> updateAccesses = std::move(scene);
+    updateAccesses.insert(updateAccesses.end(), {readRays, {probes.states.resource, ResourceState::ShaderWrite}});
+    addPass("Update probes", update, MEOW2_PROBES_PER_CASCADE / c_updateGroupSize, 1, std::move(updateAccesses));
+}
+
+void GpuScene::planVoxels(View& view, std::uint32_t frameSlot, Shader::ProbeConstants& out)
+{
+    Probes& probes = view.probes;
+    Rhi::IRhiDevice& device = m_device.device();
+    probes.building.reset();
+    probes.workCount = 0;
+
+    // Where each level should be: around its grid of probes, with the margin. A level is made again when it was never
+    // made, its surfaces changed, or its grid moved more than half the margin away; one a frame, in turn, so the cost
+    // of a frame stays that of one level.
+    const auto wanted = [&](std::uint32_t i)
+    {
+        const Shader::ProbeCascade& grid = probes.cascades.at(i);
+        const auto origin = [](std::uint32_t cell, std::int32_t margin)
+        {
+            return std::bit_cast<std::uint32_t>((std::bit_cast<std::int32_t>(cell) - margin) * MEOW2_VOXELS_PER_CELL);
+        };
+        return Shader::VoxelLevel{.originX = origin(grid.cellX, c_marginAcross),
+                                  .originY = origin(grid.cellY, c_marginUp),
+                                  .originZ = origin(grid.cellZ, c_marginAcross),
+                                  .size = grid.spacing / static_cast<float>(MEOW2_VOXELS_PER_CELL)};
+    };
+    const auto apart = [](std::uint32_t a, std::uint32_t b)
+    {
+        return std::abs(std::bit_cast<std::int32_t>(a) - std::bit_cast<std::int32_t>(b));
+    };
+    for (std::uint32_t k = 0; k < MEOW2_PROBE_CASCADES && !probes.building; ++k)
+    {
+        const std::uint32_t i = (probes.nextLevel + k) % MEOW2_PROBE_CASCADES;
+        const Shader::VoxelLevel want = wanted(i);
+        const Shader::VoxelLevel& has = probes.levels.at(i);
+        const bool moved = apart(want.originX, has.originX) > c_driftAcross ||
+                           apart(want.originY, has.originY) > c_driftUp ||
+                           apart(want.originZ, has.originZ) > c_driftAcross || want.size != has.size;
+        if ((probes.levelsReady & (1U << i)) == 0 || (probes.levelsStale & (1U << i)) != 0 || moved)
+        {
+            probes.building = i;
+            probes.levels.at(i) = want;
+            probes.nextLevel = i + 1;
+        }
+    }
+
+    if (probes.building)
+    {
+        // The triangles of every instance whose box touches the level, in groups of MEOW2_VOXEL_WORK_TRIANGLES.
+        const std::uint32_t level = *probes.building;
+        const Math::Aabb box = levelBox(probes.levels.at(level));
+        std::vector<Shader::VoxelWork> work;
+        for (std::size_t slot = 0; slot < m_instances.size(); ++slot)
+        {
+            const InstanceRecord& record = m_instances[slot];
+            if ((record.flags & MEOW2_INSTANCE_FREE) != 0 || record.desc.mesh >= m_meshes.size() ||
+                !Math::intersects(instanceBox(record.desc), box))
+            {
+                continue;
+            }
+            const auto triangles = static_cast<std::uint32_t>(m_meshes[record.desc.mesh].indices.size() / 3);
+            for (std::uint32_t first = 0; first < triangles; first += MEOW2_VOXEL_WORK_TRIANGLES)
+            {
+                work.push_back({.instance = static_cast<std::uint32_t>(slot),
+                                .firstTriangle = first,
+                                .count = std::min(triangles - first, MEOW2_VOXEL_WORK_TRIANGLES)});
+            }
+        }
+        Rhi::BufferHandle& list = probes.voxelWork.at(frameSlot);
+        const std::uint64_t bytes = std::max<std::uint64_t>(work.size(), 1) * sizeof(Shader::VoxelWork);
+        if (probes.voxelWorkBytes.at(frameSlot) < bytes)
+        {
+            device.destroy(list);
+            const std::uint64_t size = std::bit_ceil(bytes); // grows by doubling, so a growing scene seldom reallocates
+            Result<Rhi::BufferHandle> made = device.createBuffer({.size = size,
+                                                                  .memory = Rhi::RhiMemory::Upload,
+                                                                  .tag = Memory::MemTag::Renderer,
+                                                                  .name = "Voxel work"});
+            list = made ? *made : Rhi::BufferHandle{};
+            probes.voxelWorkBytes.at(frameSlot) = made ? size : 0;
+        }
+        if (list.isSet())
+        {
+            std::memcpy(device.mappedMemory(list).data(), work.data(), work.size() * sizeof(Shader::VoxelWork));
+            probes.workCount = static_cast<std::uint32_t>(work.size());
+            probes.levelsReady |= 1U << level;
+            probes.levelsStale &= ~(1U << level);
+            const Shader::VoxelBuildConstants build{
+                .level = probes.levels.at(level),
+                .level0 = level,
+                .voxelsStorage = device.bindlessStorageIndex(probes.voxels.buffer),
+                .distancesStorage = device.bindlessStorageIndex(probes.distances.buffer),
+                .scratchStorage = device.bindlessStorageIndex(probes.scratch.buffer),
+                .work = device.bindlessIndex(list),
+                .workCount = probes.workCount,
+                .meshBuffer = device.bindlessIndex(m_meshBuffer),
+                .transformBuffer = device.bindlessIndex(m_transformBuffer)};
+            std::memcpy(device.mappedMemory(probes.voxelBuild.at(frameSlot)).data(), &build, sizeof(build));
+        }
+        else
+        {
+            probes.building.reset(); // out of memory: tried again next frame
+            probes.levelsReady &= ~(1U << level);
+        }
+    }
+
+    std::ranges::copy(probes.levels, std::begin(out.voxelLevels));
+    out.voxelsReady = probes.levelsReady;
+    out.voxels = device.bindlessIndex(probes.voxels.buffer);
+    out.voxelDistances = device.bindlessIndex(probes.distances.buffer);
+}
+
+void GpuScene::addVoxelPasses(View& view, RenderGraph& graph, std::uint32_t frameSlot)
+{
+    using Rhi::ResourceState;
+    Probes& probes = view.probes;
+    Rhi::IRhiDevice& device = m_device.device();
+    probes.voxels.resource = graph.import(probes.voxels.buffer, probes.voxels.state, "Voxels");
+    probes.distances.resource = graph.import(probes.distances.buffer, probes.distances.state, "Voxel distances");
+    probes.scratch.resource = graph.import(probes.scratch.buffer, probes.scratch.state, "Voxel scratch");
+    if (!probes.building)
+    {
+        return;
+    }
+    Shader::PushConstants push{};
+    push.frameBuffer = device.bindlessIndex(view.frameBuffers[frameSlot]);
+    push.userData = device.bindlessIndex(probes.voxelBuild.at(frameSlot));
+    const auto addPass = [&](const char* name, PipelineId pipeline, std::uint32_t x, std::uint32_t y,
+                             std::uint32_t step, std::vector<GraphAccess> accesses)
+    {
+        graph.addPass({.name = name,
+                       .accesses = std::move(accesses),
+                       .record =
+                           [this, push, pipeline, x, y, step](Rhi::IRhiCommandList& list)
+                       {
+                           if (x == 0)
+                           {
+                               return;
+                           }
+                           Shader::PushConstants own = push;
+                           own.instanceBuffer = step; // which distance pass
+                           list.setPipeline(m_pipelines.get(pipeline));
+                           list.setPushConstants(own);
+                           list.dispatch(x, y);
+                       },
+                       .small = true});
+    };
+    // Every build pass reaches its buffers through storage views, so all are writes (with barriers between them).
+    const GraphAccess voxels{probes.voxels.resource, ResourceState::ShaderWrite};
+    const GraphAccess scratch{probes.scratch.resource, ResourceState::ShaderWrite};
+    addPass("Clear voxels", m_probePipelines->voxelClear, MEOW2_VOXELS_PER_LEVEL / 64, 1, 0, {voxels});
+    std::vector<GraphAccess> voxelize = instanceReads();
+    voxelize.push_back(voxels);
+    const std::uint32_t groups = probes.workCount;
+    addPass("Voxelize", m_probePipelines->voxelize, std::min(groups, MEOW2_TASK_GROUPS_X),
+            (groups + MEOW2_TASK_GROUPS_X - 1) / MEOW2_TASK_GROUPS_X, 0, std::move(voxelize));
+    constexpr std::uint32_t c_distanceGroups = MEOW2_VOXELS_PER_LEVEL / 4 / 64;
+    addPass("Voxel distances x", m_probePipelines->voxelDistance, c_distanceGroups, 1, 0, {voxels, scratch});
+    addPass("Voxel distances y", m_probePipelines->voxelDistance, c_distanceGroups, 1, 1, {scratch});
+    addPass("Voxel distances z", m_probePipelines->voxelDistance, c_distanceGroups, 1, 2,
+            {scratch, {probes.distances.resource, ResourceState::ShaderWrite}});
 }
 
 void GpuScene::addProbeReads(const View& view, std::vector<GraphAccess>& accesses)
@@ -588,5 +894,11 @@ void GpuScene::endProbes(Probes& probes, const RenderGraph& graph)
     probes.distance.state = graph.finalState(probes.distance.resource);
     probes.states.state = graph.finalState(probes.states.resource);
     probes.rays.state = graph.finalState(probes.rays.resource);
+    if (probes.traced)
+    {
+        probes.voxels.state = graph.finalState(probes.voxels.resource);
+        probes.distances.state = graph.finalState(probes.distances.resource);
+        probes.scratch.state = graph.finalState(probes.scratch.resource);
+    }
 }
 } // namespace Meow2::Renderer

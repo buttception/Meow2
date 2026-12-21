@@ -549,7 +549,7 @@ void GameRenderer::setEnvironment(const Scene::Environment& environment)
     m_bouncedLight = environment.bouncedLight && !m_twoD; // 2D scenes have their own (LightOccluders2D.h)
     m_bounceIntensity = std::isfinite(environment.bounceIntensity) ? std::max(environment.bounceIntensity, 0.0F) : 0.0F;
     m_scene->setBouncedLight(m_bouncedLight, m_bounceIntensity);
-    m_bounceSettings = Renderer::bouncedLightSettings(environment.bounceQuality);
+    m_bounceSettings = Renderer::bouncedLightSettings(environment.bounceQuality, environment.bounceTracing);
     m_scene->setBouncedLightSettings(m_bounceSettings);
     m_background = environment.background;
     const bool adapt = environment.autoExposure && !m_twoD; // a 2D scene's colours are shown as they are

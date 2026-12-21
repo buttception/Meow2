@@ -388,7 +388,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
   - ✅ **PR 3 Ray-traced shadows** — #304 / PR #305: ray queries on both backends, for the sun and the four lights largest on screen, denoised with AMD's FidelityFX shadow denoiser (owner decision 2026-12-19); the shadow maps stay as the fallback and for forward and blended surfaces; motion vectors in the G-buffer
   - ✅ **2D lighting and bloom** (owner request 2026-12-20, ahead of DDGI) — #306 / PR #307: lit sprites and tilemaps, point, spot and global 2D lights, soft shadows from colliders, normal maps, emission; bloom for 2D and 3D scenes
   - ✅ **2D bounced light** — #308 / PR #309: global illumination for 2D scenes by radiance cascades; glowing sprites and lit walls light their surroundings, colliders block it; off by default
-  - ✅ **PR 4 DDGI** — #310 / PR #311: our own probe-based indirect light for 3D scenes: ray-traced probes on four grids around the camera, off by default
+  - ✅ **PR 4 DDGI** — #310 / PR #311: our own probe-based indirect light for 3D scenes: probes on four grids around the camera, traced with ray queries or, on other GPUs, through voxels (owner request); off by default
   - Later: FSR and DLSS behind one upscaler step (approval needed)
 - **More shadows** (cascaded sun shadows with a static cache are in M6, #203): shadow casters through the meshlet path, hardware comparison samplers, virtual shadow maps if needed
 - **Inferred mobility**: static or movable from the components (rigid bodies, animation, scripts that write transforms, a movable parent), a runtime demotion when a "static" object moves anyway (logged in Debug), an optional override; used by every cache (shadows, ray-tracing BVH, baked data)

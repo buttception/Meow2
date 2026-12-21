@@ -23,3 +23,19 @@ stage = "vertex"
 [[entry]]
 name = "psProbe"
 stage = "pixel"
+
+[[entry]]
+name = "csVoxelClear"
+stage = "compute"
+
+[[entry]]
+name = "csVoxelize"
+stage = "compute"
+
+[[entry]]
+name = "csVoxelDistance"
+stage = "compute"
+
+# 1: trace probe rays through the scene as voxels (GPUs without ray tracing); 0: with ray queries.
+[options]
+SOFTWARE_TRACE = [0, 1]

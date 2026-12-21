@@ -489,6 +489,54 @@ struct ProbeState
     uint flags;    ///< MEOW2_PROBE_* bits.
 };
 
+#define MEOW2_VOXELS_X 96u           ///< Voxels along x and z of a level: the probes' grid and a margin of 4 cells each side.
+#define MEOW2_VOXELS_Y 48u           ///< Voxels along y: the grid and a margin of 2 cells each side.
+#define MEOW2_VOXELS_PER_CELL 3u     ///< Voxels across a probe cell.
+#define MEOW2_VOXELS_PER_LEVEL (MEOW2_VOXELS_X * MEOW2_VOXELS_Y * MEOW2_VOXELS_X) ///< Voxels in a level.
+#define MEOW2_VOXEL_WORDS 3u         ///< uints per voxel: colour and flags, normal, glow.
+#define MEOW2_VOXEL_FAR 15u          ///< The largest distance kept, in voxels.
+#define MEOW2_VOXEL_OCCUPIED 0x80000000u     ///< In a voxel's first word: a surface goes through it.
+#define MEOW2_VOXEL_DOUBLE_SIDED 0x40000000u ///< In its first word: the surface is double-sided.
+#define MEOW2_VOXEL_THIN 0x20000000u ///< In its first word: surfaces facing opposite ways go through it (a thin wall).
+#define MEOW2_VOXEL_EDGE 0x10000000u ///< In its first word: surfaces facing different ways go through it (an edge, a corner).
+#define MEOW2_VOXEL_WORK_TRIANGLES 64u ///< Most triangles a VoxelWork item stands for: a group's threads.
+
+/// One level of the scene as voxels, for tracing probe rays where the GPU has no ray tracing: a box of
+/// MEOW2_VOXELS_X × MEOW2_VOXELS_Y × MEOW2_VOXELS_X voxels around a probe grid, each MEOW2_VOXELS_PER_CELL across a
+/// probe cell. A voxel that a surface goes through holds its colour, normal and glow; every voxel holds the distance to
+/// the nearest such voxel (in voxels, along the axis that's farthest: the L-infinity distance), so rays leap over empty
+/// space.
+struct VoxelLevel
+{
+    uint originX; ///< The level's lowest voxel, in voxels from the origin; an int's bits, like the next two.
+    uint originY; ///< Ditto.
+    uint originZ; ///< Ditto.
+    float size;   ///< Metres across a voxel.
+};
+
+/// What a voxel level's build passes need (GpuSceneVoxels.cpp).
+struct VoxelBuildConstants
+{
+    VoxelLevel level;       ///< The level being built.
+    uint level0;            ///< Which level (0 finest).
+    uint voxelsStorage;     ///< Writable heap index of ProbeConstants::voxels.
+    uint distancesStorage;  ///< Writable heap index of ProbeConstants::voxelDistances.
+    uint scratchStorage;    ///< Writable heap index of two levels' worth of distance bytes, between the passes.
+    uint work;              ///< Heap index of the VoxelWork items.
+    uint workCount;         ///< How many.
+    uint meshBuffer;        ///< Heap index of the MeshDraw array.
+    uint transformBuffer;   ///< Heap index of the InstanceTransform array.
+};
+
+/// Triangles of one instance to make voxels of: one group of csVoxelize.
+struct VoxelWork
+{
+    uint instance;      ///< The instance's slot.
+    uint firstTriangle; ///< Its first triangle here.
+    uint count;         ///< How many, up to MEOW2_VOXEL_WORK_TRIANGLES.
+    uint padding0;      ///< Pads to 16 bytes.
+};
+
 /// What the probe passes and everything that reads the probes need, followed by lampCount LightData (their shadow.x: -1
 /// for one whose light goes through walls; shadow.w: where its shadows start).
 struct ProbeConstants
@@ -514,7 +562,12 @@ struct ProbeConstants
     uint changeCount;     ///< ProbeChange records after the lamps (at MEOW2_PROBE_LAMPS of them).
     uint restartAll;      ///< A bit per grid: all of its probes take in new light quickly for MEOW2_PROBE_BOOST updates
                           ///< (the sun, the sky or a material changed).
+    uint voxelsReady;     ///< Tracing without ray tracing: a bit per voxel level that's built; 0 with ray tracing.
+    VoxelLevel voxelLevels[MEOW2_PROBE_CASCADES]; ///< Tracing without ray tracing: the scene as voxels, finest first.
+    uint voxels;          ///< Heap index of the voxels: per level, MEOW2_VOXEL_WORDS arrays of MEOW2_VOXELS_PER_LEVEL uints.
+    uint voxelDistances;  ///< Heap index of their distances: per level, a byte per voxel (VoxelLevel).
     uint padding0;        ///< Pads to 16 bytes.
+    uint padding1;        ///< Pads to 16 bytes.
 };
 
 /// A box where the scene changed since a grid's last update (an object moved, a lamp changed): the probes in it, or near

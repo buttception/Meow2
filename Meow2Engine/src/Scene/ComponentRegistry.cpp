@@ -29,6 +29,14 @@ struct EnumNames<BounceQuality>
     static constexpr std::array<std::string_view, 3> c_names{"low", "medium", "high"};
 };
 
+/// @brief BounceTracing's names in files and the Scene settings dock.
+template <>
+struct EnumNames<BounceTracing>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 2> c_names{"auto", "software"};
+};
+
 namespace Detail
 {
 double floatToDouble(float value)
@@ -391,7 +399,8 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Environment>("bloomSpread", [](Environment& c) -> auto& { return c.bloomSpread; }),
          field<Environment>("bouncedLight", [](Environment& c) -> auto& { return c.bouncedLight; }),
          field<Environment>("bounceIntensity", [](Environment& c) -> auto& { return c.bounceIntensity; }),
-         field<Environment>("bounceQuality", [](Environment& c) -> auto& { return c.bounceQuality; })});
+         field<Environment>("bounceQuality", [](Environment& c) -> auto& { return c.bounceQuality; }),
+         field<Environment>("bounceTracing", [](Environment& c) -> auto& { return c.bounceTracing; })});
     // Version 2 added 2D scenes (`mode`, `background`): an older file is a 3D scene; an older build drops them, and
     // sees a 2D scene as a 3D one.
     environmentDesc.migrations.push_back({.from = 1,
@@ -481,15 +490,21 @@ void registerSceneComponents(ComponentRegistry& registry)
                                               table.erase("bouncedLight");
                                               table.erase("bounceIntensity");
                                           }});
-    // Version 8 added the quality of 3D bounced light: older files get the default; an older build drops it.
-    environmentDesc.migrations.push_back(
-        {.from = 7,
-         .up = [](FieldTable& table) { table.emplace("bounceQuality", std::string{"medium"}); },
-         .down =
-             [](FieldTable& table)
-         {
-             table.erase("bounceQuality");
-         }});
+    // Version 8 added the quality and tracing of 3D bounced light: older files get the defaults; an older build drops
+    // them.
+    environmentDesc.migrations.push_back({.from = 7,
+                                          .up =
+                                              [](FieldTable& table)
+                                          {
+                                              table.emplace("bounceQuality", std::string{"medium"});
+                                              table.emplace("bounceTracing", std::string{"auto"});
+                                          },
+                                          .down =
+                                              [](FieldTable& table)
+                                          {
+                                              table.erase("bounceQuality");
+                                              table.erase("bounceTracing");
+                                          }});
     environmentDesc.setting = true;
     environmentDesc.settingOf = [](Scene& scene) -> void*
     {

@@ -994,8 +994,8 @@ int main(int argc, char** argv)
                     Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_shadowsSetting)); // the lamps' too
                 view->gpu().setRayShadows(sun.environment.rayTracedShadows);
                 view->gpu().setBouncedLight(sun.environment.bouncedLight, sun.environment.bounceIntensity);
-                view->gpu().setBouncedLightSettings(
-                    Meow2::Renderer::bouncedLightSettings(sun.environment.bounceQuality));
+                view->gpu().setBouncedLightSettings(Meow2::Renderer::bouncedLightSettings(
+                    sun.environment.bounceQuality, sun.environment.bounceTracing));
                 // What the picture is drawn with: the slider, times what automatic exposure measured.
                 float exposure = sun.exposure;
                 const bool adapting =

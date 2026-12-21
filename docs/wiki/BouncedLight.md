@@ -13,8 +13,9 @@ Scene settings (for agents, the scene's `Environment`):
 | `bouncedLight` | off | On, light bounces, glowing materials light what's around them, and the sky lights only what it can be seen from |
 | `bounceIntensity` | 1 | Multiplies what surfaces pass on and glow with. 1 is realistic; 0 leaves only the sky |
 | `bounceQuality` | medium | `low`, `medium` or `high`: more GPU time for steadier light (see [Quality](#quality)) |
+| `bounceTracing` | auto | `auto`: ray tracing where the GPU has it, voxels where it doesn't; `software`: voxels everywhere (see [Without ray tracing](#without-ray-tracing-voxels)) |
 
-- **It needs a GPU with ray tracing.** On others nothing changes: the open sky lights everything, as before.
+- **Every GPU gets it.** With ray tracing the probes' rays hit the real triangles; without, they cross a coarse voxel copy of the scene, which costs about the same but can let light through walls thinner than a voxel (25 cm near the camera, more farther away).
 - **Interiors get darker,** because the sky no longer shines through their walls. Automatic exposure, a window or a lamp brings the picture back.
 - **Light follows changes.** When an object moves, comes or goes, or a lamp, the sun, the sky or a material changes, the probes around it take in new light quickly for a while: the bounced part follows within a few frames, and settles over about half a second. Direct light and its shadows change at once.
 - **Everything takes part:** static and moving objects, the sun, point and spot lights (the 32 that matter most around the camera), emissive materials with their textures. See-through surfaces receive bounced light but don't pass any on.
@@ -66,6 +67,31 @@ Measured on an RTX 4080 in RelWithDebInfo on Vulkan, with another game open. *Fl
 
 Probes with no surface near enough to light it are traced only every eighth update: in open scenes that saves about 40 %.
 
+### Without ray tracing: voxels
+
+GPUs without ray queries (and any GPU when `bounceTracing` is `software`) trace the probes' rays through **voxels** instead: the scene drawn into four 3D grids of 96 × 48 × 96 cells, one around each probe grid, each voxel a third of that grid's probe spacing (25 cm, 50 cm, 1 m and 2 m). Everything else, the probes, their updates and the lighting, is the same code (`SOFTWARE_TRACE` in `shaders/Probes.hlsl`, `shaders/Voxels.hlsli`).
+
+1. **Voxelize** (`csVoxelize`): every triangle of every instance that is drawn marks the voxels it passes through, with its surface colour (the base colour, lit later by the same sun and lamps as a ray hit), its glow, whether it's double-sided, and **its plane**: the normal and where it crosses the voxel. A voxel crossed by two faces that point apart (both sides of a thin wall) is marked *thin*; by two at an angle (an edge or a corner), *edge*.
+2. **Distances** (`csVoxelDistance`, three passes along x, y and z): each empty voxel learns how many voxels it is from the nearest full one, up to 15.
+3. **March** (`marchVoxels`): a ray leaps through empty space by those distances, then steps voxel by voxel near surfaces. In a full voxel it hits **where it crosses the voxel's plane**, not where it enters the voxel: a voxel is up to its size larger than the surface it holds, and a hit that much too early makes probes see walls closer than they are and hide the floor in front of them. Thin and edge voxels have no single plane, so a ray hits them where it enters, and a ray entering one from behind sees its back.
+4. **Rebuilt only when needed:** a grid's voxels are drawn again when an instance, material or glow changed (the same boxes that wake the probes) or when the camera has carried the grid a few cells along, one grid per frame. In a still scene no voxel pass runs at all.
+
+No ray-tracing structure is built in this mode, so ray-traced shadows aren't either unless they're on.
+
+**Cost and quality against ray tracing** (RTX 4080, RelWithDebInfo, Vulkan, with another game open; GPU time in an open yard, flicker in a closed room lit by a glowing box, a different scene from the table under [Quality](#quality)):
+
+| Quality | GPU time, rays | GPU time, voxels | Flicker, rays | Flicker, voxels |
+|---|---|---|---|---|
+| Low | +0.7 ms | +1.2 ms | 1.1 % | 1.4 % |
+| Medium | +1.1 ms | +2.0 ms | 1.0 % | 1.0 % |
+| High | +1.6 ms | +3.3 ms | 1.0 % | 0.9 % |
+
+Walking through the yard adds about 0.3 to 0.5 ms with voxels, for the grids being redrawn as the camera carries them along. After a change, half the new light is there in 10 to 11 frames either way. Memory: about 24 MB more per viewport for the voxels, and no ray-tracing structure.
+
+Voxels make a room lit by a glowing object about 40 % brighter than ray tracing does (the object's voxels are larger than it is), and a room lit by sun through a gap about 30 % darker (below).
+
+**What's lost against ray tracing:** detail smaller than a voxel. Walls of 20 cm or more keep light out at every distance tested; walls of 5 cm can let a little through at a corner. An opening lets in a little less light, because its edges are voxels that block the whole cell. Glowing objects light their surroundings as with ray tracing.
+
 ### On screen
 
 Lighting blends the eight probes around each pixel (`probeLight`), in deferred, forward and see-through shading alike. Their light replaces the sky's diffuse light. Reflections keep the sky's picture on smooth surfaces, dimmed by how little of it can be seen, and use the probes' light on rough ones.
@@ -86,6 +112,8 @@ Blending between points leaks: a probe outside a wall is as near as one inside. 
 
 - **Why probes and not rays per pixel?** Per-pixel rays give sharper contact detail, but need a strong denoiser and cost more the larger the picture is. Probes cost the same at any resolution, have no grain, and also light see-through surfaces.
 - **Why not baked lightmaps?** They're the cheapest to draw, but need minutes of baking and can't follow a door, a lamp or the time of day.
+- **Why voxels for other GPUs, and not signed distance fields per mesh?** Unreal's Lumen traces distance fields made per mesh at import, which are sharper but need a cooking step per mesh and a second structure for the whole scene anyway. One voxel copy of the scene is made from what's already drawn, follows moving objects, and carries colour and glow for the hit, so a ray needs no material lookups. Its distances are a coarse distance field over it, for leaping through empty space.
+- **Why not screen-space bounced light?** It's cheap, but sees only what's on screen: light from behind the camera or round a corner is missing, and it changes as the camera turns.
 - **Why our own and not NVIDIA's RTXGI?** It's a library with its own resources and licence for what's a few hundred lines of shader here, and ours shares the lighting code and the ray scene of the [ray-traced shadows](Lights.md#ray-traced-shadows-one-ray-then-a-denoiser).
 - **Why the same lighting for hits and pixels?** The sun, sky and lamp functions are shared, so a probe can't disagree with the picture about how bright something is.
 
@@ -97,6 +125,8 @@ Blending between points leaks: a probe outside a wall is as near as one inside. 
 | `GpuSceneDesc::probeShader` | `shaders/Probes.hlsl` |
 | `ProbeConstants`, `ProbeCascade`, `ProbeState` (`Meow2Shared.hlsli`) | A view's grids; one of them; where a probe is and whether it's used |
 | `RhiAdapterInfo::storageReads` | Whether shaders can read the textures they write, which blending needs |
+| `BouncedLightSettings::software`, `bouncedLightTracesVoxels()` | Voxels even with ray queries; whether this view traces voxels |
+| `VoxelLevel`, `VoxelBuildConstants` (`Meow2Shared.hlsli`) | One voxel grid; what a build pass needs |
 
 ## Cost
 
@@ -120,7 +150,8 @@ Memory: **51 to 72 MB** of GPU memory per viewport (28 MB distances, 14 MB light
 | `RhiGpu*.BouncedLightTest.OpenGroundMatchesTheSky` | open ground looks as it does without probes |
 | `RhiGpu*.BouncedLightTest.SettledLightStaysStill` | flicker below 2.5 % (Low) and 1.8 % (Medium, High) in the hardest case |
 | `RhiGpu*.BouncedLightTest.FollowsChangesQuickly` | a glowing box taken out of a room stops lighting it within 20 frames, and lights it again as fast when put back; a removed instance leaves the ray scene |
-| `SceneFileTest.OlderScenesGetMediumBounceQuality` | older scene files get the default quality |
+| `RhiGpu*.VoxelBouncedLightTest.*` | the same tests traced through voxels (walls of 20 cm and more, a lower floor for sun through an opening); `.BuildsNoRayScene`: no ray-tracing structure, and voxels drawn again only after a change |
+| `SceneFileTest.OlderScenesGetMediumBounceQuality` | older scene files get the default quality and `auto` tracing |
 | `RhiGpu*.BouncedLightTest.ForwardMatchesDeferred`, `.CameraMovesKeepTheLight`, `.StrengthScalesTheBounce`, `.OffAddsNoPasses` | both shading paths, a moving camera, the strength, nothing left when off |
 | `Editor.DebugDockTest.OffersSpriteViewsIn2DScenes` | which debug views each kind of scene offers |
 

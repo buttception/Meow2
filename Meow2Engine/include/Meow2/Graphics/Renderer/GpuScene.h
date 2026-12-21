@@ -101,24 +101,30 @@ struct BouncedLightSettings
                               ///< GPU time.
     float newest = 0.02F;     ///< How much an update counts once a probe has had many, 0..1: smaller is steadier. Where
                           ///< the scene changes, probes start over, so this doesn't slow down following changes there.
+    bool software = false; ///< Trace through the scene as voxels even on a GPU with ray queries (GPUs without always
+                           ///< do): coarser, walls thinner than a voxel may leak, but no ray-tracing structure.
 };
 
-/// @brief The bounced-light settings of a scene's quality (Scene::Environment::bounceQuality).
+/// @brief The bounced-light settings of a scene's quality and tracing (Scene::Environment::bounceQuality and
+///        bounceTracing).
 /// @param quality The quality.
+/// @param tracing How rays are traced.
 /// @return Its settings. Measured on a small glowing box in a closed room, the hardest case: the light's frame-to-frame
 ///         change is about 1.5 % of it at Low, 1.1 % at Medium and 0.7 % at High.
-[[nodiscard]] inline BouncedLightSettings bouncedLightSettings(Scene::BounceQuality quality)
+[[nodiscard]] inline BouncedLightSettings
+bouncedLightSettings(Scene::BounceQuality quality, Scene::BounceTracing tracing = Scene::BounceTracing::Auto)
 {
+    const bool software = tracing == Scene::BounceTracing::Software;
     switch (quality)
     {
         case Scene::BounceQuality::Low:
-            return {.rays = 64, .newest = 0.02F};
+            return {.rays = 64, .newest = 0.02F, .software = software};
         case Scene::BounceQuality::High:
-            return {.rays = 256, .newest = 0.012F};
+            return {.rays = 256, .newest = 0.012F, .software = software};
         case Scene::BounceQuality::Medium:
             break;
     }
-    return {.rays = 128, .newest = 0.02F};
+    return {.rays = 128, .newest = 0.02F, .software = software};
 }
 
 /// @brief A mesh ready to upload: quantised positions, octahedral normals and tangents, half-float UVs, RGBA8 colours,
@@ -435,10 +441,16 @@ public:
         m_bounceStrength = strength;
     }
 
-    /// @brief Whether bounced light can be drawn: the GPU has ray queries and can read storage textures, and
-    ///        GpuSceneDesc::probeShader and rayShadowShader were given.
+    /// @brief Whether bounced light can be drawn: the GPU can read storage textures and GpuSceneDesc::probeShader was
+    ///        given. With ray queries (and rayShadowShader) rays are traced against the triangles; without, through
+    ///        the scene as voxels.
     /// @return True if setBouncedLight() has an effect.
     [[nodiscard]] bool bouncedLightSupported() const;
+
+    /// @brief Whether bounced light traces through voxels: the GPU has no ray queries, or
+    /// BouncedLightSettings::software.
+    /// @return True for voxels, false for ray queries.
+    [[nodiscard]] bool bouncedLightTracesVoxels() const;
 
     /// @brief Sets how bounced light trades steadiness against speed and cost.
     /// @param settings The settings; rays is rounded down to a multiple of 64 and kept in 64..256.
@@ -832,6 +844,20 @@ private:
         bool cleared = false;                                ///< `states` holds something sensible.
         bool wanted = false;                                 ///< The last setView() wrote `constants`.
         bool frame = false;                                  ///< addPasses() traced in the frame being built.
+        // The scene as voxels, for tracing without ray queries; made only then.
+        TrackedBuffer voxels{};    ///< MEOW2_VOXEL_WORDS words per voxel per level (Voxels.hlsli).
+        TrackedBuffer distances{}; ///< A byte per voxel per level.
+        TrackedBuffer scratch{};   ///< The distance passes' halfway results.
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> voxelBuild{}; ///< VoxelBuildConstants per frame.
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> voxelWork{};  ///< VoxelWork lists per frame.
+        std::array<std::uint64_t, Rhi::c_maxFramesInFlight> voxelWorkBytes{}; ///< Their sizes.
+        std::array<Shader::VoxelLevel, MEOW2_PROBE_CASCADES> levels{};        ///< Where each level was made.
+        std::uint32_t levelsReady = 0;                                        ///< Bit per level made.
+        std::uint32_t levelsStale = 0;                                        ///< Bit per level whose surfaces changed.
+        std::uint32_t nextLevel = 0;             ///< Where the search for one to make starts.
+        std::optional<std::uint32_t> building{}; ///< The level this frame makes.
+        std::uint32_t workCount = 0;             ///< VoxelWork items for it.
+        bool traced = false;                     ///< This frame traces through voxels (else with ray queries).
     };
 
     /// @brief The most meshes a scene holds: the size of the buffers with a record per mesh.
@@ -1002,6 +1028,8 @@ private:
     [[nodiscard]] bool ensureProbes(Rhi::IRhiDevice& device, Probes& probes);
     /// @brief Destroys them and forgets what they held.
     static void destroyProbes(Rhi::IRhiDevice& device, Probes& probes);
+    /// @brief Destroys a view's voxels and forgets which levels were made.
+    static void destroyVoxels(Rhi::IRhiDevice& device, Probes& probes);
     /// @brief Moves the grids along with the camera, picks the lamps whose light bounces, and writes the view's
     ///        ProbeConstants; sets `constants.probes`.
     void writeProbes(View& view, std::uint32_t frameSlot, Shader::FrameConstants& constants);
@@ -1009,7 +1037,14 @@ private:
     /// @brief Notes that the light may have changed in a box, so the probes around it start over (ProbeChange).
     /// @param box     Where, in the instances' space.
     /// @param restart For how many updates the probes there take in new light quickly.
-    void noteProbeChange(const Math::Aabb& box, float restart);
+    /// @param geometry Whether surfaces changed there too, so the voxels there are made again.
+    void noteProbeChange(const Math::Aabb& box, float restart, bool geometry = false);
+
+    /// @brief Picks the voxel level to make this frame, if any, and fills in the voxel fields of a view's
+    ///        ProbeConstants; writes the build's constants and triangle list.
+    void planVoxels(View& view, std::uint32_t frameSlot, Shader::ProbeConstants& out);
+    /// @brief Adds the passes that make the level planVoxels() picked: clear, voxelize, then distances.
+    void addVoxelPasses(View& view, RenderGraph& graph, std::uint32_t frameSlot);
 
     /// @brief Notes that an instance came, went or changed (noteProbeChange()): around it, or everywhere for one that
     ///        glows, whose light reaches far.
@@ -1217,6 +1252,7 @@ private:
         Math::Aabb box{};         ///< Where; ignored when everywhere.
         float restart = 0.0F;     ///< ProbeChange::high.w.
         bool everywhere = false;  ///< The sun, the sky, a material or something glowing: every probe.
+        bool geometry = false;    ///< Surfaces changed in `box`: the voxel levels it touches are made again.
     };
     std::vector<ProbeChangeRecord> m_probeChanges;   ///< Not yet taken by every view that has probes.
     std::uint64_t m_probeChangeSerial = 0;           ///< The newest record's serial.
@@ -1255,11 +1291,16 @@ private:
     /// @brief Probes.hlsl's pipelines.
     struct ProbePipelines
     {
-        PipelineId trace;         ///< csTrace.
-        PipelineId blendLight;    ///< csBlendLight.
-        PipelineId blendDistance; ///< csBlendDistance.
-        PipelineId update;        ///< csUpdate.
-        PipelineId show;          ///< vsProbe and psProbe: the debug view.
+        std::optional<PipelineId> trace;  ///< csTrace with ray queries; only on GPUs that have them.
+        std::optional<PipelineId> update; ///< csUpdate with ray queries; ditto.
+        PipelineId voxelTrace;            ///< csTrace through the voxels (SOFTWARE_TRACE 1).
+        PipelineId voxelUpdate;           ///< csUpdate through the voxels.
+        PipelineId blendLight;            ///< csBlendLight.
+        PipelineId blendDistance;         ///< csBlendDistance.
+        PipelineId voxelClear;            ///< csVoxelClear.
+        PipelineId voxelize;              ///< csVoxelize.
+        PipelineId voxelDistance;         ///< csVoxelDistance.
+        PipelineId show;                  ///< vsProbe and psProbe: the debug view.
     };
     bool m_bouncedLightWanted = false;              ///< setBouncedLight().
     float m_bounceStrength = 1.0F;                  ///< Ditto.
