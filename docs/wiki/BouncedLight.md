@@ -12,10 +12,11 @@ Scene settings (for agents, the scene's `Environment`):
 |---|---|---|
 | `bouncedLight` | off | On, light bounces, glowing materials light what's around them, and the sky lights only what it can be seen from |
 | `bounceIntensity` | 1 | Multiplies what surfaces pass on and glow with. 1 is realistic; 0 leaves only the sky |
+| `bounceQuality` | medium | `low`, `medium` or `high`: more GPU time for steadier light (see [Quality](#quality)) |
 
 - **It needs a GPU with ray tracing.** On others nothing changes: the open sky lights everything, as before.
 - **Interiors get darker,** because the sky no longer shines through their walls. Automatic exposure, a window or a lamp brings the picture back.
-- **Light settles.** After a lamp is switched off or a door opens, the bounced part follows over about a second. Direct light and its shadows change at once.
+- **Light follows changes.** When an object moves, comes or goes, or a lamp, the sun, the sky or a material changes, the probes around it take in new light quickly for a while: the bounced part follows within a few frames, and settles over about half a second. Direct light and its shadows change at once.
 - **Everything takes part:** static and moving objects, the sun, point and spot lights (the 32 that matter most around the camera), emissive materials with their textures. See-through surfaces receive bounced light but don't pass any on.
 - **Give walls some thickness.** Walls of 5 cm keep light out; a single sheet of triangles seen from behind can't be told from the inside of something solid, unless its material is double-sided.
 
@@ -37,9 +38,33 @@ Probes stand on four grids around the camera, 24 × 12 × 24 each, 0.75, 1.5, 3 
 
 The finest grid and one of the other three are updated:
 
-1. **Trace** (`csTrace`): every probe sends 64 rays, in directions turned at random each time. Where a ray hits, the light leaving that surface is worked out: the sun and one lamp picked at random (the brighter, the likelier), each with a shadow ray, the surface's glow, and the light it gets from the probes themselves. That last part is the trick that makes light bounce without end: each update adds one bounce to what the previous one found. A ray that hits nothing brings the sky's light.
-2. **Blend** (`csBlendLight`, `csBlendDistance`): each probe has a small square picture of the sphere around it (6 × 6 texels of light, 14 × 14 of distance, with a border for filtering). The rays are mixed into it, 5 % new and 95 % old, so noise averages out over time.
+1. **Trace** (`csTrace`): every probe sends 64, 128 or 256 rays (the quality), spread evenly over the sphere and moved a little every update (below). Where a ray hits, the light leaving that surface is worked out: the sun and one lamp picked at random (the brighter, the likelier), each with a shadow ray, the surface's glow, and the light it gets from the probes themselves. That last part is the trick that makes light bounce without end: each update adds one bounce to what the previous one found. A ray that hits nothing brings the sky's light.
+2. **Blend** (`csBlendLight`, `csBlendDistance`): each probe has a small square picture of the sphere around it (6 × 6 texels of light, 14 × 14 of distance, with a border for filtering). The rays are mixed into it, 2 % new and 98 % old (1.2 % at High), so noise averages out over time. A new probe takes all of its first update, half of its second, and so on, until it reaches that share.
 3. **Update** (`csUpdate`): a probe that sees mostly the backs of triangles is inside something. It's moved out through the nearest side if that's close, or else not used. One that's very close to a surface is moved away a little.
+
+### Steady light that still follows changes
+
+A probe's rays are a sample: a different set every update finds a little more or less of a small lamp, a patch of sunlight or a glowing object. Mixed in with too large a share, that difference shows on walls as slowly crawling blotches. Three things keep the light still:
+
+- **Rays that fill each other's gaps.** Each update's rays are a Fibonacci spiral shifted along itself and turned about its axis by steps of two irrational numbers (the *R2* low-discrepancy sequence). Successive updates fill the gaps left by earlier ones, so the average over many updates is about 30 % less noisy than with a random turn each time, at no cost. Each probe keeps its own fixed rotation too, so neighbours don't send rays the same ways.
+- **A small share for new rays**, 2 %: noise shrinks with the square root of the share.
+- **More rays**, the quality: noise shrinks with the square root of the rays, and the cost grows with them.
+
+A small share alone would make the light slow: after a lamp switches off it would take a few hundred frames to fade, and longer in a bright closed room, where light goes one bounce further with every update. So the engine tells the probes where something changed. `GpuScene` keeps a list of boxes: the old and new bounds of an instance that moved, came or went, the reach of a lamp that changed (matched by its key), and everywhere when the sun, the sky, a material or something glowing changes (glowing things light far). Each grid takes the boxes at its next update; its probes in or near a box take in new light at up to half for the next 32 updates (16 for an instance), less every update. Away from changes, the light stays as steady as the share makes it.
+
+An earlier version watched each texel for changes larger than noise and then took in new light quickly. It worked on large changes, but with 64 rays the noise of a small glowing object kept setting it off: the room settled 14 % too bright. Telling the probes where things changed costs nothing and adds no bias.
+
+### Quality
+
+| Quality | Rays | New share | Flicker (hardest case) | GPU time (open yard) | Memory per viewport |
+|---|---|---|---|---|---|
+| Low | 64 | 2 % | 1.5 % | +0.9 ms | 51 MB |
+| Medium | 128 | 2 % | 1.1 % | +1.4 ms | 58 MB |
+| High | 256 | 1.2 % | 0.7 % | +2.4 ms | 72 MB |
+
+Measured on an RTX 4080 in RelWithDebInfo on Vulkan, with another game open. *Flicker* is how much a pixel's light changes from frame to frame, as a fraction of it, in a closed room lit only by a small glowing box: the hardest case, since few rays find the box. A room lit by sun through a window flickers about a quarter as much. With the old settings (64 random rays, 5 %) it was 3.3 %. After a change, half of the new light is there within 10 frames at every quality.
+
+Probes with no surface near enough to light it are traced only every eighth update: in open scenes that saves about 40 %.
 
 ### On screen
 
@@ -75,9 +100,9 @@ Blending between points leaks: a probe outside a wall is as near as one inside. 
 
 ## Cost
 
-Measured on an RTX 4080 in a RelWithDebInfo build, in a closed room of seven boxes with one glowing box: **about 0.5 ms a frame**, on Vulkan and D3D12 (0.64 to 1.15 ms and 0.47 to 1.01 ms for the whole frame). The number of probes and rays is fixed, so the picture's size only changes the small part that reads them; a scene with many more triangles makes each ray slower.
+See [Quality](#quality): **about 0.9 to 2.4 ms a frame**. The number of probes is fixed and the rays are set by the quality, so the picture's size only changes the small part that reads them; a scene with many more triangles makes each ray slower.
 
-Memory: **about 51 MB** of GPU memory per viewport (28 MB distances, 14 MB light, 8 MB the rays of one frame and the probes' records), made when the setting is first on and given back when it's turned off.
+Memory: **51 to 72 MB** of GPU memory per viewport (28 MB distances, 14 MB light, 7 to 28 MB the rays of one frame, and the probes' records), made when the setting is first on and given back when it's turned off.
 
 ## Limits
 
@@ -93,6 +118,9 @@ Memory: **about 51 MB** of GPU memory per viewport (28 MB distances, 14 MB light
 | `RhiGpu*.BouncedLightTest.ClosedRoomIsDark`, `.ThinWallKeepsLightOut` | no sky and no sun inside closed rooms, with walls of 50, 20 and 5 cm, in corners too, at five places between the probes |
 | `RhiGpu*.BouncedLightTest.RedWallTintsTheFloor`, `.GlowingMaterialLightsItsSurroundings`, `.SunThroughAnOpening`, `.LampBounces` | where bounced light comes from |
 | `RhiGpu*.BouncedLightTest.OpenGroundMatchesTheSky` | open ground looks as it does without probes |
+| `RhiGpu*.BouncedLightTest.SettledLightStaysStill` | flicker below 2.5 % (Low) and 1.8 % (Medium, High) in the hardest case |
+| `RhiGpu*.BouncedLightTest.FollowsChangesQuickly` | a glowing box taken out of a room stops lighting it within 20 frames, and lights it again as fast when put back; a removed instance leaves the ray scene |
+| `SceneFileTest.OlderScenesGetMediumBounceQuality` | older scene files get the default quality |
 | `RhiGpu*.BouncedLightTest.ForwardMatchesDeferred`, `.CameraMovesKeepTheLight`, `.StrengthScalesTheBounce`, `.OffAddsNoPasses` | both shading paths, a moving camera, the strength, nothing left when off |
 | `Editor.DebugDockTest.OffersSpriteViewsIn2DScenes` | which debug views each kind of scene offers |
 

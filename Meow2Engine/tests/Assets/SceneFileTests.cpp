@@ -189,7 +189,7 @@ TEST_F(SceneFileTest, EntitiesSortedAndOneBlockEach)
     }
     ASSERT_EQ(ids.size(), 2U);
     EXPECT_TRUE(std::ranges::is_sorted(ids)) << "IDs grow with creation time, so the text sorts the same way";
-    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 7\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
+    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 8\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
               std::string::npos)
         << text;
     EXPECT_NE(text.find("[entity.LocalTransform]\nposition = [1.5, 0.0, 0.25]\nrotation = [0.0, 0.0, 0.0, 1.0]\n"
@@ -396,7 +396,7 @@ TEST_F(SceneFileTest, TwoDSceneSetting)
     Scene::setEnvironment(*original.scene, environment);
     const std::string text = write(original);
     EXPECT_NE(text.find("mode = \"2d\""), std::string::npos) << text;
-    EXPECT_NE(text.find("Environment = 7"), std::string::npos) << text;
+    EXPECT_NE(text.find("Environment = 8"), std::string::npos) << text;
 
     const std::unique_ptr<World> loaded = load(text);
     EXPECT_TRUE(Scene::is2D(*loaded->scene));
@@ -434,6 +434,7 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     environment.bloomThreshold = 1.5F;
     environment.bouncedLight = true;
     environment.bounceIntensity = 0.75F;
+    environment.bounceQuality = Scene::BounceQuality::High;
     environment.ambient = {0.0F, 0.0F, 0.25F, 1.0F};
     environment.sunSize = 2.0F;
     environment.rayTracedShadows = true;
@@ -462,6 +463,8 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).bloomThreshold, 1.5F);
     EXPECT_TRUE(Scene::environment(*loaded->scene).bouncedLight);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).bounceIntensity, 0.75F);
+    EXPECT_EQ(Scene::environment(*loaded->scene).bounceQuality, Scene::BounceQuality::High);
+    EXPECT_NE(text.find("bounceQuality = \"high\""), std::string::npos);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).ambient.b, 0.25F);
     EXPECT_TRUE(Scene::environment(*loaded->scene).rayTracedShadows);
     EXPECT_TRUE(Scene::environment(*loaded->scene).autoExposure);
@@ -490,11 +493,12 @@ TEST_F(SceneFileTest, OldLightsCastNoShadowsAndTheSunStaysSharp)
         ASSERT_NE(at, std::string::npos) << from << " in\n" << text;
         text.replace(at, from.size(), to);
     };
-    replace("Environment = 7", "Environment = 3");
+    replace("Environment = 8", "Environment = 3");
     replace("Light = 3", "Light = 1");
     // Every line of a field that came later, whatever its value.
-    for (const std::string_view field : {"limitLayers", "firstLayer", "lastLayer", "ambient", "bloom", "bloomIntensity",
-                                         "bloomThreshold", "bloomSpread", "bouncedLight", "bounceIntensity"})
+    for (const std::string_view field :
+         {"limitLayers", "firstLayer", "lastLayer", "ambient", "bloom", "bloomIntensity", "bloomThreshold",
+          "bloomSpread", "bouncedLight", "bounceIntensity", "bounceQuality"})
     {
         const std::size_t at = text.find(std::format("\n{} = ", field));
         ASSERT_NE(at, std::string::npos) << field;
@@ -533,6 +537,15 @@ TEST_F(SceneFileTest, OlderScenesHaveNoBouncedLight)
                                             "[settings.Environment]\nmode = \"2d\"\n");
     EXPECT_FALSE(Scene::environment(*old->scene).bouncedLight);
     EXPECT_FLOAT_EQ(Scene::environment(*old->scene).bounceIntensity, 1.0F);
+}
+
+// #310: a scene from before bounced light had a quality gets the default one, and an older build drops it.
+TEST_F(SceneFileTest, OlderScenesGetMediumBounceQuality)
+{
+    const std::unique_ptr<World> old = load("format = \"meow2.scene\"\nversion = 1\n[components]\nEnvironment = 7\n"
+                                            "[settings.Environment]\nbouncedLight = true\n");
+    EXPECT_TRUE(Scene::environment(*old->scene).bouncedLight);
+    EXPECT_EQ(Scene::environment(*old->scene).bounceQuality, Scene::BounceQuality::Medium);
 }
 
 // #304: a scene from before ray-traced shadows opens with the shadow maps it was made with.

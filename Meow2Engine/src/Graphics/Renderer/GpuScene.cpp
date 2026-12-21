@@ -1033,6 +1033,15 @@ void GpuScene::storeInstance(std::uint32_t slot, const InstanceDesc& desc)
         record.previous = desc.world; // a new instance hasn't moved
         ++m_liveInstances;
     }
+    if (!sameDrawing)
+    {
+        // The light around where it was and where it is changes: the probes there start over.
+        if (!wasFree)
+        {
+            noteInstanceChange(record.desc);
+        }
+        noteInstanceChange(desc);
+    }
     // A negative determinant mirrors the mesh, which reverses its triangles' winding on screen.
     const DirectX::XMMATRIX world = DirectX::XMLoadFloat4x4(&desc.world);
     const bool mirrored = DirectX::XMVectorGetX(DirectX::XMMatrixDeterminant(world)) < 0.0F;
@@ -1060,11 +1069,13 @@ void GpuScene::setInstances(std::span<const InstanceDesc> instances)
         if ((m_instances[slot].flags & MEOW2_INSTANCE_FREE) == 0)
         {
             --m_liveInstances;
+            noteInstanceChange(m_instances[slot].desc);
         }
     }
     if (count < m_instances.size())
     {
         m_derivedStale = true;
+        m_raySceneStale = true; // nothing is uploaded for the slots dropped, yet the ray scene must lose them
     }
     m_instances.resize(count); // new slots start free, so storeInstance() uploads them
     m_freeSlots = {};          // every slot below `count` is in use now
@@ -1116,10 +1127,12 @@ void GpuScene::removeInstance(std::uint32_t slot)
         return;
     }
     InstanceRecord& record = m_instances[slot];
+    noteInstanceChange(record.desc);
     record.flags = MEOW2_INSTANCE_FREE;
     --m_liveInstances;
     m_freeSlots.push(slot);
     m_derivedStale = true;
+    m_raySceneStale = true; // a slot dropped from the end below uploads nothing, yet the ray scene must lose it
     if (!record.dirty)
     {
         record.dirty = true;

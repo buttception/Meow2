@@ -70,7 +70,7 @@ typedef uint Meow2CheckFrameConstants[sizeof(FrameConstants) == 592 ? 1 : -1];
 typedef uint Meow2CheckRayShadowConstants[sizeof(RayShadowConstants) == 256 ? 1 : -1];
 typedef uint Meow2CheckRayShadowLight[sizeof(RayShadowLight) == 96 ? 1 : -1];
 typedef uint Meow2CheckProbeState[sizeof(ProbeState) == 48 ? 1 : -1];
-typedef uint Meow2CheckProbeConstants[sizeof(ProbeConstants) == 128 ? 1 : -1];
+typedef uint Meow2CheckProbeConstants[sizeof(ProbeConstants) == 144 ? 1 : -1];
 typedef uint Meow2CheckRayInstanceInputs[sizeof(RayInstanceInputs) == 32 ? 1 : -1];
 typedef uint Meow2CheckInstanceData[sizeof(InstanceData) == 80 ? 1 : -1];
 typedef uint Meow2CheckInstanceTransform[sizeof(InstanceTransform) == 96 ? 1 : -1];

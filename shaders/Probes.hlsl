@@ -1,6 +1,6 @@
 // The light probes (GpuSceneProbes.cpp): bounced light for 3D scenes. Probes.hlsli has how surfaces read them.
 //
-// 1. csTrace sends MEOW2_PROBE_RAYS rays from every probe and works out the light that comes back along each: what the
+// 1. csTrace sends ProbeConstants::rayCount rays from every probe and works out the light that comes back along each: what the
 //    sun and the lamps shine on the surface it hits, what that surface glows with, and what it got from the probes at
 //    their last update. So light goes one bounce further with every update.
 // 2. csBlendLight and csBlendDistance mix the rays into the probe's textures, a direction per texel.
@@ -16,8 +16,8 @@
 static const uint c_rayBytes = 8;
 /// The distance kept for a ray that hits nothing.
 static const float c_farAway = 1000.0;
-/// How much the newest rays count once a probe has had many.
-static const float c_newest = 0.05;
+/// An idle probe takes part in one update out of this many.
+static const uint c_idleEvery = 8;
 
 ProbeConstants loadProbes()
 {
@@ -55,6 +55,13 @@ ProbeState loadProbe(ProbeConstants probes, uint cascade, uint3 slot, int3 cell)
     return keptOrFresh(loadElement<ProbeState>(probes.states, probeIndex(cascade, slot)), cell);
 }
 
+/// Whether a probe sits this update out: one that no surface is near enough to read is traced only now and then, to
+/// notice when something comes near. Every pass of an update asks, so they agree.
+bool resting(ProbeState state, uint probe, uint update)
+{
+    return (state.flags & MEOW2_PROBE_IDLE) != 0 && (probe + update) % c_idleEvery != 0;
+}
+
 /// PCG: the next random number of a sequence.
 uint nextRandom(inout uint seed)
 {
@@ -69,16 +76,23 @@ float nextUnit(inout uint seed)
     return float(nextRandom(seed) >> 8) / 16777216.0;
 }
 
-/// A ray's direction: points spread evenly over the sphere (a Fibonacci spiral), turned a random way for every probe and
-/// update, so the rays cover everything between them in time.
-float3 rayDirection(uint ray, uint probe, uint update)
+/// A ray's direction: points spread evenly over the sphere (a Fibonacci spiral), moved a little every update, so the
+/// rays cover everything between them in time.
+float3 rayDirection(uint ray, uint probe, uint update, uint count)
 {
-    const float y = 1.0 - (float(ray) + 0.5) * 2.0 / float(MEOW2_PROBE_RAYS);
-    const float around = float(ray) * 2.39996323;
+    const ProbeConstants probes = loadProbes();
+    // Each update shifts the spiral along itself and turns it about its axis by steps of two irrational numbers (the R2
+    // sequence), so successive updates fill the gaps between each other's rays: the average over many updates is much
+    // less noisy than with a random turn each time, at no cost.
+    const float shift = frac(float(update) * 0.7548776662);
+    const float spin = frac(float(update) * 0.5698402910) * 2.0 * c_pi;
+    const float y = 1.0 - (float(ray) + shift) * 2.0 / float(count);
+    const float around = float(ray) * 2.39996323 + spin;
     const float across = sqrt(saturate(1.0 - y * y));
     const float3 direction = float3(cos(around) * across, y, sin(around) * across);
-    // A random rotation as a quaternion (Shoemake 1992).
-    uint seed = (probe + update * MEOW2_PROBES_PER_CASCADE) * 3u + 1u;
+    // Each probe's own random rotation as a quaternion (Shoemake 1992), the same every update, so neighbours don't send
+    // rays the same ways.
+    uint seed = probe * 3u + 1u;
     const float a = nextUnit(seed);
     const float b = nextUnit(seed) * 2.0 * c_pi;
     const float c = nextUnit(seed) * 2.0 * c_pi;
@@ -86,10 +100,10 @@ float3 rayDirection(uint ray, uint probe, uint update)
     return direction + 2.0 * cross(turn.xyz, cross(turn.xyz, direction) + turn.w * direction);
 }
 
-/// Where a ray's result goes.
-uint rayOffset(uint probe, uint ray)
+/// Where a ray's result goes: the buffer holds the rays of the frame's grids, `count` per probe.
+uint rayOffset(uint probe, uint ray, uint count)
 {
-    return ((g_push.instanceBuffer * MEOW2_PROBES_PER_CASCADE + probe) * MEOW2_PROBE_RAYS + ray) * c_rayBytes;
+    return ((g_push.instanceBuffer * MEOW2_PROBES_PER_CASCADE + probe) * count + ray) * c_rayBytes;
 }
 
 /// What a ray reached.
@@ -286,19 +300,24 @@ float3 skyLight(FrameConstants frame, float3 direction)
                                    0.4 * float(frame.environmentLevels - 1)).rgb;
 }
 
-/// One group per probe, one thread per ray.
-[numthreads(MEOW2_PROBE_RAYS, 1, 1)]
-void csTrace(uint3 group : SV_GroupID, uint ray : SV_GroupIndex)
+/// One thread per ray: the groups of a probe are side by side along y.
+[numthreads(MEOW2_PROBE_RAY_GROUP, 1, 1)]
+void csTrace(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
 {
+    const uint ray = group.y * MEOW2_PROBE_RAY_GROUP + thread;
     const FrameConstants frame = frameConstants();
     const ProbeConstants probes = loadProbes();
     const ProbeCascade cascade = probes.cascades[g_push.instance];
     const uint3 slot = slotOf(group.x);
     const int3 cell = cellOf(slot, probeOrigin(cascade));
     const ProbeState state = loadProbe(probes, g_push.instance, slot, cell);
+    if (resting(state, group.x, probes.update))
+    {
+        return;
+    }
     const float3 origin = float3(cell) * cascade.spacing + state.offset.xyz;
-    const float3 direction = rayDirection(ray, group.x, probes.update);
-    uint seed = (group.x * MEOW2_PROBE_RAYS + ray) * 7919u + probes.update * 104729u;
+    const float3 direction = rayDirection(ray, group.x, probes.update, probes.rayCount);
+    uint seed = (group.x * MEOW2_PROBE_MAX_RAYS + ray) * 7919u + probes.update * 104729u;
 
     float3 light;
     float distance = c_farAway;
@@ -335,20 +354,32 @@ void csTrace(uint3 group : SV_GroupID, uint ray : SV_GroupIndex)
     }
     light = min(light, 60000.0); // half floats
     RWByteAddressBuffer rays = ResourceDescriptorHeap[probes.raysStorage];
-    rays.Store2(rayOffset(group.x, ray), uint2(f32tof16(light.r) | (f32tof16(light.g) << 16),
+    rays.Store2(rayOffset(group.x, ray, probes.rayCount), uint2(f32tof16(light.r) | (f32tof16(light.g) << 16),
                                                f32tof16(light.b) | (f32tof16(distance) << 16)));
 }
 
 // The rays of the probe a group blends: light and distance, and the direction.
-groupshared float4 g_rayLight[MEOW2_PROBE_RAYS];
-groupshared float3 g_rayDirection[MEOW2_PROBE_RAYS];
+groupshared float4 g_rayLight[MEOW2_PROBE_MAX_RAYS];
+groupshared float3 g_rayDirection[MEOW2_PROBE_MAX_RAYS];
+
 
 /// A ray's result.
 float4 loadRay(ProbeConstants probes, uint probe, uint ray)
 {
-    const uint2 halves = heapBuffer(probes.rays).Load2(rayOffset(probe, ray));
+    const uint2 halves = heapBuffer(probes.rays).Load2(rayOffset(probe, ray, probes.rayCount));
     return float4(f16tof32(halves.x & 0xFFFF), f16tof32(halves.x >> 16), f16tof32(halves.y & 0xFFFF),
                   f16tof32(halves.y >> 16));
+}
+
+/// Loads the rays of a probe into g_rayLight and g_rayDirection, `threads` at a time.
+void loadRays(ProbeConstants probes, uint probe, uint thread, uint threads)
+{
+    for (uint ray = thread; ray < probes.rayCount; ray += threads)
+    {
+        g_rayLight[ray] = loadRay(probes, probe, ray);
+        g_rayDirection[ray] = rayDirection(ray, probe, probes.update, probes.rayCount);
+    }
+    GroupMemoryBarrierWithGroupSync();
 }
 
 /// The direction a texel of a tile stands for. The border repeats the texels linear filtering needs past the edge: on
@@ -367,10 +398,12 @@ float3 texelDirection(uint2 texel, int size)
     return octahedralDirection((float2(at) + 0.5) / float(size));
 }
 
-/// How much a probe's new rays count.
-float newShare(ProbeState state)
+/// How much a probe's new rays count: at first all, then less and less down to `newest`. After a change around it,
+/// up to half again, less with every update.
+float newShare(ProbeState state, float newest)
 {
-    return max(1.0 / (state.offset.w + 1.0), c_newest);
+    const float boost = float(state.flags >> MEOW2_PROBE_BOOST_SHIFT) / float(MEOW2_PROBE_BOOST);
+    return max(max(1.0 / (state.offset.w + 1.0), newest), 0.5 * boost);
 }
 
 /// The probe a group of a blending pass works on.
@@ -386,16 +419,18 @@ void csBlendLight(uint3 group : SV_GroupID, uint3 texel : SV_GroupThreadID, uint
 {
     const ProbeConstants probes = loadProbes();
     const uint probe = probeOfGroup(group.xy);
-    if (thread < MEOW2_PROBE_RAYS)
+    const uint3 slot = slotOf(probe);
+    const ProbeState state =
+        loadProbe(probes, g_push.instance, slot, cellOf(slot, probeOrigin(probes.cascades[g_push.instance])));
+    if (resting(state, probe, probes.update)) // the same for the whole group
     {
-        g_rayLight[thread] = loadRay(probes, probe, thread);
-        g_rayDirection[thread] = rayDirection(thread, probe, probes.update);
+        return;
     }
-    GroupMemoryBarrierWithGroupSync();
+    loadRays(probes, probe, thread, (MEOW2_PROBE_LIGHT_SIZE + 2) * (MEOW2_PROBE_LIGHT_SIZE + 2));
     const float3 direction = texelDirection(texel.xy, MEOW2_PROBE_LIGHT_SIZE);
     float3 sum = 0.0;
     float weights = 0.0;
-    for (uint i = 0; i < MEOW2_PROBE_RAYS; ++i)
+    for (uint i = 0; i < probes.rayCount; ++i)
     {
         const float weight = dot(direction, g_rayDirection[i]);
         if (weight > 0.0 && g_rayLight[i].w > 0.0) // not what's hit from behind: nothing is seen from in there
@@ -404,13 +439,10 @@ void csBlendLight(uint3 group : SV_GroupID, uint3 texel : SV_GroupThreadID, uint
             weights += weight;
         }
     }
-    const uint3 slot = slotOf(probe);
-    const ProbeState state =
-        loadProbe(probes, g_push.instance, slot, cellOf(slot, probeOrigin(probes.cascades[g_push.instance])));
     RWTexture2D<float4> output = ResourceDescriptorHeap[probes.lightStorage];
     const uint2 at = probeTile(g_push.instance, slot) * (MEOW2_PROBE_LIGHT_SIZE + 2) + texel.xy;
     const float3 now = sum / max(weights, 1e-4);
-    const float share = newShare(state);
+    const float share = newShare(state, probes.newest);
     output[at] = float4(share >= 1.0 ? now : lerp(output[at].rgb, now, share), 1.0);
 }
 
@@ -421,18 +453,19 @@ void csBlendDistance(uint3 group : SV_GroupID, uint3 texel : SV_GroupThreadID, u
 {
     const ProbeConstants probes = loadProbes();
     const uint probe = probeOfGroup(group.xy);
-    if (thread < MEOW2_PROBE_RAYS)
-    {
-        g_rayLight[thread] = loadRay(probes, probe, thread);
-        g_rayDirection[thread] = rayDirection(thread, probe, probes.update);
-    }
-    GroupMemoryBarrierWithGroupSync();
-    const float3 direction = texelDirection(texel.xy, MEOW2_PROBE_DISTANCE_SIZE);
     const ProbeCascade cascade = probes.cascades[g_push.instance];
+    const uint3 slot = slotOf(probe);
+    const ProbeState state = loadProbe(probes, g_push.instance, slot, cellOf(slot, probeOrigin(cascade)));
+    if (resting(state, probe, probes.update)) // the same for the whole group
+    {
+        return;
+    }
+    loadRays(probes, probe, thread, (MEOW2_PROBE_DISTANCE_SIZE + 2) * (MEOW2_PROBE_DISTANCE_SIZE + 2));
+    const float3 direction = texelDirection(texel.xy, MEOW2_PROBE_DISTANCE_SIZE);
     const float farthest = cascade.spacing * 2.0; // nothing that asks is farther away
     float2 sum = 0.0;
     float weights = 0.0;
-    for (uint i = 0; i < MEOW2_PROBE_RAYS; ++i)
+    for (uint i = 0; i < probes.rayCount; ++i)
     {
         const float weight = pow(max(dot(direction, g_rayDirection[i]), 1e-4), 50.0);
         // From behind: the probe is in a wall, so it sees nearly nothing.
@@ -441,11 +474,9 @@ void csBlendDistance(uint3 group : SV_GroupID, uint3 texel : SV_GroupThreadID, u
         sum += float2(distance, distance * distance) * weight;
         weights += weight;
     }
-    const uint3 slot = slotOf(probe);
-    const ProbeState state = loadProbe(probes, g_push.instance, slot, cellOf(slot, probeOrigin(cascade)));
     RWTexture2D<float2> output = ResourceDescriptorHeap[probes.distanceStorage];
     const uint2 at = probeTile(g_push.instance, slot) * (MEOW2_PROBE_DISTANCE_SIZE + 2) + texel.xy;
-    const float share = newShare(state);
+    const float share = newShare(state, probes.newest);
     const float2 now = sum / max(weights, 1e-6);
     output[at] = share >= 1.0 ? now : lerp(output[at], now, share);
 }
@@ -465,6 +496,13 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
     RWByteAddressBuffer states = ResourceDescriptorHeap[probes.statesStorage];
     const uint at = probeIndex(g_push.instance, slot) * sizeof(ProbeState);
     ProbeState state = keptOrFresh(states.Load<ProbeState>(at), cellOf(slot, probeOrigin(cascade)));
+    if (resting(state, probe, probes.update))
+    {
+        return;
+    }
+    const bool wasIdle = (state.flags & MEOW2_PROBE_IDLE) != 0;
+    uint boost = state.flags >> MEOW2_PROBE_BOOST_SHIFT;
+    boost -= min(boost, 1u); // this update had one
 
     uint behind = 0;
     float wayOut = 1e6; // the nearest surface seen from behind
@@ -472,10 +510,10 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
     float nearest = 1e6; // the nearest one in front
     float3 nearestDirection = 0.0;
     uint i;
-    for (i = 0; i < MEOW2_PROBE_RAYS; ++i)
+    for (i = 0; i < probes.rayCount; ++i)
     {
         const float distance = loadRay(probes, probe, i).w;
-        const float3 direction = rayDirection(i, probe, probes.update);
+        const float3 direction = rayDirection(i, probe, probes.update, probes.rayCount);
         if (distance < 0.0)
         {
             ++behind;
@@ -494,7 +532,7 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
 
     // The wall beside the probe: the nearest thing any recent ray found, and how many of the rays around that direction
     // are stopped there too (the vector's length, 0..1): all of them by a wall or a building's edge, few by a post.
-    const float share = newShare(state);
+    const float share = newShare(state, probes.newest);
     const float3 stands = float3(cellOf(slot, probeOrigin(cascade))) * cascade.spacing + state.offset.xyz;
     float sure = length(state.plane.xyz);
     float3 planeDirection = state.plane.xyz / max(sure, 1e-4);
@@ -502,7 +540,7 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
     const FrameConstants frame = frameConstants();
     // Is it still there? Something that moved away or came in between starts over. One ray straight at it and a few close
     // around: straight at a building's edge, a ray can slip past it. They also find the nearest point more exactly than
-    // the 64 rays, which are far apart.
+    // the probe's rays, which are far apart.
     bool known = false;
     const float slack = 0.02 * planeDistance + 0.005 * cascade.spacing;
     const bool check = sure > 0.0 && planeDistance < nearest + slack;
@@ -541,9 +579,9 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
     }
     float around = 0.0;
     float agreeing = 0.0;
-    for (i = 0; i < MEOW2_PROBE_RAYS; ++i)
+    for (i = 0; i < probes.rayCount; ++i)
     {
-        const float along = dot(rayDirection(i, probe, probes.update), planeDirection);
+        const float along = dot(rayDirection(i, probe, probes.update, probes.rayCount), planeDirection);
         if (along > 0.8)
         {
             around += 1.0;
@@ -556,7 +594,7 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
 
     const float farthest = cascade.spacing * 0.45; // a probe stays near its own corner
     const float clearance = cascade.spacing * 0.15;
-    if (behind * 4 > MEOW2_PROBE_RAYS)
+    if (behind * 4 > probes.rayCount)
     {
         // Inside something solid: out through its nearest side when that's in reach; what it has seen is worthless.
         state.flags = MEOW2_PROBE_TRACED;
@@ -567,14 +605,23 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
     else
     {
         state.flags = MEOW2_PROBE_TRACED | MEOW2_PROBE_USABLE;
+        // A surface reads the probes of the cell it's in, so up to the cell's diagonal away (plus how far they moved).
+        if (nearest > cascade.spacing * 2.5)
+        {
+            state.flags |= MEOW2_PROBE_IDLE;
+        }
+        else if (wasIdle)
+        {
+            state.offset.w = 0.0; // what it kept is old: start over
+        }
         if (nearest < clearance && state.offset.w < 16.0)
         {
             // Very close to a surface, where it sees little else: away from it, at most halfway to what's opposite. Only
             // while the probe is new, so it can't keep moving between two walls.
             float opposite = 1e6;
-            for (i = 0; i < MEOW2_PROBE_RAYS; ++i)
+            for (i = 0; i < probes.rayCount; ++i)
             {
-                if (dot(rayDirection(i, probe, probes.update), nearestDirection) < -0.7)
+                if (dot(rayDirection(i, probe, probes.update, probes.rayCount), nearestDirection) < -0.7)
                 {
                     opposite = min(opposite, abs(loadRay(probes, probe, i).w));
                 }
@@ -589,6 +636,25 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
         }
         state.offset.w = min(state.offset.w + 1.0, 255.0);
     }
+    // Where the scene changed, new light is taken in quickly for a while. Light goes one bounce further with every
+    // update, so a change takes a few dozen to reach every surface of a bright room.
+    if (((probes.restartAll >> g_push.instance) & 1u) != 0)
+    {
+        boost = MEOW2_PROBE_BOOST;
+    }
+    const float margin = cascade.spacing * 1.5; // light changes around what changed, too
+    for (i = 0; i < probes.changeCount; ++i)
+    {
+        const ProbeChange change = heapBuffer(g_push.userData)
+                                       .Load<ProbeChange>(sizeof(ProbeConstants) + MEOW2_PROBE_LAMPS * sizeof(LightData) +
+                                                          i * sizeof(ProbeChange));
+        if (((asuint(change.low.w) >> g_push.instance) & 1u) != 0 && all(stands > change.low.xyz - margin) &&
+            all(stands < change.high.xyz + margin))
+        {
+            boost = max(boost, uint(change.high.w));
+        }
+    }
+    state.flags = (state.flags & ((1u << MEOW2_PROBE_BOOST_SHIFT) - 1u)) | (boost << MEOW2_PROBE_BOOST_SHIFT);
     states.Store<ProbeState>(at, state);
 }
 

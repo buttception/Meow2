@@ -22,6 +22,14 @@ enum class SceneMode : std::uint8_t
           ///< from the front, orthographic, panning and zooming (sprites, tilemaps, 2D physics).
 };
 
+/// @brief How much GPU time 3D bounced light may take: more gives steadier light.
+enum class BounceQuality : std::uint8_t
+{
+    Low,    ///< 64 rays per probe and update: the cheapest; light in corners lit only by bounces may shimmer a little.
+    Medium, ///< 128 rays: steady in most scenes, about 1.5 times Low's GPU time.
+    High,   ///< 256 rays, averaged over more updates: the steadiest, about 2.5 times Low's GPU time.
+};
+
 /// @brief A scene's sun, sky light and exposure: a scene setting (environment(), setEnvironment()), one per scene,
 ///        saved as the scene file's `[settings.Environment]`. Plain data.
 ///
@@ -57,6 +65,7 @@ struct Environment
                                  ///< their colour. 2D: colliders block it as they do shadows. 3D: the sky lights only
                                  ///< what it can be seen from; needs a GPU with ray tracing, otherwise nothing changes.
     float bounceIntensity = 1.0F; ///< How strong the light passed on is; 0 and up. 1 is realistic.
+    BounceQuality bounceQuality = BounceQuality::Medium; ///< 3D: how much GPU time bounced light may take.
 };
 
 /// @brief The unit direction towards the sun.

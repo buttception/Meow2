@@ -1979,10 +1979,71 @@ protected:
         return {most, static_cast<float>(sum / static_cast<double>(pixels.size() / 4))};
     }
 
+    /// @brief room(), with a small, bright glowing box in it (the last instance).
+    [[nodiscard]] std::vector<InstanceDesc> glowingBoxRoom()
+    {
+        if (m_bright == 0)
+        {
+            const Result<std::uint32_t> bright = m_scene->addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                                                                       .metallic = 0.0F,
+                                                                       .emissiveFactor = {12.0F, 12.0F, 12.0F, 1.0F}});
+            EXPECT_TRUE(bright);
+            m_bright = bright ? *bright : 0;
+        }
+        std::vector<InstanceDesc> instances = room(0.3F);
+        instances.push_back(box({1.0F, c_groundTop + 0.6F, 5.0F}, {1.4F, c_groundTop + 1.0F, 5.4F}, m_bright));
+        return instances;
+    }
+
+    /// @brief The average of the green channel over the whole picture.
+    [[nodiscard]] double averageGreen() const
+    {
+        const std::vector<std::uint8_t> pixels = image();
+        double sum = 0.0;
+        for (std::size_t i = 1; i < pixels.size(); i += 4)
+        {
+            sum += pixels[i];
+        }
+        return sum / static_cast<double>(pixels.size() / 4);
+    }
+
+    /// @brief How much the picture changes from frame to frame: the green channel's standard deviation over 40
+    ///        pictures 5 frames apart, per pixel, as a fraction of the average.
+    /// @return That, and the average.
+    [[nodiscard]] std::pair<double, double> flicker()
+    {
+        constexpr int c_samples = 40;
+        const std::size_t count = std::size_t{m_size} * m_size;
+        std::vector<double> sum(count);
+        std::vector<double> squares(count);
+        for (int sample = 0; sample < c_samples; ++sample)
+        {
+            runFrames(5);
+            const std::vector<std::uint8_t> pixels = image();
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                const double green = pixels[i * 4 + 1];
+                sum[i] += green;
+                squares[i] += green * green;
+            }
+        }
+        double variance = 0.0;
+        double average = 0.0;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const double mean = sum[i] / c_samples;
+            average += mean;
+            variance += std::max(squares[i] / c_samples - mean * mean, 0.0);
+        }
+        average /= static_cast<double>(count);
+        return {std::sqrt(variance / static_cast<double>(count)) / std::max(average, 1e-6), average};
+    }
+
     static constexpr std::uint32_t c_settled = 120; ///< Frames until the light stands still.
     std::uint32_t m_white = 0;                      ///< Rough white.
     std::uint32_t m_red = 0;                        ///< Rough red.
     std::uint32_t m_glowing = 0;                    ///< Black, glowing white.
+    std::uint32_t m_bright = 0;                     ///< Black, glowing brightly; made by glowingBoxRoom().
 };
 
 // The sky doesn't light a closed room. Without bounced light it does.
@@ -2305,6 +2366,59 @@ TEST_F(BouncedLightTest, OffAddsNoPasses)
     runFrames(1);
     EXPECT_EQ(probePasses(), 0);
     EXPECT_EQ(image(), before);
+}
+
+// A small, bright glowing box in a closed room is the hardest case for probes: few of their rays find it, so each
+// update's light differs a lot from the last. Averaged over many updates (and with the rays of successive updates
+// filling each other's gaps) the light still stands still, at every quality.
+TEST_F(BouncedLightTest, SettledLightStaysStill)
+{
+    makeProbeScene(8);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    showBounced();
+    sunOff();
+    m_scene->setInstances(glowingBoxRoom());
+    for (const std::uint32_t rays : {64U, 128U, 256U})
+    {
+        SCOPED_TRACE(rays);
+        m_scene->setBouncedLightSettings({.rays = rays});
+        m_scene->setBouncedLight(false);
+        runFrames(1);
+        m_scene->setBouncedLight(true);
+        runFrames(600);
+        const auto [noise, average] = flicker();
+        EXPECT_GT(average, 40.0);
+        EXPECT_LT(noise, rays == 64 ? 0.025 : 0.018) << "of the average, " << average;
+    }
+}
+
+// Where something changes, the probes take in new light quickly for a while: a glowing box taken out of the room stops
+// lighting it within a few frames, and lights it again as quickly when it's put back.
+TEST_F(BouncedLightTest, FollowsChangesQuickly)
+{
+    makeProbeScene(8);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    showBounced();
+    sunOff();
+    const std::vector<InstanceDesc> lit = glowingBoxRoom();
+    m_scene->setInstances(lit);
+    runFrames(600);
+    const double settled = averageGreen();
+    ASSERT_GT(settled, 40.0);
+    m_scene->setInstances(room(0.3F)); // the box was the last instance: nothing else is uploaded
+    runFrames(20);
+    EXPECT_LT(averageGreen(), settled * 0.5);
+    runFrames(580);
+    EXPECT_LT(averageGreen(), settled * 0.1) << "the room is dark without it";
+    m_scene->setInstances(lit);
+    runFrames(20);
+    EXPECT_GT(averageGreen(), settled * 0.5);
 }
 
 // The G-buffer's motion vectors: how far a surface moved since the last frame, in normalised device coordinates.

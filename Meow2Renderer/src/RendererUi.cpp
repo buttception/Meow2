@@ -269,6 +269,11 @@ StatsActions drawStatsWindow(const StatsInfo& info, const UiFonts& fonts, SunCon
         if (sun->environment.bouncedLight)
         {
             ImGui::SliderFloat("BOUNCE", &sun->environment.bounceIntensity, 0.0F, 4.0F, "%.2f");
+            int quality = static_cast<int>(sun->environment.bounceQuality);
+            if (ImGui::Combo("QUALITY", &quality, "Low\0Medium\0High\0"))
+            {
+                sun->environment.bounceQuality = static_cast<Meow2::Scene::BounceQuality>(quality);
+            }
         }
     }
 

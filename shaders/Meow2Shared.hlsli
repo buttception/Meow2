@@ -457,12 +457,17 @@ struct RayShadowLight
 #define MEOW2_PROBES_Y 12             ///< Fewer up: scenes are flatter than they're wide.
 #define MEOW2_PROBES_Z 24             ///< As along X.
 #define MEOW2_PROBES_PER_CASCADE 6912 ///< All of a grid's.
-#define MEOW2_PROBE_RAYS 64           ///< Rays a probe sends each update.
+#define MEOW2_PROBE_RAY_GROUP 64      ///< Rays traced by one group: ProbeConstants::rayCount is a multiple of it.
+#define MEOW2_PROBE_MAX_RAYS 256      ///< Most rays a probe sends each update.
 #define MEOW2_PROBE_LIGHT_SIZE 6      ///< Texels across a probe's light, without the border around it.
 #define MEOW2_PROBE_DISTANCE_SIZE 14  ///< Likewise its distances: finer, because walls have sharp edges.
 #define MEOW2_PROBE_LAMPS 32          ///< Most point and spot lights whose light bounces: those that matter most.
+#define MEOW2_PROBE_CHANGES 32        ///< Most ProbeChange records a frame; more are merged.
+#define MEOW2_PROBE_BOOST 32          ///< Updates after a change that take in new light quickly.
 #define MEOW2_PROBE_USABLE 1u         ///< ProbeState::flags: surfaces may read it.
 #define MEOW2_PROBE_TRACED 2u         ///< ProbeState::flags: it holds something.
+#define MEOW2_PROBE_IDLE 4u           ///< ProbeState::flags: no surface is near enough to read it; updated less often.
+#define MEOW2_PROBE_BOOST_SHIFT 8u    ///< ProbeState::flags >> this: updates left that take in new light quickly.
 
 /// One grid of probes: the probe of cell (x, y, z) stands at that times the spacing.
 struct ProbeCascade
@@ -504,7 +509,21 @@ struct ProbeConstants
     uint lampCount;       ///< Lights after this struct.
     uint update;          ///< Counts the updates: turns the rays.
     float strength;       ///< Multiplies what surfaces pass on and glow with; 1 is realistic.
+    uint rayCount;        ///< Rays a probe sends each update: a multiple of MEOW2_PROBE_RAY_GROUP, up to MEOW2_PROBE_MAX_RAYS.
+    float newest;         ///< How much an update counts once a probe has had many: smaller is steadier, slower.
+    uint changeCount;     ///< ProbeChange records after the lamps (at MEOW2_PROBE_LAMPS of them).
+    uint restartAll;      ///< A bit per grid: all of its probes take in new light quickly for MEOW2_PROBE_BOOST updates
+                          ///< (the sun, the sky or a material changed).
     uint padding0;        ///< Pads to 16 bytes.
+};
+
+/// A box where the scene changed since a grid's last update (an object moved, a lamp changed): the probes in it, or near
+/// it, take in new light quickly for a while, so they follow the change. Elsewhere they keep averaging slowly, which
+/// keeps the light steady.
+struct ProbeChange
+{
+    float4 low;  ///< xyz: the lowest corner; w: the grids it's for, a bit each (a uint's bits).
+    float4 high; ///< xyz: the highest corner; w: for how many updates, up to MEOW2_PROBE_BOOST.
 };
 
 /// What csInstances turns into the RayInstance records an acceleration structure is built from.

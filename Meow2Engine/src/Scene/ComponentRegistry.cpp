@@ -21,6 +21,14 @@ struct EnumNames<SceneMode>
     static constexpr std::array<std::string_view, 2> c_names{"3d", "2d"};
 };
 
+/// @brief BounceQuality's names in files and the Scene settings dock.
+template <>
+struct EnumNames<BounceQuality>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 3> c_names{"low", "medium", "high"};
+};
+
 namespace Detail
 {
 double floatToDouble(float value)
@@ -361,7 +369,7 @@ void registerSceneComponents(ComponentRegistry& registry)
     // A scene setting (in the registry's context, Environment.h), described here like a component so files, the
     // Scene settings dock and agents read and write its fields the same way.
     ComponentDesc environmentDesc = component<Environment>(
-        "Environment", 7,
+        "Environment", 8,
         {field<Environment>("sunElevation", [](Environment& c) -> auto& { return c.sunElevation; }),
          field<Environment>("sunAzimuth", [](Environment& c) -> auto& { return c.sunAzimuth; }),
          field<Environment>("sunColor", [](Environment& c) -> auto& { return c.sunColor; }),
@@ -382,7 +390,8 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Environment>("bloomThreshold", [](Environment& c) -> auto& { return c.bloomThreshold; }),
          field<Environment>("bloomSpread", [](Environment& c) -> auto& { return c.bloomSpread; }),
          field<Environment>("bouncedLight", [](Environment& c) -> auto& { return c.bouncedLight; }),
-         field<Environment>("bounceIntensity", [](Environment& c) -> auto& { return c.bounceIntensity; })});
+         field<Environment>("bounceIntensity", [](Environment& c) -> auto& { return c.bounceIntensity; }),
+         field<Environment>("bounceQuality", [](Environment& c) -> auto& { return c.bounceQuality; })});
     // Version 2 added 2D scenes (`mode`, `background`): an older file is a 3D scene; an older build drops them, and
     // sees a 2D scene as a 3D one.
     environmentDesc.migrations.push_back({.from = 1,
@@ -472,6 +481,15 @@ void registerSceneComponents(ComponentRegistry& registry)
                                               table.erase("bouncedLight");
                                               table.erase("bounceIntensity");
                                           }});
+    // Version 8 added the quality of 3D bounced light: older files get the default; an older build drops it.
+    environmentDesc.migrations.push_back(
+        {.from = 7,
+         .up = [](FieldTable& table) { table.emplace("bounceQuality", std::string{"medium"}); },
+         .down =
+             [](FieldTable& table)
+         {
+             table.erase("bounceQuality");
+         }});
     environmentDesc.setting = true;
     environmentDesc.settingOf = [](Scene& scene) -> void*
     {

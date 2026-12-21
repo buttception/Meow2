@@ -8,8 +8,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <tuple>
 #include <utility>
@@ -28,9 +30,74 @@ constexpr std::uint32_t c_updatesPerFrame = 2;
 /// @brief Bytes csTrace writes per ray.
 constexpr std::uint64_t c_rayBytes = 8;
 
-/// @brief Bytes of a view's constants: the shared ones, then the lamps.
-constexpr std::uint64_t c_constantBytes =
+/// @brief Where a view's ProbeChange records start in its constants.
+constexpr std::uint64_t c_changesOffset =
     sizeof(Shader::ProbeConstants) + std::uint64_t{MEOW2_PROBE_LAMPS} * sizeof(Shader::LightData);
+
+/// @brief Bytes of a view's constants: the shared ones, the lamps, then where the scene changed.
+constexpr std::uint64_t c_constantBytes =
+    c_changesOffset + std::uint64_t{MEOW2_PROBE_CHANGES} * sizeof(Shader::ProbeChange);
+
+/// @brief Updates after a lamp, the sun, the sky or a material changed in which the probes take in new light quickly.
+constexpr float c_lightRestart = MEOW2_PROBE_BOOST;
+
+/// @brief Updates after an instance changed in which the probes around it take in new light quickly.
+constexpr float c_instanceRestart = MEOW2_PROBE_BOOST / 2;
+
+/// @brief Most changes noted while no view takes them; then one that covers everything takes their place.
+constexpr std::size_t c_maxChangeRecords = 4096;
+
+/// @brief Whether two colours (times their intensities) differ by more than a fraction of the brighter.
+bool colorsDiffer(const Math::Color& a, float aScale, const Math::Color& b, float bScale, float fraction)
+{
+    const std::array<float, 3> first{a.r * aScale, a.g * aScale, a.b * aScale};
+    const std::array<float, 3> second{b.r * bScale, b.g * bScale, b.b * bScale};
+    float largest = 0.0F;
+    float apart = 0.0F;
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+        largest = std::max({largest, std::abs(first.at(i)), std::abs(second.at(i))});
+        apart = std::max(apart, std::abs(first.at(i) - second.at(i)));
+    }
+    return apart > fraction * largest;
+}
+
+/// @brief Whether two unit-ish directions are more than an angle apart.
+bool directionsDiffer(const Math::Vec3& a, const Math::Vec3& b, float radians)
+{
+    const float lengths = std::sqrt((a.x * a.x + a.y * a.y + a.z * a.z) * (b.x * b.x + b.y * b.y + b.z * b.z));
+    return a.x * b.x + a.y * b.y + a.z * b.z < std::cos(radians) * lengths;
+}
+
+/// @brief Whether the sun or the sky changed enough to change the light that bounces around.
+bool lightingDiffers(const SceneLighting& a, const SceneLighting& b)
+{
+    constexpr float c_degree = 0.0174533F;
+    return directionsDiffer(a.sunDirection, b.sunDirection, c_degree) ||
+           colorsDiffer(a.sunColor, a.sunIntensity, b.sunColor, b.sunIntensity, 0.03F) ||
+           colorsDiffer(a.skyColor, 1.0F, b.skyColor, 1.0F, 0.03F) ||
+           colorsDiffer(a.groundColor, 1.0F, b.groundColor, 1.0F, 0.03F);
+}
+
+/// @brief Whether a lamp changed enough to change the light that bounces around it.
+bool lampDiffers(const LightDesc& a, const LightDesc& b)
+{
+    const float dx = a.position.x - b.position.x;
+    const float dy = a.position.y - b.position.y;
+    const float dz = a.position.z - b.position.z;
+    const float moved = std::max(0.05F, 0.02F * std::min(a.range, b.range));
+    return a.spot != b.spot || a.castShadows != b.castShadows || dx * dx + dy * dy + dz * dz > moved * moved ||
+           colorsDiffer(a.color, a.intensity, b.color, b.intensity, 0.05F) ||
+           std::abs(a.range - b.range) > 0.05F * std::max(a.range, b.range) ||
+           (a.spot && (directionsDiffer(a.direction, b.direction, 0.035F) ||
+                       std::abs(a.innerAngle - b.innerAngle) > 0.02F || std::abs(a.outerAngle - b.outerAngle) > 0.02F));
+}
+
+/// @brief The box a lamp's light reaches.
+Math::Aabb lampBox(const LightDesc& light)
+{
+    return {.center = light.position, .extents = {light.range, light.range, light.range}};
+}
 
 /// @brief Probe tiles across and down the light and distance textures.
 constexpr std::uint32_t c_tilesWide = MEOW2_PROBES_X * MEOW2_PROBES_Z;
@@ -160,11 +227,17 @@ bool GpuScene::ensureProbes(Rhi::IRhiDevice& device, Probes& probes)
         m_probeSampler = *made;
     }
     constexpr std::uint64_t c_probes = std::uint64_t{MEOW2_PROBES_PER_CASCADE};
+    if (probes.rays.buffer.isSet() && probes.rayCapacity != m_bounceSettings.rays)
+    {
+        device.destroy(probes.rays.buffer); // made again below for the quality now set: 7 MB at Low, 28 MB at High
+        probes.rays = {};
+    }
+    probes.rayCapacity = m_bounceSettings.rays;
     return texture(probes.light, MEOW2_PROBE_LIGHT_SIZE, Rhi::RhiFormat::Rgba16Float, "Probe light") &&
            texture(probes.distance, MEOW2_PROBE_DISTANCE_SIZE, Rhi::RhiFormat::Rg16Float, "Probe distance") &&
            buffer(probes.states.buffer, c_probes * MEOW2_PROBE_CASCADES * sizeof(Shader::ProbeState),
                   Rhi::RhiMemory::GpuOnly, "Probe states") &&
-           buffer(probes.rays.buffer, c_probes * c_updatesPerFrame * MEOW2_PROBE_RAYS * c_rayBytes,
+           buffer(probes.rays.buffer, c_probes * c_updatesPerFrame * m_bounceSettings.rays * c_rayBytes,
                   Rhi::RhiMemory::GpuOnly, "Probe rays");
 }
 
@@ -179,6 +252,105 @@ void GpuScene::destroyProbes(Rhi::IRhiDevice& device, Probes& probes)
         device.destroy(constants);
     }
     probes = {};
+}
+
+Math::Aabb GpuScene::instanceBox(const InstanceDesc& desc) const
+{
+    if (desc.mesh >= m_meshes.size())
+    {
+        return {};
+    }
+    return Math::transformAabb(m_meshes[desc.mesh].bounds, DirectX::XMLoadFloat4x4(&desc.world));
+}
+
+void GpuScene::noteProbeChange(const Math::Aabb& box, float restart)
+{
+    if (!m_bouncedLightWanted)
+    {
+        return; // probes made later start fresh anyway
+    }
+    if (m_probeChanges.size() >= c_maxChangeRecords)
+    {
+        m_probeChanges.clear();
+        m_probeChanges.push_back({.serial = ++m_probeChangeSerial, .restart = c_lightRestart, .everywhere = true});
+        return;
+    }
+    m_probeChanges.push_back({.serial = ++m_probeChangeSerial, .box = box, .restart = restart});
+}
+
+void GpuScene::noteInstanceChange(const InstanceDesc& desc)
+{
+    if (desc.material < m_materials.size())
+    {
+        const Math::Color& glow = m_materials[desc.material].emissiveFactor;
+        if (glow.r + glow.g + glow.b > 0.0F)
+        {
+            if (m_bouncedLightWanted)
+            {
+                m_probeChanges.push_back(
+                    {.serial = ++m_probeChangeSerial, .restart = c_lightRestart, .everywhere = true});
+            }
+            return;
+        }
+    }
+    noteProbeChange(instanceBox(desc), c_instanceRestart);
+}
+
+void GpuScene::noteLightingChanges()
+{
+    if (m_sky != m_probeSky || m_materialRevision != m_probeMaterials || m_bounceStrength != m_probeStrength ||
+        lightingDiffers(m_lighting, m_probeLighting))
+    {
+        m_probeLighting = m_lighting;
+        m_probeSky = m_sky;
+        m_probeMaterials = m_materialRevision;
+        m_probeStrength = m_bounceStrength;
+        if (m_bouncedLightWanted)
+        {
+            m_probeChanges.push_back({.serial = ++m_probeChangeSerial, .restart = c_lightRestart, .everywhere = true});
+        }
+    }
+    // The lamps, matched by key (or by place in the list for those without). What's kept for one that changed only a
+    // little stays as it was, so slow changes add up until they count.
+    std::vector<LightDesc> kept;
+    kept.reserve(m_lights.size());
+    std::vector<bool> matched(m_probeLamps.size(), false);
+    for (std::size_t i = 0; i < m_lights.size(); ++i)
+    {
+        const LightDesc& lamp = m_lights[i];
+        std::size_t found = m_probeLamps.size();
+        if (lamp.key != 0)
+        {
+            const auto same =
+                std::ranges::find_if(m_probeLamps, [&](const LightDesc& old) { return old.key == lamp.key; });
+            found = static_cast<std::size_t>(same - m_probeLamps.begin());
+        }
+        else if (i < m_probeLamps.size() && m_probeLamps[i].key == 0)
+        {
+            found = i;
+        }
+        if (found < m_probeLamps.size() && !matched[found])
+        {
+            matched[found] = true;
+            const LightDesc& old = m_probeLamps[found];
+            if (!lampDiffers(lamp, old))
+            {
+                kept.push_back(old);
+                continue;
+            }
+            noteProbeChange(lampBox(old), c_lightRestart);
+        }
+        noteProbeChange(lampBox(lamp), c_lightRestart);
+        kept.push_back(lamp);
+    }
+    for (std::size_t i = 0; i < m_probeLamps.size(); ++i)
+    {
+        if (!matched[i])
+        {
+            noteProbeChange(lampBox(m_probeLamps[i]), c_lightRestart); // gone
+        }
+    }
+    m_probeLamps = std::move(kept);
 }
 
 void GpuScene::writeProbes(View& view, std::uint32_t frameSlot, Shader::FrameConstants& constants)
@@ -217,6 +389,56 @@ void GpuScene::writeProbes(View& view, std::uint32_t frameSlot, Shader::FrameCon
                               .spacing = spacing};
     }
 
+    // Where the scene changed since this view last looked, for every grid; each gets them at its next update.
+    noteLightingChanges();
+    for (const ProbeChangeRecord& record : m_probeChanges)
+    {
+        if (record.serial <= probes.changesSeen)
+        {
+            continue;
+        }
+        const Math::MinMax corners = Math::toMinMax(record.box);
+        for (std::uint32_t i = 0; i < MEOW2_PROBE_CASCADES; ++i)
+        {
+            if (record.everywhere || probes.pending.at(i).size() >= MEOW2_PROBE_CHANGES / 2)
+            {
+                probes.restartAll.at(i) = true; // too many to list: all start over
+                probes.pending.at(i).clear();
+            }
+            else if (!probes.restartAll.at(i))
+            {
+                probes.pending.at(i).push_back({.low = {corners.min.x, corners.min.y, corners.min.z, 0.0F},
+                                                .high = {corners.max.x, corners.max.y, corners.max.z, record.restart}});
+            }
+        }
+    }
+    probes.changesSeen = m_probeChangeSerial;
+    std::uint64_t oldest = m_probeChangeSerial; // what every view with probes has taken can go
+    for (const std::unique_ptr<View>& other : m_views)
+    {
+        if (other && other->probes.light.texture.isSet())
+        {
+            oldest = std::min(oldest, other->probes.changesSeen);
+        }
+    }
+    std::erase_if(m_probeChanges, [oldest](const ProbeChangeRecord& record) { return record.serial <= oldest; });
+    std::vector<Shader::ProbeChange> changes;
+    std::uint32_t restartAll = 0;
+    for (const std::uint32_t grid : probes.updated)
+    {
+        if (probes.restartAll.at(grid))
+        {
+            restartAll |= 1U << grid;
+        }
+        for (Shader::ProbeChange change : probes.pending.at(grid))
+        {
+            change.low.w = std::bit_cast<float>(1U << grid);
+            changes.push_back(change);
+        }
+        probes.pending.at(grid).clear();
+        probes.restartAll.at(grid) = false;
+    }
+
     // The lamps whose light bounces: not only those in view, since light comes round corners.
     std::vector<std::pair<float, const LightDesc*>> lamps;
     for (const LightDesc& light : m_lights)
@@ -245,6 +467,10 @@ void GpuScene::writeProbes(View& view, std::uint32_t frameSlot, Shader::FrameCon
     out.lampCount = static_cast<std::uint32_t>(lamps.size());
     out.update = probes.updates;
     out.strength = m_bounceStrength;
+    out.rayCount = m_bounceSettings.rays;
+    out.newest = m_bounceSettings.newest;
+    out.changeCount = static_cast<std::uint32_t>(changes.size());
+    out.restartAll = restartAll;
     std::byte* mapped = device.mappedMemory(probes.constants[frameSlot]).data();
     std::memcpy(mapped, &out, sizeof(out)); // the scene's structure follows in addProbePasses()
     mapped += sizeof(out);
@@ -255,6 +481,8 @@ void GpuScene::writeProbes(View& view, std::uint32_t frameSlot, Shader::FrameCon
         std::memcpy(mapped, &lamp, sizeof(lamp));
         mapped += sizeof(lamp);
     }
+    std::memcpy(device.mappedMemory(probes.constants[frameSlot]).data() + c_changesOffset, changes.data(),
+                changes.size() * sizeof(Shader::ProbeChange));
     constants.probes = device.bindlessIndex(probes.constants[frameSlot]);
 }
 
@@ -326,7 +554,8 @@ void GpuScene::addProbePasses(View& view, RenderGraph& graph, std::uint32_t fram
                                                {probes.distance.resource, ResourceState::ShaderRead},
                                                readStates,
                                                {probes.rays.resource, ResourceState::ShaderWrite}});
-    addPass("Trace probe rays", m_probePipelines->trace, MEOW2_PROBES_PER_CASCADE, 1, std::move(traceAccesses));
+    addPass("Trace probe rays", m_probePipelines->trace, MEOW2_PROBES_PER_CASCADE,
+            m_bounceSettings.rays / MEOW2_PROBE_RAY_GROUP, std::move(traceAccesses));
     addPass("Blend probe light", m_probePipelines->blendLight, c_tilesWide, MEOW2_PROBES_Y,
             {readStates, readRays, {probes.light.resource, ResourceState::ShaderWrite}});
     addPass("Blend probe distance", m_probePipelines->blendDistance, c_tilesWide, MEOW2_PROBES_Y,

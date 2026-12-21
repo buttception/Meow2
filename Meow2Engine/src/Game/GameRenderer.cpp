@@ -493,6 +493,7 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
     (*scene)->setShadows({.enabled = true, .cascades = {.count = 4, .resolution = 1024}});
     (*scene)->setRayShadows(m_rayShadows);
     (*scene)->setBouncedLight(m_bouncedLight, m_bounceIntensity);
+    (*scene)->setBouncedLightSettings(m_bounceSettings);
     (*scene)->setLighting({.sunDirection = m_sunDirection,
                            .sunIntensity = m_sunIntensity,
                            .exposure = m_exposure,
@@ -548,6 +549,8 @@ void GameRenderer::setEnvironment(const Scene::Environment& environment)
     m_bouncedLight = environment.bouncedLight && !m_twoD; // 2D scenes have their own (LightOccluders2D.h)
     m_bounceIntensity = std::isfinite(environment.bounceIntensity) ? std::max(environment.bounceIntensity, 0.0F) : 0.0F;
     m_scene->setBouncedLight(m_bouncedLight, m_bounceIntensity);
+    m_bounceSettings = Renderer::bouncedLightSettings(environment.bounceQuality);
+    m_scene->setBouncedLightSettings(m_bounceSettings);
     m_background = environment.background;
     const bool adapt = environment.autoExposure && !m_twoD; // a 2D scene's colours are shown as they are
     if (adapt && !m_autoExposure)
