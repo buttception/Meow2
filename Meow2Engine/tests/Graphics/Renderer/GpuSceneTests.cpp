@@ -2525,6 +2525,47 @@ TEST_F(VoxelBouncedLightTest, FollowsChangesQuickly)
     runFollowsChangesQuickly();
 }
 
+// Voxels: the edges of blocks standing on a floor stay lit, as with rays. An edge's voxel keeps one of its faces'
+// planes; rays from beside the other face took it for the inside of something solid, so the probes there went dark
+// and the corners black (owner report: 180 pixels here, against a dozen now).
+TEST_F(BouncedLightTest, VoxelEdgesAreNotBlack)
+{
+    m_voxels = false;
+    makeProbeScene(16);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    std::vector<InstanceDesc> scene = room(0.3F);
+    // A window in the right wall, two blocks on the floor.
+    scene[3] = box({c_right, c_groundTop, c_front - 0.3F}, {c_right + 0.3F, c_ceiling, 4.0F}, m_white);
+    scene.push_back(box({c_right, c_groundTop, 6.0F}, {c_right + 0.3F, c_ceiling, c_back + 0.3F}, m_white));
+    scene.push_back(box({-0.6F, c_groundTop, 3.0F}, {0.5F, c_groundTop + 0.9F, 4.1F}, m_white));
+    scene.push_back(box({1.0F, c_groundTop, 4.6F}, {2.1F, c_ceiling - 0.2F, 5.7F}, m_white));
+    m_scene->setInstances(scene);
+    m_scene->setLighting({.sunDirection = {1.0F, 0.7F, 0.2F}, .skyColor = {}, .groundColor = {}});
+    showBounced();
+    std::array<std::vector<std::uint8_t>, 2> pictures;
+    for (const bool voxels : {false, true})
+    {
+        m_scene->setBouncedLightSettings({.software = voxels});
+        ASSERT_EQ(m_scene->bouncedLightTracesVoxels(), voxels);
+        m_scene->setBouncedLight(false);
+        runFrames(1); // forgets what the other way found
+        m_scene->setBouncedLight(true);
+        runFrames(c_settled * 3);
+        pictures[voxels ? 1 : 0] = image();
+    }
+    int black = 0;
+    for (std::size_t i = 0; i < pictures[0].size(); i += 4)
+    {
+        const int ray = pictures[0][i] + pictures[0][i + 1] + pictures[0][i + 2];
+        const int voxel = pictures[1][i] + pictures[1][i + 1] + pictures[1][i + 2];
+        black += ray > 60 && voxel * 4 < ray ? 1 : 0;
+    }
+    EXPECT_LT(black, 60) << "pixels lit by rays and nearly black with voxels";
+}
+
 // Tracing through voxels needs no ray-tracing structure: none is built, and the voxels follow the scene's changes.
 TEST_F(VoxelBouncedLightTest, BuildsNoRayScene)
 {

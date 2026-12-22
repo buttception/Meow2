@@ -217,8 +217,16 @@ VoxelHit marchVoxels(ProbeConstants probes, float3 origin, float3 direction, flo
                 const float above = dot(place - (float3(voxel) + 0.5), normal) - plane; // in voxels
                 // A thin wall's two sides share the voxel and its one plane, which may be the far side: its near side
                 // is taken where the ray enters, or a probe beside it would see through to the other side.
-                const bool exact = (word & (MEOW2_VOXEL_THIN | MEOW2_VOXEL_EDGE)) == 0;
-                const float crossing = exact && abs(facing) > 1e-4 ? clamp(-above * at.size / facing, 0.0, leave) : 0.0;
+                const bool edge = (word & MEOW2_VOXEL_EDGE) != 0 && !thin;
+                const bool exact = !thin && !edge;
+                // An edge's voxel keeps the plane of one of its faces: a ray through that face hits it where it really
+                // is, and one that misses it halfway through the voxel, on average where the other face is. Hit where
+                // it entered, a probe beside an edge saw it a voxel nearer than a shaded point on it, took the point
+                // for hidden, and corners went black (owner report). No further: a ray past the middle of a wall's
+                // outer corner would see into the room.
+                const float toPlane = abs(facing) > 1e-4 ? -above * at.size / facing : -1.0;
+                const float crossing = exact ? clamp(toPlane, 0.0, leave)
+                                             : (edge ? (toPlane >= 0.0 && toPlane <= leave ? toPlane : leave * 0.5) : 0.0);
                 // Through the plane between entering and leaving (its sign changes), or into it from where it starts.
                 const float beyond = above + facing * leave / at.size;
                 bool counts = !exact || (above >= 0.0) != (beyond >= 0.0);
@@ -235,7 +243,11 @@ VoxelHit marchVoxels(ProbeConstants probes, float3 origin, float3 direction, flo
                 {
                     hit.found = true;
                     hit.distance = max(t + crossing, 0.05 * at.size);
-                    hit.behind = inside || (facing > 0.0 && !doubleSided);
+                    // An edge's one plane is one of its faces: a ray from beside the other face meets it from behind,
+                    // though it comes from outside. Taken as hit from behind, it hid the block's faces from the probes
+                    // beside it, and its corners went black (owner report). From the edge's own voxel it still is: a
+                    // probe there is in the corner of a wall.
+                    hit.behind = inside || (facing > 0.0 && !doubleSided && (!edge || first));
                     hit.normal = facing > 0.0 ? -normal : normal;
                     hit.color = unpackVoxelColor(word);
                     hit.glow = unpackVoxelGlow(heapBuffer(probes.voxels).Load(voxelWord(level, 2, index) * 4));
