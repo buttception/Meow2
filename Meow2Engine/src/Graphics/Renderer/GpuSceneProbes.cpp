@@ -726,7 +726,8 @@ void GpuScene::planVoxels(View& view, std::uint32_t frameSlot, Shader::ProbeCons
         const Shader::ProbeCascade& grid = probes.cascades.at(i);
         const auto origin = [](std::uint32_t cell, std::int32_t margin)
         {
-            return std::bit_cast<std::uint32_t>((std::bit_cast<std::int32_t>(cell) - margin) * MEOW2_VOXELS_PER_CELL);
+            return std::bit_cast<std::uint32_t>((std::bit_cast<std::int32_t>(cell) - margin) *
+                                                static_cast<std::int32_t>(MEOW2_VOXELS_PER_CELL));
         };
         return Shader::VoxelLevel{.originX = origin(grid.cellX, c_marginAcross),
                                   .originY = origin(grid.cellY, c_marginUp),
@@ -772,7 +773,8 @@ void GpuScene::planVoxels(View& view, std::uint32_t frameSlot, Shader::ProbeCons
             {
                 work.push_back({.instance = static_cast<std::uint32_t>(slot),
                                 .firstTriangle = first,
-                                .count = std::min(triangles - first, MEOW2_VOXEL_WORK_TRIANGLES)});
+                                .count = std::min(triangles - first, MEOW2_VOXEL_WORK_TRIANGLES),
+                                .padding0 = 0});
             }
         }
         Rhi::BufferHandle& list = probes.voxelWork.at(frameSlot);
