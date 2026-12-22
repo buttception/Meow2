@@ -23,6 +23,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - A Lights debug view showing how many lights each part of the screen has, and the number of lights in the Stats dock. (#301)
 
 ### Changed
+- Editor: the cursor stays where it is while you turn the camera (Alt + left drag, or right drag): hidden, and back where you pressed when you let go, so a turn never stops at the edge of the screen. (#311)
 - The sun in the sky dazzles: a bright core with a soft halo around it, orange at sunset, instead of a small white dot. Its disc is as wide as the scene's `sunSize`. (#305)
 - Editor: the first layout is like Unity's: Hierarchy left, Scene and Game as tabs in the middle, Inspector right, Assets and Console below, the other windows closed until opened. Play shows the game view and Stop the scene again. Layouts saved before this are replaced by it. (#303)
 

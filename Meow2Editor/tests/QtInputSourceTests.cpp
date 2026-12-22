@@ -10,6 +10,8 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QCursor>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -205,4 +207,49 @@ TEST_F(QtInputSourceTest, DoubleClickCountsAsPress)
     EXPECT_EQ(presses, 2);
     EXPECT_EQ(releases, 2);
     EXPECT_FALSE(m_input.isDown(MouseButton::Left));
+}
+
+// While the camera turns the cursor is held where the drag began, hidden, and motion is measured from there (owner
+// request). Moving the real cursor isn't checked: the test platform may not have one.
+TEST_F(QtInputSourceTest, HoldsTheCursorWhileTheCameraTurns)
+{
+    m_viewport->setFocus();
+    ASSERT_TRUE(m_viewport->hasFocus());
+    QMouseEvent down{QEvent::MouseButtonPress, QPointF{10, 10}, QPointF{10, 10},
+                     Qt::RightButton,          Qt::RightButton, Qt::NoModifier};
+    QApplication::sendEvent(m_viewport, &down);
+    QMouseEvent early{QEvent::MouseMove, QPointF{14, 10}, QPointF{14, 10},
+                      Qt::NoButton,      Qt::RightButton, Qt::NoModifier};
+    QApplication::sendEvent(m_viewport, &early);
+    m_input.beginFrame();
+
+    m_source.holdCursor(true);
+    ASSERT_TRUE(m_source.holdingCursor());
+    ASSERT_NE(QGuiApplication::overrideCursor(), nullptr);
+    EXPECT_EQ(QGuiApplication::overrideCursor()->shape(), Qt::BlankCursor) << "hidden";
+    m_source.holdCursor(true); // every frame: still one override
+    QMouseEvent move{QEvent::MouseMove, QPointF{17, 12}, QPointF{17, 12},
+                     Qt::NoButton,      Qt::RightButton, Qt::NoModifier};
+    QApplication::sendEvent(m_viewport, &move);
+    m_input.beginFrame();
+    EXPECT_FLOAT_EQ(m_input.mouseDelta().x, 7.0F) << "measured from where the button went down";
+    EXPECT_FLOAT_EQ(m_input.mouseDelta().y, 2.0F);
+    QMouseEvent next{QEvent::MouseMove, QPointF{13, 10}, QPointF{13, 10},
+                     Qt::NoButton,      Qt::RightButton, Qt::NoModifier};
+    QApplication::sendEvent(m_viewport, &next);
+    m_input.beginFrame();
+    EXPECT_FLOAT_EQ(m_input.mouseDelta().x, 3.0F) << "and from there again after each move";
+    EXPECT_FLOAT_EQ(m_input.mouseDelta().y, 0.0F);
+
+    m_source.holdCursor(false);
+    EXPECT_FALSE(m_source.holdingCursor());
+    EXPECT_EQ(QGuiApplication::overrideCursor(), nullptr) << "shown again";
+
+    // Losing focus while held gives it back too.
+    m_source.holdCursor(true);
+    m_field->setFocus();
+    QFocusEvent out{QEvent::FocusOut, Qt::TabFocusReason};
+    QApplication::sendEvent(m_viewport, &out);
+    EXPECT_FALSE(m_source.holdingCursor());
+    EXPECT_EQ(QGuiApplication::overrideCursor(), nullptr);
 }

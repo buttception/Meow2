@@ -243,6 +243,8 @@ The **editor viewport** (the Scene dock, in the middle) shows the scene through 
   | WASD / QE | (while flying) | move, down/up |
   | F | frame the selection, or the scene with nothing selected (`viewport.focus`) | the same |
 
+  **The cursor stays put while the camera turns** (Alt + left drag, or right drag): it's hidden, and after each move `QtInputSource` puts it back where the button went down and measures the next move from there, so a long drag never stops at the screen's edge, and the cursor is where it was when you let go. Panning and 2D drags move with the cursor as before. `EditorCamera::turning()` says when; `ViewportController` calls `QtInputSource::holdCursor()` every frame with it. The hidden cursor is an override cursor, so a viewport's own cursor (the Rect tool's arrows) comes back by itself; losing focus gives it back too.
+
   Framing stands far enough back for the whole of what's framed to fit the view: a sphere of radius r fills a 60° lens at r / sin(30°) = 2 r, plus 10 %. A double-click in the Hierarchy frames that entity with everything under it (its meshes' boxes in world space, `GameWorld::boundsOf()`).
 - **The view-axis gizmo** (top-right corner of the editor viewport): the world's axes as the camera sees them, a coloured ball at each positive end (X red, Y green, Z blue) and a dim one at each negative end. Click a ball to look from that side (`viewport.viewFrom`): +X looks along −X at what the camera looks at, from as far away; ±Y look straight down or up (just short of it, at the rigs' pitch limit).
 

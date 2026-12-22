@@ -174,3 +174,21 @@ TEST(EditorCameraTest, TwoDViewToggle)
     camera.set2D(true); // every frame: nothing changes
     EXPECT_NEAR(camera.lens().orthographicHeight, 11.0F, 1e-3F);
 }
+
+// The cursor is held still while the camera turns (owner request): turning() says when. Panning and 2D drags move
+// with the cursor, so they don't count.
+TEST(EditorCameraTest, SaysWhenItTurns)
+{
+    Meow2::Editor::EditorCamera camera;
+    camera.update({.mouseDelta = {10.0F, 0.0F}, .leftDrag = true}, 0.016F);
+    EXPECT_TRUE(camera.turning()) << "orbiting with Alt and the left button";
+    camera.update({.mouseDelta = {10.0F, 0.0F}, .rightDrag = true}, 0.016F);
+    EXPECT_TRUE(camera.turning()) << "looking around while flying";
+    camera.update({.mouseDelta = {10.0F, 0.0F}, .middleDrag = true}, 0.016F);
+    EXPECT_FALSE(camera.turning()) << "panning";
+    camera.update({}, 0.016F);
+    EXPECT_FALSE(camera.turning()) << "nothing held";
+    camera.set2D(true);
+    camera.update({.mouseDelta = {10.0F, 0.0F}, .rightDrag = true}, 0.016F);
+    EXPECT_FALSE(camera.turning()) << "2D drags pan";
+}

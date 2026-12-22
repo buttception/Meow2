@@ -102,6 +102,15 @@ public:
         return !m_2d && (m_flying || m_mode == CameraMode::Fly);
     }
 
+    /// @brief Whether the last update() turned the camera: the right button held while flying, Alt and the left
+    ///        button while orbiting (3D only; 2D drags pan). The cursor is held still then
+    ///        (QtInputSource::holdCursor()).
+    /// @return True while turning.
+    [[nodiscard]] bool turning() const
+    {
+        return m_turning;
+    }
+
 private:
     static constexpr float c_distance2D = 100.0F;  ///< 2D: how far back on −Z the camera stands.
     static constexpr float c_minHeight2D = 0.01F;  ///< 2D: the most it zooms in (view height, world units).
@@ -114,6 +123,7 @@ private:
     Math::OrbitCamera m_orbit;
     Math::FlyCamera m_fly;
     bool m_flying = false;             ///< Flying now: Fly mode, or the right button held in Orbit mode.
+    bool m_turning = false;            ///< turning().
     float m_radius = 5.0F;             ///< The size last framed, for the lens and the fly speed.
     bool m_2d = false;                 ///< set2D().
     Math::Vec2 m_center2D{0.0F, 0.0F}; ///< 2D: the point of the plane at the view's centre.
