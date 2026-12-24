@@ -2241,9 +2241,7 @@ void BouncedLightTest::runSunThroughAnOpening()
     runFrames(c_settled);
     const Math::Vec3 shaded{-1.5F, c_groundTop, 5.0F};
     const int lit = brightnessAt(shaded);
-    // Through voxels a little less (36 against 42 with ray tracing): shadow rays start a voxel and a half off the
-    // floor, so the lit patch isn't quite where it is with rays.
-    EXPECT_GT(lit, m_voxels ? 32 : 40);
+    EXPECT_GT(lit, 40);
     EXPECT_GT(brightnessAt({1.5F, c_groundTop, 5.0F}), lit * 3 / 2) << "in the sun itself";
     m_scene->setBouncedLight(false);
     runFrames(1);
@@ -2525,9 +2523,9 @@ TEST_F(VoxelBouncedLightTest, FollowsChangesQuickly)
     runFollowsChangesQuickly();
 }
 
-// Voxels light a furnished room as rays do (owner reports of black spots on block edges, walls and a window's frame):
-// the TestProject's GlobalIllumination scene, with walls thinner than a voxel, as it stands (its walls lie exactly
-// between voxels) and moved off them. With one plane per voxel, 20,000 pixels of one of these views were black.
+// Voxels light a furnished room as rays do (owner reports of black spots on block edges, walls and a window's frame,
+// and of hard-edged patches around a glowing panel close to a wall): the TestProject's GlobalIllumination scene, with
+// walls thinner than a voxel, as it stands (its walls lie exactly between voxels) and moved off them.
 TEST_F(BouncedLightTest, VoxelsLightARoomAsRaysDo)
 {
     m_voxels = false;
@@ -2540,34 +2538,49 @@ TEST_F(BouncedLightTest, VoxelsLightARoomAsRaysDo)
                           .skyColor = {0.5F, 0.6F, 0.8F, 1.0F},
                           .groundColor = {0.3F, 0.3F, 0.3F, 1.0F}});
     showBounced();
+    const auto material = [this](float r, float g, float b, const Math::Color& glow)
+    {
+        const Result<std::uint32_t> made =
+            m_scene->addMaterial({.baseColorFactor = {r, g, b, 1.0F}, .metallic = 0.0F, .emissiveFactor = glow});
+        EXPECT_TRUE(made);
+        return made ? *made : 0U;
+    };
+    const Math::Color noGlow{0.0F, 0.0F, 0.0F, 1.0F};
+    const std::uint32_t white = material(0.75F, 0.73F, 0.7F, noGlow);
+    const std::uint32_t red = material(0.65F, 0.06F, 0.05F, noGlow);
+    const std::uint32_t green = material(0.1F, 0.45F, 0.12F, noGlow);
+    const std::uint32_t panel = material(0.1F, 0.1F, 0.1F, {6.0F, 2.7F, 0.72F, 1.0F});
     struct Part
     {
         Math::Vec3 middle;
         Math::Vec3 size;
         std::uint32_t material;
     };
-    const std::array<Part, 13> parts{
-        Part{{0.0F, -0.45F, 0.0F}, {40.0F, 0.5F, 40.0F}, m_white}, // the ground outside
-        Part{{0.0F, -0.1F, 0.0F}, {8.4F, 0.2F, 12.4F}, m_white},   // floor and ceiling
-        Part{{0.0F, 4.1F, 0.0F}, {8.4F, 0.2F, 12.4F}, m_white},
-        Part{{-4.1F, 2.0F, 0.0F}, {0.2F, 4.0F, 12.4F}, m_red}, // left, front and back walls
-        Part{{0.0F, 2.0F, -6.1F}, {8.0F, 4.0F, 0.2F}, m_white},
-        Part{{0.0F, 2.0F, 6.1F}, {8.0F, 4.0F, 0.2F}, m_white},
-        Part{{4.1F, 0.5F, 0.0F}, {0.2F, 1.0F, 12.4F}, m_white}, // the right wall, around its window
-        Part{{4.1F, 3.6F, 0.0F}, {0.2F, 0.8F, 12.4F}, m_white},
-        Part{{4.1F, 2.1F, -3.85F}, {0.2F, 2.2F, 4.7F}, m_white},
-        Part{{4.1F, 2.1F, 4.85F}, {0.2F, 2.2F, 2.7F}, m_white},
-        Part{{-1.575F, 2.0F, 4.3F}, {0.05F, 4.0F, 3.4F}, m_white}, // a partition, and two blocks
-        Part{{1.75F, 1.1F, 3.75F}, {1.1F, 2.2F, 1.1F}, m_white},
-        Part{{-0.05F, 0.45F, 1.15F}, {1.1F, 0.9F, 1.1F}, m_white}};
+    const std::array<Part, 14> parts{
+        Part{{0.0F, -0.45F, 0.0F}, {40.0F, 0.5F, 40.0F}, white}, // the ground outside
+        Part{{0.0F, -0.1F, 0.0F}, {8.4F, 0.2F, 12.4F}, white},   // floor and ceiling
+        Part{{0.0F, 4.1F, 0.0F}, {8.4F, 0.2F, 12.4F}, white},
+        Part{{-4.1F, 2.0F, 0.0F}, {0.2F, 4.0F, 12.4F}, red}, // left, front and back walls
+        Part{{0.0F, 2.0F, -6.1F}, {8.0F, 4.0F, 0.2F}, white},
+        Part{{0.0F, 2.0F, 6.1F}, {8.0F, 4.0F, 0.2F}, white},
+        Part{{4.1F, 0.5F, 0.0F}, {0.2F, 1.0F, 12.4F}, green}, // the right wall, around its window
+        Part{{4.1F, 3.6F, 0.0F}, {0.2F, 0.8F, 12.4F}, green},
+        Part{{4.1F, 2.1F, -3.85F}, {0.2F, 2.2F, 4.7F}, green},
+        Part{{4.1F, 2.1F, 4.85F}, {0.2F, 2.2F, 2.7F}, green},
+        Part{{-1.575F, 2.0F, 4.3F}, {0.05F, 4.0F, 3.4F}, white}, // a partition, and two blocks
+        Part{{-2.9F, 1.1F, 5.945F}, {1.4F, 1.4F, 0.09F}, panel}, // 10 cm before the back wall
+        Part{{1.75F, 1.1F, 3.75F}, {1.1F, 2.2F, 1.1F}, white},
+        Part{{-0.05F, 0.45F, 1.15F}, {1.1F, 0.9F, 1.1F}, white}};
     struct View
     {
         Math::Vec3 from;
         Math::Vec3 to;
     };
-    const std::array<View, 3> views{View{{3.3F, 2.2F, -1.2F}, {1.2F, 0.9F, 3.6F}},
+    const std::array<View, 5> views{View{{3.3F, 2.2F, -1.2F}, {1.2F, 0.9F, 3.6F}},
                                     View{{0.5F, 3.0F, 5.5F}, {1.2F, 0.6F, 2.0F}},
-                                    View{{0.5F, 2.0F, -2.5F}, {4.0F, 1.8F, -3.4F}}};
+                                    View{{0.5F, 2.0F, -2.5F}, {4.0F, 1.8F, -3.4F}},
+                                    View{{-2.6F, 1.6F, 3.6F}, {-2.75F, 1.4F, 6.0F}}, // the glowing panel
+                                    View{{-3.6F, 1.6F, 3.4F}, {-1.7F, 1.4F, 6.0F}}};
     for (const Math::Vec3& by : {Math::Vec3{0.0F, 0.0F, 0.0F}, Math::Vec3{0.11F, 0.07F, 0.17F}})
     {
         std::vector<InstanceDesc> instances;
@@ -2596,17 +2609,61 @@ TEST_F(BouncedLightTest, VoxelsLightARoomAsRaysDo)
                 runFrames(c_settled);
                 pictures[voxels ? 1 : 0] = image();
             }
+            // What each pixel shows, to compare only neighbours on the same surface.
+            std::array<std::vector<std::uint8_t>, 2> surfaces;
+            for (const std::uint32_t kind : {MEOW2_DEBUG_VIEW_BASE_COLOR, MEOW2_DEBUG_VIEW_GEOMETRY_NORMAL})
+            {
+                m_debugView = kind;
+                runFrames(1);
+                surfaces[kind == MEOW2_DEBUG_VIEW_GEOMETRY_NORMAL ? 1 : 0] = image();
+            }
+            m_debugView = MEOW2_DEBUG_VIEW_BOUNCED;
+            const auto sameSurface = [&surfaces](std::size_t a, std::size_t b)
+            {
+                return std::ranges::all_of(
+                    surfaces, [a, b](const std::vector<std::uint8_t>& picture)
+                    { return std::equal(&picture[a * 4], &picture[a * 4] + 3, &picture[b * 4]); });
+            };
+            const auto at = [&pictures](std::size_t picture, std::size_t pixel)
+            {
+                const std::uint8_t* const color = &pictures[picture][pixel * 4];
+                return static_cast<float>(color[0] + color[1] + color[2]);
+            };
+            int edges = 0; // steps of over 10 % on one surface, where the rays' light is smooth
+            const std::size_t width = m_size;
+            for (std::size_t y = 0; y + 1 < width; ++y)
+            {
+                for (std::size_t x = 0; x + 1 < width; ++x)
+                {
+                    const std::size_t pixel = y * width + x;
+                    for (const std::size_t next : {pixel + 1, pixel + width})
+                    {
+                        const auto step = [&at, pixel, next](std::size_t picture)
+                        {
+                            return std::abs(at(picture, pixel) - at(picture, next)) /
+                                   std::max(at(picture, pixel) + at(picture, next), 1.0F) * 2.0F;
+                        };
+                        edges += at(0, pixel) > 60.0F && step(0) < 0.03F && step(1) > 0.1F && sameSurface(pixel, next)
+                                     ? 1
+                                     : 0;
+                    }
+                }
+            }
             int lit = 0;
             int dark = 0;
+            int bright = 0;
             for (std::size_t i = 0; i < pictures[0].size(); i += 4)
             {
                 const int rays = pictures[0][i] + pictures[0][i + 1] + pictures[0][i + 2];
                 const int voxels = pictures[1][i] + pictures[1][i + 1] + pictures[1][i + 2];
                 lit += rays > 45 ? 1 : 0;
                 dark += rays > 45 && voxels * 5 < rays * 2 ? 1 : 0;
+                bright += rays > 45 && voxels > rays * 2 ? 1 : 0;
             }
             EXPECT_GT(lit, 50'000) << "the rays light the room";
             EXPECT_LT(dark, 60) << "of " << lit << " pixels the rays light, under 40 % as bright with voxels";
+            EXPECT_LT(bright, 60) << "of " << lit << " pixels the rays light, over twice as bright with voxels";
+            EXPECT_LT(edges, 180) << "hard edges in the voxels' light where the rays' has none"; // some line the panel
         }
     }
 }

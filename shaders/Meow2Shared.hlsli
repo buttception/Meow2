@@ -493,12 +493,12 @@ struct ProbeState
 #define MEOW2_VOXELS_Y 48u           ///< Voxels along y: the grid and a margin of 2 cells each side.
 #define MEOW2_VOXELS_PER_CELL 3u     ///< Voxels across a probe cell.
 #define MEOW2_VOXELS_PER_LEVEL (MEOW2_VOXELS_X * MEOW2_VOXELS_Y * MEOW2_VOXELS_X) ///< Voxels in a level.
-#define MEOW2_VOXEL_FACES 6u         ///< Surfaces a voxel can hold: one per direction faced most (±x, ±y, ±z).
+#define MEOW2_VOXEL_FACES 6u         ///< Surfaces a voxel can hold, whichever way they face.
 #define MEOW2_VOXEL_WORDS 8u         ///< uints per voxel: colour and flags, glow, and one per face.
 #define MEOW2_VOXEL_FAR 15u          ///< The largest distance kept, in voxels.
 #define MEOW2_VOXEL_OCCUPIED 0x80000000u     ///< In a voxel's first word: a surface goes through it.
 #define MEOW2_VOXEL_DOUBLE_SIDED 0x40000000u ///< In its first word: the surface is double-sided.
-#define MEOW2_VOXEL_MIXED 0x20000000u ///< In its first word: it holds more surfaces than its faces can tell apart.
+#define MEOW2_VOXEL_MIXED 0x20000000u ///< In its first word: it holds more surfaces than MEOW2_VOXEL_FACES.
 #define MEOW2_VOXEL_WORK_TRIANGLES 64u ///< Most triangles a VoxelWork item stands for: a group's threads.
 
 /// One level of the scene as voxels, for tracing probe rays where the GPU has no ray tracing: a box of
@@ -564,7 +564,7 @@ struct ProbeConstants
                           ///< (the sun, the sky or a material changed).
     uint voxelsReady;     ///< Tracing without ray tracing: a bit per voxel level that's built; 0 with ray tracing.
     VoxelLevel voxelLevels[MEOW2_PROBE_CASCADES]; ///< Tracing without ray tracing: the scene as voxels, finest first.
-    uint voxels;          ///< Heap index of the voxels: per level, MEOW2_VOXEL_WORDS arrays of MEOW2_VOXELS_PER_LEVEL uints.
+    uint voxels;          ///< Heap index of the voxels: per level, the colours, the glows, then the faces (Voxels.hlsli).
     uint voxelDistances;  ///< Heap index of their distances: per level, a byte per voxel (VoxelLevel).
     uint padding0;        ///< Pads to 16 bytes.
     uint padding1;        ///< Pads to 16 bytes.

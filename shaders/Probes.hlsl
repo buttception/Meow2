@@ -149,11 +149,11 @@ bool clearPath(FrameConstants frame, ProbeConstants probes, float3 origin, float
     return !marchVoxels(probes, origin, direction, reach, true).found;
 }
 
-/// How far off a surface a shadow ray starts: out of the voxels the surface goes through.
+/// How far off a surface a shadow ray starts: more than the rounding of a face's plane (a 64th of a voxel).
 float shadowOffset(FrameConstants frame, ProbeConstants probes, float3 position)
 {
     const uint level = voxelLevelAt(probes, position, 0);
-    return level < MEOW2_PROBE_CASCADES ? probes.voxelLevels[level].size * 1.5 : 0.01;
+    return level < MEOW2_PROBE_CASCADES ? probes.voxelLevels[level].size * 0.1 : 0.01;
 }
 
 #else
@@ -761,13 +761,15 @@ void csVoxelClear(uint3 id : SV_DispatchThreadID)
     voxels.Store3((voxelFaces(build.level0, id.x) + 3) * 4, uint3(0, 0, 0));
 }
 
-/// Half a voxel and a thousandth more, so a surface exactly between two voxels goes into both. Without that, rounding
-/// could keep it out of both, and rays went through to what's behind it.
-static const float c_voxelHalf = 0.501;
+/// How far past half a voxel a surface may be and still go into it, across its plane: one exactly between two voxels goes
+/// into both. Without that, rounding could keep it out of both, and rays went through to what's behind it. Along its
+/// plane a surface has to come that far into the voxel: one that only touches it with its edge would take up a face.
+static const float c_voxelSlack = 0.001;
 
 /// Whether a triangle (in voxel units, relative to a voxel's centre) overlaps the voxel: the separating axis test of
-/// Akenine-Möller ("Fast 3D Triangle-Box Overlap Testing", 2001) for a box of half-size c_voxelHalf.
-bool overlapsVoxel(float3 a, float3 b, float3 c, float3 normal)
+/// Akenine-Möller ("Fast 3D Triangle-Box Overlap Testing", 2001) for a box of half-size
+/// `halfSize`.
+bool overlapsVoxel(float3 a, float3 b, float3 c, float3 normal, float3 halfSize)
 {
     const float3 edges[3] = {b - a, c - b, a - c};
     const float3 axes[3] = {float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, 1)};
@@ -780,7 +782,7 @@ bool overlapsVoxel(float3 a, float3 b, float3 c, float3 normal)
             const float pa = dot(a, axis);
             const float pb = dot(b, axis);
             const float pc = dot(c, axis);
-            const float radius = c_voxelHalf * (abs(axis.x) + abs(axis.y) + abs(axis.z));
+            const float radius = dot(abs(axis), halfSize);
             if (min(min(pa, pb), pc) > radius || max(max(pa, pb), pc) < -radius)
             {
                 return false;
@@ -788,12 +790,12 @@ bool overlapsVoxel(float3 a, float3 b, float3 c, float3 normal)
         }
     }
     // The box's own axes.
-    if (any(min(min(a, b), c) > c_voxelHalf) || any(max(max(a, b), c) < -c_voxelHalf))
+    if (any(min(min(a, b), c) > halfSize) || any(max(max(a, b), c) < -halfSize))
     {
         return false;
     }
     // The triangle's plane.
-    return abs(dot(normal, a)) <= c_voxelHalf * (abs(normal.x) + abs(normal.y) + abs(normal.z));
+    return abs(dot(normal, a)) <= dot(abs(normal), halfSize);
 }
 
 /// Which ninths of a voxel a triangle covers, seen along `axis` (a bit each, faceCovers()'s order). Corners relative to
@@ -837,29 +839,44 @@ uint coverage(float3 a, float3 b, float3 c, uint axis)
     return covered;
 }
 
+/// How much of its glow a surface keeps in a voxel, as packFace() takes it. Coverage rounds a surface up to whole ninths
+/// of the voxel, and a glowing edge a few centimetres wide would send out twice its light. `low` and `high` are the box
+/// around the whole object, relative to the voxel's lowest corner; `u` and `v` the axes along the surface.
+uint glowShare(float3 low, float3 high, uint u, uint v)
+{
+    const float2 from = saturate(float2(low[u], low[v]));
+    const float2 to = saturate(float2(high[u], high[v]));
+    const float2 covered = max(ceil(to * 3.0 - 0.01) - floor(from * 3.0 + 0.01), 1.0) / 3.0;
+    const float2 share = saturate((to - from) / covered);
+    return share.x * share.y > 0.72 ? 3 : (share.x * share.y > 0.36 ? 2 : 1);
+}
+
 /// Writes a surface into a voxel. The colour and glow keep the largest value written (so of two surfaces in one voxel,
-/// the brighter glow wins). Its plane goes into the face for the way it faces most, whose coverage grows with every
-/// triangle; the first to come sets the plane, and one with another plane marks the voxel MEOW2_VOXEL_MIXED.
-void writeVoxel(RWByteAddressBuffer voxels, uint level, uint index, uint2 words, uint flags, uint face, uint packed,
-                uint covered)
+/// the brighter glow wins; only the faces that glow have it). It joins the face that is the same surface, whose coverage
+/// grows, or takes the first free one. When all are taken, the voxel is marked MEOW2_VOXEL_MIXED.
+void writeVoxel(RWByteAddressBuffer voxels, uint level, uint index, uint2 words, uint flags, uint packed, uint covered)
 {
     // The flags are or-ed in after the colour, so a later colour without them never wins over them.
     voxels.InterlockedMax(voxelWord(level, 0, index) * 4, words.x);
     voxels.InterlockedMax(voxelWord(level, 1, index) * 4, words.y);
-    const uint at = (voxelFaces(level, index) + face) * 4;
-    // Whoever sets the top bit owns the plane's bits, still 0, and adds them; until then others see only that bit.
-    uint before;
-    voxels.InterlockedOr(at, c_faceUsed | covered, before);
-    if ((before & c_faceUsed) == 0)
+    const uint faces = voxelFaces(level, index) * 4;
+    bool kept = false;
+    for (uint face = 0; face < MEOW2_VOXEL_FACES && !kept; ++face)
     {
-        voxels.InterlockedOr(at, packed);
+        // In one step, so whoever finds the face taken sees all of its plane.
+        uint before;
+        voxels.InterlockedCompareExchange(faces + face * 4, 0u, packed | covered, before);
+        if (before == 0)
+        {
+            kept = true;
+        }
+        else if (sameFace(before, packed))
+        {
+            voxels.InterlockedOr(faces + face * 4, covered);
+            kept = true;
+        }
     }
-    else if ((before & ~(c_faceUsed | 0x1FFu)) != 0 &&
-             (dot(unpackFaceNormal(before, face), unpackFaceNormal(packed, face)) < 0.95 ||
-              abs(unpackFacePlane(before) - unpackFacePlane(packed)) > 0.1))
-    {
-        flags |= MEOW2_VOXEL_MIXED;
-    }
+    flags |= kept ? 0u : MEOW2_VOXEL_MIXED;
     if (flags != 0)
     {
         voxels.InterlockedOr(voxelWord(level, 0, index) * 4, flags);
@@ -952,9 +969,8 @@ void csVoxelize(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
     {
         return; // no area
     }
-    const float slack = c_voxelHalf - 0.5;
-    const float3 low = max(floor(min(min(a, b), c) - slack), 0.0);
-    const float3 high = min(floor(max(max(a, b), c) + slack), float3(c_voxelCounts - 1));
+    const float3 low = max(floor(min(min(a, b), c) - c_voxelSlack), 0.0);
+    const float3 high = min(floor(max(max(a, b), c) + c_voxelSlack), float3(c_voxelCounts - 1));
     if (any(low > high))
     {
         return; // outside the level
@@ -967,7 +983,15 @@ void csVoxelize(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
     const float offset = dot(plane, a);
     // The way the triangle faces: its own plane's normal, on the side its vertices' normals say.
     const float3 outward = normalize(plane) * (dot(plane, normal) < 0.0 ? -1.0 : 1.0);
-    const uint face = w * 2 + (outward[w] < 0.0 ? 1 : 0);
+    float3 halfSize = 0.5 - c_voxelSlack;
+    halfSize[w] = 0.5 + c_voxelSlack;
+    // The box around the whole object, in voxels.
+    const float4 center = float4(mesh.boundsCenter.xyz, 1.0);
+    const float3 extents = mesh.boundsExtents.xyz;
+    const float3 middle = float3(dot(transform.world0, center), dot(transform.world1, center),
+                                 dot(transform.world2, center)) / level.size - origin;
+    const float3 around = float3(dot(abs(transform.world0.xyz), extents), dot(abs(transform.world1.xyz), extents),
+                                 dot(abs(transform.world2.xyz), extents)) / level.size;
     RWByteAddressBuffer voxels = ResourceDescriptorHeap[build.voxelsStorage];
     for (float iu = low[u]; iu <= high[u]; iu += 1.0)
     {
@@ -984,8 +1008,8 @@ void csVoxelize(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
                 lowest = min(lowest, depth);
                 highest = max(highest, depth);
             }
-            const float first = max(floor(lowest - slack), low[w]);
-            const float last = min(floor(highest + slack), high[w]);
+            const float first = max(floor(lowest - c_voxelSlack), low[w]);
+            const float last = min(floor(highest + c_voxelSlack), high[w]);
             for (float iw = first; iw <= last; iw += 1.0)
             {
                 float3 voxel;
@@ -993,10 +1017,11 @@ void csVoxelize(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
                 voxel[v] = iv;
                 voxel[w] = iw;
                 const float3 centre = voxel + 0.5;
-                if (overlapsVoxel(a - centre, b - centre, c - centre, plane))
+                if (overlapsVoxel(a - centre, b - centre, c - centre, plane, halfSize))
                 {
-                    writeVoxel(voxels, build.level0, voxelIndex(int3(voxel)), words, flags, face,
-                               packFace(outward, dot(outward, a - centre), w),
+                    const uint share = words.y != 0 ? glowShare(middle - around - voxel, middle + around - voxel, u, v) : 0;
+                    writeVoxel(voxels, build.level0, voxelIndex(int3(voxel)), words, flags,
+                               packFace(outward, dot(outward, a - centre), w, share),
                                coverage(a - voxel, b - voxel, c - voxel, w));
                 }
             }

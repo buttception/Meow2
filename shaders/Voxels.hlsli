@@ -50,47 +50,56 @@ float3 unpackVoxelColor(uint packed)
     return root * root;
 }
 
-/// Set in every face that's there.
-static const uint c_faceUsed = 0x80000000u;
+/// How far a face can lean towards an axis, in steps: 63 * 63 of them fit in 12 bits.
+static const float c_faceLean = 31.0;
 
-/// A surface's plane in a voxel, as a face keeps it. Which face says the axis the surface faces most, and which way
-/// along it (axis * 2, + 1 for down it); this adds how far it leans towards the next two axes, 7 bits each, and its
-/// distance from the voxel's centre along its normal, in 64ths of 2 voxels (6 bits), so a surface exactly between two
-/// voxels stays there. The lowest 9 bits are for coverage: see csVoxelize.
-uint packFace(float3 normal, float plane, uint axis)
+/// A surface in a voxel, as a face keeps it; 0 is no face. From the highest bit: the direction it faces most, 3 bits
+/// (1 + axis * 2, + 1 more for down that axis); how much of its voxel's glow it has, 2 bits: none, a quarter, half or
+/// all of it; its plane's distance from the voxel's centre along its normal, in 64ths of 2 voxels, 6 bits,
+/// so a surface exactly between two voxels stays there; how far it leans towards the two axes after its own, 12 bits; and
+/// the ninths of the voxel it covers, 9 bits: see coverage().
+uint packFace(float3 normal, float plane, uint axis, uint glow)
 {
     const float2 lean = float2(normal[(axis + 1) % 3], normal[(axis + 2) % 3]) / max(abs(normal[axis]), 1e-6);
-    const uint2 steps = uint2(int2(round(clamp(lean, -1.0, 1.0) * 63.0)) + 63);
+    const uint2 steps = uint2(int2(round(clamp(lean, -1.0, 1.0) * c_faceLean)) + int(c_faceLean));
     const uint distance = uint(clamp(int(round(plane * 32.0)) + 32, 0, 63));
-    return c_faceUsed | (steps.x << 9) | (steps.y << 16) | (distance << 23);
+    const uint way = 1 + axis * 2 + (normal[axis] < 0.0 ? 1 : 0);
+    return (way << 29) | (glow << 27) | (distance << 21) | ((steps.y * 63 + steps.x) << 9);
 }
 
-/// Which way packFace()'s face number `face` faces, not of unit length: 1 along its axis.
-float3 unpackFaceDirection(uint packed, uint face)
+/// Which way a face faces, not of unit length: 1 along the axis it faces most.
+float3 unpackFaceDirection(uint packed)
 {
+    const uint way = (packed >> 29) - 1;
+    const uint lean = (packed >> 9) & 4095;
     // Along the face's axis, then the two after it.
-    const float3 turned = float3((face & 1) != 0 ? -1.0 : 1.0, (float((packed >> 9) & 127) - 63.0) / 63.0,
-                                 (float((packed >> 16) & 127) - 63.0) / 63.0);
-    return face < 2 ? turned.xyz : (face < 4 ? turned.zxy : turned.yzx);
-}
-
-/// The normal packFace() keeps for a voxel's face number `face`.
-float3 unpackFaceNormal(uint packed, uint face)
-{
-    return normalize(unpackFaceDirection(packed, face));
+    const float3 turned = float3((way & 1) != 0 ? -1.0 : 1.0, (float(lean % 63) - c_faceLean) / c_faceLean,
+                                 (float(lean / 63) - c_faceLean) / c_faceLean);
+    return way < 2 ? turned.xyz : (way < 4 ? turned.zxy : turned.yzx);
 }
 
 /// The plane's distance from the voxel's centre along its normal, in voxels.
 float unpackFacePlane(uint packed)
 {
-    return (float((packed >> 23) & 63) - 32.0) / 32.0;
+    return (float((packed >> 21) & 63) - 32.0) / 32.0;
+}
+
+/// Whether two faces are one surface: triangles side by side, up to a 32nd of a voxel and about 2 degrees apart.
+bool sameFace(uint a, uint b)
+{
+    const uint leanA = (a >> 9) & 4095;
+    const uint leanB = (b >> 9) & 4095;
+    const int2 apart = int2(leanA % 63, leanA / 63) - int2(leanB % 63, leanB / 63);
+    const int deeper = int((a >> 21) & 63) - int((b >> 21) & 63);
+    return ((a ^ b) & 0xF8000000u) == 0 && all(abs(apart) <= 1) && abs(deeper) <= 1;
 }
 
 /// Whether a face covers a point of its plane. `at` is the point in the voxel, 0..1. Coverage is a third of a voxel
 /// fine; a point near two parts counts for both, so nothing slips between two surfaces that meet.
-bool faceCovers(uint packed, uint face, float3 at)
+bool faceCovers(uint packed, float3 at)
 {
-    const float2 across = face < 2 ? at.yz : (face < 4 ? at.zx : at.xy); // the two axes after the face's
+    const uint way = (packed >> 29) - 1;
+    const float2 across = way < 2 ? at.yz : (way < 4 ? at.zx : at.xy); // the two axes after the face's
     const int2 low = clamp(int2(floor((across - 0.02) * 3.0)), 0, 2);
     const int2 high = clamp(int2(floor((across + 0.02) * 3.0)), 0, 2);
     const uint parts = (1u << (low.y * 3 + low.x)) | (1u << (low.y * 3 + high.x)) | (1u << (high.y * 3 + low.x)) |
@@ -100,7 +109,7 @@ bool faceCovers(uint packed, uint face, float3 at)
 
 /// Where a ray through a voxel crosses a face, in voxels from `from` (its place in the voxel, 0..1), or 1e6: it's along
 /// the ray, or its plane is crossed outside the voxel (`leave` is where the ray leaves it) or beside the face.
-float faceCrossing(uint packed, uint face, float3 outward, float3 from, float3 direction, float leave)
+float faceCrossing(uint packed, float3 outward, float3 from, float3 direction, float leave)
 {
     const float facing = dot(outward, direction);
     if (abs(facing) < 1e-4)
@@ -114,7 +123,7 @@ float faceCrossing(uint packed, uint face, float3 outward, float3 from, float3 d
     const float side = facing > 0.0 ? 1.0 : -1.0;
     const float crossing = clamp(-above / facing, 0.0, leave);
     const bool crossed =
-        above * side <= 0.01 && beyond * side >= -0.01 && faceCovers(packed, face, from + direction * crossing);
+        above * side <= 0.01 && beyond * side >= -0.01 && faceCovers(packed, from + direction * crossing);
     return crossed ? crossing : 1e6;
 }
 
@@ -190,7 +199,7 @@ uint voxelLevelAt(ProbeConstants probes, float3 position, uint from)
 /// and went black (owner report). A ray that crosses none goes on, except in a voxel with more surfaces than faces
 /// (MEOW2_VOXEL_MIXED): it's hit halfway, or light would slip through.
 ///
-/// A shadow ray (`shadow`) starts off its surface and ignores the voxel it starts in.
+/// A shadow ray (`shadow`) starts just off its surface, and ignores what it sees from behind in the voxel it starts in.
 VoxelHit marchVoxels(ProbeConstants probes, float3 origin, float3 direction, float reach, bool shadow)
 {
     VoxelHit hit = (VoxelHit)0;
@@ -243,22 +252,26 @@ VoxelHit marchVoxels(ProbeConstants probes, float3 origin, float3 direction, flo
                 const uint3 upper = heapBuffer(probes.voxels).Load3(faces + 12);
                 // A bit per face that's there: mostly one or two.
                 uint left = dot(uint3(lower != 0), uint3(1, 2, 4)) | dot(uint3(upper != 0), uint3(8, 16, 32));
-                left = shadow && first ? 0 : left;
                 float nearest = 1e6;
                 float3 normal = -direction;
                 bool behind = false;
+                float glowing = 1.0;
                 while (left != 0)
                 {
                     const uint face = firstbitlow(left);
                     left &= left - 1;
                     const uint packed = face < 3 ? lower[face] : upper[face - 3];
-                    const float3 outward = unpackFaceDirection(packed, face);
-                    const float crossing = faceCrossing(packed, face, outward, inside, direction, leave);
-                    if (crossing < nearest)
+                    const float3 outward = unpackFaceDirection(packed);
+                    const float crossing = faceCrossing(packed, outward, inside, direction, leave);
+                    // Where a shadow ray starts, what it sees from behind is its own surface, as other faces.
+                    const bool own = and(shadow && first, dot(outward, direction) > 0.0);
+                    if (and(crossing < nearest, !own))
                     {
                         nearest = crossing;
                         behind = dot(outward, direction) > 0.0;
                         normal = behind ? -outward : outward;
+                        const uint glow = (packed >> 27) & 3;
+                        glowing = glow == 0 ? 0.0 : exp2(float(glow) - 3.0);
                     }
                 }
                 const bool exact = nearest < 1e5;
@@ -272,7 +285,7 @@ VoxelHit marchVoxels(ProbeConstants probes, float3 origin, float3 direction, flo
                     hit.behind = behind && (word & MEOW2_VOXEL_DOUBLE_SIDED) == 0;
                     hit.normal = normalize(normal);
                     hit.color = unpackVoxelColor(word);
-                    hit.glow = unpackVoxelGlow(heapBuffer(probes.voxels).Load(voxelWord(level, 1, index) * 4));
+                    hit.glow = glowing * unpackVoxelGlow(heapBuffer(probes.voxels).Load(voxelWord(level, 1, index) * 4));
                     return hit;
                 }
             }
