@@ -55,7 +55,7 @@ struct DirectoryEntry
 /// so no path can leave its mount. A path whose mount isn't mounted is ErrorCode::NotFound.
 ///
 /// **Mounts** are given by the composition root: native folders (mountDirectory()) and game packages, read-only
-/// (mountPackage()); Android assets (M15) will be a further kind of mount with the same paths, so game code doesn't
+/// (mountPackage()); Android assets (M16) will be a further kind of mount with the same paths, so game code doesn't
 /// change.
 /// @par Thread safety
 /// Thread-safe. Reads, writes and queries may run on any thread at once (jobs load assets); they look up the mount

@@ -1,9 +1,9 @@
 # File system
 
-Engine code reads and writes files by **virtual path**, like `assets/textures/cat.png`. The first part names a **mount**, and the app decides what each mount is: a folder on disk, a game package (`.m2pak`, [Packaging](Packaging.md)), Android's built-in assets later (M15). The same game code then runs from the editor's project folder, an exported game and a phone.
+Engine code reads and writes files by **virtual path**, like `assets/textures/cat.png`. The first part names a **mount**, and the app decides what each mount is: a folder on disk, a game package (`.m2pak`, [Packaging](Packaging.md)), Android's built-in assets later (M16). The same game code then runs from the editor's project folder, an exported game and a phone.
 
 - Header: `#include <Meow2/Platform/FileSystem/FileSystem.h>`. Namespace `Meow2::FileSystem`.
-- Status: ✅ M2 (#99). Folder mounts; package mounts since M13 (#292); Android assets come with M15.
+- Status: ✅ M2 (#99). Folder mounts; package mounts since M13 (#292); Android assets come with M16.
 
 ## Using it
 
@@ -60,7 +60,7 @@ Two threads writing the *same* file at once is still a race on the file itself (
 
 ## Not yet
 
-- **Android assets** (M15).
+- **Android assets** (M16).
 - **Overlay mounts** (several sources under one name, later ones winning, for mods and patches).
 - **File watching** for hot reload (shaders in Meow2Renderer, M4).
 - **Async loading:** jobs call the file system directly for now; streaming comes with the asset system.

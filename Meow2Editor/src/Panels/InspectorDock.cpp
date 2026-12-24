@@ -716,6 +716,10 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                 });
         return box;
     }
+    if (type == u"assetList"_s && field.value(u"assetKind").toString() == u"animation"_s)
+    {
+        return animationList(component, fieldName, value.toArray(), objectName, parent);
+    }
     if (type == u"assetList"_s)
     {
         // Material slots (MeshRenderer.materials): a row per slot of the entity's mesh, named after the model's
@@ -821,7 +825,9 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
         }
         auto* edit = new QLineEdit(parts.join(u' '), parent);
         edit->setObjectName(objectName);
-        edit->setPlaceholderText(type == u"floatList"_s ? u"x y x y …"_s : u"1 2 3 …"_s);
+        edit->setPlaceholderText(component == u"AnimationBlend"_s ? u"One per animation, e.g. 0 1.5 4"_s
+                                 : type == u"floatList"_s         ? u"x y x y …"_s
+                                                                  : u"1 2 3 …"_s);
         connect(edit, &QLineEdit::editingFinished, this,
                 [this, edit, component, fieldName, before = edit->text()]() mutable
                 {
@@ -858,6 +864,60 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                 }
             });
     return edit;
+}
+
+QWidget* InspectorDock::animationList(const QString& component, const QString& fieldName, const QJsonArray& current,
+                                      const QString& objectName, QWidget* parent)
+{
+    auto* list = new QWidget(parent);
+    list->setObjectName(objectName);
+    auto* rows = new QVBoxLayout(list);
+    rows->setContentsMargins(0, 0, 0, 0);
+    const auto names = m_world.animationNames();
+    for (qsizetype row = 0; row <= current.size(); ++row) // the last one adds
+    {
+        const bool adds = row == current.size();
+        auto* box = new QComboBox(list);
+        box->setObjectName(objectName + u'.' + QString::number(row));
+        box->addItem(adds ? u"(add…)"_s : u"(remove)"_s, QString{});
+        for (const auto& [animation, name] : names)
+        {
+            box->addItem(QString::fromStdString(name), QString::fromStdString(animation.uuid().toString()));
+        }
+        const QString chosen = adds ? QString{} : current.at(row).toString();
+        int index = box->findData(chosen);
+        if (index < 0)
+        {
+            box->addItem(u"(not found) "_s + chosen, chosen);
+            index = box->count() - 1;
+        }
+        box->setCurrentIndex(index);
+        connect(box, &QComboBox::activated, this,
+                [this, box, component, fieldName, current, row](int picked)
+                {
+                    const QString id = box->itemData(picked).toString();
+                    QJsonArray next = current;
+                    if (row == next.size())
+                    {
+                        if (id.isEmpty())
+                        {
+                            return;
+                        }
+                        next.append(id);
+                    }
+                    else if (id.isEmpty())
+                    {
+                        next.removeAt(row);
+                    }
+                    else
+                    {
+                        next[row] = id;
+                    }
+                    setField(component, fieldName, next);
+                });
+        rows->addWidget(box);
+    }
+    return list;
 }
 
 QWidget* InspectorDock::scriptProperties(const QJsonArray& entries, const QString& objectName, QWidget* parent)

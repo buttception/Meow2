@@ -9,6 +9,7 @@
 #endif
 #include "Scripting/DotNet/DotNetRuntime.h"
 
+#include <Meow2/Animation/AnimationSystem.h>
 #include <Meow2/Physics/PhysicsWorld.h>
 #include <Meow2/Physics2D/PhysicsWorld2D.h>
 
@@ -149,6 +150,7 @@ struct ScriptScene::Impl
     {
         context.physics = deps.physics;
         context.audio = deps.audio;
+        context.animation = deps.animation;
     }
 
     /// @brief Logs a problem and adds it to a report.
@@ -687,6 +689,25 @@ void ScriptScene::dispatchUiEvents(std::span<const GameUi::UiEvent> events)
             case GameUi::UiEventKind::Copy:
                 break; // for the app's clipboard, not scripts
         }
+    }
+}
+
+void ScriptScene::dispatchAnimationEvents(std::span<const Animation::AnimationEvent> events)
+{
+    Impl& impl = *m_impl;
+    if (impl.instances.empty() || events.empty())
+    {
+        return;
+    }
+    const auto byEntity = impl.instancesByEntity();
+    impl.context.seconds = impl.seconds;
+    // A copy: a callback may play another animation, and what it's told of must not depend on that.
+    const std::vector<Animation::AnimationEvent> happened{events.begin(), events.end()};
+    for (const Animation::AnimationEvent& event : happened)
+    {
+        const std::array<ScriptValue, 1> name{ScriptValue{event.name}};
+        impl.notify(byEntity, event.entity,
+                    event.kind == Animation::AnimationEventKind::End ? "onAnimationEnd" : "onAnimationEvent", name);
     }
 }
 

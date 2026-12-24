@@ -8,6 +8,8 @@
 
 #include <toml++/toml.h>
 
+#include <algorithm>
+#include <cmath>
 #include <format>
 #include <sstream>
 
@@ -85,6 +87,48 @@ std::vector<std::string> readMetaAnimationNames(const toml::table& table, std::s
     }
     names.resize(count);
     return names;
+}
+
+/// @brief Puts events in order of time, and by name where they share one, so files are the same whoever wrote them.
+void sortEvents(std::vector<AnimationEventMark>& events)
+{
+    std::ranges::sort(events, [](const AnimationEventMark& a, const AnimationEventMark& b)
+                      { return a.time != b.time ? a.time < b.time : a.name < b.name; });
+}
+
+/// @brief Reads `[animationEvents]`: for each animation's ID a list of `{ name = "step", time = 0.4 }`.
+std::vector<std::pair<AssetId, std::vector<AnimationEventMark>>> readMetaAnimationEvents(const toml::table& table)
+{
+    std::vector<std::pair<AssetId, std::vector<AnimationEventMark>>> out;
+    const toml::table* byId = table["animationEvents"].as_table();
+    if (byId == nullptr)
+    {
+        return out;
+    }
+    for (const auto& [key, value] : *byId)
+    {
+        const Result<Uuid> uuid = Uuid::parse(key.str());
+        const Result<AssetId> id = uuid ? AssetId::fromUuid(*uuid) : Result<AssetId>{Unexpected<Error>{uuid.error()}};
+        const toml::array* list = value.as_array();
+        if (!id || list == nullptr)
+        {
+            continue;
+        }
+        std::vector<AnimationEventMark> events;
+        for (const toml::node& entry : *list)
+        {
+            const toml::table* mark = entry.as_table();
+            const std::optional<double> time =
+                mark != nullptr ? (*mark)["time"].value<double>() : std::optional<double>{};
+            if (time && std::isfinite(*time))
+            {
+                events.push_back({.time = static_cast<float>(*time), .name = (*mark)["name"].value_or(std::string{})});
+            }
+        }
+        sortEvents(events);
+        out.emplace_back(*id, std::move(events));
+    }
+    return out;
 }
 
 /// @brief Reads and parses a `.meta` file.
@@ -188,11 +232,13 @@ Result<void> AssetManager::registerMeta(const std::string& metaPath)
     std::vector<AssetId> meshes;
     std::vector<AssetId> animations;
     std::vector<std::string> animationNames;
+    std::vector<std::pair<AssetId, std::vector<AnimationEventMark>>> animationEvents;
     if (toml::parse_result parsed = toml::parse(*text))
     {
         meshes = readMetaIds(parsed.table(), "meshes");
         animations = readMetaIds(parsed.table(), "animations");
         animationNames = readMetaAnimationNames(parsed.table(), animations.size());
+        animationEvents = readMetaAnimationEvents(parsed.table());
     }
 
     const std::unique_lock lock{m_mutex};
@@ -214,6 +260,11 @@ Result<void> AssetManager::registerMeta(const std::string& metaPath)
         m_subAssets.insert_or_assign(
             animations[i],
             SubAssetRecord{.owner = *id, .index = i, .kind = SubAssetKind::Animation, .name = animationNames[i]});
+        m_animationEvents.erase(animations[i]); // maybe taken out of the file since
+    }
+    for (auto& [animation, events] : animationEvents)
+    {
+        m_animationEvents.insert_or_assign(animation, std::move(events));
     }
     return {};
 }
@@ -390,6 +441,60 @@ Result<std::vector<AssetId>> AssetManager::animationIds(AssetId model, std::span
     }
     ids.resize(names.size());
     return ids;
+}
+
+std::vector<AnimationEventMark> AssetManager::animationEvents(AssetId animation) const
+{
+    const std::shared_lock lock{m_mutex};
+    const auto found = m_animationEvents.find(animation);
+    return found == m_animationEvents.end() ? std::vector<AnimationEventMark>{} : found->second;
+}
+
+Result<void> AssetManager::setAnimationEvents(AssetId animation, std::vector<AnimationEventMark> events)
+{
+    const std::optional<SubAssetRecord> sub = findSubAsset(animation);
+    const std::optional<AssetRecord> record =
+        sub && sub->kind == SubAssetKind::Animation ? find(sub->owner) : std::nullopt;
+    if (!record)
+    {
+        return fail(ErrorCode::NotFound, std::format("no animation {}", animation.uuid().toString()));
+    }
+    Result<toml::table> table = readMetaTable(m_files, record->metaPath);
+    if (!table)
+    {
+        return Unexpected<Error>{table.error()};
+    }
+    sortEvents(events);
+    toml::table byId;
+    if (const toml::table* old = (*table)["animationEvents"].as_table())
+    {
+        byId = *old;
+    }
+    const std::string key = animation.uuid().toString();
+    byId.erase(key);
+    if (!events.empty())
+    {
+        toml::array list;
+        for (const AnimationEventMark& event : events)
+        {
+            // Rounded to 0.1 ms: a float written as a double would have a long tail of digits.
+            list.push_back(
+                toml::table{{"time", std::round(static_cast<double>(event.time) * 1e4) / 1e4}, {"name", event.name}});
+        }
+        byId.insert_or_assign(key, std::move(list));
+    }
+    table->erase("animationEvents");
+    if (!byId.empty())
+    {
+        table->insert_or_assign("animationEvents", std::move(byId));
+    }
+    if (Result<void> written = writeMetaTable(m_files, record->metaPath, *table); !written)
+    {
+        return written;
+    }
+    const std::unique_lock lock{m_mutex};
+    m_animationEvents.insert_or_assign(animation, std::move(events));
+    return {};
 }
 
 std::vector<std::pair<AssetId, SubAssetRecord>> AssetManager::subAssets(SubAssetKind kind) const

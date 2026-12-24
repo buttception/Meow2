@@ -6,6 +6,8 @@
 #include <Meow2/Core/Memory/MemTag.h>
 
 #include <algorithm>
+#include <format>
+#include <utility>
 
 namespace Meow2::Animation
 {
@@ -30,7 +32,7 @@ void AnimationLibrary::addModel(const Assets::ImportedModel& model, std::span<co
     rig->nodes.reserve(model.nodes.size());
     for (const Assets::ImportedNode& node : model.nodes)
     {
-        rig->nodes.push_back({.name = node.name, .parent = node.parent, .rest = node.local});
+        rig->nodes.push_back({.name = node.name, .parent = node.parent, .rest = node.local, .weights = node.weights});
     }
     rig->skins = model.skins;
     for (const AssetId mesh : meshIds)
@@ -53,6 +55,57 @@ std::shared_ptr<const Clip> AnimationLibrary::clip(AssetId id) const
     return found == m_clips.end() ? nullptr : found->second;
 }
 
+Result<AssetId> AnimationLibrary::findClip(std::string_view name, const Rig* rig) const
+{
+    // IDs sort by creation time, so of several with one name the first in the file wins.
+    AssetId own;
+    AssetId other;
+    const Rig* otherRig = nullptr;
+    bool several = false;
+    for (const auto& [id, clip] : m_clips)
+    {
+        if (clip->name != name)
+        {
+            continue;
+        }
+        if (clip->rig.get() == rig)
+        {
+            own = !own.isValid() || id < own ? id : own;
+            continue;
+        }
+        several = several || (otherRig != nullptr && otherRig != clip->rig.get());
+        otherRig = clip->rig.get();
+        other = !other.isValid() || id < other ? id : other;
+    }
+    if (own.isValid())
+    {
+        return own;
+    }
+    if (several)
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("several models have an animation \"{}\"; name it by its ID", name));
+    }
+    return other.isValid() ? Result<AssetId>{other}
+                           : fail(ErrorCode::NotFound, std::format("no loaded model has an animation \"{}\"", name));
+}
+
+void AnimationLibrary::setEvents(AssetId id, std::vector<Assets::AnimationEventMark> events)
+{
+    if (events.empty())
+    {
+        m_events.erase(id);
+        return;
+    }
+    m_events.insert_or_assign(id, std::move(events));
+}
+
+std::span<const Assets::AnimationEventMark> AnimationLibrary::events(AssetId id) const
+{
+    const auto found = m_events.find(id);
+    return found == m_events.end() ? std::span<const Assets::AnimationEventMark>{} : found->second;
+}
+
 std::shared_ptr<const Rig> AnimationLibrary::rigOfMesh(AssetId mesh) const
 {
     const auto found = m_rigs.find(mesh);
@@ -63,5 +116,6 @@ void AnimationLibrary::clear()
 {
     m_clips.clear();
     m_rigs.clear();
+    m_events.clear();
 }
 } // namespace Meow2::Animation

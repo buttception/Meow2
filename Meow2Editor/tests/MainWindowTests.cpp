@@ -210,8 +210,8 @@ TEST_F(MainWindowTest, DefaultLayoutIsUnitys)
     {
         EXPECT_TRUE(open.value(name).toBool()) << name.toStdString();
     }
-    for (const QString& name : {u"stats"_s, u"debug"_s, u"audio"_s, u"renderGraph"_s, u"sceneSettings"_s,
-                                u"tilePalette"_s, u"settings"_s, u"export"_s})
+    for (const QString& name : {u"stats"_s, u"debug"_s, u"animation"_s, u"audio"_s, u"renderGraph"_s,
+                                u"sceneSettings"_s, u"tilePalette"_s, u"settings"_s, u"export"_s})
     {
         EXPECT_FALSE(open.value(name).toBool(true)) << name.toStdString();
     }

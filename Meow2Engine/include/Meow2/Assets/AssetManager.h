@@ -64,6 +64,16 @@ enum class SubAssetKind : std::uint8_t
     Animation ///< One animation of a model.
 };
 
+/// @brief A named moment in an animation, such as a foot landing; scripts hear of it as it plays. Plain data.
+struct AnimationEventMark
+{
+    float time = 0.0F;  ///< Seconds from the animation's start.
+    std::string name{}; ///< What scripts get.
+
+    /// @brief Marks are equal when all fields are.
+    friend bool operator==(const AnimationEventMark&, const AnimationEventMark&) = default;
+};
+
 /// @brief A part of an asset with an ID of its own: one mesh or animation of a model. Plain data.
 struct SubAssetRecord
 {
@@ -204,6 +214,17 @@ public:
     /// @return One ID per animation, or an error (unknown model, unreadable or read-only `.meta`).
     [[nodiscard]] Result<std::vector<AssetId>> animationIds(AssetId model, std::span<const std::string> names);
 
+    /// @brief The named moments of an animation, kept in its model's `.meta` (`[animationEvents]`) by its ID.
+    /// @param animation The animation's ID.
+    /// @return Its events by time; empty when it has none or the ID isn't known.
+    [[nodiscard]] std::vector<AnimationEventMark> animationEvents(AssetId animation) const;
+
+    /// @brief Replaces an animation's events and writes its model's `.meta`.
+    /// @param animation The animation's ID.
+    /// @param events    The new ones, in any order; empty removes them all.
+    /// @return Nothing, or an error (not an animation's ID, unreadable or read-only `.meta`).
+    [[nodiscard]] Result<void> setAnimationEvents(AssetId animation, std::vector<AnimationEventMark> events);
+
     /// @brief What a mesh or animation ID names (from a `.meta` registered by scan(), importSource(), meshIds() or
     ///        animationIds()).
     /// @param id The ID.
@@ -295,6 +316,7 @@ private:
     Log::Logger& m_log;
     mutable std::shared_mutex m_mutex; ///< Guards the two tables below; never held during I/O.
     std::unordered_map<AssetId, AssetRecord> m_records;
+    std::unordered_map<AssetId, std::vector<AnimationEventMark>> m_animationEvents; ///< By animation; sorted.
     std::unordered_map<AssetId, SubAssetRecord> m_subAssets; ///< Mesh or animation ID → model and index.
     std::unordered_map<AssetId, LoadedAsset> m_loaded;
 };

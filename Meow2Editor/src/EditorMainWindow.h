@@ -52,6 +52,7 @@ class RenderGraphDock;
 class ExportDialog;
 class SettingsDialog;
 class StatsDock;
+class AnimationDock;
 class AudioDock;
 class TilePaletteDock;
 class TilePainter;
@@ -193,6 +194,9 @@ public:
     /// @return It.
     [[nodiscard]] StatsDock& statsDock();
 
+    /// @brief The Animation dock: previews and events.
+    /// @return It.
+    [[nodiscard]] AnimationDock& animationDock();
     /// @brief The Audio dock: buses and voices.
     /// @return It.
     [[nodiscard]] AudioDock& audioDock();
@@ -376,10 +380,12 @@ private:
     QAction* m_assetsAction = nullptr;                ///< Checked while the Assets dock is shown.
     DebugDock* m_debugDock = nullptr;                 ///< Owned by Qt.
     StatsDock* m_statsDock = nullptr;                 ///< Owned by Qt.
+    AnimationDock* m_animationDock = nullptr;         ///< Owned by Qt.
     AudioDock* m_audioDock = nullptr;                 ///< Owned by Qt.
     TilePaletteDock* m_tilePaletteDock = nullptr;     ///< Owned by Qt; null without a painter (deps.tilePainter).
     QAction* m_debugAction = nullptr;                 ///< Checked while the Debug dock is shown.
     QAction* m_statsAction = nullptr;                 ///< Checked while the Stats dock is shown.
+    QAction* m_animationAction = nullptr;             ///< Checked while the Animation dock is shown.
     QAction* m_audioAction = nullptr;                 ///< Checked while the Audio dock is shown.
     QAction* m_tilePaletteAction = nullptr;           ///< Checked while the Tile palette dock is shown.
     RenderGraphDock* m_renderGraphDock = nullptr;     ///< Owned by Qt.

@@ -44,6 +44,7 @@ add_library(Meow2EditorCore STATIC
     src/Commands/EditorSettings.h
     src/Commands/UndoStack.cpp
     src/Commands/UndoStack.h
+    src/Editing/AnimationCommands.cpp
     src/Editing/AssetCommands.cpp
     src/Editing/AssetCommands.h
     src/Editing/AudioLines.cpp
@@ -91,6 +92,10 @@ add_library(Meow2EditorCore STATIC
     src/Panels/AnchorPresetButton.h
     src/Panels/AssetsDock.cpp
     src/Panels/AssetsDock.h
+    src/Panels/AnimationDock.cpp
+    src/Panels/AnimationDock.h
+    src/Panels/AnimationTimeline.cpp
+    src/Panels/AnimationTimeline.h
     src/Panels/AudioDock.cpp
     src/Panels/AudioDock.h
     src/Panels/ConsoleDock.cpp

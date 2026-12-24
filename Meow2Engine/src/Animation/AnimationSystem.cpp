@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -28,26 +29,79 @@ std::string_view nameOf(const Scene::Scene::Registry& registry, entt::entity ent
     return name != nullptr ? std::string_view{name->name} : std::string_view{};
 }
 
-/// @brief `time` moved by `step` within a clip: wrapped around when looping, else stopped at the end it runs into.
-/// @param playing Cleared at that end.
-float advanced(float time, float step, float duration, bool loop, bool& playing)
+/// @brief A time within a clip: wrapped around when looping, else clamped to it.
+float within(float time, float duration, bool loop)
 {
-    const float moved = time + step;
-    if (!std::isfinite(moved) || !(duration > 0.0F))
+    if (!std::isfinite(time) || !(duration > 0.0F))
     {
         return 0.0F;
     }
-    if (loop)
+    if (!loop)
     {
-        const float wrapped = std::fmod(moved, duration);
-        return wrapped < 0.0F ? wrapped + duration : wrapped;
+        return std::clamp(time, 0.0F, duration);
     }
-    if ((step > 0.0F && moved >= duration) || (step < 0.0F && moved <= 0.0F))
-    {
-        playing = false;
-    }
-    return std::clamp(moved, 0.0F, duration);
+    const float wrapped = std::fmod(time, duration);
+    return wrapped < 0.0F ? wrapped + duration : wrapped;
 }
+
+/// @brief How far a layer covers the ones below: 0..1, eased at both ends.
+float coverage(float faded, float fade)
+{
+    const float t = fade > 0.0F ? std::clamp(faded / fade, 0.0F, 1.0F) : 1.0F;
+    return t * t * (3.0F - 2.0F * t);
+}
+
+/// @brief The two animations of a blend around a value: indices, and how much of the second.
+struct Neighbours
+{
+    std::size_t low = 0;
+    std::size_t high = 0;
+    float t = 0.0F;
+};
+
+/// @brief Finds a blend's animations around a value among those `usable` accepts (loaded ones).
+/// @return Nothing when none is.
+template <typename Usable>
+std::optional<Neighbours> neighboursOf(const AnimationBlend& blend, float value, const Usable& usable)
+{
+    const auto position = [&blend](std::size_t i)
+    {
+        return i < blend.positions.size() ? blend.positions[i] : 0.0F;
+    };
+    std::optional<std::size_t> low;
+    std::optional<std::size_t> high;
+    for (std::size_t i = 0; i < blend.animations.size(); ++i)
+    {
+        if (!usable(blend.animations[i]))
+        {
+            continue;
+        }
+        if (position(i) <= value && (!low || position(i) > position(*low)))
+        {
+            low = i;
+        }
+        if (position(i) >= value && (!high || position(i) < position(*high)))
+        {
+            high = i;
+        }
+    }
+    if (!low && !high)
+    {
+        return std::nullopt;
+    }
+    if (!low || !high)
+    {
+        return Neighbours{.low = low ? *low : *high, .high = low ? *low : *high};
+    }
+    const float span = position(*high) - position(*low);
+    return Neighbours{.low = *low, .high = *high, .t = span > 0.0F ? (value - position(*low)) / span : 0.0F};
+}
+
+/// @brief The most animations one Animator fades between; the oldest go first.
+constexpr std::size_t c_maxLayers = 8;
+
+/// @brief The most rounds of a looping animation whose events one update reports, after a very long frame.
+constexpr int c_maxRounds = 8;
 } // namespace
 
 AnimationSystem::AnimationSystem(Scene::Scene& scene, Scene::TransformHierarchy& hierarchy,
@@ -57,37 +111,577 @@ AnimationSystem::AnimationSystem(Scene::Scene& scene, Scene::TransformHierarchy&
     , m_library(library)
 {
     scene.registerComponent<Animator>();
+    scene.registerComponent<AnimationBlend>();
     scene.registerComponent<SkinnedMesh>();
 }
 
 void AnimationSystem::update(float seconds)
 {
     MEOW2_PROFILE_ZONE_NAMED("Animation");
+    m_events.clear();
+    const Scene::Scene::Registry& registry = m_scene.registry();
+    bool added = false;
     for (const auto [entity, animator] : m_scene.registry().view<Animator>().each())
     {
-        const std::shared_ptr<const Clip> clip = m_library.clip(animator.animation);
+        const auto* blend = registry.try_get<AnimationBlend>(entity);
+        const auto [found, fresh] = m_states.try_emplace(entity);
+        added = added || fresh;
+        State& state = found->second;
+        const bool started = followFields(animator, blend, state);
+        if (state.layers.empty())
+        {
+            continue;
+        }
+        // The first update shows where an animation starts; time passes from the next one on.
+        advance(entity, animator, blend, state, seconds, started);
+
+        // What each layer adds: it covers what's below, so the older ones get what the newer leave.
+        m_sources.clear();
+        float left = 1.0F;
+        std::size_t covered = 0; // layers below this one are hidden
+        for (std::size_t i = state.layers.size(); i-- > 0;)
+        {
+            const Layer& layer = state.layers[i];
+            const float cover = i == 0 ? 1.0F : coverage(layer.faded, layer.fade);
+            addSources(layer, blend, state, left * cover);
+            left *= 1.0F - cover;
+            covered = cover >= 1.0F && covered == 0 ? i : covered;
+        }
+        // Standing still, it leaves its entities to whatever else moves them.
+        const float value = state.blendValue.value_or(0.0F);
+        const bool still = state.posed && state.layers.size() == 1 && animator.time == state.writtenTime &&
+                           (state.layers.back().clip != nullptr || value == state.posedValue);
+        const float shown = state.layers.back().clip != nullptr
+                                ? state.layers.back().time
+                                : state.layers.back().time * (blend != nullptr ? blendLength(*blend, value) : 0.0F);
+        if (!still || shown != state.writtenTime)
+        {
+            if (m_sources.size() == 1)
+            {
+                pose(*m_sources.front().clip, m_sources.front().time, bind(m_sources.front().clip->rig, entity));
+            }
+            else if (!m_sources.empty())
+            {
+                poseMixed(entity);
+            }
+            state.posed = true;
+            state.posedValue = value;
+        }
+        // Only now: posed once more without them, what only they moved is at rest.
+        state.layers.erase(state.layers.begin(), state.layers.begin() + static_cast<std::ptrdiff_t>(covered));
+        animator.time = shown;
+        state.writtenTime = shown;
+    }
+    if (added)
+    {
+        forgetGone();
+    }
+}
+
+bool AnimationSystem::followFields(const Animator& animator, const AnimationBlend* blend, State& state)
+{
+    // Clips of a model that was loaded again are others with the same IDs.
+    for (Layer& layer : state.layers)
+    {
+        if (layer.animation.isValid())
+        {
+            std::shared_ptr<const Clip> clip = m_library.clip(layer.animation);
+            if (clip != nullptr && clip != layer.clip)
+            {
+                layer.clip = std::move(clip);
+                state.posed = false;
+            }
+        }
+    }
+    if (blend == nullptr)
+    {
+        state.blendValue.reset();
+        if (std::erase_if(state.layers, [](const Layer& layer) { return layer.clip == nullptr; }) > 0)
+        {
+            state.posed = false;
+        }
+    }
+    const bool wantsBlend = !animator.animation.isValid();
+    std::shared_ptr<const Clip> clip = wantsBlend ? nullptr : m_library.clip(animator.animation);
+    if (wantsBlend ? blend == nullptr : clip == nullptr)
+    {
+        if (wantsBlend)
+        {
+            state.layers.clear(); // nothing to play
+            state.posed = false;
+        }
+        return false; // or not loaded yet: what plays goes on
+    }
+    Layer* top = state.layers.empty() ? nullptr : &state.layers.back();
+    const bool starts = top == nullptr || top->animation != animator.animation || state.restart;
+    if (starts)
+    {
+        const bool set = top == nullptr || animator.time != state.writtenTime || state.restart;
+        const float start = wantsBlend || !set ? 0.0F : animator.time;
+        state.layers.push_back({.animation = animator.animation,
+                                .clip = clip,
+                                .time = start,
+                                .fade = top == nullptr ? 0.0F : std::max(animator.fade, 0.0F)});
+        if (state.layers.size() > c_maxLayers)
+        {
+            state.layers.erase(state.layers.begin());
+        }
+        top = &state.layers.back();
+        state.posed = false;
+        if (clip != nullptr)
+        {
+            state.lastRig = clip->rig;
+        }
+    }
+    else if (animator.time != state.writtenTime) // set by hand
+    {
+        const float length =
+            blend != nullptr && wantsBlend ? blendLength(*blend, state.blendValue.value_or(blend->value)) : 0.0F;
+        top->time = !wantsBlend ? animator.time : (length > 0.0F ? animator.time / length : 0.0F);
+        state.posed = false;
+    }
+    state.restart = false;
+    top->speed = animator.speed;
+    top->loop = animator.loop || wantsBlend;
+    top->playing = animator.playing;
+    return starts;
+}
+
+void AnimationSystem::advance(entt::entity entity, Animator& animator, const AnimationBlend* blend, State& state,
+                              float seconds, bool started)
+{
+    if (blend != nullptr)
+    {
+        // Smoothed towards the value, however long the frames are; close enough is there.
+        const float old = state.blendValue.value_or(blend->value);
+        const float step = blend->smoothing > 0.0F ? 1.0F - std::exp(-seconds / blend->smoothing) : 1.0F;
+        const float next = old + (blend->value - old) * step;
+        const float close = 1e-4F * std::max(1.0F, std::abs(blend->value));
+        state.blendValue = std::abs(blend->value - next) <= close || !std::isfinite(next) ? blend->value : next;
+    }
+    for (std::size_t i = 0; i < state.layers.size(); ++i)
+    {
+        Layer& layer = state.layers[i];
+        const bool top = i + 1 == state.layers.size();
+        const bool first = top && started;
+        const float passed = first ? 0.0F : seconds;
+        layer.faded += passed;
+        const float step = layer.playing ? passed * layer.speed : 0.0F;
+        if (layer.clip == nullptr)
+        {
+            const float value = state.blendValue.value_or(0.0F);
+            const float length = blendLength(*blend, value);
+            const float moved = layer.time + (length > 0.0F ? step / length : 0.0F);
+            const auto usable = [this](AssetId id)
+            {
+                return m_library.clip(id) != nullptr;
+            };
+            if (const std::optional<Neighbours> around = neighboursOf(*blend, value, usable); around && top)
+            {
+                const AssetId heaviest = blend->animations[around->t < 0.5F ? around->low : around->high];
+                const std::shared_ptr<const Clip> clip = m_library.clip(heaviest);
+                passMarks(entity, heaviest, *clip, layer.time * clip->duration, moved * clip->duration, true,
+                          first && layer.playing);
+            }
+            layer.time = within(moved, 1.0F, true);
+            continue;
+        }
+        const float moved = layer.time + step;
+        if (top)
+        {
+            passMarks(entity, layer.animation, *layer.clip, layer.time, moved, layer.loop, first && layer.playing);
+        }
+        const float duration = layer.clip->duration;
+        const bool ended =
+            !layer.loop && layer.playing && ((step > 0.0F && moved >= duration) || (step < 0.0F && moved <= 0.0F));
+        layer.time = within(moved, duration, layer.loop);
+        if (!ended)
+        {
+            continue;
+        }
+        layer.playing = false;
+        if (!top)
+        {
+            continue;
+        }
+        m_events.push_back({.entity = entity,
+                            .animation = layer.animation,
+                            .kind = AnimationEventKind::End,
+                            .name = layer.clip->name});
+        animator.playing = false;
+        if (blend != nullptr && animator.returnToBlend)
+        {
+            animator.animation = {}; // the next update starts the blend over this last pose
+            animator.playing = true;
+            animator.loop = true;
+            animator.speed = state.blendSpeed;
+        }
+    }
+}
+
+float AnimationSystem::blendLength(const AnimationBlend& blend, float value) const
+{
+    const auto usable = [this](AssetId id)
+    {
+        return m_library.clip(id) != nullptr;
+    };
+    const std::optional<Neighbours> around = neighboursOf(blend, value, usable);
+    if (!around)
+    {
+        return 0.0F;
+    }
+    const float low = m_library.clip(blend.animations[around->low])->duration;
+    const float high = m_library.clip(blend.animations[around->high])->duration;
+    return low + (high - low) * around->t;
+}
+
+void AnimationSystem::passMarks(entt::entity entity, AssetId animation, const Clip& clip, float from, float to,
+                                bool loop, bool first)
+{
+    const std::span<const Assets::AnimationEventMark> marks = m_library.events(animation);
+    if (marks.empty() || (from == to && !first))
+    {
+        return;
+    }
+    const float duration = clip.duration;
+    const auto note = [&](const Assets::AnimationEventMark& mark)
+    {
+        m_events.push_back(
+            {.entity = entity, .animation = animation, .kind = AnimationEventKind::Mark, .name = mark.name});
+    };
+    // Each round is the clip's own time moved by a whole number of lengths. A mark counts once, when time reaches it:
+    // the end of one round and the start of the next are different moments of the file.
+    const bool forwards = to >= from;
+    const float low = std::min(from, to);
+    const float high = std::max(from, to);
+    const bool rounds = loop && duration > 0.0F;
+    const int lastRound = rounds ? static_cast<int>(std::clamp(std::floor(high / duration), -1e6F, 1e6F)) : 0;
+    const int firstRound = rounds ? std::max(static_cast<int>(std::clamp(std::floor(low / duration), -1e6F, 1e6F)),
+                                             lastRound - c_maxRounds)
+                                  : 0;
+    const auto passed = [&](float at)
+    {
+        return (first && at == from) || (forwards ? at > from && at <= to : at < from && at >= to);
+    };
+    const int count = lastRound - firstRound + 1;
+    for (int i = 0; i < count; ++i)
+    {
+        const int round = forwards ? firstRound + i : lastRound - i;
+        const float offset = static_cast<float>(round) * duration;
+        for (std::size_t k = 0; k < marks.size(); ++k)
+        {
+            const Assets::AnimationEventMark& mark = marks[forwards ? k : marks.size() - 1 - k];
+            // A mark past the end (the animation got shorter) sounds at the end.
+            if (passed(std::clamp(mark.time, 0.0F, duration) + offset))
+            {
+                note(mark);
+            }
+        }
+    }
+}
+
+void AnimationSystem::addSources(const Layer& layer, const AnimationBlend* blend, const State& state, float weight)
+{
+    if (layer.clip != nullptr)
+    {
+        m_sources.push_back({.clip = layer.clip, .time = layer.time, .weight = weight});
+        return;
+    }
+    const auto usable = [this](AssetId id)
+    {
+        return m_library.clip(id) != nullptr;
+    };
+    const std::optional<Neighbours> around = neighboursOf(*blend, state.blendValue.value_or(blend->value), usable);
+    if (!around)
+    {
+        return;
+    }
+    for (std::size_t i = 0; i < blend->animations.size(); ++i)
+    {
+        std::shared_ptr<const Clip> clip = m_library.clip(blend->animations[i]);
         if (clip == nullptr)
         {
             continue;
         }
-        const auto posed = m_posed.find(entity);
-        const bool fresh = posed == m_posed.end() || posed->second.clip != clip;
-        if (animator.playing && !fresh) // the first frame shows the time it starts at
+        // The others too, at no weight: what only they move goes back to rest when the value leaves them.
+        const float share = (i == around->low ? 1.0F - around->t : 0.0F) + (i == around->high ? around->t : 0.0F);
+        const float time = layer.time * clip->duration;
+        m_sources.push_back({.clip = std::move(clip), .time = time, .weight = weight * share});
+    }
+}
+
+AnimationSystem::Mixed& AnimationSystem::mixedOf(entt::entity entity)
+{
+    const auto [found, added] = m_mixedOf.try_emplace(entity, m_mixed.size());
+    if (added)
+    {
+        m_mixed.push_back({.entity = entity});
+    }
+    return m_mixed[found->second];
+}
+
+void AnimationSystem::poseMixed(entt::entity root)
+{
+    m_mixed.clear();
+    m_mixedOf.clear();
+    for (const Source& source : m_sources)
+    {
+        const Rig& rig = *source.clip->rig;
+        const Binding& binding = bind(source.clip->rig, root);
+        // The source's whole pose: rest, and over it what the animation moves.
+        m_locals.resize(rig.nodes.size());
+        m_moved.assign(rig.nodes.size(), {});
+        for (std::size_t node = 0; node < rig.nodes.size(); ++node)
         {
-            animator.time =
-                advanced(animator.time, seconds * animator.speed, clip->duration, animator.loop, animator.playing);
+            m_locals[node] = rig.nodes[node].rest;
         }
-        if (!fresh && posed->second.time == animator.time)
+        for (const Assets::ImportedChannel& channel : source.clip->channels)
+        {
+            const auto node = static_cast<std::size_t>(channel.node);
+            m_moved[node][static_cast<std::size_t>(channel.path)] = true;
+            if (channel.path != Assets::AnimationPath::Weights && source.weight > 0.0F)
+            {
+                Assets::applyChannel(channel, source.time, m_locals[node]);
+            }
+        }
+        for (std::size_t node = 0; node < rig.nodes.size(); ++node)
+        {
+            if (binding.entities[node] == entt::null)
+            {
+                continue;
+            }
+            Mixed& mixed = mixedOf(binding.entities[node]);
+            for (std::size_t path = 0; path < mixed.moved.size(); ++path)
+            {
+                mixed.moved[path] = mixed.moved[path] || m_moved[node][path];
+            }
+            // At least a trace of each, so an entity only weightless sources know still has a pose: its rest.
+            const float weight = std::max(source.weight, 1e-6F);
+            const Math::Transform& local = m_locals[node];
+            const Math::Quat& q = local.rotation;
+            // q and -q are the same rotation; summed, they'd cancel out.
+            const float side =
+                mixed.rotation.x * q.x + mixed.rotation.y * q.y + mixed.rotation.z * q.z + mixed.rotation.w * q.w;
+            const float turn = side < 0.0F ? -weight : weight;
+            mixed.weight += weight;
+            mixed.position = {mixed.position.x + weight * local.position.x,
+                              mixed.position.y + weight * local.position.y,
+                              mixed.position.z + weight * local.position.z};
+            mixed.rotation = {mixed.rotation.x + turn * q.x, mixed.rotation.y + turn * q.y,
+                              mixed.rotation.z + turn * q.z, mixed.rotation.w + turn * q.w};
+            mixed.scale = {mixed.scale.x + weight * local.scale.x, mixed.scale.y + weight * local.scale.y,
+                           mixed.scale.z + weight * local.scale.z};
+            std::vector<float> morphs = rig.nodes[node].weights;
+            if (m_moved[node][static_cast<std::size_t>(Assets::AnimationPath::Weights)] && source.weight > 0.0F)
+            {
+                for (const Assets::ImportedChannel& channel : source.clip->channels)
+                {
+                    if (channel.path == Assets::AnimationPath::Weights &&
+                        static_cast<std::size_t>(channel.node) == node)
+                    {
+                        Assets::sampleWeights(channel, source.time, morphs);
+                    }
+                }
+            }
+            mixed.morphs.resize(std::max(mixed.morphs.size(), morphs.size()));
+            for (std::size_t morph = 0; morph < morphs.size(); ++morph)
+            {
+                mixed.morphs[morph] += weight * morphs[morph];
+            }
+        }
+    }
+    Scene::Scene::Registry& registry = m_scene.registry();
+    for (Mixed& mixed : m_mixed)
+    {
+        const float scale = 1.0F / mixed.weight;
+        const auto moved = [&mixed](Assets::AnimationPath path)
+        {
+            return mixed.moved[static_cast<std::size_t>(path)];
+        };
+        if (moved(Assets::AnimationPath::Weights))
+        {
+            if (auto* skinned = registry.try_get<SkinnedMesh>(mixed.entity))
+            {
+                for (float& morph : mixed.morphs)
+                {
+                    morph *= scale;
+                }
+                skinned->weights = std::move(mixed.morphs);
+            }
+        }
+        const auto* placed = registry.try_get<Scene::LocalTransform>(mixed.entity);
+        if (placed == nullptr || !(moved(Assets::AnimationPath::Translation) ||
+                                   moved(Assets::AnimationPath::Rotation) || moved(Assets::AnimationPath::Scale)))
         {
             continue;
         }
-        pose(*clip, animator.time, bind(clip->rig, entity));
-        if (posed == m_posed.end())
+        Math::Transform local = placed->value;
+        if (moved(Assets::AnimationPath::Translation))
         {
-            forgetGone();
+            local.position = {mixed.position.x * scale, mixed.position.y * scale, mixed.position.z * scale};
         }
-        m_posed.insert_or_assign(entity, Posed{.clip = clip, .time = animator.time});
+        if (moved(Assets::AnimationPath::Rotation))
+        {
+            local.rotation =
+                Math::normalize(Math::Quat{mixed.rotation.x, mixed.rotation.y, mixed.rotation.z, mixed.rotation.w});
+        }
+        if (moved(Assets::AnimationPath::Scale))
+        {
+            local.scale = {mixed.scale.x * scale, mixed.scale.y * scale, mixed.scale.z * scale};
+        }
+        m_hierarchy.setLocal(mixed.entity, local);
     }
+}
+
+void AnimationSystem::play(entt::entity entity, AssetId animation, const PlayOptions& options)
+{
+    auto& animator = m_scene.registry().get<Animator>(entity);
+    State& state = m_states[entity];
+    const std::shared_ptr<const Clip> clip = m_library.clip(animation);
+    if (!animator.animation.isValid())
+    {
+        state.blendSpeed = animator.speed;
+    }
+    const bool again = animator.animation == animation && animator.playing && !options.restart;
+    if (!again)
+    {
+        animator.animation = animation;
+        animator.time = options.speed < 0.0F && clip != nullptr ? clip->duration : 0.0F;
+        animator.playing = true;
+        state.restart = true;
+    }
+    animator.loop = options.loop;
+    animator.speed = options.speed;
+    animator.fade = options.fade.value_or(animator.fade);
+    animator.returnToBlend = options.returnToBlend;
+}
+
+void AnimationSystem::stop(entt::entity entity, std::optional<float> fade)
+{
+    auto& animator = m_scene.registry().get<Animator>(entity);
+    animator.fade = fade.value_or(animator.fade);
+    if (!m_scene.registry().all_of<AnimationBlend>(entity))
+    {
+        animator.playing = false;
+        return;
+    }
+    if (animator.animation.isValid())
+    {
+        animator.animation = {};
+        animator.playing = true;
+        animator.loop = true;
+        animator.speed = m_states[entity].blendSpeed;
+    }
+}
+
+std::shared_ptr<const Rig> AnimationSystem::rigOf(entt::entity entity) const
+{
+    const Scene::Scene::Registry& registry = m_scene.registry();
+    if (const auto* animator = registry.try_get<Animator>(entity))
+    {
+        if (const std::shared_ptr<const Clip> clip = m_library.clip(animator->animation))
+        {
+            return clip->rig;
+        }
+    }
+    if (const auto* blend = registry.try_get<AnimationBlend>(entity))
+    {
+        for (const AssetId animation : blend->animations)
+        {
+            if (const std::shared_ptr<const Clip> clip = m_library.clip(animation))
+            {
+                return clip->rig;
+            }
+        }
+    }
+    const auto state = m_states.find(entity);
+    return state != m_states.end() ? state->second.lastRig : nullptr;
+}
+
+void AnimationSystem::setPreview(entt::entity entity, AssetId animation, float time)
+{
+    const Scene::Scene::Registry& registry = m_scene.registry();
+    if (m_previewRoot != entity && m_previewRoot != entt::null && registry.valid(m_previewRoot) &&
+        registry.all_of<Scene::LocalTransform>(m_previewRoot))
+    {
+        m_hierarchy.markDirty(m_previewRoot); // the next update puts everything below it back
+    }
+    m_previewRoot = entity;
+    m_previewAnimation = animation;
+    m_previewTime = time;
+    m_previewWeights.clear();
+}
+
+void AnimationSystem::applyPreview()
+{
+    if (m_previewRoot == entt::null)
+    {
+        return;
+    }
+    using namespace DirectX;
+    Scene::Scene::Registry& registry = m_scene.registry();
+    const std::shared_ptr<const Clip> clip = m_library.clip(m_previewAnimation);
+    if (!registry.valid(m_previewRoot) || !registry.all_of<Scene::WorldTransform>(m_previewRoot))
+    {
+        m_previewRoot = entt::null;
+        return;
+    }
+    if (clip == nullptr)
+    {
+        return; // its model isn't loaded yet
+    }
+    std::unordered_map<entt::entity, Math::Transform> locals;
+    const Binding& binding = bind(clip->rig, m_previewRoot);
+    m_previewWeights.clear();
+    for (const Assets::ImportedChannel& channel : clip->channels)
+    {
+        const entt::entity entity = binding.entities[static_cast<std::size_t>(channel.node)];
+        if (entity == entt::null)
+        {
+            continue;
+        }
+        if (channel.path == Assets::AnimationPath::Weights)
+        {
+            Assets::sampleWeights(channel, m_previewTime, m_previewWeights[entity]);
+        }
+        else if (const auto* placed = registry.try_get<Scene::LocalTransform>(entity))
+        {
+            Assets::applyChannel(channel, m_previewTime, locals.try_emplace(entity, placed->value).first->second);
+        }
+    }
+    // Everything below the root, not only the model's nodes: a sword in its hand moves too.
+    std::unordered_map<entt::entity, std::vector<entt::entity>> children;
+    for (const auto [entity, local] : registry.view<Scene::LocalTransform>().each())
+    {
+        if (const entt::entity parent = parentOf(registry, entity);
+            parent != entt::null && registry.all_of<Scene::WorldTransform>(entity))
+        {
+            children[parent].push_back(entity);
+        }
+    }
+    std::vector<entt::entity> open{m_previewRoot};
+    while (!open.empty())
+    {
+        const entt::entity parent = open.back();
+        open.pop_back();
+        const XMMATRIX parentWorld = XMLoadFloat4x4(&registry.get<Scene::WorldTransform>(parent).matrix);
+        for (const entt::entity child : children[parent])
+        {
+            const auto moved = locals.find(child);
+            const Math::Transform& local =
+                moved != locals.end() ? moved->second : registry.get<Scene::LocalTransform>(child).value;
+            XMStoreFloat4x4(&registry.get<Scene::WorldTransform>(child).matrix,
+                            XMMatrixMultiply(Math::toMatrix(local), parentWorld));
+            open.push_back(child);
+        }
+    }
+}
+
+std::span<const float> AnimationSystem::weightsOf(entt::entity entity, const SkinnedMesh& skinned) const
+{
+    const auto preview = m_previewWeights.find(entity);
+    return preview != m_previewWeights.end() ? std::span<const float>{preview->second}
+                                             : std::span<const float>{skinned.weights};
 }
 
 void AnimationSystem::pose(const Clip& clip, float time, const Binding& binding)
@@ -251,7 +845,7 @@ void AnimationSystem::findEntities(Binding& binding) const
 void AnimationSystem::forgetGone()
 {
     const Scene::Scene::Registry& registry = m_scene.registry();
-    std::erase_if(m_posed, [&registry](const auto& entry) { return !registry.valid(entry.first); });
+    std::erase_if(m_states, [&registry](const auto& entry) { return !registry.valid(entry.first); });
     std::erase_if(m_bindings,
                   [&registry](const auto& entry) { return entry.first != entt::null && !registry.valid(entry.first); });
 }
@@ -261,6 +855,7 @@ void addModelAnimation(Scene::Scene& scene, const Assets::ImportedModel& model, 
 {
     MEOW2_ASSERT(entities.size() == model.nodes.size(), "One entity per node");
     scene.registerComponent<Animator>();
+    scene.registerComponent<AnimationBlend>();
     scene.registerComponent<SkinnedMesh>();
     for (std::size_t i = 0; i < entities.size(); ++i)
     {

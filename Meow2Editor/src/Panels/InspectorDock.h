@@ -105,6 +105,14 @@ private:
     /// @brief The editor for one field.
     [[nodiscard]] QWidget* fieldEditor(const QString& component, const QJsonObject& field, const QJsonValue& value,
                                        QWidget* parent);
+    /// @brief A list of animations (AnimationBlend): a drop-down per entry, which also removes it, and one that adds.
+    /// @param component  The component's name.
+    /// @param fieldName  The list's.
+    /// @param current    The animations' IDs now.
+    /// @param objectName The editor's object name (its rows are `objectName.<index>`).
+    /// @param parent     Owns the editor.
+    [[nodiscard]] QWidget* animationList(const QString& component, const QString& fieldName, const QJsonArray& current,
+                                         const QString& objectName, QWidget* parent);
     /// @brief The Script component's `properties`: each listed script's properties (script.describe) with their
     ///        defaults; an edited one becomes a `name=value` entry (shown bold, with a reset button).
     /// @param entries    The field's entries now.
