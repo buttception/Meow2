@@ -11,6 +11,7 @@
 // RayInstanceInputs); g_push.instance: the light's slot.
 #include "Common.hlsli"
 #include "Lighting.hlsli" // positionFromDepth, axesAcross
+#include "Vertices.hlsli" // alphaSolid
 
 /// The records' layout, the same on both APIs: 3 × 4 matrix, id and mask, flags, the mesh structure's address.
 static const uint c_rayInstanceBytes = 64;
@@ -76,33 +77,6 @@ float3 loadNormal(int2 pixel)
     return normal.Load(int3(pixel, 0)).xyz;
 }
 
-/// Whether a ray's candidate on an alpha-masked surface is really there, as psShadow decides it for the shadow maps.
-bool alphaSolid(FrameConstants frame, uint slot, uint primitive, float2 barycentrics)
-{
-    const InstanceInfo info = loadElement<InstanceInfo>(frame.instanceInfoBuffer, slot);
-    const MeshDraw mesh = loadElement<MeshDraw>(g_rays.meshBuffer, info.mesh);
-    const MaterialData material = loadElement<MaterialData>(frame.materialBuffer, info.material);
-    const float3 weights = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics);
-    float2 uv = float2(0, 0);
-    float alpha = 0.0;
-    for (uint corner = 0; corner < 3; ++corner)
-    {
-        const uint index = loadElement<uint>(NonUniformResourceIndex(mesh.indexBuffer),
-                                             mesh.firstIndex + primitive * 3 + corner);
-        const PackedVertex vertex = loadElement<PackedVertex>(NonUniformResourceIndex(mesh.vertexBuffer), index);
-        uv += weights[corner] * float2(f16tof32(vertex.uv & 0xFFFF), f16tof32(vertex.uv >> 16));
-        alpha += weights[corner] * float(vertex.color >> 24) / 255.0;
-    }
-    alpha *= material.baseColorFactor.a;
-    if (material.baseColorTexture != 0)
-    {
-        const Texture2D<float4> image = ResourceDescriptorHeap[NonUniformResourceIndex(material.baseColorTexture)];
-        alpha *= image.SampleLevel(heapSampler(NonUniformResourceIndex(material.baseColorSampler)),
-                                   transformUv(material.baseColorUv0, material.baseColorUv1, uv), 0.0).a;
-    }
-    return alpha >= material.parameters.x;
-}
-
 /// Two numbers in 0..1 for a pixel, different every frame: interleaved gradient noise spreads them evenly over
 /// neighbouring pixels, and the R2 sequence steps them evenly through time, so a few frames cover the light.
 float2 rayNoise(uint2 pixel)
@@ -155,7 +129,7 @@ bool litByRay(uint2 pixel)
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            alphaSolid(frame, query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
+            alphaSolid(frame, g_rays.meshBuffer, query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
                        query.CandidateTriangleBarycentrics()))
         {
             query.CommitNonOpaqueTriangleHit();

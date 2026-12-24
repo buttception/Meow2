@@ -32,6 +32,12 @@ static_assert(sizeof(PushConstants) == 16, "16 bytes: Vulkan guarantees 128, and
 static_assert(sizeof(FrameConstants) == 592);
 static_assert(sizeof(RayShadowConstants) == 256);
 static_assert(sizeof(RayShadowLight) == 96);
+static_assert(sizeof(ProbeState) == 48);
+static_assert(sizeof(ProbeConstants) == 224);
+static_assert(sizeof(VoxelBuildConstants) == 48);
+static_assert(sizeof(VoxelWork) == 16);
+static_assert(sizeof(ProbeChange) == 32);
+static_assert(MEOW2_PROBES_PER_CASCADE == MEOW2_PROBES_X * MEOW2_PROBES_Y * MEOW2_PROBES_Z);
 static_assert(sizeof(RayInstanceInputs) == 32);
 static_assert(sizeof(LightData) == 80);
 static_assert(sizeof(LightShadowHeader) == 16);

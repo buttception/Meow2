@@ -135,12 +135,18 @@ TEST_F(DebugDockTest, OffersSpriteViewsIn2DScenes)
     EXPECT_TRUE(dock.findChild<QToolButton*>(u"View.shaded"_s)->isChecked());
     EXPECT_EQ(debugState(m_commands).value(u"view").toString(), u"shaded"_s);
     EXPECT_FALSE(m_commands.execute(u"debug.setView", {{u"view"_s, u"metallic"_s}})) << "says nothing about sprites";
+    EXPECT_FALSE(m_commands.execute(u"debug.setView", {{u"view"_s, u"probes"_s}})) << "2D light has no probes";
 
     ASSERT_TRUE(m_commands.execute(u"scene.new", {{u"discard"_s, true}, {u"mode"_s, u"3d"_s}}));
     window.tick(0.016F);
     EXPECT_FALSE(dock.findChild<QToolButton*>(u"View.metallic"_s)->isHidden());
-    EXPECT_TRUE(dock.findChild<QToolButton*>(u"View.bounced"_s)->isHidden()) << "only about sprites (#308)";
-    EXPECT_FALSE(m_commands.execute(u"debug.setView", {{u"view"_s, u"bounced"_s}}));
+    for (const QString& view : {u"bounced"_s, u"probes"_s}) // #310
+    {
+        EXPECT_FALSE(dock.findChild<QToolButton*>(u"View."_s + view)->isHidden()) << view.toStdString();
+        EXPECT_TRUE(m_commands.execute(u"debug.setView", {{u"view"_s, view}})) << view.toStdString();
+    }
+    ASSERT_TRUE(m_commands.execute(u"debug.setView", {{u"view"_s, u"roughness"_s}}));
+    window.tick(0.016F);
     EXPECT_EQ(dock.findChild<QToolButton*>(u"View.instances"_s)->text(), u"Instances"_s);
     EXPECT_TRUE(dock.findChild<QToolButton*>(u"View.roughness"_s)->isChecked()) << "the choice is back";
     ASSERT_TRUE(m_commands.execute(u"scene.new", {{u"discard"_s, true}, {u"mode"_s, u"2d"_s}}));

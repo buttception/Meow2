@@ -68,7 +68,7 @@ struct FrameConstants
     uint lightTileWords; ///< Uints per tile: a bit per light.
     float lightBinScale; ///< Depth bins per metre of view depth.
     uint lightShadows;   ///< Heap index of the local lights' shadows: a LightShadowHeader, then LightShadowFaces; 0: none.
-    uint padding1;       ///< Pads to 16 bytes.
+    uint probes;         ///< Heap index of the view's ProbeConstants (bounced light); 0: none, the sky lights everything.
     MEOW2_MATRIX(previousViewProjectionRelative); ///< Last frame's viewProjectionRelative, for motion vectors (the
                                                   ///< G-buffer). Set by GpuScene::setView(); this frame's on the first.
     float4 previousCameraPosition; ///< xyz: last frame's cameraPosition; w: unused.
@@ -288,8 +288,10 @@ struct UiDraw
 #define MEOW2_DEBUG_VIEW_CASCADES 22u       ///< Which shadow cascade covers each pixel (red, green, blue, yellow), darkened where
                                             ///< it's in shadow.
 #define MEOW2_DEBUG_VIEW_LIGHTS 23u         ///< How many point and spot lights are worked out per pixel: blue few, red many.
-#define MEOW2_DEBUG_VIEW_BOUNCED 24u        ///< 2D scenes: the light from glowing sprites and lit walls alone (Sprites.hlsl).
-#define MEOW2_DEBUG_VIEW_COUNT 25u          ///< How many.
+#define MEOW2_DEBUG_VIEW_BOUNCED 24u        ///< The light that has bounced alone: from the light probes, or in 2D
+                                            ///< scenes from glowing sprites and lit walls (Sprites.hlsl).
+#define MEOW2_DEBUG_VIEW_PROBES 25u         ///< The same, with the light probes drawn as balls.
+#define MEOW2_DEBUG_VIEW_COUNT 26u          ///< How many.
 
 /// One metallic-roughness material, in a buffer shaders read by index. Linear colours. A texture index of 0 means no
 /// texture (white, or a flat normal); each texture has its own sampler.
@@ -447,6 +449,134 @@ struct RayShadowLight
     uint momentsStorage;  ///< Writable heap index of this frame's.
     uint resultStorage;   ///< Writable heap index of the finished shadow.
     uint padding0;        ///< Pads to 16 bytes.
+};
+
+/// Bounced light (shaders/Probes.hlsl): grids of light probes around the camera, each twice as coarse as the one before.
+#define MEOW2_PROBE_CASCADES 4        ///< How many grids.
+#define MEOW2_PROBES_X 24             ///< Probes along each axis of a grid.
+#define MEOW2_PROBES_Y 12             ///< Fewer up: scenes are flatter than they're wide.
+#define MEOW2_PROBES_Z 24             ///< As along X.
+#define MEOW2_PROBES_PER_CASCADE 6912 ///< All of a grid's.
+#define MEOW2_PROBE_RAY_GROUP 64      ///< Rays traced by one group: ProbeConstants::rayCount is a multiple of it.
+#define MEOW2_PROBE_MAX_RAYS 256      ///< Most rays a probe sends each update.
+#define MEOW2_PROBE_LIGHT_SIZE 6      ///< Texels across a probe's light, without the border around it.
+#define MEOW2_PROBE_DISTANCE_SIZE 14  ///< Likewise its distances: finer, because walls have sharp edges.
+#define MEOW2_PROBE_LAMPS 32          ///< Most point and spot lights whose light bounces: those that matter most.
+#define MEOW2_PROBE_CHANGES 32        ///< Most ProbeChange records a frame; more are merged.
+#define MEOW2_PROBE_BOOST 32          ///< Updates after a change that take in new light quickly.
+#define MEOW2_PROBE_USABLE 1u         ///< ProbeState::flags: surfaces may read it.
+#define MEOW2_PROBE_TRACED 2u         ///< ProbeState::flags: it holds something.
+#define MEOW2_PROBE_IDLE 4u           ///< ProbeState::flags: no surface is near enough to read it; updated less often.
+#define MEOW2_PROBE_BOOST_SHIFT 8u    ///< ProbeState::flags >> this: updates left that take in new light quickly.
+
+/// One grid of probes: the probe of cell (x, y, z) stands at that times the spacing.
+struct ProbeCascade
+{
+    uint cellX;    ///< The grid's lowest cell; an int's bits, like the next two.
+    uint cellY;    ///< Ditto.
+    uint cellZ;    ///< Ditto.
+    float spacing; ///< Metres between probes.
+};
+
+/// What a probe keeps besides its light.
+struct ProbeState
+{
+    float4 offset; ///< xyz: how far it stands from its cell's corner, out of the way of walls; w: updates it has had.
+    float4 plane;  ///< The plane of the wall nearest to it. xyz: towards it, as long as it's sure to be a wall (0..1); w: how far.
+    uint cellX;    ///< Which cell it's for (an int's bits): after the grid moved, a slot may still hold another's.
+    uint cellY;    ///< Ditto.
+    uint cellZ;    ///< Ditto.
+    uint flags;    ///< MEOW2_PROBE_* bits.
+};
+
+#define MEOW2_VOXELS_X 96u           ///< Voxels along x and z of a level: the probes' grid and a margin of 4 cells each side.
+#define MEOW2_VOXELS_Y 48u           ///< Voxels along y: the grid and a margin of 2 cells each side.
+#define MEOW2_VOXELS_PER_CELL 3u     ///< Voxels across a probe cell.
+#define MEOW2_VOXELS_PER_LEVEL (MEOW2_VOXELS_X * MEOW2_VOXELS_Y * MEOW2_VOXELS_X) ///< Voxels in a level.
+#define MEOW2_VOXEL_FACES 6u         ///< Surfaces a voxel can hold, whichever way they face.
+#define MEOW2_VOXEL_WORDS 8u         ///< uints per voxel: colour and flags, glow, and one per face.
+#define MEOW2_VOXEL_FAR 15u          ///< The largest distance kept, in voxels.
+#define MEOW2_VOXEL_OCCUPIED 0x80000000u     ///< In a voxel's first word: a surface goes through it.
+#define MEOW2_VOXEL_DOUBLE_SIDED 0x40000000u ///< In its first word: the surface is double-sided.
+#define MEOW2_VOXEL_MIXED 0x20000000u ///< In its first word: it holds more surfaces than MEOW2_VOXEL_FACES.
+#define MEOW2_VOXEL_WORK_TRIANGLES 64u ///< Most triangles a VoxelWork item stands for: a group's threads.
+
+/// One level of the scene as voxels, for tracing probe rays where the GPU has no ray tracing: a box of
+/// MEOW2_VOXELS_X × MEOW2_VOXELS_Y × MEOW2_VOXELS_X voxels around a probe grid, each MEOW2_VOXELS_PER_CELL across a
+/// probe cell. A voxel that surfaces go through holds their colour, glow and planes; every voxel holds the distance to
+/// the nearest such voxel (in voxels, along the axis that's farthest: the L-infinity distance), so rays leap over empty
+/// space.
+struct VoxelLevel
+{
+    uint originX; ///< The level's lowest voxel, in voxels from the origin; an int's bits, like the next two.
+    uint originY; ///< Ditto.
+    uint originZ; ///< Ditto.
+    float size;   ///< Metres across a voxel.
+};
+
+/// What a voxel level's build passes need (GpuSceneVoxels.cpp).
+struct VoxelBuildConstants
+{
+    VoxelLevel level;       ///< The level being built.
+    uint level0;            ///< Which level (0 finest).
+    uint voxelsStorage;     ///< Writable heap index of ProbeConstants::voxels.
+    uint distancesStorage;  ///< Writable heap index of ProbeConstants::voxelDistances.
+    uint scratchStorage;    ///< Writable heap index of two levels' worth of distance bytes, between the passes.
+    uint work;              ///< Heap index of the VoxelWork items.
+    uint workCount;         ///< How many.
+    uint meshBuffer;        ///< Heap index of the MeshDraw array.
+    uint transformBuffer;   ///< Heap index of the InstanceTransform array.
+};
+
+/// Triangles of one instance to make voxels of: one group of csVoxelize.
+struct VoxelWork
+{
+    uint instance;      ///< The instance's slot.
+    uint firstTriangle; ///< Its first triangle here.
+    uint count;         ///< How many, up to MEOW2_VOXEL_WORK_TRIANGLES.
+    uint padding0;      ///< Pads to 16 bytes.
+};
+
+/// What the probe passes and everything that reads the probes need, followed by lampCount LightData (their shadow.x: -1
+/// for one whose light goes through walls; shadow.w: where its shadows start).
+struct ProbeConstants
+{
+    ProbeCascade cascades[MEOW2_PROBE_CASCADES]; ///< The grids, finest first.
+    uint light;           ///< Heap index of the light per probe and direction: RGBA16F, a tile per probe.
+    uint distance;        ///< Heap index of the distance and its square: RG16F.
+    uint states;          ///< Heap index of the ProbeStates.
+    uint rays;            ///< Heap index of the rays' results.
+    uint lightStorage;    ///< Writable heap index of each, in the same order.
+    uint distanceStorage; ///< Writable.
+    uint statesStorage;   ///< Writable.
+    uint raysStorage;     ///< Writable.
+    uint scene;           ///< Heap index of the scene's acceleration structure.
+    uint meshBuffer;      ///< Heap index of the MeshDraw array.
+    uint transformBuffer; ///< Heap index of the InstanceTransform array.
+    uint linearSampler;   ///< Sampler heap index: linear, clamped.
+    uint lampCount;       ///< Lights after this struct.
+    uint update;          ///< Counts the updates: turns the rays.
+    float strength;       ///< Multiplies what surfaces pass on and glow with; 1 is realistic.
+    uint rayCount;        ///< Rays a probe sends each update: a multiple of MEOW2_PROBE_RAY_GROUP, up to MEOW2_PROBE_MAX_RAYS.
+    float newest;         ///< How much an update counts once a probe has had many: smaller is steadier, slower.
+    uint changeCount;     ///< ProbeChange records after the lamps (at MEOW2_PROBE_LAMPS of them).
+    uint restartAll;      ///< A bit per grid: all of its probes take in new light quickly for MEOW2_PROBE_BOOST updates
+                          ///< (the sun, the sky or a material changed).
+    uint voxelsReady;     ///< Tracing without ray tracing: a bit per voxel level that's built; 0 with ray tracing.
+    VoxelLevel voxelLevels[MEOW2_PROBE_CASCADES]; ///< Tracing without ray tracing: the scene as voxels, finest first.
+    uint voxels;          ///< Heap index of the voxels: per level, the colours, the glows, then the faces (Voxels.hlsli).
+    uint voxelDistances;  ///< Heap index of their distances: per level, a byte per voxel (VoxelLevel).
+    uint padding0;        ///< Pads to 16 bytes.
+    uint padding1;        ///< Pads to 16 bytes.
+};
+
+/// A box where the scene changed since a grid's last update (an object moved, a lamp changed): the probes in it, or near
+/// it, take in new light quickly for a while, so they follow the change. Elsewhere they keep averaging slowly, which
+/// keeps the light steady.
+struct ProbeChange
+{
+    float4 low;  ///< xyz: the lowest corner; w: the grids it's for, a bit each (a uint's bits).
+    float4 high; ///< xyz: the highest corner; w: for how many updates, up to MEOW2_PROBE_BOOST.
 };
 
 /// What csInstances turns into the RayInstance records an acceleration structure is built from.

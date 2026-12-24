@@ -458,6 +458,9 @@ private:
     float m_sunIntensity = 3.0F;                        ///< The sun's illuminance.
     float m_sunAngle = 0.0F;                            ///< Radians across the sun's disc.
     bool m_rayShadows = false;                          ///< The environment's rayTracedShadows.
+    bool m_bouncedLight = false;                        ///< Its bouncedLight, in a 3D scene.
+    float m_bounceIntensity = 1.0F;                     ///< Its bounceIntensity.
+    Renderer::BouncedLightSettings m_bounceSettings{};  ///< From its bounceQuality.
     bool m_twoD = false;                                ///< A 2D scene (setEnvironment()): no sky, the background.
     Math::Color m_background{0.19F, 0.3F, 0.47F, 1.0F}; ///< A 2D scene's background (setEnvironment()).
     float m_exposure = 1.0F;                            ///< Before the tone curve.

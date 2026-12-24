@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <QCursor>
 #include <QEvent>
 #include <QFocusEvent>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -269,6 +271,43 @@ QtInputSource::QtInputSource(Input::InputSystem& input, QObject* parent)
 {
 }
 
+QtInputSource::~QtInputSource()
+{
+    releaseCursor();
+}
+
+void QtInputSource::holdCursor(bool hold)
+{
+    if (!hold || m_active == nullptr)
+    {
+        releaseCursor();
+        return;
+    }
+    if (m_holdIn == m_active)
+    {
+        return;
+    }
+    releaseCursor();
+    m_holdIn = m_active;
+    // Back to where the drag began: the frame or two of motion before the camera started turning moved the cursor.
+    const QPointF anchor = m_pressedIn == m_holdIn ? m_pressedAt : m_lastMouse;
+    m_holdAt = m_holdIn->mapToGlobal(anchor.toPoint());
+    m_lastMouse = anchor;
+    m_haveMouse = true;
+    // An override cursor, because a viewport may set its own (the Rect tool's arrows) and would have to restore it.
+    QGuiApplication::setOverrideCursor(Qt::BlankCursor);
+    QCursor::setPos(m_holdAt);
+}
+
+void QtInputSource::releaseCursor()
+{
+    if (m_holdIn != nullptr)
+    {
+        QGuiApplication::restoreOverrideCursor();
+        m_holdIn = nullptr;
+    }
+}
+
 void QtInputSource::watch(QWidget* viewport)
 {
     viewport->setFocusPolicy(Qt::StrongFocus); // a click or Tab focuses it
@@ -282,6 +321,14 @@ void QtInputSource::watch(QWidget* viewport)
                 if (m_active == viewport)
                 {
                     m_active = nullptr;
+                }
+                if (m_holdIn == viewport)
+                {
+                    releaseCursor();
+                }
+                if (m_pressedIn == viewport)
+                {
+                    m_pressedIn = nullptr;
                 }
             });
 }
@@ -300,6 +347,7 @@ bool QtInputSource::eventFilter(QObject* watched, QEvent* event)
             break;
         case QEvent::FocusOut:
             releaseAll();
+            releaseCursor();
             if (m_active == viewport)
             {
                 m_active = nullptr;
@@ -372,6 +420,8 @@ bool QtInputSource::eventFilter(QObject* watched, QEvent* event)
                 m_input.submit(Input::MouseButtonInput{.button = *button, .down = down});
                 if (down)
                 {
+                    m_pressedAt = position;
+                    m_pressedIn = viewport;
                     m_heldButtons.push_back(*button);
                 }
                 else
@@ -391,6 +441,12 @@ bool QtInputSource::eventFilter(QObject* watched, QEvent* event)
                                                    .y = static_cast<float>(position.y()),
                                                    .dx = static_cast<float>(delta.x()),
                                                    .dy = static_cast<float>(delta.y())});
+            if (m_holdIn == viewport)
+            {
+                // Put it back: the next move is measured from there. The move this causes measures 0.
+                QCursor::setPos(m_holdAt);
+                m_lastMouse = viewport->mapFromGlobal(QPointF(m_holdAt));
+            }
             break;
         }
         case QEvent::Wheel:

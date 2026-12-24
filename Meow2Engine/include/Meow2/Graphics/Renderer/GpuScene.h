@@ -17,8 +17,11 @@
 #include <Meow2/Graphics/Shader/BindlessLayout.h>
 #include <Meow2/Math/Bounds.h>
 #include <Meow2/Math/Color.h>
+#include <Meow2/Scene/Environment.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -77,6 +80,8 @@ struct GpuSceneDesc
     AssetId deferredShader{};  ///< `shaders/Deferred.hlsl`, for the deferred path (setDeferred()); unset: forward only.
     AssetId shadowShader{};    ///< `shaders/Shadows.hlsl`: the sun's shadow (setShadows()); unset: no shadows.
     AssetId rayShadowShader{}; ///< `shaders/RayShadows.hlsl`: ray-traced shadows (setRayShadows()); unset: none.
+    AssetId probeShader{};     ///< `shaders/Probes.hlsl`: bounced light (setBouncedLight()); unset: none. Needs
+                               ///< rayShadowShader too, which prepares what its rays hit.
     std::uint32_t instanceCapacity = 1;                   ///< Most instances; > 0.
     Rhi::RhiFormat colorFormat = Rhi::RhiFormat::Unknown; ///< Format of the colour target.
 };
@@ -88,6 +93,39 @@ struct SunShadowSettings
     CascadeSettings cascades{}; ///< Cascades and resolution; `distance` is worked out by the scene (see setShadows()).
     float maxDistance = 200.0F; ///< The farthest shadows reach, in metres.
 };
+
+/// @brief How bounced light trades steadiness against how quickly it follows changes and what it costs. Plain data.
+struct BouncedLightSettings
+{
+    std::uint32_t rays = 128; ///< Rays each probe sends per update: a multiple of 64, up to 256. More: less noise, more
+                              ///< GPU time.
+    float newest = 0.02F;     ///< How much an update counts once a probe has had many, 0..1: smaller is steadier. Where
+                          ///< the scene changes, probes start over, so this doesn't slow down following changes there.
+    bool software = false; ///< Trace through the scene as voxels even on a GPU with ray queries (GPUs without always
+                           ///< do): coarser, walls thinner than a voxel may leak, but no ray-tracing structure.
+};
+
+/// @brief The bounced-light settings of a scene's quality and tracing (Scene::Environment::bounceQuality and
+///        bounceTracing).
+/// @param quality The quality.
+/// @param tracing How rays are traced.
+/// @return Its settings. Measured on a small glowing box in a closed room, the hardest case: the light's frame-to-frame
+///         change is about 1.5 % of it at Low, 1.1 % at Medium and 0.7 % at High.
+[[nodiscard]] inline BouncedLightSettings
+bouncedLightSettings(Scene::BounceQuality quality, Scene::BounceTracing tracing = Scene::BounceTracing::Auto)
+{
+    const bool software = tracing == Scene::BounceTracing::Software;
+    switch (quality)
+    {
+        case Scene::BounceQuality::Low:
+            return {.rays = 64, .newest = 0.02F, .software = software};
+        case Scene::BounceQuality::High:
+            return {.rays = 256, .newest = 0.012F, .software = software};
+        case Scene::BounceQuality::Medium:
+            break;
+    }
+    return {.rays = 128, .newest = 0.02F, .software = software};
+}
 
 /// @brief A mesh ready to upload: quantised positions, octahedral normals and tangents, half-float UVs, RGBA8 colours,
 ///        32-bit indices, and its meshlets. Plain data.
@@ -388,6 +426,40 @@ public:
     /// @param viewId The view.
     /// @return The lights; 0 when every shadow came from the maps.
     [[nodiscard]] std::uint32_t rayShadowLights(ViewId viewId = c_mainView) const;
+
+    /// @brief Turns bounced light on or off: light probes on grids around each view's camera trace rays, so surfaces
+    ///        are lit by what the sun, the lamps and glowing materials light around them, and by the sky only as far as
+    ///        it can be seen from there. Without it the whole sky lights everything, indoors too.
+    ///
+    /// Works in deferred and forward shading. Needs bouncedLightSupported(). Off by default. After it's switched on,
+    /// or the light changes, it takes some dozens of frames to settle.
+    /// @param enabled  True for bounced light.
+    /// @param strength Multiplies the light that surfaces pass on and glow with; 1 is realistic, 0 leaves the sky.
+    void setBouncedLight(bool enabled, float strength = 1.0F)
+    {
+        m_bouncedLightWanted = enabled;
+        m_bounceStrength = strength;
+    }
+
+    /// @brief Whether bounced light can be drawn: the GPU can read storage textures and GpuSceneDesc::probeShader was
+    ///        given. With ray queries (and rayShadowShader) rays are traced against the triangles; without, through
+    ///        the scene as voxels.
+    /// @return True if setBouncedLight() has an effect.
+    [[nodiscard]] bool bouncedLightSupported() const;
+
+    /// @brief Whether bounced light traces through voxels: the GPU has no ray queries, or
+    /// BouncedLightSettings::software.
+    /// @return True for voxels, false for ray queries.
+    [[nodiscard]] bool bouncedLightTracesVoxels() const;
+
+    /// @brief Sets how bounced light trades steadiness against speed and cost.
+    /// @param settings The settings; rays is rounded down to a multiple of 64 and kept in 64..256.
+    void setBouncedLightSettings(const BouncedLightSettings& settings)
+    {
+        m_bounceSettings = settings;
+        m_bounceSettings.rays = std::clamp(settings.rays / 64U * 64U, 64U, 256U);
+        m_bounceSettings.newest = std::isfinite(settings.newest) ? std::clamp(settings.newest, 0.005F, 1.0F) : 0.02F;
+    }
 
     /// @brief What a view's point and spot shadows cost, as of its last setView() and addPasses().
     /// @param viewId The view.
@@ -754,6 +826,40 @@ private:
         std::uint32_t lights = 0; ///< rayShadowLights().
     };
 
+    /// @brief One view's light probes. Made when bounced light is first on, released when it's off.
+    struct Probes
+    {
+        TrackedTexture light{};        ///< Light arriving, per probe and direction.
+        TrackedTexture distance{};     ///< Distance to what's there, and its square.
+        TrackedBuffer states{};        ///< ProbeState per probe.
+        TrackedBuffer rays{};          ///< The frame's rays.
+        std::uint32_t rayCapacity = 0; ///< Rays per probe `rays` was made for.
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> constants{}; ///< ProbeConstants and the lamps.
+        std::array<Shader::ProbeCascade, MEOW2_PROBE_CASCADES> cascades{};   ///< Where each grid was last updated.
+        std::array<std::uint32_t, 2> updated{};                              ///< The grids this frame updates.
+        std::uint32_t updates = 0;                                           ///< Frames traced.
+        std::uint64_t changesSeen = 0; ///< The last of the scene's ProbeChangeRecords taken into `pending`.
+        std::array<std::vector<Shader::ProbeChange>, MEOW2_PROBE_CASCADES> pending{}; ///< Changes each grid hasn't had.
+        std::array<bool, MEOW2_PROBE_CASCADES> restartAll{}; ///< Grids all of whose probes start over at their update.
+        bool cleared = false;                                ///< `states` holds something sensible.
+        bool wanted = false;                                 ///< The last setView() wrote `constants`.
+        bool frame = false;                                  ///< addPasses() traced in the frame being built.
+        // The scene as voxels, for tracing without ray queries; made only then.
+        TrackedBuffer voxels{};    ///< MEOW2_VOXEL_WORDS words per voxel per level (Voxels.hlsli).
+        TrackedBuffer distances{}; ///< A byte per voxel per level.
+        TrackedBuffer scratch{};   ///< The distance passes' halfway results.
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> voxelBuild{}; ///< VoxelBuildConstants per frame.
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> voxelWork{};  ///< VoxelWork lists per frame.
+        std::array<std::uint64_t, Rhi::c_maxFramesInFlight> voxelWorkBytes{}; ///< Their sizes.
+        std::array<Shader::VoxelLevel, MEOW2_PROBE_CASCADES> levels{};        ///< Where each level was made.
+        std::uint32_t levelsReady = 0;                                        ///< Bit per level made.
+        std::uint32_t levelsStale = 0;                                        ///< Bit per level whose surfaces changed.
+        std::uint32_t nextLevel = 0;             ///< Where the search for one to make starts.
+        std::optional<std::uint32_t> building{}; ///< The level this frame makes.
+        std::uint32_t workCount = 0;             ///< VoxelWork items for it.
+        bool traced = false;                     ///< This frame traces through voxels (else with ray queries).
+    };
+
     /// @brief The most meshes a scene holds: the size of the buffers with a record per mesh.
     static constexpr std::uint32_t c_maxMeshes = 4096;
 
@@ -836,6 +942,8 @@ private:
         bool frameLights = false;       ///< Whether its last setView() found lights (and the buffers for them).
         LightShadows lightShadows;      ///< Its point and spot lights' shadow maps.
         RayShadows rays;                ///< Its ray-traced shadows.
+        Probes probes;                  ///< Its bounced light.
+        bool showProbes = false;        ///< The debug view that draws them is on.
         Math::Mat4 relative{};          ///< viewProjectionRelative of its last setView().
         Math::Mat4 projection{};        ///< Ditto, the projection.
         Math::Vec4 camera{};            ///< Ditto, cameraPosition.
@@ -910,6 +1018,52 @@ private:
                                                    std::vector<GraphAccess>& results);
     /// @brief Takes over the states the frame left a view's ray textures in.
     static void endRayShadows(RayShadows& rays, const RenderGraph& graph);
+
+    /// @brief Makes the light probes' pipelines, if the shader was given and the GPU can run them.
+    [[nodiscard]] Result<void> createProbePipelines();
+    /// @brief Whether this frame's surfaces are lit by probes: supported, wanted, and something to trace against.
+    [[nodiscard]] bool probesWanted() const;
+    /// @brief Makes a view's probe textures and buffers, if they aren't already.
+    /// @return False when out of GPU memory.
+    [[nodiscard]] bool ensureProbes(Rhi::IRhiDevice& device, Probes& probes);
+    /// @brief Destroys them and forgets what they held.
+    static void destroyProbes(Rhi::IRhiDevice& device, Probes& probes);
+    /// @brief Destroys a view's voxels and forgets which levels were made.
+    static void destroyVoxels(Rhi::IRhiDevice& device, Probes& probes);
+    /// @brief Moves the grids along with the camera, picks the lamps whose light bounces, and writes the view's
+    ///        ProbeConstants; sets `constants.probes`.
+    void writeProbes(View& view, std::uint32_t frameSlot, Shader::FrameConstants& constants);
+
+    /// @brief Notes that the light may have changed in a box, so the probes around it start over (ProbeChange).
+    /// @param box     Where, in the instances' space.
+    /// @param restart For how many updates the probes there take in new light quickly.
+    /// @param geometry Whether surfaces changed there too, so the voxels there are made again.
+    void noteProbeChange(const Math::Aabb& box, float restart, bool geometry = false);
+
+    /// @brief Picks the voxel level to make this frame, if any, and fills in the voxel fields of a view's
+    ///        ProbeConstants; writes the build's constants and triangle list.
+    void planVoxels(View& view, std::uint32_t frameSlot, Shader::ProbeConstants& out);
+    /// @brief Adds the passes that make the level planVoxels() picked: clear, voxelize, then distances.
+    void addVoxelPasses(View& view, RenderGraph& graph, std::uint32_t frameSlot);
+
+    /// @brief Notes that an instance came, went or changed (noteProbeChange()): around it, or everywhere for one that
+    ///        glows, whose light reaches far.
+    /// @param desc The instance as it was or is.
+    void noteInstanceChange(const InstanceDesc& desc);
+
+    /// @brief Notes changes of the sun, the sky, the lamps and the materials since the last call (noteProbeChange()).
+    void noteLightingChanges();
+
+    /// @brief The box an instance takes up, in the instances' space.
+    /// @param desc The instance.
+    /// @return Its mesh's box after its transform; an empty box at the origin for a mesh that doesn't exist.
+    [[nodiscard]] Math::Aabb instanceBox(const InstanceDesc& desc) const;
+    /// @brief Adds the passes that trace the probes' rays and store their light, before anything that shades.
+    void addProbePasses(View& view, RenderGraph& graph, std::uint32_t frameSlot);
+    /// @brief Adds what a pass that shades reads of the probes.
+    static void addProbeReads(const View& view, std::vector<GraphAccess>& accesses);
+    /// @brief Takes over the states the frame left a view's probes in.
+    static void endProbes(Probes& probes, const RenderGraph& graph);
 
     /// @brief Records filling one square of an atlas: with the same square of the map at heap index `source`, or with
     ///        nothing in the way (0). `clear`: the whole atlas is cleared first.
@@ -1090,6 +1244,23 @@ private:
     std::vector<SamplerRecord> m_samplers;
     std::vector<std::uint32_t> m_blended; ///< Slots with blended materials, drawn sorted.
     SceneLighting m_lighting{};
+
+    /// @brief Where the scene changed, for the probes: each view takes the records newer than it has seen.
+    struct ProbeChangeRecord
+    {
+        std::uint64_t serial = 0; ///< Counts up from 1.
+        Math::Aabb box{};         ///< Where; ignored when everywhere.
+        float restart = 0.0F;     ///< ProbeChange::high.w.
+        bool everywhere = false;  ///< The sun, the sky, a material or something glowing: every probe.
+        bool geometry = false;    ///< Surfaces changed in `box`: the voxel levels it touches are made again.
+    };
+    std::vector<ProbeChangeRecord> m_probeChanges;   ///< Not yet taken by every view that has probes.
+    std::uint64_t m_probeChangeSerial = 0;           ///< The newest record's serial.
+    SceneLighting m_probeLighting{};                 ///< The light as of the last change noted.
+    const SkyAtmosphere* m_probeSky = nullptr;       ///< Ditto, the sky.
+    std::vector<LightDesc> m_probeLamps;             ///< Ditto, the lamps.
+    std::uint64_t m_probeMaterials = 0;              ///< Ditto, m_materialRevision.
+    float m_probeStrength = 1.0F;                    ///< Ditto, m_bounceStrength.
     std::vector<LightDesc> m_lights;                 ///< setLights().
     const SkyAtmosphere* m_sky = nullptr;            ///< Optional: lights the scene and is drawn behind it.
     bool m_skyPass = true;                           ///< Whether the sky's pass is added (setSkyPass()).
@@ -1117,14 +1288,33 @@ private:
         std::array<PipelineId, 3> filters; ///< csFilter0..2.
         PipelineId keepDepth;              ///< csKeepDepth.
     };
-    bool m_rayShadowsWanted = false;               ///< setRayShadows().
-    std::optional<RayPipelines> m_rayPipelines;    ///< Only with ray queries.
-    std::vector<RayMesh> m_rayMeshes;              ///< By mesh.
-    std::vector<Rhi::BufferHandle> m_indexBuffers; ///< Each mesh's, owned by m_meshResources.
-    Rhi::AccelerationStructureHandle m_rayScene;   ///< Every instance.
-    TrackedBuffer m_raySceneBuffer{};              ///< The memory it's in; owned by the structure.
-    TrackedBuffer m_rayInstances{};                ///< The RayInstance records it's built from.
-    std::uint32_t m_rayCapacity = 0;               ///< Instances both have room for.
+    /// @brief Probes.hlsl's pipelines.
+    struct ProbePipelines
+    {
+        std::optional<PipelineId> trace;  ///< csTrace with ray queries; only on GPUs that have them.
+        std::optional<PipelineId> update; ///< csUpdate with ray queries; ditto.
+        PipelineId voxelTrace;            ///< csTrace through the voxels (SOFTWARE_TRACE 1).
+        PipelineId voxelUpdate;           ///< csUpdate through the voxels.
+        PipelineId blendLight;            ///< csBlendLight.
+        PipelineId blendDistance;         ///< csBlendDistance.
+        PipelineId voxelClear;            ///< csVoxelClear.
+        PipelineId voxelize;              ///< csVoxelize.
+        PipelineId voxelDistance;         ///< csVoxelDistance.
+        PipelineId show;                  ///< vsProbe and psProbe: the debug view.
+    };
+    bool m_bouncedLightWanted = false;              ///< setBouncedLight().
+    float m_bounceStrength = 1.0F;                  ///< Ditto.
+    BouncedLightSettings m_bounceSettings{};        ///< setBouncedLightSettings().
+    std::optional<ProbePipelines> m_probePipelines; ///< Only with ray queries and storage reads.
+    Rhi::SamplerHandle m_probeSampler;              ///< Linear, clamped.
+    bool m_rayShadowsWanted = false;                ///< setRayShadows().
+    std::optional<RayPipelines> m_rayPipelines;     ///< Only with ray queries.
+    std::vector<RayMesh> m_rayMeshes;               ///< By mesh.
+    std::vector<Rhi::BufferHandle> m_indexBuffers;  ///< Each mesh's, owned by m_meshResources.
+    Rhi::AccelerationStructureHandle m_rayScene;    ///< Every instance.
+    TrackedBuffer m_raySceneBuffer{};               ///< The memory it's in; owned by the structure.
+    TrackedBuffer m_rayInstances{};                 ///< The RayInstance records it's built from.
+    std::uint32_t m_rayCapacity = 0;                ///< Instances both have room for.
     std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_rayInputs{};    ///< RayInstanceInputs.
     std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_rayAddresses{}; ///< Each mesh's structure address.
     Rhi::SamplerHandle m_raySampler;    ///< Linear, clamped: reads the denoiser's history.

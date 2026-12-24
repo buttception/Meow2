@@ -10,6 +10,7 @@
 #include "Common.hlsli"
 #include "DebugColors.hlsli"
 #include "Lighting.hlsli" // shading, shared with Deferred.hlsl
+#include "Vertices.hlsli"
 
 #ifndef GBUFFER
 #define GBUFFER 0
@@ -306,27 +307,6 @@ struct VertexOutput
 static const uint c_noMeshlet = 0xFFFFFFFFu;
 #endif
 
-/// The inverse of Math::packOctahedral.
-float3 unpackOctahedral(uint encoded)
-{
-    const int2 axes = int2(int(encoded << 16) >> 16, int(encoded) >> 16);
-    float2 xy = max(float2(axes) / 32767.0, -1.0);
-    const float z = 1.0 - abs(xy.x) - abs(xy.y);
-    if (z < 0.0)
-    {
-        const float2 folded = (1.0 - abs(xy.yx)) * float2(xy.x >= 0.0 ? 1.0 : -1.0, xy.y >= 0.0 ? 1.0 : -1.0);
-        xy = folded;
-    }
-    return normalize(float3(xy, z));
-}
-
-/// The inverse of Math::quantizePosition.
-float3 unpackPosition(PackedVertex stored, MeshDraw mesh)
-{
-    const float3 fraction = float3(stored.xy & 0xFFFF, stored.xy >> 16, stored.z & 0xFFFF) / 65535.0;
-    return mesh.boundsCenter.xyz - mesh.boundsExtents.xyz + fraction * 2.0 * mesh.boundsExtents.xyz;
-}
-
 /// One vertex of an instance, by its index in the mesh's vertex buffer: for every path.
 VertexOutput shadeStoredVertex(uint instanceIndex, Instance instance, MeshDraw mesh, uint index)
 {
@@ -355,9 +335,8 @@ VertexOutput shadeStoredVertex(uint instanceIndex, Instance instance, MeshDraw m
     // bitangent's sign flips with it.
     output.tangent.xyz = mul(float4(unpackOctahedral(stored.tangent), 0.0), worldMatrix).xyz;
     output.tangent.w = ((stored.z & 0x80000000u) != 0 ? -1.0 : 1.0) * side;
-    output.uv = float2(f16tof32(stored.uv & 0xFFFF), f16tof32(stored.uv >> 16));
-    output.color = float4(stored.color & 255, (stored.color >> 8) & 255, (stored.color >> 16) & 255,
-                          stored.color >> 24) / 255.0;
+    output.uv = unpackUv(stored);
+    output.color = unpackColor(stored);
     output.material = instance.material;
     output.mirrored = mirrored ? 1 : 0;
 #if DEBUG_VIEW == 1
@@ -763,6 +742,9 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
             return float4((terms.sunDiffuse + terms.ambientDiffuse + terms.localDiffuse) * frame.sunColor.w, 1.0);
         case MEOW2_DEBUG_VIEW_SPECULAR:
             return float4((terms.sunSpecular + terms.ambientSpecular + terms.localSpecular) * frame.sunColor.w, 1.0);
+        case MEOW2_DEBUG_VIEW_BOUNCED:
+        case MEOW2_DEBUG_VIEW_PROBES: // the probes themselves are drawn over it
+            return float4(terms.bounced * frame.sunColor.w, 1.0);
         case MEOW2_DEBUG_VIEW_LIGHTS:
         {
             // What addLocalLights() loops over at this pixel: the tile's lights within its depth bin's range.

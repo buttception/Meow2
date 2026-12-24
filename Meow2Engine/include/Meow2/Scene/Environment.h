@@ -22,6 +22,22 @@ enum class SceneMode : std::uint8_t
           ///< from the front, orthographic, panning and zooming (sprites, tilemaps, 2D physics).
 };
 
+/// @brief How much GPU time 3D bounced light may take: more gives steadier light.
+enum class BounceQuality : std::uint8_t
+{
+    Low,    ///< 64 rays per probe and update: the cheapest; light in corners lit only by bounces may shimmer a little.
+    Medium, ///< 128 rays: steady in most scenes, about 1.5 times Low's GPU time.
+    High,   ///< 256 rays, averaged over more updates: the steadiest, about 2.5 times Low's GPU time.
+};
+
+/// @brief How 3D bounced light traces its rays.
+enum class BounceTracing : std::uint8_t
+{
+    Auto,     ///< With ray tracing where the GPU has it, through the scene as voxels where it doesn't.
+    Software, ///< Through voxels everywhere: the same light on every GPU, but coarser (walls thinner than about a
+              ///< quarter of a metre near the camera may let light through).
+};
+
 /// @brief A scene's sun, sky light and exposure: a scene setting (environment(), setEnvironment()), one per scene,
 ///        saved as the scene file's `[settings.Environment]`. Plain data.
 ///
@@ -53,9 +69,12 @@ struct Environment
     float bloomIntensity = 0.6F; ///< How strong the glow is; 0 and up.
     float bloomThreshold = 1.0F; ///< How bright a colour must be to glow: 1 is white, 0 makes everything glow a little.
     float bloomSpread = 0.7F;    ///< How far it reaches, 0 (close) to 1 (wide).
-    bool bouncedLight = false;   ///< 2D: glowing sprites light what's around them, and walls pass some of the light on
-                                 ///< them on, in their colour. Colliders block it as they do shadows.
-    float bounceIntensity = 1.0F; ///< How strong that light is; 0 and up.
+    bool bouncedLight = false;   ///< Glowing things light what's around them, and lit surfaces pass some light on, in
+                                 ///< their colour. 2D: colliders block it as they do shadows. 3D: the sky lights only
+                                 ///< what it can be seen from; traced with ray tracing or through voxels.
+    float bounceIntensity = 1.0F; ///< How strong the light passed on is; 0 and up. 1 is realistic.
+    BounceQuality bounceQuality = BounceQuality::Medium; ///< 3D: how much GPU time bounced light may take.
+    BounceTracing bounceTracing = BounceTracing::Auto;   ///< 3D: how its rays are traced.
 };
 
 /// @brief The unit direction towards the sun.

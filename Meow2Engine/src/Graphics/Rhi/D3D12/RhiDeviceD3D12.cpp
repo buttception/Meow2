@@ -341,6 +341,14 @@ Result<void> RhiDeviceD3D12::pickAdapter()
         m_adapter.rayQueries =
             SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))) &&
             options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
+        // RGBA16F comes with the feature; RG16F is the one format used that has to be asked about.
+        D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT pairs{.Format = DXGI_FORMAT_R16G16_FLOAT};
+        m_adapter.storageReads =
+            SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) &&
+            options.TypedUAVLoadAdditionalFormats != FALSE &&
+            SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &pairs, sizeof(pairs))) &&
+            (pairs.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD) != 0;
         MEOW2_LOG_INFO(m_log, "GPU: {} (D3D12, {})", m_adapter.name, m_adapter.apiVersion);
         MEOW2_LOG_INFO(m_log, "Mesh shaders: {}",
                        m_adapter.meshShaders ? "yes" : "no (scenes draw through the indirect path)");

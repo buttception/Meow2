@@ -45,6 +45,7 @@ void EditorCamera::update(const Math::CameraInput& input, float deltaSeconds)
 {
     if (m_2d)
     {
+        m_turning = false;
         update2D(input, deltaSeconds);
         return;
     }
@@ -61,6 +62,7 @@ void EditorCamera::update(const Math::CameraInput& input, float deltaSeconds)
         m_orbit = Math::orbitFrom(Math::flyTransform(m_fly), m_orbit.distance);
         m_flying = false;
     }
+    m_turning = m_flying ? input.rightDrag : input.leftDrag;
     if (m_flying)
     {
         Math::updateFly(m_fly, input, deltaSeconds);

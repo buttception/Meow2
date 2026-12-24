@@ -68,6 +68,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Materials and textures (`.m2material` files and instances, texture import settings, slot overrides, the material editor and texture viewer) | [Materials](Materials.md) | ✅ M14 (pulled forward) |
 | Materials and shading (PBR, normal maps, mips, double-sided, mirrored, blended, meshlets) | [Rendering](Rendering.md) | ✅ M6 |
 | 2D lighting and bloom (lit sprites and tilemaps, shadows from colliders, normal maps, emission) | [Lights2D](Lights2D.md) | 🟨 M14 |
+| Bounced light in 3D scenes (global illumination from ray-traced light probes) | [BouncedLight](BouncedLight.md) | 🟨 M14 |
 | Lights and automatic exposure (point and spot lights, tiled culling, the luminance histogram) | [Lights](Lights.md) | 🟨 M14 |
 | Meow2Renderer (ImGui shell, scene picker, stats, debug views) | [Renderer](Renderer.md) | ✅ M6 |
 | Theme: colours, fonts, app and asset icons (Renderer and Editor) | [Theme](Theme.md) | ✅ |

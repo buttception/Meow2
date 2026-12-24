@@ -7,6 +7,7 @@
 
 #include "Common.hlsli"
 #include "Atmosphere.hlsli" // c_pi, the sky lookups
+#include "Probes.hlsli"
 #include "SoftShadows.hlsli"
 
 /// What shading needs to know about a surface at a pixel: what a G-buffer stores, plus the position (which deferred
@@ -34,6 +35,7 @@ struct LightTerms
     float3 localSpecular;  ///< Light from point and spot lights, reflected.
     float3 sun;            ///< The sun's light reaching the ground (after the atmosphere).
     float3 skyDiffuse;     ///< The surroundings' diffuse light in the normal's direction, before the surface's colour.
+    float3 bounced;        ///< The part of skyDiffuse that comes from the light probes; 0 without them.
     float3 view;           ///< Unit vector towards the camera.
     float nDotL;           ///< Normal · sun.
     float nDotV;           ///< Normal · view.
@@ -96,6 +98,13 @@ float3 skyIrradiance(uint buffer, float3 n)
         irradiance += coefficients.Load<float4>(k * 16).rgb * basis[k];
     }
     return max(irradiance, 0.0);
+}
+
+/// The light the whole sky sends to a surface facing one way, over pi.
+float3 skyDiffuseTowards(FrameConstants frame, float3 normal)
+{
+    return frame.environmentMap != 0 ? skyIrradiance(frame.irradianceBuffer, normal) / c_pi
+                                     : lerp(frame.groundColor.rgb, frame.skyColor.rgb, normal.y * 0.5 + 0.5);
 }
 
 /// How much of a cascade's map at a point is lit (1) or in shadow (0), filtered over the texels around it.
@@ -292,6 +301,19 @@ void addLocalLights(FrameConstants frame, Surface surface, float3 diffuseColor, 
     }
 }
 
+/// The sun's light above a surface, before shadows. With a sky it has crossed the atmosphere: reddened and dimmed when
+/// the sun is low.
+float3 sunlight(FrameConstants frame)
+{
+    float3 sun = frame.sunColor.rgb * frame.sunDirection.w;
+    if (frame.environmentMap != 0)
+    {
+        sun *= sampleTransmittance(frame.transmittanceLut, frame.environmentSampler,
+                                   viewHeightFromAltitude(frame.groundColor.w), frame.sunDirection.y);
+    }
+    return sun;
+}
+
 /// Lights a surface: Cook-Torrance, Lambert diffuse for the light that enters the surface, GGX specular for what
 /// reflects off it. Metals have no diffuse and tint their reflection; dielectrics reflect 4 % at normal incidence.
 LightTerms lightSurface(FrameConstants frame, Surface surface)
@@ -314,15 +336,7 @@ LightTerms lightSurface(FrameConstants frame, Surface surface)
     const float3 specular =
         fresnel * distributionGgx(terms.nDotH, terms.alpha) * visibilitySmithGgx(terms.nDotL, terms.nDotV, terms.alpha);
     const float3 diffuse = (1.0 - fresnel) * diffuseColor / c_pi;
-    terms.sun = frame.sunColor.rgb * frame.sunDirection.w;
-    const bool sky = frame.environmentMap != 0;
-    if (sky)
-    {
-        // Sunlight reaching the ground has crossed the atmosphere: reddened and dimmed when the sun is low.
-        terms.sun *= sampleTransmittance(frame.transmittanceLut, frame.environmentSampler,
-                                         viewHeightFromAltitude(frame.groundColor.w), light.y);
-    }
-    terms.sun *= sunShadow(frame, surface.position, normal, surface.pixel); // the sun's cascaded shadow maps
+    terms.sun = sunlight(frame) * sunShadow(frame, surface.position, normal, surface.pixel); // the sun's cascaded shadow maps
     terms.sunDiffuse = diffuse * terms.sun * terms.nDotL;
     terms.sunSpecular = specular * terms.sun * terms.nDotL;
     addLocalLights(frame, surface, diffuseColor, f0, terms);
@@ -332,9 +346,9 @@ LightTerms lightSurface(FrameConstants frame, Surface surface)
     // weighted by the analytic environment BRDF. Without one: a sky colour above and a ground colour below.
     const float3 reflected = reflect(-terms.view, normal);
     float3 specularAmbient;
-    if (sky)
+    terms.skyDiffuse = skyDiffuseTowards(frame, normal);
+    if (frame.environmentMap != 0)
     {
-        terms.skyDiffuse = skyIrradiance(frame.irradianceBuffer, normal) / c_pi;
         Texture2D<float4> environment = ResourceDescriptorHeap[frame.environmentMap];
         const float lod = surface.roughness * float(frame.environmentLevels - 1);
         specularAmbient = environment.SampleLevel(heapSampler(frame.environmentSampler),
@@ -342,8 +356,24 @@ LightTerms lightSurface(FrameConstants frame, Surface surface)
     }
     else
     {
-        terms.skyDiffuse = lerp(frame.groundColor.rgb, frame.skyColor.rgb, normal.y * 0.5 + 0.5);
         specularAmbient = lerp(frame.groundColor.rgb, frame.skyColor.rgb, reflected.y * 0.5 + 0.5);
+    }
+    terms.bounced = 0.0;
+    if (frame.probes != 0)
+    {
+        // The probes know how much of the sky is seen from here, and what the surfaces around pass on.
+        const ProbeLight probes =
+            probeLight(loadElement<ProbeConstants>(frame.probes, 0), surface.position, normal, terms.view, reflected);
+        terms.bounced = probes.diffuse;
+        terms.skyDiffuse = terms.skyDiffuse * (1.0 - probes.amount) + probes.diffuse;
+        // Reflections: a smooth surface keeps the sky's picture, dimmed by how much less light comes from there than the
+        // open sky would send; a rough one shows the probes' own light, which is about as blurred as its reflection.
+        const float3 grey = float3(0.2126, 0.7152, 0.0722);
+        const float expected = dot(skyDiffuseTowards(frame, reflected), grey) * probes.amount;
+        const float open = saturate(dot(probes.reflected, grey) / max(expected, 1e-4));
+        const float rough = smoothstep(0.4, 0.9, surface.roughness);
+        specularAmbient = specularAmbient * (1.0 - probes.amount + probes.amount * open * (1.0 - rough)) +
+                          probes.reflected * rough;
     }
     terms.ambientDiffuse = diffuseColor * terms.skyDiffuse * surface.occlusion;
     terms.ambientSpecular =

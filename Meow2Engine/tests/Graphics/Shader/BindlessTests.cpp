@@ -47,6 +47,8 @@ constexpr std::array c_shaders{
     ShaderCase{"shaders/GpuDriven.hlsl", "csCull", ShaderStage::Compute},
     ShaderCase{"shaders/GpuDriven.hlsl", "vsMain", ShaderStage::Vertex},
     ShaderCase{"shaders/GpuDriven.hlsl", "psMain", ShaderStage::Pixel},
+    ShaderCase{"shaders/Probes.hlsl", "csTrace", ShaderStage::Compute},
+    ShaderCase{"shaders/Probes.hlsl", "csBlendLight", ShaderStage::Compute}, // reads a storage texture
     ShaderCase{"shaders/RayShadows.hlsl", "csTrace", ShaderStage::Compute},
     ShaderCase{"shaders/RayShadows.hlsl", "csClassify", ShaderStage::Compute}, // with a third-party header
     ShaderCase{"shaders/Triangle.hlsl", "vsMain", ShaderStage::Vertex},

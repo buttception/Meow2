@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <QObject>
+#include <QPoint>
 #include <QPointF>
 #include <vector>
 
@@ -53,6 +54,12 @@ public:
     /// @param parent Qt owner, usually the main window.
     explicit QtInputSource(Input::InputSystem& input, QObject* parent = nullptr);
 
+    /// @brief Gives the cursor back if it's still held (holdCursor()).
+    ~QtInputSource() override;
+
+    QtInputSource(const QtInputSource&) = delete;            ///< A QObject: not copyable.
+    QtInputSource& operator=(const QtInputSource&) = delete; ///< A QObject: not copyable.
+
     /// @brief Starts forwarding a viewport's events.
     /// @param viewport The viewport widget; it gets a strong focus policy so a click or Tab focuses it.
     void watch(QWidget* viewport);
@@ -62,6 +69,20 @@ public:
     [[nodiscard]] QWidget* activeViewport() const
     {
         return m_active;
+    }
+
+    /// @brief Holds the cursor still while the camera turns (owner request): hidden, and put back where the button
+    ///        was pressed after every move, so a long drag never runs into the screen's edge and the cursor is where
+    ///        it was when the button comes up. Motion is still reported, as the distance from there.
+    /// @param hold True while the editor camera turns (EditorCamera::turning()); call it every frame. Ignored while
+    ///             no viewport has focus.
+    void holdCursor(bool hold);
+
+    /// @brief Whether holdCursor() holds it now.
+    /// @return True while held.
+    [[nodiscard]] bool holdingCursor() const
+    {
+        return m_holdIn != nullptr;
     }
 
     /// @brief Qt's hook: translates the watched viewports' events.
@@ -74,6 +95,9 @@ private:
     /// @brief Submits a release for every key and button still down (focus lost).
     void releaseAll();
 
+    /// @brief Shows the cursor again if it's held.
+    void releaseCursor();
+
     Input::InputSystem& m_input;
     std::vector<QWidget*> m_viewports;             ///< Watched; not owned.
     QWidget* m_active = nullptr;                   ///< The focused viewport, or null.
@@ -81,5 +105,9 @@ private:
     std::vector<Input::MouseButton> m_heldButtons; ///< Buttons likewise.
     QPointF m_lastMouse;                           ///< The last mouse position, for the motion delta.
     bool m_haveMouse = false;                      ///< m_lastMouse is valid.
+    QPointF m_pressedAt;                           ///< Where the last button went down, in its viewport.
+    QWidget* m_pressedIn = nullptr;                ///< The viewport it went down in, or null.
+    QWidget* m_holdIn = nullptr;                   ///< The viewport the cursor is held in, or null.
+    QPoint m_holdAt;                               ///< Where it's held, in screen coordinates.
 };
 } // namespace Meow2::Editor

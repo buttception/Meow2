@@ -243,6 +243,8 @@ The **editor viewport** (the Scene dock, in the middle) shows the scene through 
   | WASD / QE | (while flying) | move, down/up |
   | F | frame the selection, or the scene with nothing selected (`viewport.focus`) | the same |
 
+  **The cursor stays put while the camera turns** (Alt + left drag, or right drag): it's hidden, and after each move `QtInputSource` puts it back where the button went down and measures the next move from there, so a long drag never stops at the screen's edge, and the cursor is where it was when you let go. Panning and 2D drags move with the cursor as before. `EditorCamera::turning()` says when; `ViewportController` calls `QtInputSource::holdCursor()` every frame with it. The hidden cursor is an override cursor, so a viewport's own cursor (the Rect tool's arrows) comes back by itself; losing focus gives it back too.
+
   Framing stands far enough back for the whole of what's framed to fit the view: a sphere of radius r fills a 60° lens at r / sin(30°) = 2 r, plus 10 %. A double-click in the Hierarchy frames that entity with everything under it (its meshes' boxes in world space, `GameWorld::boundsOf()`).
 - **The view-axis gizmo** (top-right corner of the editor viewport): the world's axes as the camera sees them, a coloured ball at each positive end (X red, Y green, Z blue) and a dim one at each negative end. Click a ball to look from that side (`viewport.viewFrom`): +X looks along −X at what the camera looks at, from as far away; ±Y look straight down or up (just short of it, at the rigs' pitch limit).
 
@@ -361,6 +363,7 @@ None is recorded in the undo history: they change how the scene is *viewed*, not
 The Renderer's rendering debug tools, for the **editor viewport only** (the game view keeps showing the game), in the **Debug** dock (a tab beside the Inspector and Scene settings):
 
 - **View**: a button per debug view, grouped as in Meow2Renderer (Geometry, Surface, Material, Lighting); the chosen one in red, and a line under the buttons on how to read it (overdraw's colours, the cascades'). **Position** has a dashed outline: a debug-only pass makes its texture from depth ([Renderer → Debug views](Renderer.md)).
+  **Bounced light** and **Light probes** show the light that surfaces pass on, alone and with the probes that hold it ([Bounced light](BouncedLight.md)).
   A **2D scene** offers only the views that say something about sprites and tilemaps: Sprites (a colour per entity), Textures, Overdraw, Normals, UV, Mip level, Base colour, Emission, Alpha, Lighting only, Bounced light and Lights per pixel ([2D lighting](Lights2D.md)). A view chosen in a 3D scene comes back with the next 3D scene. In a 3D scene with sprites, views about meshes leave the sprites out.
 - **Wireframe**: off, overlay (edges over the scene, sprites' and tiles' rectangles too), only (edges on black, hidden lines removed).
 - **Culling**: **Freeze** keeps culling with the camera's view of the moment, so you can fly away and see what was culled; **Show frustum** draws that frozen view volume in yellow (200 m long: the far plane is infinite).

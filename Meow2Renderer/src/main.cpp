@@ -496,6 +496,7 @@ int main(int argc, char** argv)
                                               .deferredShader = assetId("01a1b5e2-3c1c-8000-80a4-7b19d2e6c05d"),
                                               .shadowShader = assetId("01a1b5e2-3c1e-8000-80a4-7b19d2e6c05f"),
                                               .rayShadowShader = assetId("01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
+                                              .probeShader = assetId("01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
                                               .colorFormat = c_sceneFormat,
                                               .sky = sky.get(),
                                               .textures = {.compress = compressTextures,
@@ -992,6 +993,9 @@ int main(int argc, char** argv)
                 view->gpu().setLightShadows(
                     Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_shadowsSetting)); // the lamps' too
                 view->gpu().setRayShadows(sun.environment.rayTracedShadows);
+                view->gpu().setBouncedLight(sun.environment.bouncedLight, sun.environment.bounceIntensity);
+                view->gpu().setBouncedLightSettings(Meow2::Renderer::bouncedLightSettings(
+                    sun.environment.bounceQuality, sun.environment.bounceTracing));
                 // What the picture is drawn with: the slider, times what automatic exposure measured.
                 float exposure = sun.exposure;
                 const bool adapting =

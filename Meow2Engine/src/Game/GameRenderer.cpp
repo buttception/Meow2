@@ -480,6 +480,7 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
                                     .deferredShader = shaderId("01a1b5e2-3c1c-8000-80a4-7b19d2e6c05d"),
                                     .shadowShader = shaderId("01a1b5e2-3c1e-8000-80a4-7b19d2e6c05f"),
                                     .rayShadowShader = shaderId("01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
+                                    .probeShader = shaderId("01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
                                     .instanceCapacity = m_desc.instanceCapacity,
                                     .colorFormat = c_sceneFormat});
     if (!scene)
@@ -491,6 +492,8 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
     // 1024 per cascade: each view has its own maps (two maps a cascade), so two viewports at 2048 would take 256 MB.
     (*scene)->setShadows({.enabled = true, .cascades = {.count = 4, .resolution = 1024}});
     (*scene)->setRayShadows(m_rayShadows);
+    (*scene)->setBouncedLight(m_bouncedLight, m_bounceIntensity);
+    (*scene)->setBouncedLightSettings(m_bounceSettings);
     (*scene)->setLighting({.sunDirection = m_sunDirection,
                            .sunIntensity = m_sunIntensity,
                            .exposure = m_exposure,
@@ -543,6 +546,11 @@ void GameRenderer::setEnvironment(const Scene::Environment& environment)
     m_rayShadows = environment.rayTracedShadows;
     m_scene->setRayShadows(m_rayShadows);
     m_twoD = environment.mode == Scene::SceneMode::TwoD;
+    m_bouncedLight = environment.bouncedLight && !m_twoD; // 2D scenes have their own (LightOccluders2D.h)
+    m_bounceIntensity = std::isfinite(environment.bounceIntensity) ? std::max(environment.bounceIntensity, 0.0F) : 0.0F;
+    m_scene->setBouncedLight(m_bouncedLight, m_bounceIntensity);
+    m_bounceSettings = Renderer::bouncedLightSettings(environment.bounceQuality, environment.bounceTracing);
+    m_scene->setBouncedLightSettings(m_bounceSettings);
     m_background = environment.background;
     const bool adapt = environment.autoExposure && !m_twoD; // a 2D scene's colours are shown as they are
     if (adapt && !m_autoExposure)

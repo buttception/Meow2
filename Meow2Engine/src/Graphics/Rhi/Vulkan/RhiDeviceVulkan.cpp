@@ -390,8 +390,12 @@ Result<void> RhiDeviceVulkan::createDevice(const RhiDeviceDesc& desc)
     features.core.features.shaderStorageBufferArrayDynamicIndexing = VK_TRUE;
     features.core.features.shaderStorageImageArrayDynamicIndexing = VK_TRUE;
     // HLSL storage textures carry no format, so SPIR-V declares them "Unknown": this lets shaders write them anyway.
-    // (Reading them needs shaderStorageImageReadWithoutFormat; nothing does, so it isn't required.)
     features.core.features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+    // Reading them is asked for where the GPU can (bounced light does it).
+    VkPhysicalDeviceFeatures supported{};
+    vkGetPhysicalDeviceFeatures(m_physicalDevice, &supported);
+    features.core.features.shaderStorageImageReadWithoutFormat = supported.shaderStorageImageReadWithoutFormat;
+    m_adapter.storageReads = supported.shaderStorageImageReadWithoutFormat != VK_FALSE;
     features.v12.timelineSemaphore = VK_TRUE;
     features.v12.bufferDeviceAddress = VK_TRUE;
     features.v12.drawIndirectCount = VK_TRUE;

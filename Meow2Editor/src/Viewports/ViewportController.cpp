@@ -861,6 +861,8 @@ void ViewportController::tick(float deltaSeconds)
     m_camera.setViewportHeight(static_cast<float>(viewportHeight));
     // In the UI view the wheel and buttons are the page's: the camera stays where it was.
     m_camera.update(editorFocused && !m_uiView ? cameraInputFrom(m_deps.input) : Math::CameraInput{}, deltaSeconds);
+    // The cursor stays where the drag began while the camera turns (owner request), as in Unity and Unreal.
+    m_deps.inputSource.holdCursor(editorFocused && !m_uiView && m_camera.turning());
     // Painting a Tilemap first (a Tile palette tool is on and one is selected): a press on the map paints, and the
     // gizmo steps aside. A press off the map still selects. Alt is the camera's, as everywhere.
     TilePainter* const painter = m_deps.tilePainter;
