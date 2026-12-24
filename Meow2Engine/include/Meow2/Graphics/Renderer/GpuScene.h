@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <queue>
@@ -139,6 +140,9 @@ struct MeshData
     std::vector<std::uint32_t> meshletVertices{};  ///< Each meshlet's vertices: indices into `vertices`.
     std::vector<std::uint32_t> meshletTriangles{}; ///< Each meshlet's triangles: three 8-bit indices into its
                                                    ///< vertices, low byte first.
+    std::vector<Shader::VertexInfluences> influences{}; ///< Which joints move each vertex; empty without a skin.
+    /// @brief Each morph target's deltas, one per vertex; empty without any.
+    std::vector<std::vector<Shader::MorphDelta>> morphs{};
 };
 
 /// @brief One vertex before packing. Plain data.
@@ -219,6 +223,15 @@ struct InstanceDesc
     bool movable = false;       ///< Moves at runtime: casts into the sun's shadow every frame, not into its cache.
     bool selected =
         false; ///< Selected in the editor: drawn into the selection outline's mask (MEOW2_INSTANCE_SELECTED).
+    std::uint32_t pose = 0; ///< DeformedPose::version of a deformed mesh, so a new shape counts as a change; else 0.
+};
+
+/// @brief How to draw a deformed mesh as it was last posed, from GpuScene::setPose(). Plain data.
+struct DeformedPose
+{
+    Math::Mat4 world{};        ///< For InstanceDesc::world: the pose is already in world space, except for a scale and
+                               ///< a move.
+    std::uint32_t version = 0; ///< For InstanceDesc::pose: another number whenever the shape is another.
 };
 
 /// @brief Identifies one of a GpuScene's views (cameras drawn each frame), from GpuScene::addView().
@@ -306,6 +319,43 @@ public:
     ///             reorders the triangles).
     /// @return Its index, for Shader::InstanceData::mesh, or an error.
     [[nodiscard]] Result<std::uint32_t> addMesh(const MeshData& mesh);
+
+    /// @brief Gives one instance its own copy of a mesh's vertices, for setPose() to bend.
+    ///
+    /// Everything else (indices, meshlets, materials) is shared with the mesh. Copies given back are used again, so
+    /// spawning and removing the same model costs no new memory.
+    /// @param mesh A mesh from addMesh() with MeshData::influences or morphs.
+    /// @return The copy's index, for InstanceDesc::mesh, or an error (not such a mesh, too many, out of memory).
+    /// @post setPose() must be called before the next frame.
+    [[nodiscard]] Result<std::uint32_t> acquireDeformedMesh(std::uint32_t mesh);
+
+    /// @brief Gives a copy back. No instance may use it any more.
+    /// @param mesh From acquireDeformedMesh(); any other index is ignored.
+    void releaseDeformedMesh(std::uint32_t mesh);
+
+    /// @brief Poses a deformed mesh; the GPU bends its vertices at the next frame, and only when the pose is new.
+    /// @param mesh    From acquireDeformedMesh().
+    /// @param joints  One matrix per joint: rest position → world (row vectors; inverse bind matrix × the joint's world
+    ///                transform). For a mesh without influences, one: the entity's world transform.
+    /// @param weights Each morph target's weight; missing ones are 0.
+    /// @return What to draw it with. A pose with a value that isn't finite is ignored.
+    /// @pre `joints` isn't empty (asserted).
+    DeformedPose setPose(std::uint32_t mesh, std::span<const Math::Mat4> joints, std::span<const float> weights);
+
+    /// @brief Whether a mesh can be bent: it has influences or morph targets.
+    /// @param mesh From addMesh().
+    /// @return True if acquireDeformedMesh() takes it.
+    [[nodiscard]] bool deformable(std::uint32_t mesh) const
+    {
+        return m_deformSources.contains(mesh);
+    }
+
+    /// @brief How many meshes the last frame bent, for statistics and tests: 0 while every pose stands still.
+    /// @return The count.
+    [[nodiscard]] std::uint32_t deformedLastFrame() const
+    {
+        return m_lastDeformed;
+    }
 
     /// @brief Chooses the meshlet path or the indirect path for the next frames.
     /// @param on True for the meshlet path where the GPU has mesh shaders (the default); false for the indirect path.
@@ -863,6 +913,38 @@ private:
     /// @brief The most meshes a scene holds: the size of the buffers with a record per mesh.
     static constexpr std::uint32_t c_maxMeshes = 4096;
 
+    /// @brief What bending copies of a mesh needs.
+    struct DeformSource
+    {
+        std::vector<Math::Aabb> jointBounds{};   ///< Around the rest vertices each joint moves; empty extents below
+                                                 ///< zero: none.
+        std::vector<Math::Vec3> morphReach{};    ///< The furthest each target moves any vertex, per axis.
+        std::uint32_t influences = 0;            ///< Heap index of the influences, or 0.
+        std::uint32_t morphs = 0;                ///< Heap index of the morph deltas, or 0.
+        std::vector<std::uint32_t> freeCopies{}; ///< Given back by releaseDeformedMesh().
+    };
+
+    /// @brief One instance's copy of a mesh's vertices.
+    struct Deformed
+    {
+        std::uint32_t source = 0;      ///< The mesh it's a copy of.
+        Rhi::BufferHandle vertices{};  ///< This frame's vertices, then last frame's.
+        Rhi::BufferHandle positions{}; ///< Its positions for ray tracing; made when rays are first wanted.
+        Rhi::ResourceState state = Rhi::ResourceState::Undefined;          ///< Of `vertices`.
+        Rhi::ResourceState positionsState = Rhi::ResourceState::Undefined; ///< Of `positions`.
+        std::vector<Math::Mat4> joints{};                                  ///< The pose.
+        std::vector<float> weights{};                                      ///< Its morph weights.
+        DeformedPose pose{};                                               ///< What setPose() returned.
+        Math::Vec3 center{};                                               ///< The pose's box: its centre in the world.
+        float scale = 1.0F;                                                ///< DeformConstants::scale.
+        std::uint32_t framesLeft = 0;       ///< Frames that must still run csDeform: a new pose takes two, so that last
+                                            ///< frame's vertices catch up.
+        std::uint32_t positionsVersion = 0; ///< The pose `positions` holds.
+        std::uint32_t rayVersion = 0;       ///< The pose its acceleration structure was built from.
+        bool fresh = true;                  ///< Nothing posed yet: there's no last frame.
+        bool used = false;                  ///< Not given back.
+    };
+
     /// @brief A mesh's acceleration structure.
     struct RayMesh
     {
@@ -997,6 +1079,10 @@ private:
     /// @brief Makes the structures of the meshes that have none, and the buffers their builds read.
     /// @return The builds to record.
     [[nodiscard]] std::vector<std::function<void(Rhi::IRhiCommandList&)>> makeRayMeshes(Rhi::IRhiDevice& device);
+    /// @brief Makes a deformed copy's structure if it has none.
+    /// @return Its build when its pose is new, else an empty function.
+    [[nodiscard]] std::function<void(Rhi::IRhiCommandList&)>
+    makeDeformedRayMesh(Rhi::IRhiDevice& device, RayMesh& record, std::uint32_t mesh, Deformed& deformed);
     /// @brief Makes room for every instance in the scene's structure, per power of two.
     /// @return False when out of GPU memory.
     [[nodiscard]] bool ensureRayScene(Rhi::IRhiDevice& device);
@@ -1159,6 +1245,28 @@ private:
     /// @param index  Its place in the material buffer.
     void writeMaterial(Rhi::IRhiDevice& device, std::uint32_t index);
 
+    /// @brief The mesh whose triangles a mesh draws: itself, or a deformed copy's source.
+    [[nodiscard]] const MeshData& drawnMesh(std::uint32_t mesh) const
+    {
+        const auto deformed = m_deformed.find(mesh);
+        return m_meshes[deformed == m_deformed.end() ? mesh : deformed->second.source];
+    }
+
+    /// @brief Works out what a mesh that can bend needs (all but its heap indices).
+    static DeformSource makeDeformSource(const MeshData& mesh);
+
+    /// @brief Makes a deformed copy's vertex buffer and record on a device. Its source must be there already.
+    [[nodiscard]] Result<void> uploadDeformed(Rhi::IRhiDevice& device, std::uint32_t mesh, Deformed& deformed);
+
+    /// @brief Adds the pass that bends every mesh whose pose changed.
+    void addDeformPass(RenderGraph& graph, std::uint32_t frameSlot);
+
+    /// @brief Whether something traces rays through the scene's acceleration structure this frame.
+    [[nodiscard]] bool rayStructuresWanted() const;
+
+    /// @brief Writes a mesh's record where shaders read it.
+    void writeMeshDraw(Rhi::IRhiDevice& device, std::uint32_t mesh, const Shader::MeshDraw& draw);
+
     /// @brief Uploads one mesh and writes its record.
     /// @param device The device.
     /// @param mesh   The mesh, with its meshlets.
@@ -1220,7 +1328,16 @@ private:
 
     Rhi::BufferHandle m_meshBuffer;
     std::vector<Rhi::BufferHandle> m_meshResources; ///< Vertex and index buffers.
-    std::vector<MeshData> m_meshes;                 ///< CPU copies, for the next device.
+    std::vector<MeshData> m_meshes;                 ///< CPU copies, for the next device; a deformed copy's has only its
+                                                    ///< bounds (the unit cube).
+    std::vector<Shader::MeshDraw> m_meshDraws;      ///< As in m_meshBuffer.
+    std::unordered_map<std::uint32_t, DeformSource> m_deformSources; ///< By mesh; only those that can bend.
+    std::map<std::uint32_t, Deformed> m_deformed; ///< By mesh; in order, so every run records the same commands.
+    std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_deformInputs{}; ///< csDeform's input, per frame slot.
+    std::array<std::uint64_t, Rhi::c_maxFramesInFlight> m_deformCapacity{};   ///< Bytes each has room for.
+    std::optional<PipelineId> m_deformPipeline;                               ///< csDeform.
+    std::uint32_t m_poseVersions = 0;                                         ///< The last DeformedPose::version.
+    std::uint32_t m_lastDeformed = 0;                                         ///< deformedLastFrame().
 
     /// @brief A texture, its levels kept for the next device, and its upload until the GPU has done it.
     struct TextureRecord

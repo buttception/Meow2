@@ -13,6 +13,11 @@ stage = "compute"
 name = "csScatter"
 stage = "compute"
 
+# Skinning and morph targets (Deform.hlsli): writes the vertices of meshes that bend, before anything reads them.
+[[entry]]
+name = "csDeform"
+stage = "compute"
+
 # Marks the point and spot lights that touch each screen tile.
 [[entry]]
 name = "csCullLights"

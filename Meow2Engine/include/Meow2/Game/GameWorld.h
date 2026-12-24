@@ -5,6 +5,8 @@
 /// draw, and opening,
 ///        saving and starting scenes.
 
+#include <Meow2/Animation/AnimationLibrary.h>
+#include <Meow2/Animation/AnimationSystem.h>
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Assets/SceneFile.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
@@ -12,6 +14,7 @@
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
 #include <Meow2/Game/LightOccluders2D.h>
+#include <Meow2/Game/MeshPoser.h>
 #include <Meow2/GameUi/UiDraw.h>
 #include <Meow2/GameUi/UiLayout.h>
 #include <Meow2/GameUi/UiWidgets.h>
@@ -303,6 +306,11 @@ public:
     /// @return The meshes.
     [[nodiscard]] std::vector<std::pair<AssetId, std::string>> meshNames() const;
 
+    /// @brief Every animation in the project's models, for the Inspector's drop-down and agents.
+    /// @return Their IDs and names ("Fox: Walk"), sorted by name. A model's animations are known once it has been
+    ///         added to a scene or scanned with a `.meta` that lists them.
+    [[nodiscard]] std::vector<std::pair<AssetId, std::string>> animationNames() const;
+
     /// @brief A material slot of a mesh: the model's material it was made with (Unreal's material slots). Plain data.
     struct MaterialSlot
     {
@@ -428,12 +436,28 @@ public:
         return m_uiInteraction.states();
     }
 
+    /// @brief Advances the scene's Animators and poses their entities. Only for a running game: while editing, meshes
+    ///        bend with their joints but nothing plays.
+    /// @param seconds Since the last call.
+    void updateAnimations(float seconds)
+    {
+        m_animations->update(seconds);
+    }
+
+    /// @brief The animations and skins of the models loaded so far.
+    /// @return The library.
+    [[nodiscard]] const Animation::AnimationLibrary& animationLibrary() const
+    {
+        return m_animationLibrary;
+    }
+
 private:
     /// @brief A scene with the registry's components and a hierarchy, ready to fill.
     struct Fresh
     {
         std::unique_ptr<Scene::Scene> scene;
         std::unique_ptr<Scene::TransformHierarchy> hierarchy;
+        std::unique_ptr<Animation::AnimationSystem> animations;
     };
 
     [[nodiscard]] Fresh makeScene() const;
@@ -454,6 +478,9 @@ private:
     /// @brief Makes `fresh` the current scene; its meshes start empty.
     void adopt(Fresh fresh);
 
+    /// @brief The animations the scene's Animators name that no loaded model has.
+    [[nodiscard]] std::vector<AssetId> missingAnimations() const;
+
     /// @brief Starts watching a model's folder for reloadChangedModels(); once per model.
     /// @param source  The model's virtual path (a folder mount, so it has a native path).
     /// @param meshIds Its stable mesh IDs.
@@ -473,6 +500,9 @@ private:
     GameWorldDeps m_deps;
     std::unique_ptr<Scene::Scene> m_scene;                                  ///< Behind a pointer: Scene can't move.
     std::unique_ptr<Scene::TransformHierarchy> m_hierarchy;                 ///< Likewise; destroyed before the scene.
+    Animation::AnimationLibrary m_animationLibrary;                         ///< animationLibrary().
+    std::unique_ptr<Animation::AnimationSystem> m_animations;               ///< The scene's; destroyed before it.
+    std::unique_ptr<MeshPoser> m_poser;                                     ///< Bends meshes in m_materialGpu.
     Renderer::RenderMeshes m_meshes;                                        ///< Mesh AssetId → GPU mesh and material.
     std::unordered_map<AssetId, std::string> m_meshNames;                   ///< meshName().
     std::unordered_map<AssetId, std::vector<MaterialSlot>> m_materialSlots; ///< materialSlots().
@@ -504,7 +534,7 @@ private:
     std::vector<std::uint32_t> m_selectedSprites;              ///< selectedSprites().
     Renderer::SpriteList m_sprites;                            ///< sprites().
     Renderer::SpriteGatherer m_spriteGatherer;                 ///< Fills m_sprites, tilemaps built only when changed.
-    std::unordered_set<AssetId> m_triedMeshes;                 ///< Meshes loadMissingModels() needn't look at again.
+    std::unordered_set<AssetId> m_triedMeshes; ///< Meshes and animations loadMissingModels() needn't look at again.
     std::unordered_set<AssetId> m_failedSpriteTextures; ///< Sprite textures that can't be loaded (reported once).
     std::chrono::steady_clock::time_point m_spriteClock = std::chrono::steady_clock::now(); ///< Animations' start.
     Math::Sphere m_bounds{.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};

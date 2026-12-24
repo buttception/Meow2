@@ -7,6 +7,7 @@
 /// it can't open, it says why and shows an empty window. `player.render = false` (or the offscreen video driver)
 /// runs the game without drawing (smoke tests).
 
+#include <Meow2/Animation/AnimationComponents.h>
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Audio/AudioComponents.h>
 #include <Meow2/Audio/AudioSystem.h>
@@ -178,6 +179,7 @@ int main(int argc, char** argv)
     Meow2::Physics2D::registerPhysics2DComponents(components);
     Meow2::Scripting::registerScriptComponents(components);
     Meow2::Audio::registerAudioComponents(components);
+    Meow2::Animation::registerAnimationComponents(components);
     Meow2::GameUi::registerUiComponents(components);
     std::optional<Meow2::Packaging::OpenedGame> game;
     {

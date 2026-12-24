@@ -204,4 +204,47 @@ TEST(MeshProcessing, EmptyMeshHasNoMeshlets)
     EXPECT_TRUE(mesh.meshlets.empty());
     EXPECT_EQ(vertexCacheMissRatio(mesh), 0.0F);
 }
+
+// Joints, weights and morph deltas move with their vertex, and two vertices that only differ in them stay two.
+TEST(MeshProcessing, OptimizeKeepsInfluencesAndMorphsWithTheirVertices)
+{
+    MeshData mesh = scrambledGrid(8);
+    mesh.morphs.resize(2);
+    const auto tagOf = [](const MeshData& of, std::uint32_t vertex)
+    {
+        return of.vertices[vertex].xy ^ 0x5A5A5A5AU;
+    };
+    for (std::uint32_t i = 0; i < mesh.vertices.size(); ++i)
+    {
+        mesh.influences.push_back({.joints01 = tagOf(mesh, i), .joints23 = 0, .weights01 = 0xFFFFU, .weights23 = 0});
+        mesh.morphs[0].emplace_back().normalXy = tagOf(mesh, i);
+        mesh.morphs[1].emplace_back().tangentYz = tagOf(mesh, i);
+    }
+    // One corner follows another joint than its twins do.
+    std::uint32_t odd = 0;
+    while (std::count_if(mesh.vertices.begin(), mesh.vertices.end(), [&](const Shader::PackedVertex& other)
+                         { return contents(other) == contents(mesh.vertices[odd]); }) < 2)
+    {
+        ++odd;
+    }
+    mesh.influences[odd].joints23 = 7;
+    const std::vector<TriangleKey> before = triangleKeys(mesh);
+
+    optimizeMesh(mesh);
+
+    EXPECT_EQ(triangleKeys(mesh), before);
+    EXPECT_EQ(mesh.vertices.size(), std::size_t{9 * 9 + 1});
+    ASSERT_EQ(mesh.influences.size(), mesh.vertices.size());
+    ASSERT_EQ(mesh.morphs[0].size(), mesh.vertices.size());
+    ASSERT_EQ(mesh.morphs[1].size(), mesh.vertices.size());
+    std::size_t odds = 0;
+    for (std::uint32_t i = 0; i < mesh.vertices.size(); ++i)
+    {
+        EXPECT_EQ(mesh.influences[i].joints01, tagOf(mesh, i));
+        EXPECT_EQ(mesh.morphs[0][i].normalXy, tagOf(mesh, i));
+        EXPECT_EQ(mesh.morphs[1][i].tangentYz, tagOf(mesh, i));
+        odds += mesh.influences[i].joints23 == 7 ? 1U : 0U;
+    }
+    EXPECT_EQ(odds, 1U);
+}
 } // namespace Meow2::Renderer

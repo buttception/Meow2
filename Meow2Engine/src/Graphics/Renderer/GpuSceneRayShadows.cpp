@@ -101,6 +101,11 @@ bool GpuScene::raysWanted() const
            m_liveInstances > 0 && rayShadowsSupported();
 }
 
+bool GpuScene::rayStructuresWanted() const
+{
+    return raysWanted() || (probesWanted() && !bouncedLightTracesVoxels());
+}
+
 // ---- The scene's structures -----------------------------------------------------------------------------------------
 
 std::vector<std::function<void(Rhi::IRhiCommandList&)>> GpuScene::makeRayMeshes(Rhi::IRhiDevice& device)
@@ -111,6 +116,14 @@ std::vector<std::function<void(Rhi::IRhiCommandList&)>> GpuScene::makeRayMeshes(
     {
         RayMesh& record = m_rayMeshes[mesh];
         const MeshData& data = m_meshes[mesh];
+        if (const auto deformed = m_deformed.find(static_cast<std::uint32_t>(mesh)); deformed != m_deformed.end())
+        {
+            if (auto build = makeDeformedRayMesh(device, record, deformed->first, deformed->second))
+            {
+                builds.push_back(std::move(build));
+            }
+            continue;
+        }
         if (record.tried)
         {
             continue;
@@ -161,6 +174,46 @@ std::vector<std::function<void(Rhi::IRhiCommandList&)>> GpuScene::makeRayMeshes(
     return builds;
 }
 
+std::function<void(Rhi::IRhiCommandList&)> GpuScene::makeDeformedRayMesh(Rhi::IRhiDevice& device, RayMesh& record,
+                                                                         std::uint32_t mesh, Deformed& deformed)
+{
+    // csDeform wrote this pose's positions earlier in the frame. Built again for every new pose the ray scene sees.
+    if (!m_raySceneStale || !deformed.used || !deformed.positions.isSet() ||
+        deformed.positionsVersion != deformed.pose.version || deformed.rayVersion == deformed.pose.version)
+    {
+        return {};
+    }
+    if (!record.tried)
+    {
+        record.tried = true;
+        const MeshData& data = m_meshes[deformed.source];
+        Result<Rhi::AccelerationStructureHandle> made =
+            device.createAccelerationStructure({.kind = Rhi::AccelerationStructureKind::Mesh,
+                                                .vertexCount = static_cast<std::uint32_t>(data.vertices.size()),
+                                                .indexCount = static_cast<std::uint32_t>(data.indices.size()),
+                                                .dynamic = true,
+                                                .tag = Memory::MemTag::Renderer,
+                                                .name = std::format("Ray mesh {} (deformed)", mesh)});
+        record.structure = made ? *made : Rhi::AccelerationStructureHandle{};
+    }
+    if (!record.structure.isSet())
+    {
+        return {}; // out of GPU memory: it casts no ray-traced shadow
+    }
+    const bool again = deformed.rayVersion != 0;
+    deformed.rayVersion = deformed.pose.version;
+    return [structure = record.structure, buffer = device.accelerationStructureBuffer(record.structure),
+            positions = deformed.positions, indices = m_indexBuffers[mesh], again](Rhi::IRhiCommandList& list)
+    {
+        if (again) // earlier frames may still trace it
+        {
+            list.barrier(buffer, Rhi::ResourceState::AccelerationRead, Rhi::ResourceState::AccelerationWrite);
+        }
+        list.buildMeshStructure(structure, positions, indices);
+        list.barrier(buffer, Rhi::ResourceState::AccelerationWrite, Rhi::ResourceState::AccelerationRead);
+    };
+}
+
 bool GpuScene::ensureRayScene(Rhi::IRhiDevice& device)
 {
     const auto needed = static_cast<std::uint32_t>(m_instances.size());
@@ -202,7 +255,7 @@ void GpuScene::addRayScenePasses(RenderGraph& graph, std::uint32_t frameSlot, bo
     // Noted even while nothing is traced, so switching rays on later finds the scene as it is.
     m_raySceneStale = m_raySceneStale || changed || m_rayMaterials != m_materialRevision ||
                       m_rayMaterialCount != m_materials.size() || m_rayMeshes.size() != m_meshes.size();
-    if (!raysWanted() && !(probesWanted() && !bouncedLightTracesVoxels()))
+    if (!rayStructuresWanted())
     {
         return;
     }
@@ -295,6 +348,14 @@ void GpuScene::destroyRayScene(Rhi::IRhiDevice& device)
         device.destroy(mesh.structure);
     }
     m_rayMeshes.clear();
+    for (auto& [mesh, deformed] : m_deformed)
+    {
+        device.destroy(deformed.positions);
+        deformed.positions = {};
+        deformed.positionsState = Rhi::ResourceState::Undefined;
+        deformed.positionsVersion = 0;
+        deformed.rayVersion = 0;
+    }
     device.destroy(m_rayScene);
     m_rayScene = {};
     m_raySceneBuffer = {};

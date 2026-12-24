@@ -2,9 +2,12 @@
 /// @brief The GPU-driven path on a real GPU (`MEOW2_GPU_TESTS=ON`): compute culling, indirect drawing, vertex pulling,
 ///        reversed-Z depth, and the render graph recording on jobs.
 
+#include "Assets/SkinnedBar.h"
 #include "Assets/TestFiles.h"
 #include "Graphics/Rhi/RhiTestBackend.h"
 
+#include <Meow2/Animation/AnimationLibrary.h>
+#include <Meow2/Animation/AnimationSystem.h>
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Assets/Material/MaterialFile.h>
 #include <Meow2/Assets/SceneFile.h>
@@ -14,6 +17,7 @@
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/Game/MeshPoser.h>
 #include <Meow2/Graphics/Renderer/FrameResources.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/MaterialLibrary.h>
@@ -126,7 +130,12 @@ protected:
         // The camera looks along +Z from the origin, so the sun is put behind it, lighting what it sees.
         m_scene->setLighting({.sunDirection = {0.4F, 0.8F, -0.6F}});
         ASSERT_TRUE(m_scene->addMesh(makeCube()));
+        makeTarget();
+    }
 
+    /// @brief Makes the images the scene is drawn into.
+    void makeTarget()
+    {
         Result<std::unique_ptr<OffscreenTarget>> target = OffscreenTarget::create(m_render->device(), m_size, m_size);
         ASSERT_TRUE(target) << target.error().message;
         m_target = std::move(*target);
@@ -264,6 +273,30 @@ protected:
         m_render->device().destroy(*readback);
         m_lastCounts = counts;
         return counts[0] + counts[1] + counts[2];
+    }
+
+    /// @brief The G-buffer's motion vector in the middle of the last deferred frame.
+    [[nodiscard]] Math::Vec2 motionAtCentre()
+    {
+        Rhi::IRhiDevice& device = m_render->device();
+        const Rhi::TextureHandle motion = m_scene->gBuffer()[4];
+        Result<Rhi::BufferHandle> readback =
+            device.createBuffer({.size = std::uint64_t{c_size} * c_size * 4, .memory = Rhi::RhiMemory::Readback});
+        EXPECT_TRUE(readback);
+        EXPECT_TRUE(device.beginFrame());
+        Result<Rhi::IRhiCommandList*> list = device.commandList(0);
+        EXPECT_TRUE(list);
+        (*list)->barrier(motion, Rhi::ResourceState::ShaderRead, Rhi::ResourceState::CopySource);
+        (*list)->copyTextureToBuffer(motion, *readback);
+        (*list)->barrier(motion, Rhi::ResourceState::CopySource, Rhi::ResourceState::ShaderRead);
+        (*list)->barrier(*readback, Rhi::ResourceState::CopyTarget, Rhi::ResourceState::HostRead);
+        EXPECT_TRUE(device.endFrame(std::vector<Rhi::IRhiCommandList*>{*list}));
+        device.waitIdle();
+        std::array<std::uint16_t, 2> half{};
+        std::memcpy(half.data(),
+                    device.mappedMemory(*readback).data() + (std::size_t{c_size / 2} * c_size + c_size / 2) * 4, 4);
+        device.destroy(*readback);
+        return Math::Vec2{Math::fromHalf(half[0]), Math::fromHalf(half[1])};
     }
 
     /// @brief The target's pixels after the last runFrame(), RGBA8.
@@ -1040,12 +1073,12 @@ InstanceDesc placed(const Math::Vec3& position, const Math::Vec3& scale, bool mo
 /// @brief The camera the shadow tests use: at the origin, looking ahead and down at the ground.
 const Math::Quat c_lookingDown = Math::lookRotation({0.0F, -0.45F, 1.0F});
 
-/// @brief The pixel a world point lands on, for that camera.
-std::array<std::uint32_t, 2> pixelOf(const Math::Vec3& world, std::uint32_t size = c_size)
+/// @brief The pixel a world point lands on, for that camera, or for one looking straight ahead.
+std::array<std::uint32_t, 2> pixelOf(const Math::Vec3& world, std::uint32_t size = c_size, bool down = true)
 {
     using namespace DirectX;
     Math::Transform camera;
-    camera.rotation = c_lookingDown;
+    camera.rotation = down ? c_lookingDown : Math::Quat{};
     const Math::CameraMatrices matrices = Math::cameraMatrices(camera, Math::CameraLens{}, 1.0F);
     const XMVECTOR clip =
         XMVector4Transform(XMVectorSetW(Math::load(world), 1.0F), Math::load(matrices.viewProjection));
@@ -2701,28 +2734,6 @@ TEST_F(GpuSceneTest, MotionVectorsFollowTheInstance)
     Math::Frustum frustum;
     m_scene->setInstances(std::vector{instanceAt({0.0F, 0.0F, 3.0F})});
     static_cast<void>(runFrame(frustum));
-    const auto motionAtCentre = [this]
-    {
-        Rhi::IRhiDevice& device = m_render->device();
-        const Rhi::TextureHandle motion = m_scene->gBuffer()[4];
-        Result<Rhi::BufferHandle> readback =
-            device.createBuffer({.size = std::uint64_t{c_size} * c_size * 4, .memory = Rhi::RhiMemory::Readback});
-        EXPECT_TRUE(readback);
-        EXPECT_TRUE(device.beginFrame());
-        Result<Rhi::IRhiCommandList*> list = device.commandList(0);
-        EXPECT_TRUE(list);
-        (*list)->barrier(motion, Rhi::ResourceState::ShaderRead, Rhi::ResourceState::CopySource);
-        (*list)->copyTextureToBuffer(motion, *readback);
-        (*list)->barrier(motion, Rhi::ResourceState::CopySource, Rhi::ResourceState::ShaderRead);
-        (*list)->barrier(*readback, Rhi::ResourceState::CopyTarget, Rhi::ResourceState::HostRead);
-        EXPECT_TRUE(device.endFrame(std::vector<Rhi::IRhiCommandList*>{*list}));
-        device.waitIdle();
-        std::array<std::uint16_t, 2> half{};
-        std::memcpy(half.data(),
-                    device.mappedMemory(*readback).data() + (std::size_t{c_size / 2} * c_size + c_size / 2) * 4, 4);
-        device.destroy(*readback);
-        return Math::Vec2{Math::fromHalf(half[0]), Math::fromHalf(half[1])};
-    };
     EXPECT_NEAR(motionAtCentre().x, 0.0F, 1e-3F) << "the first frame has nothing to compare with";
 
     m_scene->setInstances(std::vector{instanceAt({0.25F, 0.1F, 3.0F})});
@@ -3217,5 +3228,322 @@ TEST_F(GpuSceneTest, MaterialOverridesApply)
     EXPECT_GT(green[1], green[0]);
     EXPECT_GT(green[1], green[2]);
     fs::remove_all(folder, ignored);
+}
+namespace
+{
+/// @brief The cube with one joint that moves all of it, and a morph target that doubles its width.
+MeshData jointedCube()
+{
+    MeshData mesh = makeCube();
+    for (const Shader::PackedVertex& vertex : mesh.vertices)
+    {
+        mesh.influences.push_back({.joints01 = 0, .joints23 = 0, .weights01 = 0xFFFFU, .weights23 = 0});
+        const bool right = (vertex.xy & 0xFFFFU) > 0x8000U;
+        if (mesh.morphs.empty())
+        {
+            mesh.morphs.emplace_back();
+        }
+        mesh.morphs[0].emplace_back().x = right ? 0.5F : -0.5F;
+    }
+    return mesh;
+}
+
+/// @brief How many pixels differ by more than a few steps in a channel.
+std::size_t differentPixels(std::span<const std::uint8_t> a, std::span<const std::uint8_t> b)
+{
+    std::size_t count = 0;
+    for (std::size_t i = 0; i + 3 < a.size(); i += 4)
+    {
+        bool differs = false;
+        for (std::size_t channel = 0; channel < 3; ++channel)
+        {
+            differs = differs || std::abs(int{a[i + channel]} - int{b[i + channel]}) > 6;
+        }
+        count += differs ? 1U : 0U;
+    }
+    return count;
+}
+
+/// @brief Bent meshes: what a pose draws must be what the same transform draws on a mesh that isn't bent.
+class DeformedMeshTest : public RayShadowTest
+{
+protected:
+    /// @brief Adds the jointed cube and a copy of it.
+    void addJointed()
+    {
+        const Result<std::uint32_t> mesh = m_scene->addMesh(jointedCube());
+        ASSERT_TRUE(mesh) << mesh.error().message;
+        ASSERT_TRUE(m_scene->deformable(*mesh));
+        const Result<std::uint32_t> copy = m_scene->acquireDeformedMesh(*mesh);
+        ASSERT_TRUE(copy) << copy.error().message;
+        m_copy = *copy;
+    }
+
+    /// @brief An instance of the copy, posed by one joint.
+    InstanceDesc posed(const Math::Mat4& joint, float wide = 0.0F)
+    {
+        const DeformedPose pose =
+            m_scene->setPose(m_copy, std::span<const Math::Mat4>{&joint, 1}, std::span<const float>{&wide, 1});
+        InstanceDesc instance{};
+        instance.world = pose.world;
+        instance.mesh = m_copy;
+        instance.material = 1;
+        instance.movable = true;
+        instance.pose = pose.version;
+        return instance;
+    }
+
+    std::uint32_t m_copy = 0; ///< From acquireDeformedMesh().
+};
+
+/// @brief A turned, stretched cube ahead of the camera.
+InstanceDesc turned(const Math::Vec3& position, const Math::Vec3& scale)
+{
+    Math::Transform transform;
+    transform.position = position;
+    transform.rotation = Math::fromEuler({0.4F, 0.6F, 0.3F});
+    transform.scale = scale;
+    InstanceDesc instance{};
+    instance.world = Math::toMat4(transform);
+    instance.material = 1;
+    instance.movable = true;
+    return instance;
+}
+} // namespace
+
+// A joint's transform, a mirrored one too, and a morph draw what the same transform draws on the rigid cube, in every
+// way there is to draw it.
+TEST_F(DeformedMeshTest, LooksLikeTheRigidMesh)
+{
+    m_withDeferred = true;
+    makeScene(1);
+    addJointed();
+    if (HasFatalFailure())
+    {
+        return;
+    }
+    Math::Frustum frustum;
+    for (const bool deferred : {false, true})
+    {
+        m_scene->setDeferred(deferred);
+        for (const bool meshlets : {false, true})
+        {
+            m_scene->setMeshlets(meshlets);
+            for (const auto& [scale, wide] : {std::pair{Math::Vec3{1.0F, 1.0F, 1.0F}, 0.0F},
+                                              {Math::Vec3{0.7F, 1.3F, 1.0F}, 0.0F},
+                                              {Math::Vec3{-1.0F, 1.0F, 1.0F}, 0.0F},
+                                              {Math::Vec3{0.6F, 1.0F, 1.0F}, 1.0F}})
+            {
+                SCOPED_TRACE(
+                    std::format("deferred {} meshlets {} scale {} morph {}", deferred, meshlets, scale.x, wide));
+                const Math::Vec3 place{0.3F, 0.2F, 3.0F};
+                m_scene->setInstances(std::vector{turned(place, {scale.x * (1.0F + wide), scale.y, scale.z})});
+                static_cast<void>(runFrame(frustum));
+                const std::vector<std::uint8_t> rigid = image();
+                m_scene->setInstances(std::vector{posed(turned(place, scale).world, wide)});
+                static_cast<void>(runFrame(frustum));
+                EXPECT_LE(differentPixels(rigid, image()), 12U) << "of 4096; edges may round differently";
+            }
+        }
+    }
+}
+
+TEST_F(DeformedMeshTest, OnlyNewPosesAreBent)
+{
+    makeScene(1);
+    addJointed();
+    if (HasFatalFailure())
+    {
+        return;
+    }
+    Math::Frustum frustum;
+    const Math::Mat4 joint = instanceAt({0.0F, 0.0F, 3.0F}).world;
+    for (int frame = 0; frame < 4; ++frame)
+    {
+        m_scene->setInstances(std::vector{posed(joint)});
+        static_cast<void>(runFrame(frustum));
+        EXPECT_EQ(m_scene->deformedLastFrame(), frame < 2 ? 1U : 0U)
+            << "frame " << frame << ": the second catches last frame's vertices up";
+    }
+    m_scene->setInstances(std::vector{posed(instanceAt({0.1F, 0.0F, 3.0F}).world)});
+    static_cast<void>(runFrame(frustum));
+    EXPECT_EQ(m_scene->deformedLastFrame(), 1U);
+}
+
+TEST_F(DeformedMeshTest, CopiesAreUsedAgain)
+{
+    makeScene(1);
+    addJointed();
+    if (HasFatalFailure())
+    {
+        return;
+    }
+    const Result<std::uint32_t> rigid = m_scene->acquireDeformedMesh(0);
+    EXPECT_FALSE(rigid) << "the plain cube can't bend";
+    const std::uint32_t first = m_copy;
+    m_scene->releaseDeformedMesh(first);
+    m_scene->releaseDeformedMesh(first); // twice does no harm
+    const Result<std::uint32_t> again = m_scene->acquireDeformedMesh(first - 1);
+    ASSERT_TRUE(again) << again.error().message;
+    EXPECT_EQ(*again, first);
+    const Result<std::uint32_t> second = m_scene->acquireDeformedMesh(first - 1);
+    ASSERT_TRUE(second) << second.error().message;
+    EXPECT_NE(*second, first);
+}
+
+// The motion vectors follow the pose, and stop with it.
+TEST_F(DeformedMeshTest, MotionFollowsThePose)
+{
+    m_withDeferred = true;
+    makeScene(1);
+    addJointed();
+    if (HasFatalFailure())
+    {
+        return;
+    }
+    m_scene->setDeferred(true);
+    Math::Frustum frustum;
+    const auto frameAt = [&](const Math::Vec3& position)
+    {
+        m_scene->setInstances(std::vector{posed(instanceAt(position).world)});
+        static_cast<void>(runFrame(frustum));
+        return motionAtCentre();
+    };
+    static_cast<void>(frameAt({0.0F, 0.0F, 3.0F}));
+    EXPECT_NEAR(frameAt({0.0F, 0.0F, 3.0F}).x, 0.0F, 1e-3F);
+    const Math::Mat4 projection = Math::cameraMatrices(Math::Transform{}, Math::CameraLens{}, 1.0F).projection;
+    const Math::Vec2 moved = frameAt({0.25F, 0.1F, 3.0F});
+    EXPECT_NEAR(moved.x, projection._11 * 0.25F / 2.5F, 2e-3F);
+    EXPECT_NEAR(moved.y, projection._22 * 0.1F / 2.5F, 2e-3F);
+    const Math::Vec2 still = frameAt({0.25F, 0.1F, 3.0F});
+    EXPECT_NEAR(still.x, 0.0F, 1e-3F);
+    EXPECT_NEAR(still.y, 0.0F, 1e-3F);
+}
+
+// Shadow maps and rays both see the mesh where it's bent to, and no longer where it was.
+TEST_F(DeformedMeshTest, ShadowsFollowThePose)
+{
+    makeRayScene(2);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    addJointed();
+    const Math::Vec3 left{-1.5F, c_groundTop, 5.6F};
+    const Math::Vec3 right{1.5F, c_groundTop, 5.6F};
+    for (const bool rays : {false, true})
+    {
+        SCOPED_TRACE(rays ? "rays" : "maps");
+        m_scene->setRayShadows(rays);
+        m_scene->setInstances(std::vector{ground(), posed(instanceAt({-1.5F, 0.0F, 6.0F}).world)});
+        runFrames(8);
+        const int dark = brightnessAt(left);
+        const int lit = brightnessAt(right);
+        ASSERT_LT(dark * 10, lit * 7);
+        m_scene->setInstances(std::vector{ground(), posed(instanceAt({1.5F, 0.0F, 6.0F}).world)});
+        runFrames(3);
+        EXPECT_NEAR(brightnessAt(left), lit, 12);
+        EXPECT_NEAR(brightnessAt(right), dark, 12);
+    }
+}
+
+// After a backend switch the same pose is drawn, without being set again.
+TEST_F(DeformedMeshTest, SurvivesANewDevice)
+{
+    makeScene(1);
+    addJointed();
+    if (HasFatalFailure())
+    {
+        return;
+    }
+    Math::Frustum frustum;
+    m_scene->setInstances(std::vector{posed(turned({0.2F, 0.0F, 3.0F}, {1.0F, 1.0F, 1.0F}).world, 0.5F)});
+    static_cast<void>(runFrame(frustum));
+    const std::vector<std::uint8_t> before = image();
+    m_render->device().waitIdle();
+    m_target.reset();
+    m_render->device().destroy(m_depth);
+    m_depth = {};
+    const Result<void> swapped = m_render->swapTo(Rhi::c_testBackend);
+    ASSERT_TRUE(swapped) << swapped.error().message;
+    makeTarget();
+    static_cast<void>(runFrame(frustum));
+    EXPECT_EQ(differentPixels(before, image()), 0U);
+    EXPECT_GT(differentPixels(before, std::vector<std::uint8_t>(before.size())), 200U) << "something is drawn";
+}
+
+// The whole way from a file: a bar whose upper half an animation turns to the right.
+TEST_F(DeformedMeshTest, AnimatedModelBends)
+{
+    namespace fs = std::filesystem;
+    const fs::path folder =
+        fs::temp_directory_path() / std::format("meow2-bar-{}-{}", c_configName, static_cast<int>(Rhi::c_testBackend));
+    std::error_code ignored;
+    fs::create_directories(folder, ignored);
+    ASSERT_TRUE(m_files.mountDirectory("project", folder, FileSystem::MountAccess::ReadWrite).has_value());
+    ASSERT_TRUE(m_files.writeText("project/Bar.gltf", Assets::Testing::skinnedBarGltf()).has_value());
+    makeScene(4);
+    const Result<Assets::ImportedModel> model = Assets::importGltf(m_files, "project/Bar.gltf", m_log);
+    ASSERT_TRUE(model) << model.error().message;
+    RenderMeshes meshes;
+    const Result<std::vector<AssetId>> meshIds = uploadModel(*m_scene, *model, m_ids, meshes, m_log);
+    ASSERT_TRUE(meshIds) << meshIds.error().message;
+    const std::vector<AssetId> clips{m_ids.next<IdKind::Asset>(), m_ids.next<IdKind::Asset>()};
+
+    Scene::Scene world{m_ids, Memory::globalTracker()};
+    Scene::TransformHierarchy hierarchy{world, m_jobs};
+    Animation::AnimationLibrary library;
+    library.addModel(*model, *meshIds, clips);
+    Animation::AnimationSystem animations{world, hierarchy, library};
+    Game::MeshPoser poser{*m_scene, m_log};
+    Math::Transform place;
+    place.position = {0.0F, -1.0F, 4.0F};
+    const entt::entity root = world.create();
+    hierarchy.add(root, place);
+    const std::vector<entt::entity> nodes = instantiateModel(world, hierarchy, *model, *meshIds, root);
+    Animation::addModelAnimation(world, *model, nodes, root, clips);
+    ASSERT_TRUE(world.registry().all_of<Animation::Animator>(root));
+    world.registry().get<Animation::Animator>(root).loop = false;
+
+    Math::Frustum frustum;
+    const auto frame = [&](float seconds)
+    {
+        animations.update(seconds);
+        hierarchy.update();
+        poser.update(world, animations, library, meshes);
+        std::vector<InstanceDesc> instances;
+        const std::optional<Math::Aabb> box = gatherInstances(world, meshes, instances, nullptr, {}, poser.lookup());
+        EXPECT_TRUE(box);
+        EXPECT_EQ(instances.size(), 1U);
+        m_scene->setInstances(instances);
+        static_cast<void>(runFrame(frustum));
+        return box.value_or(Math::Aabb{});
+    };
+    const auto lit = [this](const Math::Vec3& at)
+    {
+        const auto pixel = pixelOf(at, m_size, false);
+        const auto colour = pixelAt(pixel[0], pixel[1]);
+        return colour[0] + colour[1] + colour[2] > 30;
+    };
+    const Math::Aabb straight = frame(0.0F);
+    EXPECT_NEAR(straight.center.x, 0.0F, 0.3F) << "the node's own 5 m to the side don't count for a skin";
+    EXPECT_TRUE(lit({0.0F, 0.7F, 3.75F})) << "the top";
+    EXPECT_FALSE(lit({0.8F, 0.0F, 3.75F}));
+
+    const Math::Aabb bent = frame(1.0F);
+    EXPECT_GT(bent.center.x + bent.extents.x, 0.9F);
+    EXPECT_FALSE(lit({0.0F, 0.8F, 3.75F})) << "the top has turned away";
+    EXPECT_TRUE(lit({0.8F, 0.0F, 3.75F})) << "to the right";
+
+    // Without its entity the copy is given back, and the next model gets it.
+    const std::uint32_t source = meshes.find((*meshIds)[0])[0].mesh;
+    const std::optional<PosedPart> part = poser.find(nodes[0], source);
+    ASSERT_TRUE(part);
+    world.destroy(nodes[0]);
+    poser.update(world, animations, library, meshes);
+    EXPECT_FALSE(poser.find(nodes[0], source));
+    const Result<std::uint32_t> next = m_scene->acquireDeformedMesh(source);
+    ASSERT_TRUE(next);
+    EXPECT_EQ(*next, part->mesh);
 }
 } // namespace Meow2::Renderer

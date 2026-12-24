@@ -6,6 +6,7 @@
 #include "Meow2/Core/Assert.h"
 #include "Meow2/Graphics/Renderer/MeshProcessing.h"
 #include "Meow2/Graphics/Renderer/Sprites.h"
+#include "Meow2/Math/Packing.h"
 #include "Meow2/Math/Quaternion.h"
 #include "Meow2/Math/Scalar.h"
 #include "Meow2/Scene/Light.h"
@@ -36,6 +37,48 @@ std::span<const GpuSubmesh> RenderMeshes::find(AssetId mesh) const
     const auto found = m_meshes.find(mesh);
     return found == m_meshes.end() ? std::span<const GpuSubmesh>{} : std::span<const GpuSubmesh>{found->second};
 }
+
+namespace
+{
+/// @brief Gives a packed mesh its primitive's joints, weights and morph targets.
+void addDeformation(MeshData& mesh, const Assets::ImportedPrimitive& primitive)
+{
+    const auto pair = [](std::uint16_t low, std::uint16_t high)
+    {
+        return static_cast<std::uint32_t>(low) | (static_cast<std::uint32_t>(high) << 16U);
+    };
+    mesh.influences.reserve(primitive.influences.size());
+    for (const Assets::ImportedInfluences& by : primitive.influences)
+    {
+        mesh.influences.push_back(
+            {.joints01 = pair(by.joints[0], by.joints[1]),
+             .joints23 = pair(by.joints[2], by.joints[3]),
+             .weights01 = pair(Math::packUnorm16(by.weights[0]), Math::packUnorm16(by.weights[1])),
+             .weights23 = pair(Math::packUnorm16(by.weights[2]), Math::packUnorm16(by.weights[3]))});
+    }
+    for (const Assets::ImportedMorph& morph : primitive.morphs)
+    {
+        const auto at = [](const std::vector<Math::Vec3>& values, std::size_t vertex)
+        {
+            return vertex < values.size() ? values[vertex] : Math::Vec3{};
+        };
+        std::vector<Shader::MorphDelta>& target = mesh.morphs.emplace_back();
+        target.reserve(mesh.vertices.size());
+        for (std::size_t v = 0; v < mesh.vertices.size(); ++v)
+        {
+            const Math::Vec3 position = at(morph.positions, v);
+            const Math::Vec3 normal = at(morph.normals, v);
+            const Math::Vec3 tangent = at(morph.tangents, v);
+            target.push_back({.x = position.x,
+                              .y = position.y,
+                              .z = position.z,
+                              .normalXy = pair(Math::toHalf(normal.x), Math::toHalf(normal.y)),
+                              .normalZTangentX = pair(Math::toHalf(normal.z), Math::toHalf(tangent.x)),
+                              .tangentYz = pair(Math::toHalf(tangent.y), Math::toHalf(tangent.z))});
+        }
+    }
+}
+} // namespace
 
 Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::ImportedModel& model, UuidGenerator& ids,
                                          RenderMeshes& meshes, Log::Logger& log, const TextureCooking& cooking,
@@ -206,6 +249,7 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
                                         .colors = primitive.colors,
                                         .indices = primitive.indices},
                                        primitive.bounds);
+            addDeformation(packed, primitive);
             // Ordered for the GPU's caches and split into meshlets once, here, rather than on every backend switch.
             optimizeMesh(packed);
             buildMeshlets(packed);
@@ -322,7 +366,7 @@ void gatherLights(Scene::Scene& scene, std::vector<LightDesc>& out)
 
 std::optional<Math::Aabb> gatherInstances(Scene::Scene& scene, const RenderMeshes& meshes,
                                           std::vector<InstanceDesc>& out, std::vector<entt::entity>* entities,
-                                          const MaterialLookup& materialOf)
+                                          const MaterialLookup& materialOf, const PoseLookup& poseOf)
 {
     using namespace DirectX;
     out.clear();
@@ -356,13 +400,22 @@ std::optional<Math::Aabb> gatherInstances(Scene::Scene& scene, const RenderMeshe
             {
                 material = materialOf(renderer.materials[part.slot]).value_or(part.material);
             }
-            out.push_back({.world = world->matrix, .mesh = part.mesh, .material = material, .movable = movable});
+            const std::optional<PosedPart> posed = poseOf ? poseOf(entity, part.mesh) : std::nullopt;
+            out.push_back({.world = posed ? posed->pose.world : world->matrix,
+                           .mesh = posed ? posed->mesh : part.mesh,
+                           .material = material,
+                           .movable = movable || posed,
+                           .pose = posed ? posed->pose.version : 0U});
             if (entities != nullptr)
             {
                 entities->push_back(entity);
             }
 
-            const Math::MinMax box = Math::toMinMax(Math::transformAabb(part.bounds, matrix));
+            // A posed part fills the cube its transform places.
+            const Math::MinMax box =
+                Math::toMinMax(posed ? Math::transformAabb({.center = {}, .extents = {1.0F, 1.0F, 1.0F}},
+                                                           Math::load(posed->pose.world))
+                                     : Math::transformAabb(part.bounds, matrix));
             const XMVECTOR boxLow = XMLoadFloat3(&box.min);
             const XMVECTOR boxHigh = XMLoadFloat3(&box.max);
             low = any ? XMVectorMin(low, boxLow) : boxLow;
@@ -413,8 +466,20 @@ void registerRenderComponents(Scene::ComponentRegistry& registry)
     registerSpriteComponents(registry);
 }
 
+Result<std::vector<AssetId>> animationIds(Assets::AssetManager& assets, AssetId modelId,
+                                          const Assets::ImportedModel& model)
+{
+    std::vector<std::string> names;
+    names.reserve(model.animations.size());
+    for (const Assets::ImportedAnimation& animation : model.animations)
+    {
+        names.push_back(animation.name);
+    }
+    return assets.animationIds(modelId, names);
+}
+
 SceneModels importSceneModels(Scene::Scene& scene, Assets::AssetManager& assets, const RenderMeshes& meshes,
-                              Log::Logger& log, Jobs::JobSystem* jobs)
+                              Log::Logger& log, Jobs::JobSystem* jobs, std::span<const AssetId> animations)
 {
     SceneModels report;
     // Which models: every mesh a MeshRenderer names that isn't on the GPU yet, grouped by its model, so a model used
@@ -440,6 +505,19 @@ SceneModels importSceneModels(Scene::Scene& scene, Assets::AssetManager& assets,
             models.push_back(sub->owner);
         }
     }
+    for (const AssetId animation : animations)
+    {
+        const std::optional<Assets::SubAssetRecord> sub = assets.findSubAsset(animation);
+        if (!sub || sub->kind != Assets::SubAssetKind::Animation)
+        {
+            report.warnings.push_back(
+                std::format("animation {} isn't in any model's .meta; it isn't played", animation.uuid().toString()));
+        }
+        else if (std::ranges::find(models, sub->owner) == models.end())
+        {
+            models.push_back(sub->owner);
+        }
+    }
     for (const AssetId modelId : models)
     {
         const std::optional<Assets::AssetRecord> record = assets.find(modelId);
@@ -460,7 +538,15 @@ SceneModels importSceneModels(Scene::Scene& scene, Assets::AssetManager& assets,
             report.warnings.push_back(std::format("{}: {}", record->sourcePath, meshIds.error().message));
             continue;
         }
-        report.models.push_back({.model = modelId, .data = std::move(*model), .meshIds = std::move(*meshIds)});
+        Result<std::vector<AssetId>> clipIds = animationIds(assets, modelId, *model);
+        if (!clipIds)
+        {
+            report.warnings.push_back(std::format("{}: {}", record->sourcePath, clipIds.error().message));
+        }
+        report.models.push_back({.model = modelId,
+                                 .data = std::move(*model),
+                                 .meshIds = std::move(*meshIds),
+                                 .animationIds = clipIds ? std::move(*clipIds) : std::vector<AssetId>{}});
     }
     return report;
 }

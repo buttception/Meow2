@@ -9,8 +9,12 @@
 
 #include <meshoptimizer.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace Meow2::Renderer
@@ -47,6 +51,31 @@ std::vector<float> positions(const MeshData& mesh)
     }
     return out;
 }
+
+/// @brief Moves every vertex, with its influences and morph deltas, to a new place, and the indices with them.
+/// @param mesh  The mesh.
+/// @param remap Each vertex's new index, or ~0 for one that's dropped.
+/// @param count How many there are after.
+void remapVertices(MeshData& mesh, const std::vector<unsigned>& remap, std::size_t count)
+{
+    const std::size_t before = mesh.vertices.size();
+    const auto move = [&](auto& stream)
+    {
+        if (!stream.empty())
+        {
+            std::remove_reference_t<decltype(stream)> moved(count);
+            meshopt_remapVertexBuffer(moved.data(), stream.data(), before, sizeof(stream[0]), remap.data());
+            stream = std::move(moved);
+        }
+    };
+    move(mesh.vertices);
+    move(mesh.influences);
+    for (std::vector<Shader::MorphDelta>& target : mesh.morphs)
+    {
+        move(target);
+    }
+    meshopt_remapIndexBuffer(mesh.indices.data(), mesh.indices.data(), mesh.indices.size(), remap.data());
+}
 } // namespace
 
 void optimizeMesh(MeshData& mesh)
@@ -64,23 +93,33 @@ void optimizeMesh(MeshData& mesh)
     const std::size_t indexCount = mesh.indices.size();
 
     // Identical vertices become one (glTF files often repeat them), so the cache can see the reuse.
+    // Two that look the same but follow other joints or morph differently stay two.
     std::vector<unsigned> remap(mesh.vertices.size());
+    const auto same = [&mesh](unsigned a, unsigned b)
+    {
+        const auto equal = [a, b](const auto& stream)
+        {
+            return stream.empty() || std::memcmp(&stream[a], &stream[b], sizeof(stream[a])) == 0;
+        };
+        return equal(mesh.vertices) && equal(mesh.influences) && std::ranges::all_of(mesh.morphs, equal);
+    };
     const std::size_t unique =
-        meshopt_generateVertexRemap(remap.data(), mesh.indices.data(), indexCount, mesh.vertices.data(),
-                                    mesh.vertices.size(), sizeof(Shader::PackedVertex));
-    std::vector<Shader::PackedVertex> vertices(unique);
-    meshopt_remapVertexBuffer(vertices.data(), mesh.vertices.data(), mesh.vertices.size(), sizeof(Shader::PackedVertex),
-                              remap.data());
-    meshopt_remapIndexBuffer(mesh.indices.data(), mesh.indices.data(), indexCount, remap.data());
-    mesh.vertices = std::move(vertices);
+        mesh.influences.empty() && mesh.morphs.empty()
+            ? meshopt_generateVertexRemap(remap.data(), mesh.indices.data(), indexCount, mesh.vertices.data(),
+                                          mesh.vertices.size(), sizeof(Shader::PackedVertex))
+            : meshopt_generateVertexRemapCustom(remap.data(), mesh.indices.data(), indexCount, positions(mesh).data(),
+                                                mesh.vertices.size(), sizeof(float) * 3, same);
+    remapVertices(mesh, remap, unique);
 
     meshopt_optimizeVertexCache(mesh.indices.data(), mesh.indices.data(), indexCount, mesh.vertices.size());
     const std::vector<float> points = positions(mesh);
     meshopt_optimizeOverdraw(mesh.indices.data(), mesh.indices.data(), indexCount, points.data(), mesh.vertices.size(),
                              sizeof(float) * 3, c_overdrawThreshold);
     // Last: it renumbers the vertices by first use, which the two above don't care about.
-    meshopt_optimizeVertexFetch(mesh.vertices.data(), mesh.indices.data(), indexCount, mesh.vertices.data(),
-                                mesh.vertices.size(), sizeof(Shader::PackedVertex));
+    remap.resize(mesh.vertices.size());
+    const std::size_t used =
+        meshopt_optimizeVertexFetchRemap(remap.data(), mesh.indices.data(), indexCount, mesh.vertices.size());
+    remapVertices(mesh, remap, used);
 }
 
 void buildMeshlets(MeshData& mesh)

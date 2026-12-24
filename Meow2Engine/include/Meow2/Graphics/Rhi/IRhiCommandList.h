@@ -126,7 +126,8 @@ public:
     /// @param z Thread groups along Z.
     virtual void dispatch(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1) = 0;
 
-    /// @brief Builds a mesh structure from triangles. Once per structure: its building memory is freed afterwards.
+    /// @brief Builds a mesh structure from triangles, replacing what it held. Once per structure, whose building memory
+    ///        is freed afterwards, unless it was made `dynamic`.
     /// @param structure The structure; its buffer in ResourceState::AccelerationWrite. Any state is fine the first
     /// time.
     /// @param positions AccelerationStructureDesc::vertexCount positions, three floats each, tightly packed; an Upload

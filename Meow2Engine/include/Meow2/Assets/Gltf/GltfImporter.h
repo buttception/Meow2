@@ -13,6 +13,7 @@
 #include <Meow2/Math/Types.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -82,6 +83,21 @@ struct ImportedMaterial
     bool doubleSided = false;                            ///< Draw back faces too.
 };
 
+/// @brief The joints that move a vertex, and how much each does. Plain data.
+struct ImportedInfluences
+{
+    std::array<std::uint16_t, 4> joints{}; ///< Indices into ImportedSkin::joints.
+    std::array<float, 4> weights{};        ///< 0..1, largest first, adding up to 1; 0 for a joint that isn't used.
+};
+
+/// @brief How a morph target changes a primitive's vertices at weight 1, in left-handed space. Plain data.
+struct ImportedMorph
+{
+    std::vector<Math::Vec3> positions{}; ///< Added to each position; empty when the target leaves them alone.
+    std::vector<Math::Vec3> normals{};   ///< Added to each normal; empty when the target has none.
+    std::vector<Math::Vec3> tangents{};  ///< Added to each tangent's direction; empty when the target has none.
+};
+
 /// @brief One drawable part of a mesh: triangles with one material. Plain data.
 ///
 /// Converted to the engine's left-handed space: X negated and the triangle winding swapped, so front faces are
@@ -97,7 +113,9 @@ struct ImportedPrimitive
     std::vector<Math::Color> colors{};    ///< Linear vertex colours (COLOR_0); empty when the file has none (white).
     std::vector<std::uint32_t> indices{}; ///< Three per triangle, clockwise.
     std::int32_t material = -1;           ///< Index into ImportedModel::materials, or -1 for the default material.
-    Math::Aabb bounds{};                  ///< Box around the positions.
+    Math::Aabb bounds{};                  ///< Box around the positions, at rest.
+    std::vector<ImportedInfluences> influences{}; ///< One per vertex when the file has joints and weights, or empty.
+    std::vector<ImportedMorph> morphs{};          ///< Morph targets, in the file's order.
 };
 
 /// @brief A glTF mesh: its primitives share a node and a transform. Plain data.
@@ -110,12 +128,26 @@ struct ImportedMesh
 /// @brief A node of the scene tree. Plain data.
 struct ImportedNode
 {
-    std::string name{};       ///< From the file; may be empty.
-    Math::Transform local{};  ///< Relative to the parent, left-handed.
-    std::int32_t parent = -1; ///< Index into ImportedModel::nodes, always lower than this node's; -1 for a root.
-    std::int32_t mesh = -1;   ///< Index into ImportedModel::meshes, or -1.
-    std::int32_t camera = -1; ///< Index into ImportedModel::cameras, or -1.
-    std::int32_t light = -1;  ///< Index into ImportedModel::lights, or -1.
+    std::string name{};           ///< From the file; may be empty.
+    Math::Transform local{};      ///< Relative to the parent, left-handed.
+    std::int32_t parent = -1;     ///< Index into ImportedModel::nodes, always lower than this node's; -1 for a root.
+    std::int32_t mesh = -1;       ///< Index into ImportedModel::meshes, or -1.
+    std::int32_t camera = -1;     ///< Index into ImportedModel::cameras, or -1.
+    std::int32_t light = -1;      ///< Index into ImportedModel::lights, or -1.
+    std::int32_t skin = -1;       ///< Index into ImportedModel::skins: the joints that move `mesh`; -1 for none.
+    std::vector<float> weights{}; ///< The weight of each of `mesh`'s morph targets at rest; empty without targets.
+};
+
+/// @brief The joints that move a skinned mesh. Plain data.
+///
+/// A vertex goes to `vertex × inverseBind[j] × jointWorld[j]` for each of its joints, weighted; the transform of the
+/// node that has the mesh isn't used (a glTF rule).
+struct ImportedSkin
+{
+    std::string name{};                 ///< From the file; may be empty.
+    std::vector<std::int32_t> joints{}; ///< Indices into ImportedModel::nodes; -1 for one outside the scene.
+    std::vector<Math::Mat4>
+        inverseBinds{}; ///< One per joint, left-handed: from the mesh's space to the joint's at rest.
 };
 
 /// @brief A camera from the file. Like in glTF, it looks along its node's −Z; a viewer turns it to the engine's +Z.
@@ -151,7 +183,8 @@ enum class AnimationPath : std::uint8_t
 {
     Translation, ///< The node's position; values are (x, y, z, 0).
     Rotation,    ///< The node's rotation; values are quaternions (x, y, z, w).
-    Scale        ///< The node's scale; values are (x, y, z, 0).
+    Scale,       ///< The node's scale; values are (x, y, z, 0).
+    Weights      ///< The node's mesh's morph-target weights; in ImportedChannel::weights instead of `values`.
 };
 
 /// @brief How an animation channel interpolates between keyframes.
@@ -171,9 +204,12 @@ struct ImportedChannel
     AnimationInterpolation interpolation = AnimationInterpolation::Linear; ///< How.
     std::vector<float> times{};                                            ///< Keyframe times in seconds, increasing.
     std::vector<Math::Vec4> values{}; ///< One per keyframe (three for CubicSpline), see AnimationPath.
+    /// @brief AnimationPath::Weights: every target's weight for the first keyframe, then for the next (for CubicSpline,
+    ///        three such groups per keyframe).
+    std::vector<float> weights{};
 };
 
-/// @brief A glTF animation: channels that move nodes over time. Morph-target weights aren't imported. Plain data.
+/// @brief A glTF animation: channels that move nodes, and morph targets, over time. Plain data.
 struct ImportedAnimation
 {
     std::string name{};                      ///< From the file; may be empty.
@@ -191,9 +227,22 @@ struct ImportedModel
     std::vector<ImportedNode> nodes{};           ///< The default scene's nodes, parents before children.
     std::vector<ImportedCamera> cameras{};       ///< Cameras used by those nodes.
     std::vector<ImportedLight> lights{};         ///< Point and spot lights used by those nodes.
-    std::vector<ImportedAnimation> animations{}; ///< Animations of those nodes (translation, rotation, scale).
+    std::vector<ImportedSkin> skins{};           ///< Skins used by those nodes.
+    std::vector<ImportedAnimation> animations{}; ///< Animations of those nodes.
     std::vector<std::string> warnings{};         ///< What was skipped (points and lines, unknown extensions, …).
 };
+
+/// @brief Sets the part of a transform that a channel moves to its value at a time.
+/// @param channel   A translation, rotation or scale channel; one of weights changes nothing.
+/// @param seconds   The time; clamped to the keyframes (before the first: the first; after the last: the last).
+/// @param transform Changed.
+void applyChannel(const ImportedChannel& channel, float seconds, Math::Transform& transform);
+
+/// @brief A weights channel's morph-target weights at a time.
+/// @param channel The channel.
+/// @param seconds The time; clamped to the keyframes.
+/// @param out     Gets one weight per target; cleared for a channel that isn't one of weights.
+void sampleWeights(const ImportedChannel& channel, float seconds, std::vector<float>& out);
 
 /// @brief A node's local transform at a time in an animation: its rest transform with the animated parts replaced.
 /// @param animation The animation.

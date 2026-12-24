@@ -1,6 +1,7 @@
 /// @file
 /// @brief importGltf(): small glTF files written by the tests, so no sample assets are needed.
 
+#include "Assets/SkinnedBar.h"
 #include "Assets/TestFiles.h"
 
 #include <Meow2/Assets/Gltf/GltfImporter.h>
@@ -507,6 +508,104 @@ TEST_F(GltfImporterTest, ReadsCamerasAndAnimations)
     // A node the animation doesn't move keeps its rest transform; times past the end hold the last keyframe.
     EXPECT_NEAR(animatedTransform(dolly, 2, model->nodes[2].local, 0.5F).position.x, 0.0F, 1e-6F);
     EXPECT_NEAR(animatedTransform(dolly, 0, model->nodes[0].local, 5.0F).position.x, -2.0F, 1e-5F);
+}
+
+TEST_F(GltfImporterTest, ImportsSkins)
+{
+    write("bar.gltf", Testing::skinnedBarGltf());
+    const Result<ImportedModel> model = import("bar.gltf");
+
+    ASSERT_TRUE(model) << model.error().message;
+    EXPECT_TRUE(model->warnings.empty());
+    ASSERT_EQ(model->skins.size(), 1U);
+    const ImportedSkin& skin = model->skins[0];
+    ASSERT_EQ(skin.joints.size(), 2U);
+    EXPECT_EQ(model->nodes[static_cast<std::size_t>(skin.joints[0])].name, "Bottom");
+    EXPECT_EQ(model->nodes[static_cast<std::size_t>(skin.joints[1])].name, "Top");
+    EXPECT_FLOAT_EQ(skin.inverseBinds[1]._42, -1.0F) << "row vectors: the translation is the fourth row";
+    EXPECT_FLOAT_EQ(skin.inverseBinds[1]._11, 1.0F);
+    EXPECT_EQ(model->nodes[0].skin, 0);
+    EXPECT_EQ(model->nodes[1].skin, -1);
+
+    const ImportedPrimitive& bar = model->meshes[0].primitives[0];
+    ASSERT_EQ(bar.influences.size(), bar.positions.size());
+    for (std::size_t i = 0; i < bar.positions.size(); ++i)
+    {
+        const ImportedInfluences& influences = bar.influences[i];
+        float top = 0.0F;
+        for (std::size_t j = 0; j < 4; ++j)
+        {
+            top += influences.joints[j] == 1 ? influences.weights[j] : 0.0F;
+        }
+        EXPECT_FLOAT_EQ(top, bar.positions[i].y * 0.5F);
+        EXPECT_GE(influences.weights[0], influences.weights[1]) << "largest first";
+    }
+}
+
+TEST_F(GltfImporterTest, KeepsTheFourStrongestInfluences)
+{
+    write("bar.gltf", Testing::skinnedBarGltf(true));
+    const Result<ImportedModel> model = import("bar.gltf");
+
+    ASSERT_TRUE(model) << model.error().message;
+    ASSERT_EQ(model->warnings.size(), 1U);
+    EXPECT_NE(model->warnings[0].find("more than four"), std::string::npos);
+    for (const ImportedInfluences& influences : model->meshes[0].primitives[0].influences)
+    {
+        EXPECT_EQ(influences.joints[0], 1) << "the second set's strongest";
+        EXPECT_NEAR(influences.weights[0] + influences.weights[1] + influences.weights[2] + influences.weights[3], 1.0F,
+                    1e-6F);
+    }
+}
+
+TEST_F(GltfImporterTest, ImportsMorphTargets)
+{
+    write("bar.gltf", Testing::skinnedBarGltf());
+    const Result<ImportedModel> model = import("bar.gltf");
+
+    ASSERT_TRUE(model) << model.error().message;
+    const ImportedPrimitive& bar = model->meshes[0].primitives[0];
+    ASSERT_EQ(bar.morphs.size(), 1U);
+    ASSERT_EQ(bar.morphs[0].positions.size(), bar.positions.size());
+    EXPECT_TRUE(bar.morphs[0].normals.empty());
+    for (std::size_t i = 0; i < bar.positions.size(); ++i)
+    {
+        EXPECT_FLOAT_EQ(bar.morphs[0].positions[i].x, bar.positions[i].x) << "both mirrored";
+    }
+    EXPECT_EQ(model->nodes[0].weights, std::vector<float>{0.0F});
+
+    ASSERT_EQ(model->animations.size(), 2U);
+    const ImportedAnimation& grow = model->animations[1];
+    EXPECT_FLOAT_EQ(grow.duration, 2.0F);
+    ASSERT_EQ(grow.channels.size(), 1U);
+    EXPECT_EQ(grow.channels[0].path, AnimationPath::Weights);
+    std::vector<float> weights;
+    sampleWeights(grow.channels[0], 0.5F, weights);
+    ASSERT_EQ(weights.size(), 1U);
+    EXPECT_FLOAT_EQ(weights[0], 0.25F);
+    sampleWeights(grow.channels[0], 9.0F, weights);
+    EXPECT_FLOAT_EQ(weights[0], 1.0F);
+}
+
+TEST(GltfAnimation, WeightsOfSeveralTargetsStayApart)
+{
+    ImportedChannel channel;
+    channel.path = AnimationPath::Weights;
+    channel.times = {0.0F, 1.0F};
+    channel.weights = {0.0F, 1.0F, 1.0F, 0.5F}; // two targets
+    std::vector<float> weights;
+    sampleWeights(channel, 0.5F, weights);
+    EXPECT_EQ(weights, (std::vector<float>{0.5F, 0.75F}));
+    channel.interpolation = AnimationInterpolation::Step;
+    sampleWeights(channel, 0.5F, weights);
+    EXPECT_EQ(weights, (std::vector<float>{0.0F, 1.0F}));
+    // Cubic: per keyframe the in-tangents, the values, then the out-tangents. Flat tangents make a smoothstep.
+    channel.interpolation = AnimationInterpolation::CubicSpline;
+    channel.weights = {0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F};
+    sampleWeights(channel, 0.25F, weights);
+    ASSERT_EQ(weights.size(), 2U);
+    EXPECT_NEAR(weights[0], 0.15625F, 1e-6F);
+    EXPECT_NEAR(weights[1], 0.84375F, 1e-6F);
 }
 
 TEST(GltfAnimation, CubicSplineFollowsItsTangents)

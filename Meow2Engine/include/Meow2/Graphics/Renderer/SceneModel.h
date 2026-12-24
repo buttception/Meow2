@@ -125,6 +125,16 @@ std::vector<entt::entity> instantiateModel(Scene::Scene& scene, Scene::Transform
 /// @param out   Cleared, then filled.
 void gatherLights(Scene::Scene& scene, std::vector<LightDesc>& out);
 
+/// @brief A mesh part bent for one entity: what to draw instead of the part. Plain data.
+struct PosedPart
+{
+    std::uint32_t mesh = 0; ///< From GpuScene::acquireDeformedMesh().
+    DeformedPose pose{};    ///< From GpuScene::setPose().
+};
+
+/// @brief Finds how an entity's mesh part (a GpuSubmesh::mesh) is posed; empty for one drawn as it is.
+using PoseLookup = std::function<std::optional<PosedPart>(entt::entity, std::uint32_t)>;
+
 /// @brief One InstanceDesc per part of every entity with a MeshRenderer and a WorldTransform, in a stable order (the
 ///        component storage's), so GpuScene::setInstances() keeps each part in the same slot from call to call.
 /// @param scene  The scene, after TransformHierarchy::update(). Not changed (non-const: EnTT views of const
@@ -135,10 +145,12 @@ void gatherLights(Scene::Scene& scene, std::vector<LightDesc>& out);
 ///                 several entries); null to skip. The editor maps a picked instance back to its entity with it.
 /// @param materialOf The GPU material of a material asset, for MeshRenderer::materials overrides (MaterialLibrary);
 ///                   empty, or a material it doesn't know, keeps each part's own material.
+/// @param poseOf How a part that bends is posed (Game::MeshPoser); empty draws every mesh as it is. Posed parts are
+///               always movable.
 /// @return A box around everything gathered, in world space; empty when nothing was.
 std::optional<Math::Aabb> gatherInstances(Scene::Scene& scene, const RenderMeshes& meshes,
                                           std::vector<InstanceDesc>& out, std::vector<entt::entity>* entities = nullptr,
-                                          const MaterialLookup& materialOf = {});
+                                          const MaterialLookup& materialOf = {}, const PoseLookup& poseOf = {});
 /// @brief Registers the renderer's scene components for scene files and the Inspector: `MeshRenderer`, and the
 ///        sprites' (registerSpriteComponents()).
 /// @param registry Where.
@@ -147,9 +159,11 @@ void registerRenderComponents(Scene::ComponentRegistry& registry);
 /// @brief A model a scene uses, imported and ready to upload. Plain data.
 struct SceneModelImport
 {
-    AssetId model;                ///< The model asset.
-    Assets::ImportedModel data;   ///< Its contents.
-    std::vector<AssetId> meshIds; ///< Its stable mesh IDs (AssetManager::meshIds()), one per `data.meshes`.
+    AssetId model;                       ///< The model asset.
+    Assets::ImportedModel data;          ///< Its contents.
+    std::vector<AssetId> meshIds;        ///< Its stable mesh IDs (AssetManager::meshIds()), one per `data.meshes`.
+    std::vector<AssetId> animationIds{}; ///< Likewise its animations' (AssetManager::animationIds()); empty when they
+                                         ///< can't be kept.
 };
 
 /// @brief The models a scene's MeshRenderers need that aren't on the GPU yet. Plain data.
@@ -167,6 +181,14 @@ struct SceneModelsReport
     std::vector<std::string> warnings; ///< Meshes or models that couldn't be found or loaded, one line each.
 };
 
+/// @brief An imported model's stable animation IDs (AssetManager::animationIds()).
+/// @param assets  Keeps them.
+/// @param modelId The model asset.
+/// @param model   Its contents.
+/// @return One per `model.animations`, or an error.
+[[nodiscard]] Result<std::vector<AssetId>> animationIds(Assets::AssetManager& assets, AssetId modelId,
+                                                        const Assets::ImportedModel& model);
+
 /// @brief Imports every model a loaded scene's MeshRenderers refer to and that `meshes` doesn't hold yet.
 ///
 /// Each mesh ID is looked up in the asset manager (a model's `.meta` lists its mesh IDs, AssetManager::meshIds()), and
@@ -177,10 +199,11 @@ struct SceneModelsReport
 /// @param meshes What's on the GPU already.
 /// @param log    Receives import warnings.
 /// @param jobs   Decodes each model's images in parallel (importGltf()); null decodes them on the calling thread.
+/// @param animations Animations whose models are needed too, although the scene may draw none of their meshes.
 /// @return The models.
 [[nodiscard]] SceneModels importSceneModels(Scene::Scene& scene, Assets::AssetManager& assets,
                                             const RenderMeshes& meshes, Log::Logger& log,
-                                            Jobs::JobSystem* jobs = nullptr);
+                                            Jobs::JobSystem* jobs = nullptr, std::span<const AssetId> animations = {});
 
 /// @brief How many GPU instances the scene's MeshRenderers make: the parts of each one's mesh, from `models` or from
 ///        `meshes` (what's uploaded already). For GpuSceneDesc::instanceCapacity.

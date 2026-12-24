@@ -392,7 +392,9 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
   - Later: FSR and DLSS behind one upscaler step (approval needed)
 - **More shadows** (cascaded sun shadows with a static cache are in M6, #203): shadow casters through the meshlet path, hardware comparison samplers, virtual shadow maps if needed
 - **Inferred mobility**: static or movable from the components (rigid bodies, animation, scripts that write transforms, a movable parent), a runtime demotion when a "static" object moves anyway (logged in Debug), an optional override; used by every cache (shadows, ray-tracing BVH, baked data)
-- Animation: skinning, morph targets, an animation system (Renderer's M6 player only poses nodes)
+- **3D animation** (owner request 2026-12-24), planned as two PRs:
+  - ✅ **PR 1 Skinned models** — #312 / PR #313: skins, morph targets and animations from glTF, an `Animator` that plays them in Play and in games, bent once per frame in compute so shadows, rays and motion vectors follow
+  - **PR 2 Blending**: crossfades and blending by speed (idle, walk, run), script functions, an animation window in the editor
 - **Live2D-style 2D animation**, our own (owner decisions 2026-11-29 and 2026-12-05, moved here from M9): layered 2D meshes that deform with parameters (breathing, blinking, head turns) and bones, edited in the editor; no Cubism SDK
 - Compression: Draco and meshopt meshes, Basis Universal textures
 - `KHR_materials_*` extensions (clearcoat, transmission, sheen, …)
@@ -477,3 +479,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-20 — M14: 2D lighting and bloom ahead of DDGI (owner request, #306 / PR #307); radiance cascades for 2D planned after it.
 - 2026-12-20 — M14: 2D bounced light done (#308 / PR #309); DDGI next.
 - 2026-12-20 — M14 PR 4: bounced light for 3D scenes, our own DDGI (#310 / PR #311).
+- 2026-12-24 — M14: 3D animation planned as two PRs (owner request); PR 1 skinned models (#312 / PR #313).

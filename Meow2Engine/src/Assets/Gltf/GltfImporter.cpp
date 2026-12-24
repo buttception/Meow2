@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <span>
@@ -286,8 +287,90 @@ std::vector<Math::Vec4> computeTangents(const std::vector<Math::Vec3>& positions
     return tangents;
 }
 
+/// @brief Each vertex's joints and weights from the file's JOINTS_n and WEIGHTS_n: the four largest, scaled to add up
+///        to 1, largest first. A vertex without any follows joint 0.
+/// @param joints  One accessor per set of four; null where the file has none.
+/// @param weights The same.
+/// @param count   Vertices.
+/// @param dropped Set when a vertex had more than four.
+std::vector<ImportedInfluences> importInfluences(const std::vector<const cgltf_accessor*>& joints,
+                                                 const std::vector<const cgltf_accessor*>& weights, std::size_t count,
+                                                 bool& dropped)
+{
+    std::vector<std::pair<std::vector<float>, std::vector<float>>> sets;
+    for (std::size_t set = 0; set < std::min(joints.size(), weights.size()); ++set)
+    {
+        if (joints[set] != nullptr && weights[set] != nullptr && joints[set]->count == count &&
+            weights[set]->count == count)
+        {
+            // Joint indices are whole numbers of at most 16 bits, which floats hold exactly.
+            sets.emplace_back(unpackFloats(*joints[set], 4), unpackFloats(*weights[set], 4));
+        }
+    }
+    if (sets.empty())
+    {
+        return {};
+    }
+    std::vector<ImportedInfluences> out(count);
+    std::vector<std::pair<float, std::uint16_t>> found; // weight, joint
+    for (std::size_t vertex = 0; vertex < count; ++vertex)
+    {
+        found.clear();
+        for (const auto& [setJoints, setWeights] : sets)
+        {
+            for (std::size_t i = vertex * 4; i < vertex * 4 + 4; ++i)
+            {
+                if (setWeights[i] > 0.0F)
+                {
+                    found.emplace_back(setWeights[i], static_cast<std::uint16_t>(setJoints[i]));
+                }
+            }
+        }
+        std::ranges::stable_sort(found, std::greater{}, &std::pair<float, std::uint16_t>::first);
+        if (found.size() > 4)
+        {
+            dropped = true;
+            found.resize(4);
+        }
+        float sum = 0.0F;
+        for (const auto& [weight, joint] : found)
+        {
+            sum += weight;
+        }
+        ImportedInfluences& influences = out[vertex];
+        influences.weights[0] = found.empty() ? 1.0F : 0.0F;
+        for (std::size_t i = 0; i < found.size(); ++i)
+        {
+            influences.weights[i] = found[i].first / sum;
+            influences.joints[i] = found[i].second;
+        }
+    }
+    return out;
+}
+
+/// @brief One of a morph target's streams, mirrored like the vertices; empty when it's missing.
+std::vector<Math::Vec3> importDeltas(const cgltf_morph_target& target, cgltf_attribute_type type, std::size_t count)
+{
+    for (std::size_t i = 0; i < target.attributes_count; ++i)
+    {
+        const cgltf_attribute& attribute = target.attributes[i];
+        if (attribute.type == type && attribute.index == 0 && attribute.data != nullptr &&
+            attribute.data->count == count)
+        {
+            std::vector<Math::Vec3> deltas = toVec3(unpackFloats(*attribute.data, 3));
+            for (Math::Vec3& delta : deltas)
+            {
+                delta.x = -delta.x;
+            }
+            return deltas;
+        }
+    }
+    return {};
+}
+
 /// @brief Imports one triangle primitive, converted to left-handed space.
-ImportedPrimitive importPrimitive(const cgltf_primitive& primitive, const cgltf_data& data)
+/// @param droppedInfluences Set when a vertex had more than four joints.
+ImportedPrimitive importPrimitive(const cgltf_primitive& primitive, const cgltf_data& data, bool& droppedInfluences)
 {
     ImportedPrimitive out;
     const cgltf_accessor* positions = nullptr;
@@ -295,6 +378,18 @@ ImportedPrimitive importPrimitive(const cgltf_primitive& primitive, const cgltf_
     const cgltf_accessor* tangents = nullptr;
     const cgltf_accessor* uvs = nullptr;
     const cgltf_accessor* colors = nullptr;
+    std::vector<const cgltf_accessor*> joints;
+    std::vector<const cgltf_accessor*> weights;
+    const auto addSet = [](std::vector<const cgltf_accessor*>& sets, const cgltf_attribute& attribute)
+    {
+        // The index comes from the file; real ones have one or two sets.
+        if (attribute.index >= 0 && attribute.index < 8)
+        {
+            const auto set = static_cast<std::size_t>(attribute.index);
+            sets.resize(std::max(sets.size(), set + 1), nullptr);
+            sets[set] = attribute.data;
+        }
+    };
     for (std::size_t i = 0; i < primitive.attributes_count; ++i)
     {
         const cgltf_attribute& attribute = primitive.attributes[i];
@@ -314,6 +409,12 @@ ImportedPrimitive importPrimitive(const cgltf_primitive& primitive, const cgltf_
                 break;
             case cgltf_attribute_type_color:
                 colors = attribute.index == 0 ? attribute.data : colors;
+                break;
+            case cgltf_attribute_type_joints:
+                addSet(joints, attribute);
+                break;
+            case cgltf_attribute_type_weights:
+                addSet(weights, attribute);
                 break;
             default:
                 break;
@@ -399,16 +500,22 @@ ImportedPrimitive importPrimitive(const cgltf_primitive& primitive, const cgltf_
     out.bounds.center = {(low.x + high.x) * 0.5F, (low.y + high.y) * 0.5F, (low.z + high.z) * 0.5F};
     out.bounds.extents = {(high.x - low.x) * 0.5F, (high.y - low.y) * 0.5F, (high.z - low.z) * 0.5F};
     out.material = indexIn(primitive.material, data.materials);
+    out.influences = importInfluences(joints, weights, count, droppedInfluences);
+    for (std::size_t i = 0; i < primitive.targets_count; ++i)
+    {
+        out.morphs.push_back({.positions = importDeltas(primitive.targets[i], cgltf_attribute_type_position, count),
+                              .normals = importDeltas(primitive.targets[i], cgltf_attribute_type_normal, count),
+                              .tangents = importDeltas(primitive.targets[i], cgltf_attribute_type_tangent, count)});
+    }
     return out;
 }
 
-/// @brief A node's local transform in left-handed space: S × M × S, where S mirrors X.
-std::optional<Math::Transform> localTransform(const cgltf_node& node)
+/// @brief A glTF matrix in left-handed space: S × M × S, where S mirrors X.
+Math::Mat4 mirrored(const float* m)
 {
-    std::array<float, 16> m{};
-    cgltf_node_transform_local(&node, m.data());
     // glTF stores column-major matrices for column vectors; read as rows, that's the row-vector matrix the engine uses.
-    DirectX::XMFLOAT4X4 rows{m.data()};
+    Math::Mat4 rows{};
+    std::memcpy(&rows.m[0][0], m, sizeof(rows.m));
     for (int row = 0; row < 4; ++row)
     {
         for (int column = 0; column < 4; ++column)
@@ -419,7 +526,45 @@ std::optional<Math::Transform> localTransform(const cgltf_node& node)
             }
         }
     }
-    return Math::fromMatrix(DirectX::XMLoadFloat4x4(&rows));
+    return rows;
+}
+
+/// @brief A node's local transform in left-handed space.
+std::optional<Math::Transform> localTransform(const cgltf_node& node)
+{
+    std::array<float, 16> m{};
+    cgltf_node_transform_local(&node, m.data());
+    const Math::Mat4 local = mirrored(m.data());
+    return Math::fromMatrix(DirectX::XMLoadFloat4x4(&local));
+}
+
+/// @brief A skin whose joints are our nodes.
+ImportedSkin importSkin(const cgltf_skin& skin, const cgltf_data& data, const std::vector<std::int32_t>& nodeIndexOf,
+                        std::vector<std::string>& warnings)
+{
+    ImportedSkin out;
+    out.name = skin.name != nullptr ? skin.name : "";
+    std::vector<float> matrices;
+    if (skin.inverse_bind_matrices != nullptr)
+    {
+        matrices = unpackFloats(*skin.inverse_bind_matrices, 16);
+    }
+    bool outside = false;
+    for (std::size_t i = 0; i < skin.joints_count; ++i)
+    {
+        const std::int32_t joint = nodeIndexOf[static_cast<std::size_t>(skin.joints[i] - data.nodes)];
+        outside = outside || joint < 0;
+        out.joints.push_back(joint);
+        Math::Mat4 inverseBind{};
+        DirectX::XMStoreFloat4x4(&inverseBind, DirectX::XMMatrixIdentity()); // the spec's default
+        out.inverseBinds.push_back(matrices.size() >= (i + 1) * 16 ? mirrored(&matrices[i * 16]) : inverseBind);
+    }
+    if (outside)
+    {
+        warnings.push_back(
+            std::format("skin '{}': some of its joints aren't in the scene; they stay at rest", out.name));
+    }
+    return out;
 }
 
 /// @brief A camera in the engine's terms. glTF cameras look along −Z; the node's mirrored transform turns that into
@@ -462,8 +607,8 @@ ImportedLight importLight(const cgltf_light& light)
     return out;
 }
 
-/// @brief An animation's translation, rotation and scale channels on nodes of the imported scene, in left-handed space.
-///        Weights (morph targets) and channels on other nodes are skipped.
+/// @brief An animation's channels on nodes of the imported scene, in left-handed space. Channels on other nodes are
+///        skipped.
 /// @return The animation, or nothing if no channel is left.
 std::optional<ImportedAnimation> importAnimation(const cgltf_animation& animation, const cgltf_data& data,
                                                  const std::vector<std::int32_t>& nodeIndexOf,
@@ -471,7 +616,6 @@ std::optional<ImportedAnimation> importAnimation(const cgltf_animation& animatio
 {
     ImportedAnimation out;
     out.name = animation.name != nullptr ? animation.name : "";
-    bool skippedWeights = false;
     for (std::size_t c = 0; c < animation.channels_count; ++c)
     {
         const cgltf_animation_channel& channel = animation.channels[c];
@@ -501,9 +645,12 @@ std::optional<ImportedAnimation> importAnimation(const cgltf_animation& animatio
             case cgltf_animation_path_type_scale:
                 outChannel.path = AnimationPath::Scale;
                 break;
+            case cgltf_animation_path_type_weights:
+                outChannel.path = AnimationPath::Weights;
+                components = 1;
+                break;
             default:
-                skippedWeights = true;
-                continue;
+                continue; // an extension's
         }
         switch (sampler->interpolation)
         {
@@ -518,12 +665,25 @@ std::optional<ImportedAnimation> importAnimation(const cgltf_animation& animatio
                 break;
         }
         outChannel.times = unpackFloats(*sampler->input, 1);
-        const std::vector<float> values = unpackFloats(*sampler->output, components);
+        std::vector<float> values = unpackFloats(*sampler->output, components);
         const std::size_t perKey = outChannel.interpolation == AnimationInterpolation::CubicSpline ? 3 : 1;
-        if (outChannel.times.empty() || values.size() != outChannel.times.size() * perKey * components)
+        if (outChannel.path == AnimationPath::Weights && channel.target_node->mesh != nullptr &&
+            channel.target_node->mesh->primitives_count > 0)
+        {
+            components = channel.target_node->mesh->primitives[0].targets_count; // one value per target
+        }
+        if (outChannel.times.empty() || components == 0 ||
+            values.size() != outChannel.times.size() * perKey * components)
         {
             warnings.push_back(
                 std::format("animation '{}': channel {} has mismatched keyframes; skipped", out.name, c));
+            continue;
+        }
+        out.duration = std::max(out.duration, outChannel.times.back());
+        if (outChannel.path == AnimationPath::Weights)
+        {
+            outChannel.weights = std::move(values);
+            out.channels.push_back(std::move(outChannel));
             continue;
         }
         outChannel.values.reserve(values.size() / components);
@@ -545,12 +705,7 @@ std::optional<ImportedAnimation> importAnimation(const cgltf_animation& animatio
                 outChannel.values.push_back({values[v], values[v + 1], values[v + 2], 0.0F});
             }
         }
-        out.duration = std::max(out.duration, outChannel.times.back());
         out.channels.push_back(std::move(outChannel));
-    }
-    if (skippedWeights)
-    {
-        warnings.push_back(std::format("animation '{}': morph-target weights aren't imported", out.name));
     }
     if (out.channels.empty())
     {
@@ -745,6 +900,7 @@ Result<ImportedModel> importGltf(const FileSystem::FileSystem& files, std::strin
         const cgltf_mesh& mesh = data->meshes[i];
         ImportedMesh out;
         out.name = mesh.name != nullptr ? mesh.name : "";
+        bool droppedInfluences = false;
         for (std::size_t p = 0; p < mesh.primitives_count; ++p)
         {
             const cgltf_primitive& primitive = mesh.primitives[p];
@@ -754,7 +910,7 @@ Result<ImportedModel> importGltf(const FileSystem::FileSystem& files, std::strin
                     std::format("mesh '{}': a primitive isn't triangles (points, lines or strips), skipped", out.name));
                 continue;
             }
-            ImportedPrimitive imported = importPrimitive(primitive, *data);
+            ImportedPrimitive imported = importPrimitive(primitive, *data, droppedInfluences);
             if (imported.indices.empty())
             {
                 model.warnings.push_back(std::format("mesh '{}': a primitive has no triangles, skipped", out.name));
@@ -762,8 +918,14 @@ Result<ImportedModel> importGltf(const FileSystem::FileSystem& files, std::strin
             }
             out.primitives.push_back(std::move(imported));
         }
+        if (droppedInfluences)
+        {
+            model.warnings.push_back(std::format(
+                "mesh '{}': some vertices follow more than four joints; the four strongest are kept", out.name));
+        }
         if (!out.primitives.empty())
         {
+
             meshIndex[i] = static_cast<std::int32_t>(model.meshes.size());
             model.meshes.push_back(std::move(out));
         }
@@ -792,6 +954,8 @@ Result<ImportedModel> importGltf(const FileSystem::FileSystem& files, std::strin
     std::vector<std::int32_t> nodeIndexOf(data->nodes_count, -1);
     std::vector<std::int32_t> cameraIndexOf(data->cameras_count, -1);
     std::vector<std::int32_t> lightIndexOf(data->lights_count, -1);
+    std::vector<std::int32_t> skinIndexOf(data->skins_count, -1);
+    std::vector<const cgltf_skin*> skins; // imported once every node has its index: joints are nodes
     for (auto root = roots.rbegin(); root != roots.rend(); ++root)
     {
         stack.emplace_back(*root, -1);
@@ -806,6 +970,22 @@ Result<ImportedModel> importGltf(const FileSystem::FileSystem& files, std::strin
         if (node->mesh != nullptr)
         {
             out.mesh = meshIndex[static_cast<std::size_t>(node->mesh - data->meshes)];
+            // A node's own weights replace its mesh's. Every primitive has the same targets (checked by cgltf).
+            const std::span<const float> weights = node->weights_count > 0
+                                                       ? std::span{node->weights, node->weights_count}
+                                                       : std::span{node->mesh->weights, node->mesh->weights_count};
+            out.weights.assign(weights.begin(), weights.end());
+            out.weights.resize(node->mesh->primitives_count > 0 ? node->mesh->primitives[0].targets_count : 0, 0.0F);
+            if (node->skin != nullptr && node->skin->joints_count > 0 && out.mesh >= 0)
+            {
+                std::int32_t& skin = skinIndexOf[static_cast<std::size_t>(node->skin - data->skins)];
+                if (skin < 0)
+                {
+                    skin = static_cast<std::int32_t>(skins.size());
+                    skins.push_back(node->skin);
+                }
+                out.skin = skin;
+            }
         }
         if (const std::optional<Math::Transform> local = localTransform(*node))
         {
@@ -850,6 +1030,11 @@ Result<ImportedModel> importGltf(const FileSystem::FileSystem& files, std::strin
         {
             stack.emplace_back(node->children[c], index);
         }
+    }
+
+    for (const cgltf_skin* skin : skins)
+    {
+        model.skins.push_back(importSkin(*skin, *data, nodeIndexOf, model.warnings));
     }
 
     for (std::size_t i = 0; i < data->animations_count; ++i)

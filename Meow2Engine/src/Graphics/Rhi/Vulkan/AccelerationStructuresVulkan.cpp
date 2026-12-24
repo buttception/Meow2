@@ -14,8 +14,15 @@ namespace Meow2::Rhi
 {
 namespace
 {
-// Rays are traced far more often than structures are built, so builds take their time.
-constexpr VkBuildAccelerationStructureFlagsKHR c_buildFlags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+/// @brief How to build: rays are traced far more often than most structures are built, so those builds take their time;
+///        a dynamic mesh's are only traced for a frame.
+/// @param dynamic AccelerationStructureDesc::dynamic.
+/// @return The flags; the same for a structure's sizes and all its builds.
+constexpr VkBuildAccelerationStructureFlagsKHR buildFlags(bool dynamic)
+{
+    return dynamic ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR
+                   : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+}
 
 static_assert(sizeof(RayInstance) == sizeof(VkAccelerationStructureInstanceKHR));
 static_assert(c_rayInstanceNonOpaque == VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR);
@@ -66,15 +73,16 @@ VkAccelerationStructureGeometryKHR instanceList(VkDeviceAddress instances)
 
 /// @brief What to build, without where.
 /// @param kind     A mesh or a scene.
+/// @param dynamic  AccelerationStructureDesc::dynamic.
 /// @param geometry Its geometry; must outlive the result.
 /// @return The description.
-VkAccelerationStructureBuildGeometryInfoKHR buildInfo(AccelerationStructureKind kind,
+VkAccelerationStructureBuildGeometryInfoKHR buildInfo(AccelerationStructureKind kind, bool dynamic,
                                                       const VkAccelerationStructureGeometryKHR& geometry)
 {
     return {.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
             .type = kind == AccelerationStructureKind::Mesh ? VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR
                                                             : VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,
-            .flags = c_buildFlags,
+            .flags = buildFlags(dynamic),
             .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
             .geometryCount = 1,
             .pGeometries = &geometry};
@@ -90,7 +98,7 @@ Result<AccelerationStructureHandle> RhiDeviceVulkan::createAccelerationStructure
     MEOW2_ASSERT(mesh || desc.maxInstances > 0, "A scene structure needs room for instances");
     const Memory::MemTagScope tag{Memory::MemTag::Rhi};
     const VkAccelerationStructureGeometryKHR geometry = mesh ? triangles(desc.vertexCount, 0, 0) : instanceList(0);
-    const VkAccelerationStructureBuildGeometryInfoKHR info = buildInfo(desc.kind, geometry);
+    const VkAccelerationStructureBuildGeometryInfoKHR info = buildInfo(desc.kind, desc.dynamic, geometry);
     const std::uint32_t count = mesh ? desc.indexCount / 3 : desc.maxInstances;
     VkAccelerationStructureBuildSizesInfoKHR sizes{.sType =
                                                        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
@@ -100,7 +108,8 @@ Result<AccelerationStructureHandle> RhiDeviceVulkan::createAccelerationStructure
     AccelerationStructureVulkan record{.kind = desc.kind,
                                        .vertexCount = desc.vertexCount,
                                        .indexCount = desc.indexCount,
-                                       .maxInstances = desc.maxInstances};
+                                       .maxInstances = desc.maxInstances,
+                                       .dynamic = desc.dynamic};
     Result<BufferHandle> storage =
         makeBuffer({.size = sizes.accelerationStructureSize, .tag = desc.tag, .name = desc.name}, true);
     if (!storage)
@@ -226,12 +235,19 @@ void RhiCommandListVulkan::buildMeshStructure(AccelerationStructureHandle struct
 {
     const AccelerationStructureVulkan record = m_device.structure(structure);
     MEOW2_ASSERT(record.kind == AccelerationStructureKind::Mesh, "buildMeshStructure() on a scene structure");
-    MEOW2_ASSERT(record.scratch.isSet(), "A mesh structure is built once");
+    MEOW2_ASSERT(record.scratch.isSet(), "A mesh structure that isn't dynamic is built once");
     const VkAccelerationStructureGeometryKHR geometry =
         triangles(record.vertexCount, addressOf(m_device.device(), m_device.buffer(positions).buffer),
                   addressOf(m_device.device(), m_device.buffer(indices).buffer));
+    if (record.dynamic)
+    {
+        waitForScratch();
+    }
     build(record, geometry, record.indexCount / 3);
-    m_device.releaseScratch(structure);
+    if (!record.dynamic)
+    {
+        m_device.releaseScratch(structure);
+    }
 }
 
 void RhiCommandListVulkan::buildSceneStructure(AccelerationStructureHandle structure, BufferHandle instances,
@@ -240,7 +256,12 @@ void RhiCommandListVulkan::buildSceneStructure(AccelerationStructureHandle struc
     const AccelerationStructureVulkan record = m_device.structure(structure);
     MEOW2_ASSERT(record.kind == AccelerationStructureKind::Scene, "buildSceneStructure() on a mesh structure");
     MEOW2_ASSERT(count <= record.maxInstances, "More instances than the structure was made for");
-    // The last build used the same scratch memory, maybe in the frame before.
+    waitForScratch();
+    build(record, instanceList(addressOf(m_device.device(), m_device.buffer(instances).buffer)), count);
+}
+
+void RhiCommandListVulkan::waitForScratch()
+{
     const VkMemoryBarrier2 scratch{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
                                    .srcStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
                                    .srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
@@ -250,14 +271,13 @@ void RhiCommandListVulkan::buildSceneStructure(AccelerationStructureHandle struc
     const VkDependencyInfo dependency{
         .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &scratch};
     vkCmdPipelineBarrier2(m_commandBuffer, &dependency);
-    build(record, instanceList(addressOf(m_device.device(), m_device.buffer(instances).buffer)), count);
 }
 
 void RhiCommandListVulkan::build(const AccelerationStructureVulkan& record,
                                  const VkAccelerationStructureGeometryKHR& geometry, std::uint32_t count)
 {
     MEOW2_ASSERT(!m_rendering, "Acceleration structures are built between passes");
-    VkAccelerationStructureBuildGeometryInfoKHR info = buildInfo(record.kind, geometry);
+    VkAccelerationStructureBuildGeometryInfoKHR info = buildInfo(record.kind, record.dynamic, geometry);
     info.dstAccelerationStructure = record.structure;
     const VkDeviceAddress alignment = m_device.scratchAlignment();
     const VkDeviceAddress scratch = addressOf(m_device.device(), m_device.buffer(record.scratch).buffer);

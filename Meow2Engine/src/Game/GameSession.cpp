@@ -307,6 +307,7 @@ void GameSession::update(float seconds)
     }
     m_parts->scripts->dispatchUiEvents(uiEvents);
     m_parts->scripts->update(seconds);
+    m_deps.world.updateAnimations(seconds); // after the scripts, which choose what plays
     if (m_parts->audioScene)
     {
         m_parts->audioScene->update(); // after the scripts: sources and the listener where this frame left them

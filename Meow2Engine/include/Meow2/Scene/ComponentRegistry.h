@@ -108,7 +108,8 @@ struct FieldDesc
     /// @brief Writes the field into a component; fails when the value has the wrong shape or names no entity.
     Result<void> (*set)(void* component, const FieldValue& value, const Scene& scene) = nullptr;
     /// @brief FieldType::Asset and AssetList: what kind of asset it names (`"mesh"`, `"material"`, `"texture"`,
-    ///        `"sound"`, `"script"`), so pickers list only those; empty when any asset will do (withAssetKind()).
+    ///        `"sound"`, `"script"`, `"animation"`), so pickers list only those; empty when any asset will do
+    ///        (withAssetKind()).
     std::string assetKind{};
 };
 
@@ -570,7 +571,7 @@ template <class C, class Access>
 
 /// @brief Says what kind of asset an asset field names (FieldDesc::assetKind), for pickers.
 /// @param desc The field (field<C>()), of type FieldType::Asset or AssetList.
-/// @param kind `"mesh"`, `"material"`, `"texture"`, `"sound"` or `"script"`.
+/// @param kind `"mesh"`, `"material"`, `"texture"`, `"sound"`, `"script"` or `"animation"`.
 /// @return The field with its kind.
 [[nodiscard]] inline FieldDesc withAssetKind(FieldDesc desc, std::string kind)
 {
