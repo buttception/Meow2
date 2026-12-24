@@ -183,7 +183,7 @@ TEST_F(AnimationSystemTest, JointMatricesPlaceTheMesh)
     expectNear(follow(1, {0.5F, 2.0F, 0.0F}), {0.5F, 2.0F, 0.0F});
 
     // The model's entity moves everything.
-    m_hierarchy.setLocal(m_root, {.position = {0.0F, 0.0F, 3.0F}});
+    m_hierarchy.setLocal(m_root, {.position = {0.0F, 0.0F, 3.0F}, .rotation = {}, .scale = {1.0F, 1.0F, 1.0F}});
     expectNear(follow(1, {0.0F, 2.0F, 0.0F}), {0.0F, 2.0F, 3.0F});
     m_hierarchy.setLocal(m_root, {});
 
@@ -195,7 +195,7 @@ TEST_F(AnimationSystemTest, JointMatricesPlaceTheMesh)
 
     // A joint without an entity stays at rest under its parent.
     m_scene.destroy(m_nodes[2]);
-    m_hierarchy.setLocal(m_nodes[1], {.position = {0.0F, 0.0F, 1.0F}});
+    m_hierarchy.setLocal(m_nodes[1], {.position = {0.0F, 0.0F, 1.0F}, .rotation = {}, .scale = {1.0F, 1.0F, 1.0F}});
     expectNear(follow(1, {0.0F, 2.0F, 0.0F}), {0.0F, 2.0F, 1.0F});
 }
 } // namespace Meow2::Animation

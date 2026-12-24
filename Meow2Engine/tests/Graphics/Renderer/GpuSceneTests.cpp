@@ -3237,13 +3237,13 @@ MeshData jointedCube()
     MeshData mesh = makeCube();
     for (const Shader::PackedVertex& vertex : mesh.vertices)
     {
-        mesh.influences.push_back({.weights01 = 0xFFFFU});
+        mesh.influences.push_back({.joints01 = 0, .joints23 = 0, .weights01 = 0xFFFFU, .weights23 = 0});
         const bool right = (vertex.xy & 0xFFFFU) > 0x8000U;
         if (mesh.morphs.empty())
         {
             mesh.morphs.emplace_back();
         }
-        mesh.morphs[0].push_back({.x = right ? 0.5F : -0.5F});
+        mesh.morphs[0].emplace_back().x = right ? 0.5F : -0.5F;
     }
     return mesh;
 }

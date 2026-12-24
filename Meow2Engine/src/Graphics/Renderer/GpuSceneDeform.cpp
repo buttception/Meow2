@@ -262,7 +262,7 @@ void GpuScene::addDeformPass(RenderGraph& graph, std::uint32_t frameSlot)
         Deformed* deformed = nullptr;
         std::uint32_t firstJoint = 0;
         std::uint32_t firstMorph = 0;
-        std::vector<Shader::ActiveMorph> morphs;
+        std::vector<Shader::ActiveMorph> morphs{};
     };
     std::vector<Work> work;
     for (auto& [mesh, deformed] : m_deformed)

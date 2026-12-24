@@ -933,7 +933,7 @@ void AssetCommands::registerCommands()
                 QJsonObject entry{{u"name"_s, QString::fromStdString(name)}, {u"id"_s, idText(id)}};
                 if (const auto clip = m_deps.world.animationLibrary().clip(id))
                 {
-                    entry.insert(u"seconds"_s, clip->duration);
+                    entry.insert(u"seconds"_s, static_cast<double>(clip->duration));
                 }
                 animations.append(entry);
             }

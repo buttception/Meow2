@@ -216,9 +216,9 @@ TEST(MeshProcessing, OptimizeKeepsInfluencesAndMorphsWithTheirVertices)
     };
     for (std::uint32_t i = 0; i < mesh.vertices.size(); ++i)
     {
-        mesh.influences.push_back({.joints01 = tagOf(mesh, i), .weights01 = 0xFFFFU});
-        mesh.morphs[0].push_back({.normalXy = tagOf(mesh, i)});
-        mesh.morphs[1].push_back({.tangentYz = tagOf(mesh, i)});
+        mesh.influences.push_back({.joints01 = tagOf(mesh, i), .joints23 = 0, .weights01 = 0xFFFFU, .weights23 = 0});
+        mesh.morphs[0].emplace_back().normalXy = tagOf(mesh, i);
+        mesh.morphs[1].emplace_back().tangentYz = tagOf(mesh, i);
     }
     // One corner follows another joint than its twins do.
     std::uint32_t odd = 0;

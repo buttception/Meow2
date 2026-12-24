@@ -515,7 +515,7 @@ Math::Mat4 mirrored(const float* m)
 {
     // glTF stores column-major matrices for column vectors; read as rows, that's the row-vector matrix the engine uses.
     Math::Mat4 rows{};
-    std::memcpy(&rows, m, sizeof(rows));
+    std::memcpy(&rows.m[0][0], m, sizeof(rows.m));
     for (int row = 0; row < 4; ++row)
     {
         for (int column = 0; column < 4; ++column)
