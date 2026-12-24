@@ -2241,9 +2241,9 @@ void BouncedLightTest::runSunThroughAnOpening()
     runFrames(c_settled);
     const Math::Vec3 shaded{-1.5F, c_groundTop, 5.0F};
     const int lit = brightnessAt(shaded);
-    // Through voxels less (30 against 42 with ray tracing): where two faces share a voxel, at the opening's edges, it's
-    // solid wherever a ray enters it, so the opening lets in as if up to a voxel narrower on each side.
-    EXPECT_GT(lit, m_voxels ? 25 : 40);
+    // Through voxels a little less (36 against 42 with ray tracing): shadow rays start a voxel and a half off the
+    // floor, so the lit patch isn't quite where it is with rays.
+    EXPECT_GT(lit, m_voxels ? 32 : 40);
     EXPECT_GT(brightnessAt({1.5F, c_groundTop, 5.0F}), lit * 3 / 2) << "in the sun itself";
     m_scene->setBouncedLight(false);
     runFrames(1);
@@ -2525,10 +2525,10 @@ TEST_F(VoxelBouncedLightTest, FollowsChangesQuickly)
     runFollowsChangesQuickly();
 }
 
-// Voxels: the edges of blocks standing on a floor stay lit, as with rays. An edge's voxel keeps one of its faces'
-// planes; rays from beside the other face took it for the inside of something solid, so the probes there went dark
-// and the corners black (owner report: 180 pixels here, against a dozen now).
-TEST_F(BouncedLightTest, VoxelEdgesAreNotBlack)
+// Voxels light a furnished room as rays do (owner reports of black spots on block edges, walls and a window's frame):
+// the TestProject's GlobalIllumination scene, with walls thinner than a voxel, as it stands (its walls lie exactly
+// between voxels) and moved off them. With one plane per voxel, 20,000 pixels of one of these views were black.
+TEST_F(BouncedLightTest, VoxelsLightARoomAsRaysDo)
 {
     m_voxels = false;
     makeProbeScene(16);
@@ -2536,34 +2536,79 @@ TEST_F(BouncedLightTest, VoxelEdgesAreNotBlack)
     {
         return;
     }
-    std::vector<InstanceDesc> scene = room(0.3F);
-    // A window in the right wall, two blocks on the floor.
-    scene[3] = box({c_right, c_groundTop, c_front - 0.3F}, {c_right + 0.3F, c_ceiling, 4.0F}, m_white);
-    scene.push_back(box({c_right, c_groundTop, 6.0F}, {c_right + 0.3F, c_ceiling, c_back + 0.3F}, m_white));
-    scene.push_back(box({-0.6F, c_groundTop, 3.0F}, {0.5F, c_groundTop + 0.9F, 4.1F}, m_white));
-    scene.push_back(box({1.0F, c_groundTop, 4.6F}, {2.1F, c_ceiling - 0.2F, 5.7F}, m_white));
-    m_scene->setInstances(scene);
-    m_scene->setLighting({.sunDirection = {1.0F, 0.7F, 0.2F}, .skyColor = {}, .groundColor = {}});
+    m_scene->setLighting({.sunDirection = {0.807F, 0.574F, -0.142F},
+                          .skyColor = {0.5F, 0.6F, 0.8F, 1.0F},
+                          .groundColor = {0.3F, 0.3F, 0.3F, 1.0F}});
     showBounced();
-    std::array<std::vector<std::uint8_t>, 2> pictures;
-    for (const bool voxels : {false, true})
+    struct Part
     {
-        m_scene->setBouncedLightSettings({.software = voxels});
-        ASSERT_EQ(m_scene->bouncedLightTracesVoxels(), voxels);
-        m_scene->setBouncedLight(false);
-        runFrames(1); // forgets what the other way found
-        m_scene->setBouncedLight(true);
-        runFrames(c_settled * 3);
-        pictures[voxels ? 1 : 0] = image();
-    }
-    int black = 0;
-    for (std::size_t i = 0; i < pictures[0].size(); i += 4)
+        Math::Vec3 middle;
+        Math::Vec3 size;
+        std::uint32_t material;
+    };
+    const std::array<Part, 13> parts{
+        Part{{0.0F, -0.45F, 0.0F}, {40.0F, 0.5F, 40.0F}, m_white}, // the ground outside
+        Part{{0.0F, -0.1F, 0.0F}, {8.4F, 0.2F, 12.4F}, m_white},   // floor and ceiling
+        Part{{0.0F, 4.1F, 0.0F}, {8.4F, 0.2F, 12.4F}, m_white},
+        Part{{-4.1F, 2.0F, 0.0F}, {0.2F, 4.0F, 12.4F}, m_red}, // left, front and back walls
+        Part{{0.0F, 2.0F, -6.1F}, {8.0F, 4.0F, 0.2F}, m_white},
+        Part{{0.0F, 2.0F, 6.1F}, {8.0F, 4.0F, 0.2F}, m_white},
+        Part{{4.1F, 0.5F, 0.0F}, {0.2F, 1.0F, 12.4F}, m_white}, // the right wall, around its window
+        Part{{4.1F, 3.6F, 0.0F}, {0.2F, 0.8F, 12.4F}, m_white},
+        Part{{4.1F, 2.1F, -3.85F}, {0.2F, 2.2F, 4.7F}, m_white},
+        Part{{4.1F, 2.1F, 4.85F}, {0.2F, 2.2F, 2.7F}, m_white},
+        Part{{-1.575F, 2.0F, 4.3F}, {0.05F, 4.0F, 3.4F}, m_white}, // a partition, and two blocks
+        Part{{1.75F, 1.1F, 3.75F}, {1.1F, 2.2F, 1.1F}, m_white},
+        Part{{-0.05F, 0.45F, 1.15F}, {1.1F, 0.9F, 1.1F}, m_white}};
+    struct View
     {
-        const int ray = pictures[0][i] + pictures[0][i + 1] + pictures[0][i + 2];
-        const int voxel = pictures[1][i] + pictures[1][i + 1] + pictures[1][i + 2];
-        black += ray > 60 && voxel * 4 < ray ? 1 : 0;
+        Math::Vec3 from;
+        Math::Vec3 to;
+    };
+    const std::array<View, 3> views{View{{3.3F, 2.2F, -1.2F}, {1.2F, 0.9F, 3.6F}},
+                                    View{{0.5F, 3.0F, 5.5F}, {1.2F, 0.6F, 2.0F}},
+                                    View{{0.5F, 2.0F, -2.5F}, {4.0F, 1.8F, -3.4F}}};
+    for (const Math::Vec3& by : {Math::Vec3{0.0F, 0.0F, 0.0F}, Math::Vec3{0.11F, 0.07F, 0.17F}})
+    {
+        std::vector<InstanceDesc> instances;
+        for (const Part& part : parts)
+        {
+            instances.push_back(placed({part.middle.x + by.x, part.middle.y + by.y, part.middle.z + by.z}, part.size));
+            instances.back().material = part.material;
+        }
+        m_scene->setInstances(instances);
+        for (std::size_t view = 0; view < views.size(); ++view)
+        {
+            SCOPED_TRACE(std::format("moved by {}, view {}", by.x, view));
+            const Math::Vec3& from = views[view].from;
+            const Math::Vec3& to = views[view].to;
+            m_cameraPosition = {from.x + by.x, from.y + by.y, from.z + by.z};
+            m_cameraRotation = Math::fromEuler({-std::atan2(to.y - from.y, std::hypot(to.x - from.x, to.z - from.z)),
+                                                std::atan2(to.x - from.x, to.z - from.z), 0.0F});
+            std::array<std::vector<std::uint8_t>, 2> pictures;
+            for (const bool voxels : {false, true})
+            {
+                m_scene->setBouncedLightSettings({.software = voxels});
+                ASSERT_EQ(m_scene->bouncedLightTracesVoxels(), voxels);
+                m_scene->setBouncedLight(false);
+                runFrames(1); // forgets what was there
+                m_scene->setBouncedLight(true);
+                runFrames(c_settled);
+                pictures[voxels ? 1 : 0] = image();
+            }
+            int lit = 0;
+            int dark = 0;
+            for (std::size_t i = 0; i < pictures[0].size(); i += 4)
+            {
+                const int rays = pictures[0][i] + pictures[0][i + 1] + pictures[0][i + 2];
+                const int voxels = pictures[1][i] + pictures[1][i + 1] + pictures[1][i + 2];
+                lit += rays > 45 ? 1 : 0;
+                dark += rays > 45 && voxels * 5 < rays * 2 ? 1 : 0;
+            }
+            EXPECT_GT(lit, 50'000) << "the rays light the room";
+            EXPECT_LT(dark, 60) << "of " << lit << " pixels the rays light, under 40 % as bright with voxels";
+        }
     }
-    EXPECT_LT(black, 60) << "pixels lit by rays and nearly black with voxels";
 }
 
 // Tracing through voxels needs no ray-tracing structure: none is built, and the voxels follow the scene's changes.

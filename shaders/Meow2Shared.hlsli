@@ -493,17 +493,17 @@ struct ProbeState
 #define MEOW2_VOXELS_Y 48u           ///< Voxels along y: the grid and a margin of 2 cells each side.
 #define MEOW2_VOXELS_PER_CELL 3u     ///< Voxels across a probe cell.
 #define MEOW2_VOXELS_PER_LEVEL (MEOW2_VOXELS_X * MEOW2_VOXELS_Y * MEOW2_VOXELS_X) ///< Voxels in a level.
-#define MEOW2_VOXEL_WORDS 3u         ///< uints per voxel: colour and flags, normal, glow.
+#define MEOW2_VOXEL_FACES 6u         ///< Surfaces a voxel can hold: one per direction faced most (±x, ±y, ±z).
+#define MEOW2_VOXEL_WORDS 8u         ///< uints per voxel: colour and flags, glow, and one per face.
 #define MEOW2_VOXEL_FAR 15u          ///< The largest distance kept, in voxels.
 #define MEOW2_VOXEL_OCCUPIED 0x80000000u     ///< In a voxel's first word: a surface goes through it.
 #define MEOW2_VOXEL_DOUBLE_SIDED 0x40000000u ///< In its first word: the surface is double-sided.
-#define MEOW2_VOXEL_THIN 0x20000000u ///< In its first word: surfaces facing opposite ways go through it (a thin wall).
-#define MEOW2_VOXEL_EDGE 0x10000000u ///< In its first word: surfaces facing different ways go through it (an edge, a corner).
+#define MEOW2_VOXEL_MIXED 0x20000000u ///< In its first word: it holds more surfaces than its faces can tell apart.
 #define MEOW2_VOXEL_WORK_TRIANGLES 64u ///< Most triangles a VoxelWork item stands for: a group's threads.
 
 /// One level of the scene as voxels, for tracing probe rays where the GPU has no ray tracing: a box of
 /// MEOW2_VOXELS_X × MEOW2_VOXELS_Y × MEOW2_VOXELS_X voxels around a probe grid, each MEOW2_VOXELS_PER_CELL across a
-/// probe cell. A voxel that a surface goes through holds its colour, normal and glow; every voxel holds the distance to
+/// probe cell. A voxel that surfaces go through holds their colour, glow and planes; every voxel holds the distance to
 /// the nearest such voxel (in voxels, along the axis that's farthest: the L-infinity distance), so rays leap over empty
 /// space.
 struct VoxelLevel

@@ -71,9 +71,9 @@ Probes with no surface near enough to light it are traced only every eighth upda
 
 GPUs without ray queries (and any GPU when `bounceTracing` is `software`) trace the probes' rays through **voxels** instead: the scene drawn into four 3D grids of 96 × 48 × 96 cells, one around each probe grid, each voxel a third of that grid's probe spacing (25 cm, 50 cm, 1 m and 2 m). Everything else, the probes, their updates and the lighting, is the same code (`SOFTWARE_TRACE` in `shaders/Probes.hlsl`, `shaders/Voxels.hlsli`).
 
-1. **Voxelize** (`csVoxelize`): every triangle of every instance that is drawn marks the voxels it passes through, with its surface colour (the base colour, lit later by the same sun and lamps as a ray hit), its glow, whether it's double-sided, and **its plane**: the normal and where it crosses the voxel. A voxel crossed by two faces that point apart (both sides of a thin wall) is marked *thin*; by two at an angle (an edge or a corner), *edge*.
+1. **Voxelize** (`csVoxelize`): every triangle of every instance that is drawn marks the voxels it passes through, with its surface colour (the base colour, lit later by the same sun and lamps as a ray hit), its glow, whether it's double-sided, and **its faces**: up to six surfaces, one for each way a surface can mostly face (±x, ±y, ±z). A face is one uint: its plane (normal and distance) and which ninths of the voxel, seen along its axis, it covers. So the two or three sides that meet at a block's edge, and both sides of a wall thinner than the voxel, are each kept as they are. A surface exactly between two voxels goes into both. Two different surfaces facing the same way in one voxel (small detail) mark it *mixed*.
 2. **Distances** (`csVoxelDistance`, three passes along x, y and z): each empty voxel learns how many voxels it is from the nearest full one, up to 15.
-3. **March** (`marchVoxels`): a ray leaps through empty space by those distances, then steps voxel by voxel near surfaces. In a full voxel it hits **where it crosses the voxel's plane**, not where it enters the voxel: a voxel is up to its size larger than the surface it holds, and a hit that much too early makes probes see walls closer than they are and hide the floor in front of them. Thin and edge voxels have no single plane. A ray hits a thin wall's voxel where it enters, and one entering it from behind sees its back. An edge's voxel keeps one of its faces' planes: a ray through that face hits it where it is, any other halfway through the voxel (on average where the other face is), and none from behind unless it starts in that voxel: a ray from beside the other face comes from outside. Seen from behind, the probes beside a block's edges were switched off or hidden, and its corners and the floor around it went black.
+3. **March** (`marchVoxels`): a ray leaps through empty space by those distances, then steps voxel by voxel near surfaces. In a full voxel it hits **the first face whose plane it crosses inside the voxel, where the face covers it**, so surfaces are as large and as far as they really are. A ray that crosses none goes on; in a mixed voxel it's hit halfway, so no light slips through. Probes need that precision twice over: they compare distances with how far a shaded point is, and they keep the plane of the nearest surface and light nothing beyond it. The first version kept one plane per voxel and guessed at edges; a wrong plane there blacked out whole patches of walls and block corners.
 4. **Rebuilt only when needed:** a grid's voxels are drawn again when an instance, material or glow changed (the same boxes that wake the probes) or when the camera has carried the grid a few cells along, one grid per frame. In a still scene no voxel pass runs at all.
 
 No ray-tracing structure is built in this mode, so ray-traced shadows aren't either unless they're on.
@@ -82,15 +82,15 @@ No ray-tracing structure is built in this mode, so ray-traced shadows aren't eit
 
 | Quality | GPU time, rays | GPU time, voxels | Flicker, rays | Flicker, voxels |
 |---|---|---|---|---|
-| Low | +0.7 ms | +1.2 ms | 1.1 % | 1.4 % |
-| Medium | +1.1 ms | +2.0 ms | 1.0 % | 1.0 % |
-| High | +1.6 ms | +3.3 ms | 1.0 % | 0.9 % |
+| Low | +0.6 ms | +1.5 ms | 1.1 % | 1.1 % |
+| Medium | +0.9 ms | +2.5 ms | 1.0 % | 0.9 % |
+| High | +1.5 ms | +3.6 ms | 1.0 % | 0.9 % |
 
-Walking through the yard adds about 0.3 to 0.5 ms with voxels, for the grids being redrawn as the camera carries them along. After a change, half the new light is there in 10 to 11 frames either way. Memory: about 24 MB more per viewport for the voxels, and no ray-tracing structure.
+Timings vary by about 0.3 ms between runs. Walking through the yard adds about 0.5 ms with voxels, for the grids being redrawn as the camera carries them along. After a change, half the new light is there in 10 to 11 frames either way. Memory: about 60 MB more per viewport for the voxels, and no ray-tracing structure.
 
-Voxels make a room lit by a glowing object about 40 % brighter than ray tracing does (the object's voxels are larger than it is), and a room lit by sun through a gap about 30 % darker (below).
+Voxels make a room lit by a glowing object about 12 % brighter than ray tracing does, and a room lit by sun through a gap about 15 % darker (below).
 
-**What's lost against ray tracing:** detail smaller than a voxel. Walls of 20 cm or more keep light out at every distance tested; walls of 5 cm can let a little through at a corner. An opening lets in a little less light, because its edges are voxels that block the whole cell. Glowing objects light their surroundings as with ray tracing.
+**What's lost against ray tracing:** detail smaller than a voxel. Walls of 20 cm or more keep light out at every distance tested; walls of 5 cm can let a little through at a corner. An opening lets in a little less light, because shadow rays start a voxel and a half off the surface. Surfaces that share a voxel share one colour and glow.
 
 ### On screen
 
@@ -150,6 +150,7 @@ Memory: **51 to 72 MB** of GPU memory per viewport (28 MB distances, 14 MB light
 | `RhiGpu*.BouncedLightTest.OpenGroundMatchesTheSky` | open ground looks as it does without probes |
 | `RhiGpu*.BouncedLightTest.SettledLightStaysStill` | flicker below 2.5 % (Low) and 1.8 % (Medium, High) in the hardest case |
 | `RhiGpu*.BouncedLightTest.FollowsChangesQuickly` | a glowing box taken out of a room stops lighting it within 20 frames, and lights it again as fast when put back; a removed instance leaves the ray scene |
+| `RhiGpu*.BouncedLightTest.VoxelsLightARoomAsRaysDo` | the TestProject's GlobalIllumination room from three views, in two places: no black patches with voxels where rays light it |
 | `RhiGpu*.VoxelBouncedLightTest.*` | the same tests traced through voxels (walls of 20 cm and more, a lower floor for sun through an opening); `.BuildsNoRayScene`: no ray-tracing structure, and voxels drawn again only after a change |
 | `SceneFileTest.OlderScenesGetMediumBounceQuality` | older scene files get the default quality and `auto` tracing |
 | `RhiGpu*.BouncedLightTest.ForwardMatchesDeferred`, `.CameraMovesKeepTheLight`, `.StrengthScalesTheBounce`, `.OffAddsNoPasses` | both shading paths, a moving camera, the strength, nothing left when off |
