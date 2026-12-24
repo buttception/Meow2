@@ -343,6 +343,69 @@ struct MeshDraw
     uint meshletVertexBuffer;   ///< Heap index of its meshlets' vertices: uint indices into vertexBuffer.
     uint meshletTriangleBuffer; ///< Heap index of its meshlets' triangles: three 8-bit local vertex indices per uint.
     uint meshletCount;          ///< Meshlets.
+    uint previousVertices;      ///< Where last frame's vertices start in vertexBuffer; 0 when they're the same ones.
+    uint flags;                 ///< MEOW2_MESH_* bits.
+    uint padding0;              ///< Pads to 80 bytes.
+    uint padding1;              ///< Pads to 80 bytes.
+};
+
+/// MeshDraw::flags: its vertices are written every frame (csDeform), so its meshlets' spheres and cones, made from the
+/// rest pose, say nothing about where they are.
+#define MEOW2_MESH_DEFORMED 1u
+
+/// Which joints move a vertex, and how much: up to four, beside its PackedVertex.
+struct VertexInfluences
+{
+    uint joints01;  ///< Joints 0 and 1, 16 bits each, 0 in the low half.
+    uint joints23;  ///< Joints 2 and 3.
+    uint weights01; ///< Their weights as UNORM16, in the same order. Together about 1.
+    uint weights23; ///< Weights 2 and 3.
+};
+
+/// What one morph target at full weight adds to a vertex.
+struct MorphDelta
+{
+    float x;       ///< Position, in the mesh's space.
+    float y;       ///< Position.
+    float z;       ///< Position.
+    uint normalXy; ///< Normal x and y as half floats, x in the low half.
+    uint normalZTangentX; ///< Normal z and tangent x.
+    uint tangentYz;       ///< Tangent y and z.
+};
+
+/// One matrix of a pose: rest position → place relative to DeformConstants' centre, as a 3 × 4 matrix like
+/// InstanceTransform's.
+struct DeformJoint
+{
+    float4 row0; ///< x = dot(row0, float4(rest, 1)).
+    float4 row1; ///< y.
+    float4 row2; ///< z.
+};
+
+/// A morph target with a weight other than 0.
+struct ActiveMorph
+{
+    uint morph;   ///< Which target.
+    float weight; ///< How much of it.
+};
+
+/// One mesh for csDeform to pose (GpuSceneDeform.cpp). The buffer these are in also holds their joints and morphs.
+struct DeformConstants
+{
+    float4 restCenter;   ///< xyz: the centre of the box the rest positions are quantised in.
+    float4 restExtents;  ///< xyz: half its size.
+    float scale;         ///< Takes a position relative to the centre into -1..1; negative when the pose mirrors.
+    uint vertexCount;    ///< Vertices.
+    uint restVertices;   ///< Heap index of the rest pose's PackedVertex array.
+    uint influences;     ///< Heap index of their VertexInfluences, or 0: joint 0 moves them all.
+    uint morphs;         ///< Heap index of the MorphDeltas: every vertex of target 0, then of target 1, …
+    uint output;         ///< Heap index (write) of the posed PackedVertex array: this frame's, then last frame's.
+    uint positions;      ///< Heap index (write) of its positions as three floats each, for ray tracing, or 0.
+    uint firstJoint;     ///< Byte offset of the DeformJoints in this buffer.
+    uint jointCount;     ///< How many; at least 1.
+    uint firstMorph;     ///< Byte offset of the ActiveMorphs in this buffer.
+    uint morphCount;     ///< How many.
+    uint fresh;          ///< 1: nothing was posed before, so last frame's vertices become this frame's too.
 };
 
 /// Most vertices and triangles in a meshlet (Renderer::buildMeshlets()). 64 and 124 suit both NVIDIA's and AMD's mesh

@@ -921,6 +921,25 @@ void AssetCommands::registerCommands()
             return CommandOutcome{.result = QJsonObject{{u"materials"_s, materials}}};
         });
 
+    add({.name = u"animation.list"_s,
+         .description = u"The animations in the project's models, by name, with their asset IDs: what "
+                        u"Animator.animation can name. 'seconds' is given for models the scene has loaded."_s,
+         .kind = CommandKind::Query},
+        [this](const QJsonObject&) -> Result<CommandOutcome>
+        {
+            QJsonArray animations;
+            for (const auto& [id, name] : m_deps.world.animationNames())
+            {
+                QJsonObject entry{{u"name"_s, QString::fromStdString(name)}, {u"id"_s, idText(id)}};
+                if (const auto clip = m_deps.world.animationLibrary().clip(id))
+                {
+                    entry.insert(u"seconds"_s, clip->duration);
+                }
+                animations.append(entry);
+            }
+            return CommandOutcome{.result = QJsonObject{{u"animations"_s, animations}}};
+        });
+
     add({.name = u"mesh.slots"_s,
          .description =
              u"A mesh's material slots (the model's materials it was made with), for MeshRenderer.materials: "

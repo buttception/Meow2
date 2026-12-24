@@ -143,6 +143,10 @@ Result<std::unique_ptr<SceneView>> SceneView::openScene(const SceneViewDeps& dep
     {
         return Unexpected<Error>{uploaded.error()};
     }
+    for (const Renderer::SceneModelImport& model : models.models)
+    {
+        view->m_animationLibrary.addModel(model.data, model.meshIds, model.animationIds);
+    }
     view->m_savePath = file;
     view->m_saveVirtualPath = path;
     view->finishLoading();
@@ -162,7 +166,13 @@ std::optional<Math::Aabb> SceneView::gather(std::vector<Renderer::InstanceDesc>&
             .gpu = *m_gpu, .assets = m_deps.assets, .jobs = &m_deps.jobs, .log = m_deps.log});
     }
     m_materials->prepare(*m_world);
-    return Renderer::gatherInstances(*m_world, m_meshes, out, nullptr, m_materials->lookup());
+    if (m_poser == nullptr)
+    {
+        m_poser = std::make_unique<Game::MeshPoser>(*m_gpu, m_deps.log);
+        m_skeletons = std::make_unique<Animation::AnimationSystem>(*m_world, *m_hierarchy, m_animationLibrary);
+    }
+    m_poser->update(*m_world, *m_skeletons, m_animationLibrary, m_meshes);
+    return Renderer::gatherInstances(*m_world, m_meshes, out, nullptr, m_materials->lookup(), m_poser->lookup());
 }
 
 std::vector<Renderer::SpriteQuad> SceneView::gatherSprites(double seconds, const Math::Frustum& frustum,
@@ -298,6 +308,7 @@ SceneView::~SceneView()
 {
     // The GPU scene first: it's a device user, and its buffers go back to the device it was made on.
     m_gpu.reset();
+    m_skeletons.reset(); // before what it refers to
     m_hierarchy.reset();
     m_world.reset();
 }
@@ -377,10 +388,13 @@ Result<std::unique_ptr<SceneView>> SceneView::openModel(const SceneViewDeps& dep
         return Unexpected<Error>{meshIds.error()};
     }
     view->m_nodeEntities = Renderer::instantiateModel(*view->m_world, *view->m_hierarchy, *model, *meshIds);
+    view->m_animationLibrary.addModel(*model, *meshIds, {}); // the skins; pose() plays the animations itself
+    Animation::addModelAnimation(*view->m_world, *model, view->m_nodeEntities, entt::null, {});
     for (std::size_t i = 0; i < model->nodes.size(); ++i)
     {
         const Assets::ImportedNode& node = model->nodes[i];
         view->m_restTransforms.push_back(node.local);
+        view->m_restWeights.push_back(node.weights);
         if (node.camera >= 0)
         {
             const Assets::ImportedCamera& camera = model->cameras[static_cast<std::size_t>(node.camera)];
@@ -440,6 +454,25 @@ void SceneView::pose(int animation, float seconds)
                                                  static_cast<std::int32_t>(i), m_restTransforms[i], seconds)
                      : m_restTransforms[i];
         m_hierarchy->setLocal(m_nodeEntities[i], local);
+        if (auto* skinned = m_world->registry().try_get<Animation::SkinnedMesh>(m_nodeEntities[i]))
+        {
+            skinned->weights = m_restWeights[i];
+        }
+    }
+    if (animated)
+    {
+        for (const Assets::ImportedChannel& channel : m_animations[static_cast<std::size_t>(animation)].channels)
+        {
+            const auto node = static_cast<std::size_t>(channel.node);
+            if (channel.path != Assets::AnimationPath::Weights || channel.node < 0 || node >= m_nodeEntities.size())
+            {
+                continue;
+            }
+            if (auto* skinned = m_world->registry().try_get<Animation::SkinnedMesh>(m_nodeEntities[node]))
+            {
+                Assets::sampleWeights(channel, seconds, skinned->weights);
+            }
+        }
     }
     m_hierarchy->update();
     std::vector<Renderer::InstanceDesc> instances;

@@ -222,6 +222,13 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
         return Unexpected<Error>{cull.error()};
     }
     scene->m_cullPipeline = *cull;
+    Result<PipelineId> deform =
+        pipelines.add(ComputePipelineRequest{.shader = desc.shader, .entry = "csDeform", .name = "Deform meshes"});
+    if (!deform)
+    {
+        return Unexpected<Error>{deform.error()};
+    }
+    scene->m_deformPipeline = *deform;
     Result<PipelineId> scatter =
         pipelines.add(ComputePipelineRequest{.shader = desc.shader, .entry = "csScatter", .name = "Update instances"});
     if (!scatter)
@@ -671,6 +678,17 @@ void GpuScene::destroyBuffers(Rhi::IRhiDevice& device)
     }
     m_meshResources.clear();
     m_indexBuffers.clear();
+    for (auto& [mesh, deformed] : m_deformed)
+    {
+        device.destroy(deformed.vertices);
+        deformed.vertices = {};
+    }
+    for (std::uint32_t slot = 0; slot < Rhi::c_maxFramesInFlight; ++slot)
+    {
+        device.destroy(m_deformInputs[slot]);
+        m_deformInputs[slot] = {};
+        m_deformCapacity[slot] = 0;
+    }
     for (TextureRecord& record : m_textures)
     {
         device.destroy(record.texture);
@@ -710,9 +728,13 @@ Result<void> GpuScene::restoreBuffers(Rhi::IRhiDevice& device)
         }
     }
     // Mesh records hold heap indices, which are different on the new device: upload every mesh again.
+    // A deformed copy comes after its source, whose record it starts from.
     for (std::uint32_t mesh = 0; mesh < m_meshes.size(); ++mesh)
     {
-        if (Result<void> uploaded = uploadMesh(device, m_meshes[mesh], mesh); !uploaded)
+        const auto deformed = m_deformed.find(mesh);
+        if (Result<void> uploaded = deformed != m_deformed.end() ? uploadDeformed(device, mesh, deformed->second)
+                                                                 : uploadMesh(device, m_meshes[mesh], mesh);
+            !uploaded)
         {
             return uploaded;
         }
@@ -795,6 +817,23 @@ Result<void> GpuScene::uploadMesh(Rhi::IRhiDevice& device, const MeshData& mesh,
             m_indexBuffers[index] = made; // ray tracing builds from it
         }
     }
+    if (const auto source = m_deformSources.find(index); source != m_deformSources.end())
+    {
+        std::vector<Shader::MorphDelta> morphs; // one target after another
+        for (const std::vector<Shader::MorphDelta>& target : mesh.morphs)
+        {
+            morphs.insert(morphs.end(), target.begin(), target.end());
+        }
+        Result<std::uint32_t> influences = upload(std::as_bytes(std::span{mesh.influences}), "Mesh influences");
+        Result<std::uint32_t> deltas = influences ? upload(std::as_bytes(std::span{morphs}), "Mesh morph targets")
+                                                  : Result<std::uint32_t>{Unexpected<Error>{influences.error()}};
+        if (!deltas)
+        {
+            return Unexpected<Error>{deltas.error()};
+        }
+        source->second.influences = *influences;
+        source->second.morphs = *deltas;
+    }
 
     const Math::Vec3& extents = mesh.bounds.extents;
     draw.meshletCount = static_cast<std::uint32_t>(mesh.meshlets.size());
@@ -803,8 +842,15 @@ Result<void> GpuScene::uploadMesh(Rhi::IRhiDevice& device, const MeshData& mesh,
     draw.boundsCenter = {mesh.bounds.center.x, mesh.bounds.center.y, mesh.bounds.center.z,
                          std::sqrt(extents.x * extents.x + extents.y * extents.y + extents.z * extents.z)};
     draw.boundsExtents = {extents.x, extents.y, extents.z, 0.0F};
-    std::memcpy(device.mappedMemory(m_meshBuffer).data() + std::size_t{index} * sizeof(draw), &draw, sizeof(draw));
+    writeMeshDraw(device, index, draw);
     return {};
+}
+
+void GpuScene::writeMeshDraw(Rhi::IRhiDevice& device, std::uint32_t mesh, const Shader::MeshDraw& draw)
+{
+    m_meshDraws.resize(std::max<std::size_t>(m_meshDraws.size(), std::size_t{mesh} + 1));
+    m_meshDraws[mesh] = draw;
+    std::memcpy(device.mappedMemory(m_meshBuffer).data() + std::size_t{mesh} * sizeof(draw), &draw, sizeof(draw));
 }
 
 Result<void> GpuScene::createTexture(Rhi::IRhiDevice& device, std::uint32_t index)
@@ -992,8 +1038,13 @@ Result<std::uint32_t> GpuScene::addMesh(const MeshData& mesh)
     {
         buildMeshlets(stored);
     }
+    if (!stored.influences.empty() || !stored.morphs.empty())
+    {
+        m_deformSources.insert_or_assign(index, makeDeformSource(stored));
+    }
     if (Result<void> uploaded = uploadMesh(m_device.device(), stored, index); !uploaded)
     {
+        m_deformSources.erase(index);
         return Unexpected<Error>{uploaded.error()};
     }
     m_meshes.push_back(std::move(stored));
@@ -1006,7 +1057,7 @@ namespace
 /// @brief Whether two descriptions draw the same thing in the same place (the editor's selection aside).
 bool sameInstance(const InstanceDesc& a, const InstanceDesc& b)
 {
-    return a.mesh == b.mesh && a.material == b.material && a.movable == b.movable &&
+    return a.mesh == b.mesh && a.material == b.material && a.movable == b.movable && a.pose == b.pose &&
            std::memcmp(&a.world, &b.world, sizeof(Math::Mat4)) == 0;
 }
 
@@ -1195,6 +1246,7 @@ void GpuScene::refreshDerived()
             hash(&instance.world, sizeof(instance.world));
             hash(&instance.mesh, sizeof(instance.mesh));
             hash(&instance.material, sizeof(instance.material));
+            hash(&instance.pose, sizeof(instance.pose));
         }
         const bool blended = instance.material < m_materials.size() && m_materials[instance.material].blend;
         if (blended)
@@ -1207,7 +1259,7 @@ void GpuScene::refreshDerived()
             {
                 addShadowCaster(slot, instance);
             }
-            const MeshData& mesh = m_meshes[instance.mesh];
+            const MeshData& mesh = drawnMesh(instance.mesh);
             items += (mesh.meshlets.size() + MEOW2_TASK_MESHLETS - 1) / MEOW2_TASK_MESHLETS;
             m_meshletTotals.meshlets += static_cast<std::uint32_t>(mesh.meshlets.size());
             m_meshletTotals.triangles += static_cast<std::uint32_t>(mesh.indices.size() / 3);
@@ -1254,6 +1306,7 @@ void GpuScene::addShadowCaster(std::uint32_t slot, const InstanceDesc& instance)
     hash(&instance.world, sizeof(instance.world));
     hash(&instance.mesh, sizeof(instance.mesh));
     hash(&instance.material, sizeof(instance.material));
+    hash(&instance.pose, sizeof(instance.pose));
     if (instance.movable)
     {
         m_movableHash = (m_movableHash ^ caster.hash) * 1099511628211ULL;
@@ -1616,6 +1669,7 @@ void GpuScene::addSharedPasses(RenderGraph& graph, std::uint32_t frameSlot)
                        .skipped = uploads == 0});
     }
     m_lastUploads = uploads;
+    addDeformPass(graph, frameSlot);
     addRayScenePasses(graph, frameSlot, uploads > 0);
 }
 
@@ -1946,7 +2000,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         const std::uint32_t mesh = m_instances[slot].desc.mesh;
         if (mesh < m_meshes.size())
         {
-            blended.emplace_back(slot, static_cast<std::uint32_t>(m_meshes[mesh].indices.size()));
+            blended.emplace_back(slot, static_cast<std::uint32_t>(drawnMesh(mesh).indices.size()));
         }
     }
     view.blendDraws = blended; // for overlay passes this frame

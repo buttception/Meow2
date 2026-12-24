@@ -29,6 +29,7 @@ GameWorld::Fresh GameWorld::makeScene() const
     Fresh fresh;
     fresh.scene = std::make_unique<Scene::Scene>(m_deps.ids, Memory::globalTracker(), m_deps.jobs.threadCount());
     fresh.hierarchy = std::make_unique<Scene::TransformHierarchy>(*fresh.scene, m_deps.jobs);
+    fresh.animations = std::make_unique<Animation::AnimationSystem>(*fresh.scene, *fresh.hierarchy, m_animationLibrary);
     m_deps.components.registerAll(*fresh.scene); // every pool before any job touches the scene (techstack.md §25)
     return fresh;
 }
@@ -36,6 +37,9 @@ GameWorld::Fresh GameWorld::makeScene() const
 void GameWorld::adopt(Fresh fresh)
 {
     // The old hierarchy goes before its scene (it's connected to the scene's signals).
+    m_animations = std::move(fresh.animations);
+    m_animationLibrary.clear();
+    m_poser.reset();
     m_hierarchy = std::move(fresh.hierarchy);
     m_scene = std::move(fresh.scene);
     m_meshes = {};
@@ -300,14 +304,30 @@ void GameWorld::loadMissingModels(Renderer::GpuScene* gpu)
             missing = true;
         }
     }
-    if (!missing)
+    std::vector<AssetId> animations = missingAnimations();
+    std::erase_if(animations, [this](AssetId id) { return !m_triedMeshes.insert(id).second; });
+    if (!missing && animations.empty())
     {
         return;
     }
     const Renderer::SceneModels models =
-        Renderer::importSceneModels(*m_scene, m_deps.assets, m_meshes, m_deps.log, &m_deps.jobs);
+        Renderer::importSceneModels(*m_scene, m_deps.assets, m_meshes, m_deps.log, &m_deps.jobs, animations);
     takeModels(models, gpu, "The scene");
     ++m_revision; // the Inspector shows the meshes' names and material slots
+}
+
+std::vector<AssetId> GameWorld::missingAnimations() const
+{
+    std::vector<AssetId> missing;
+    for (const auto [entity, animator] : m_scene->registry().view<Animation::Animator>().each())
+    {
+        if (animator.animation.isValid() && m_animationLibrary.clip(animator.animation) == nullptr &&
+            std::ranges::find(missing, animator.animation) == missing.end())
+        {
+            missing.push_back(animator.animation);
+        }
+    }
+    return missing;
 }
 
 void GameWorld::takeModels(const Renderer::SceneModels& models, Renderer::GpuScene* gpu, std::string_view what)
@@ -317,6 +337,7 @@ void GameWorld::takeModels(const Renderer::SceneModels& models, Renderer::GpuSce
         const std::optional<Assets::AssetRecord> record = m_deps.assets.find(model.model);
         nameMeshes(record ? record->sourcePath : std::string{}, model.data, model.meshIds);
         keepCollisionMeshes(model.data, model.meshIds);
+        m_animationLibrary.addModel(model.data, model.meshIds, model.animationIds);
         if (record)
         {
             watchModel(record->sourcePath, model.meshIds);
@@ -352,6 +373,7 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
         m_materialLibrary = std::make_unique<Renderer::MaterialLibrary>(Renderer::MaterialLibraryDeps{
             .gpu = *gpu, .assets = m_deps.assets, .jobs = &m_deps.jobs, .log = m_deps.log});
         m_materialGpu = gpu;
+        m_poser = std::make_unique<MeshPoser>(*gpu, m_deps.log);
         m_fonts.reset();                // its atlases were in the old GPU scene
         m_failedSpriteTextures.clear(); // a new library tries them again
     }
@@ -379,8 +401,9 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
     m_spriteGatherer.gather(*m_scene, spriteTexture, seconds, m_sprites);
     // The scene's bounds: its meshes' box and its sprites' quads (a 2D scene may have no mesh at all).
     std::optional<Math::MinMax> box;
+    m_poser->update(*m_scene, *m_animations, m_animationLibrary, m_meshes);
     if (const std::optional<Math::Aabb> meshes = Renderer::gatherInstances(
-            *m_scene, m_meshes, m_instances, &m_instanceEntities, m_materialLibrary->lookup()))
+            *m_scene, m_meshes, m_instances, &m_instanceEntities, m_materialLibrary->lookup(), m_poser->lookup()))
     {
         box = Math::toMinMax(*meshes);
     }
@@ -570,8 +593,10 @@ Result<Assets::SceneReadReport> GameWorld::openScene(std::string_view path, cons
     };
     const Clock::time_point importStart = Clock::now();
     // The models its MeshRenderers name, found by their stable mesh IDs in the models' .meta files.
+    const std::vector<AssetId> animations = missingAnimations();
     const Renderer::SceneModels models =
-        Renderer::importSceneModels(*m_scene, m_deps.assets, m_meshes, m_deps.log, &m_deps.jobs);
+        Renderer::importSceneModels(*m_scene, m_deps.assets, m_meshes, m_deps.log, &m_deps.jobs, animations);
+    m_triedMeshes.insert(animations.begin(), animations.end());
     const double importSeconds = seconds(importStart);
     const Clock::time_point uploadStart = Clock::now();
     takeModels(models, gpu, path);
@@ -608,6 +633,11 @@ Result<std::vector<entt::entity>> GameWorld::importModel(std::string_view source
     {
         return Unexpected<Error>{meshIds.error()};
     }
+    Result<std::vector<AssetId>> animationIds = Renderer::animationIds(m_deps.assets, *modelId, *model);
+    if (!animationIds)
+    {
+        return Unexpected<Error>{animationIds.error()};
+    }
     // Uploaded once per model: a second import of the same model reuses its meshes.
     const bool uploaded = !meshIds->empty() && !m_meshes.find(meshIds->front()).empty();
     if (gpu != nullptr && !uploaded)
@@ -621,6 +651,7 @@ Result<std::vector<entt::entity>> GameWorld::importModel(std::string_view source
     }
     nameMeshes(source, *model, *meshIds);
     keepCollisionMeshes(*model, *meshIds);
+    m_animationLibrary.addModel(*model, *meshIds, *animationIds);
     watchModel(source, *meshIds);
     std::string name{source.substr(source.find_last_of('/') + 1)};
     name = name.substr(0, name.find_last_of('.'));
@@ -628,6 +659,7 @@ Result<std::vector<entt::entity>> GameWorld::importModel(std::string_view source
     m_hierarchy->add(root);
     std::vector<entt::entity> entities{root};
     const std::vector<entt::entity> nodes = Renderer::instantiateModel(*m_scene, *m_hierarchy, *model, *meshIds, root);
+    Animation::addModelAnimation(*m_scene, *model, nodes, root, *animationIds);
     entities.insert(entities.end(), nodes.begin(), nodes.end());
     m_triedMeshes.clear(); // a mesh that was missing may have come with it
     ++m_revision;
@@ -729,6 +761,11 @@ Result<void> GameWorld::restore(std::string_view text)
     }
     // Like adopt(), but the meshes, their names and the watched models stay: it's the same scene, from before Play.
     // The GPU scene keeps its meshes too; the instances are gathered again at the next update().
+    if (m_poser != nullptr)
+    {
+        m_poser->clear(); // the entities are others now
+    }
+    m_animations = std::move(fresh.animations);
     m_hierarchy = std::move(fresh.hierarchy); // the old hierarchy goes before its scene
     m_scene = std::move(fresh.scene);
     m_instances.clear();
@@ -769,7 +806,12 @@ std::optional<Math::Sphere> GameWorld::boundsOf(entt::entity entity) const
         }
         for (const Renderer::GpuSubmesh& part : m_meshes.find(renderer.mesh))
         {
-            const Math::MinMax box = Math::toMinMax(Math::transformAabb(part.bounds, Math::load(world->matrix)));
+            const std::optional<Renderer::PosedPart> posed =
+                m_poser != nullptr ? m_poser->find(at, part.mesh) : std::nullopt;
+            const Math::MinMax box =
+                Math::toMinMax(posed ? Math::transformAabb({.center = {}, .extents = {1.0F, 1.0F, 1.0F}},
+                                                           Math::load(posed->pose.world))
+                                     : Math::transformAabb(part.bounds, Math::load(world->matrix)));
             low = any ? Math::Vec3{std::min(low.x, box.min.x), std::min(low.y, box.min.y), std::min(low.z, box.min.z)}
                       : box.min;
             high =
@@ -811,6 +853,23 @@ std::vector<std::pair<AssetId, std::string>> GameWorld::meshNames() const
 {
     std::vector<std::pair<AssetId, std::string>> out(m_meshNames.begin(), m_meshNames.end());
     std::ranges::sort(out, [](const auto& a, const auto& b) { return a.second < b.second; });
+    return out;
+}
+
+std::vector<std::pair<AssetId, std::string>> GameWorld::animationNames() const
+{
+    std::vector<std::pair<AssetId, std::string>> out;
+    for (const auto& [id, animation] : m_deps.assets.subAssets(Assets::SubAssetKind::Animation))
+    {
+        const std::optional<Assets::AssetRecord> model = m_deps.assets.find(animation.owner);
+        std::string stem = model ? model->sourcePath.substr(model->sourcePath.find_last_of('/') + 1) : std::string{};
+        stem = stem.substr(0, stem.find_last_of('.'));
+        const std::string name =
+            animation.name.empty() ? std::format("animation {}", animation.index + 1) : animation.name;
+        out.emplace_back(id, stem.empty() ? name : stem + ": " + name);
+    }
+    std::ranges::sort(out, [](const auto& a, const auto& b)
+                      { return a.second != b.second ? a.second < b.second : a.first < b.first; });
     return out;
 }
 
@@ -898,6 +957,14 @@ std::size_t GameWorld::reloadChangedModels(Renderer::GpuScene* gpu, bool now)
         }
         nameMeshes(model.source, *imported, model.meshIds);
         keepCollisionMeshes(*imported, model.meshIds);
+        // Its animations may be others now; without IDs only its skins are taken.
+        const Result<AssetId> modelId = m_deps.assets.importSource(model.source); // registered long ago
+        const Result<std::vector<AssetId>> animationIds =
+            modelId ? Renderer::animationIds(m_deps.assets, *modelId, *imported)
+                    : Result<std::vector<AssetId>>{std::vector<AssetId>{}};
+        m_animationLibrary.addModel(*imported, model.meshIds,
+                                    animationIds ? std::span<const AssetId>{*animationIds}
+                                                 : std::span<const AssetId>{});
         MEOW2_LOG_INFO(m_deps.log, "Reloaded {} (its file or a texture changed)", model.source);
         ++m_revision;
         ++reloaded;

@@ -12,9 +12,12 @@ namespace Meow2::Rhi
 {
 namespace
 {
-// Rays are traced far more often than structures are built, so builds take their time.
+// Rays are traced far more often than most structures are built, so those builds take their time; a dynamic mesh's are
+// only traced for a frame.
 constexpr D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS c_buildFlags =
     D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+constexpr D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS c_dynamicBuildFlags =
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
 
 static_assert(sizeof(RayInstance) == sizeof(D3D12_RAYTRACING_INSTANCE_DESC));
 static_assert(c_rayInstanceNonOpaque == D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE);
@@ -41,11 +44,13 @@ D3D12_RAYTRACING_GEOMETRY_DESC triangles(std::uint32_t vertexCount, D3D12_GPU_VI
 
 /// @brief What to build a mesh from.
 /// @param geometry Its geometry; must outlive the result.
+/// @param dynamic  AccelerationStructureDesc::dynamic.
 /// @return The description.
-D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS meshInputs(const D3D12_RAYTRACING_GEOMETRY_DESC& geometry)
+D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS meshInputs(const D3D12_RAYTRACING_GEOMETRY_DESC& geometry,
+                                                                bool dynamic)
 {
     return {.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL,
-            .Flags = c_buildFlags,
+            .Flags = dynamic ? c_dynamicBuildFlags : c_buildFlags,
             .NumDescs = 1,
             .DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY,
             .pGeometryDescs = &geometry};
@@ -76,14 +81,15 @@ Result<AccelerationStructureHandle> RhiDeviceD3D12::createAccelerationStructure(
     const Memory::MemTagScope tag{Memory::MemTag::Rhi};
     const D3D12_RAYTRACING_GEOMETRY_DESC geometry = triangles(desc.vertexCount, 0, desc.indexCount, 0);
     const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs =
-        mesh ? meshInputs(geometry) : sceneInputs(0, desc.maxInstances);
+        mesh ? meshInputs(geometry, desc.dynamic) : sceneInputs(0, desc.maxInstances);
     D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sizes{};
     m_device->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &sizes);
 
     AccelerationStructureD3D12 record{.kind = desc.kind,
                                       .vertexCount = desc.vertexCount,
                                       .indexCount = desc.indexCount,
-                                      .maxInstances = desc.maxInstances};
+                                      .maxInstances = desc.maxInstances,
+                                      .dynamic = desc.dynamic};
     Result<BufferHandle> storage =
         makeBuffer({.size = sizes.ResultDataMaxSizeInBytes, .tag = desc.tag, .name = desc.name}, true);
     if (!storage)
@@ -168,12 +174,19 @@ void RhiCommandListD3D12::buildMeshStructure(AccelerationStructureHandle structu
 {
     const AccelerationStructureD3D12 record = m_device.structure(structure);
     MEOW2_ASSERT(record.kind == AccelerationStructureKind::Mesh, "buildMeshStructure() on a scene structure");
-    MEOW2_ASSERT(record.scratch.isSet(), "A mesh structure is built once");
+    MEOW2_ASSERT(record.scratch.isSet(), "A mesh structure that isn't dynamic is built once");
     const D3D12_RAYTRACING_GEOMETRY_DESC geometry =
         triangles(record.vertexCount, m_device.buffer(positions).resource->GetGPUVirtualAddress(), record.indexCount,
                   m_device.buffer(indices).resource->GetGPUVirtualAddress());
-    build(record, meshInputs(geometry));
-    m_device.releaseScratch(structure);
+    if (record.dynamic)
+    {
+        waitForScratch();
+    }
+    build(record, meshInputs(geometry, record.dynamic));
+    if (!record.dynamic)
+    {
+        m_device.releaseScratch(structure);
+    }
 }
 
 void RhiCommandListD3D12::buildSceneStructure(AccelerationStructureHandle structure, BufferHandle instances,
@@ -182,14 +195,18 @@ void RhiCommandListD3D12::buildSceneStructure(AccelerationStructureHandle struct
     const AccelerationStructureD3D12 record = m_device.structure(structure);
     MEOW2_ASSERT(record.kind == AccelerationStructureKind::Scene, "buildSceneStructure() on a mesh structure");
     MEOW2_ASSERT(count <= record.maxInstances, "More instances than the structure was made for");
-    // The last build used the same scratch memory, maybe in the frame before.
+    waitForScratch();
+    build(record, sceneInputs(m_device.buffer(instances).resource->GetGPUVirtualAddress(), count));
+}
+
+void RhiCommandListD3D12::waitForScratch()
+{
     const D3D12_GLOBAL_BARRIER scratch{.SyncBefore = D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE,
                                        .SyncAfter = D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE,
                                        .AccessBefore = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
                                        .AccessAfter = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS};
     const D3D12_BARRIER_GROUP group{.Type = D3D12_BARRIER_TYPE_GLOBAL, .NumBarriers = 1, .pGlobalBarriers = &scratch};
     m_list->Barrier(1, &group);
-    build(record, sceneInputs(m_device.buffer(instances).resource->GetGPUVirtualAddress(), count));
 }
 
 void RhiCommandListD3D12::build(const AccelerationStructureD3D12& record,

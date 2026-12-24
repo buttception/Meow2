@@ -768,7 +768,7 @@ void GpuScene::planVoxels(View& view, std::uint32_t frameSlot, Shader::ProbeCons
             {
                 continue;
             }
-            const auto triangles = static_cast<std::uint32_t>(m_meshes[record.desc.mesh].indices.size() / 3);
+            const auto triangles = static_cast<std::uint32_t>(drawnMesh(record.desc.mesh).indices.size() / 3);
             for (std::uint32_t first = 0; first < triangles; first += MEOW2_VOXEL_WORK_TRIANGLES)
             {
                 work.push_back({.instance = static_cast<std::uint32_t>(slot),

@@ -5,6 +5,8 @@
 
 #include "CameraControls.h"
 
+#include <Meow2/Animation/AnimationLibrary.h>
+#include <Meow2/Animation/AnimationSystem.h>
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
@@ -12,6 +14,7 @@
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
 #include <Meow2/Game/LightOccluders2D.h>
+#include <Meow2/Game/MeshPoser.h>
 #include <Meow2/GameUi/UiDraw.h>
 #include <Meow2/GameUi/UiLayout.h>
 #include <Meow2/Graphics/Renderer/FontLibrary.h>
@@ -263,17 +266,21 @@ private:
     std::unique_ptr<Scene::TransformHierarchy> m_hierarchy;
     Renderer::RenderMeshes m_meshes;
     std::unique_ptr<Renderer::GpuScene> m_gpu;
-    std::unique_ptr<Renderer::MaterialLibrary> m_materials; ///< Material overrides in m_gpu; made on first use.
-    std::unique_ptr<Renderer::FontLibrary> m_fonts;         ///< The UI's fonts in m_gpu; made on first use.
-    std::vector<GameUi::UiElement> m_uiElements;            ///< The last UI layout, reused.
-    std::unordered_set<AssetId> m_failedSpriteTextures;     ///< Reported once each.
-    Renderer::SpriteGatherer m_spriteGatherer;              ///< Builds tilemaps only when they change.
-    Renderer::SpriteLighting m_spriteLighting;              ///< The last gatherSpriteLighting(), reused.
-    Game::LightOccluders2D m_lightOccluders;                ///< Builds occluders only when they change.
-    Renderer::SpriteList m_sprites;                         ///< The last gather, reused.
+    std::unique_ptr<Renderer::MaterialLibrary> m_materials;  ///< Material overrides in m_gpu; made on first use.
+    Animation::AnimationLibrary m_animationLibrary;          ///< The models' skins.
+    std::unique_ptr<Animation::AnimationSystem> m_skeletons; ///< Finds the joints; pose() plays, not it.
+    std::unique_ptr<Game::MeshPoser> m_poser;                ///< Bends skinned meshes in m_gpu; made on first use.
+    std::unique_ptr<Renderer::FontLibrary> m_fonts;          ///< The UI's fonts in m_gpu; made on first use.
+    std::vector<GameUi::UiElement> m_uiElements;             ///< The last UI layout, reused.
+    std::unordered_set<AssetId> m_failedSpriteTextures;      ///< Reported once each.
+    Renderer::SpriteGatherer m_spriteGatherer;               ///< Builds tilemaps only when they change.
+    Renderer::SpriteLighting m_spriteLighting;               ///< The last gatherSpriteLighting(), reused.
+    Game::LightOccluders2D m_lightOccluders;                 ///< Builds occluders only when they change.
+    Renderer::SpriteList m_sprites;                          ///< The last gather, reused.
     Math::Vec3 m_center{0.0F, 0.0F, 0.0F};
     float m_radius = 1.0F;
     double m_importMilliseconds = 0.0;
+    std::vector<std::vector<float>> m_restWeights;       ///< Each node's morph weights in the file.
     std::vector<entt::entity> m_nodeEntities;            ///< One per model node, in order.
     std::vector<Math::Transform> m_restTransforms;       ///< Each node's local transform without animation.
     std::vector<SceneCameraEntry> m_cameras;             ///< The file's cameras.

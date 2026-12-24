@@ -207,6 +207,37 @@ TEST_F(AssetManagerTest, JobsLoadTheSameAsset)
                                }));
     EXPECT_EQ(failures.load(), 0);
 }
+TEST_F(AssetManagerTest, AnimationIdsAreStable)
+{
+    write("assets/Robot.gltf", "{}");
+    const AssetId model = *m_assets.importSource("assets/Robot.gltf");
+    ASSERT_TRUE(m_assets.meshIds(model, 1).has_value());
+    const std::vector<std::string> names{"Walk", "Run"};
+    const Result<std::vector<AssetId>> first = m_assets.animationIds(model, names);
+    ASSERT_TRUE(first.has_value()) << first.error().message;
+    ASSERT_EQ(first->size(), 2U);
+    EXPECT_EQ(*m_assets.animationIds(model, names), *first);
+
+    // Another order and one more: the names keep their IDs.
+    const std::vector<std::string> more{"Idle", "Run", "Walk"};
+    const std::vector<AssetId> grown = *m_assets.animationIds(model, more);
+    EXPECT_EQ(grown[1], (*first)[1]);
+    EXPECT_EQ(grown[2], (*first)[0]);
+    EXPECT_NE(grown[0], grown[2]);
+
+    // Renamed in its place; then gone and back.
+    const std::vector<std::string> renamed{"Rest", "Run"};
+    EXPECT_EQ((*m_assets.animationIds(model, renamed))[0], grown[0]);
+    EXPECT_EQ((*m_assets.animationIds(model, more))[2], grown[2]);
+
+    AssetManager fresh{m_files, m_ids, m_log};
+    ASSERT_TRUE(fresh.scan("assets").has_value());
+    EXPECT_EQ(fresh.findSubAsset(grown[1]),
+              (SubAssetRecord{.owner = model, .index = 1, .kind = SubAssetKind::Animation, .name = "Run"}));
+    EXPECT_EQ(fresh.subAssets(SubAssetKind::Animation).size(), 3U);
+    EXPECT_EQ(fresh.subAssets(SubAssetKind::Mesh).size(), 1U) << "the mesh IDs stay beside them";
+}
+
 TEST_F(AssetManagerTest, MeshIdsAreStable)
 {
     write("assets/Robot.gltf", "{}");

@@ -190,7 +190,7 @@ struct TextureDesc
 /// @brief What an acceleration structure holds.
 enum class AccelerationStructureKind : std::uint8_t
 {
-    Mesh, ///< One mesh's triangles, in its own space ("bottom level"): built once.
+    Mesh, ///< One mesh's triangles, in its own space ("bottom level"): built once, unless it's `dynamic`.
     Scene ///< Instances of mesh structures, each with a transform ("top level"): rebuilt when something moves. Shaders
           ///< trace rays against this kind.
 };
@@ -203,8 +203,9 @@ struct AccelerationStructureDesc
     std::uint32_t vertexCount = 0;                                    ///< Mesh: positions in its buffer; > 0.
     std::uint32_t indexCount = 0;                                     ///< Mesh: indices, three per triangle; > 0.
     std::uint32_t maxInstances = 0;                                   ///< Scene: the most instances it can hold; > 0.
-    Memory::MemTag tag = Memory::MemTag::Rhi;                         ///< What it counts under in GpuMemoryStats.
-    std::string name = "Acceleration structure";                      ///< Shown in debugging tools.
+    bool dynamic = false; ///< Mesh: built again whenever its vertices move, so builds are quick rather than thorough.
+    Memory::MemTag tag = Memory::MemTag::Rhi;    ///< What it counts under in GpuMemoryStats.
+    std::string name = "Acceleration structure"; ///< Shown in debugging tools.
 };
 
 /// @brief Forces a ray to treat an instance's triangles as see-through candidates, so the shader decides about each hit

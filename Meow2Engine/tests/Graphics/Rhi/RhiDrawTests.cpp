@@ -1275,6 +1275,40 @@ protected:
 };
 } // namespace
 
+// A dynamic mesh is built again in place after its vertices moved, as skinned meshes are every frame.
+TEST_F(RayQueryTest, DynamicMeshIsRebuilt)
+{
+    const AccelerationStructureHandle fixed = m_mesh;
+    m_mesh = makeStructure({.vertexCount = 4, .indexCount = 6, .dynamic = true, .name = "Moving square"});
+    m_device->destroy(fixed);
+    for (std::uint32_t build = 0; build < 4; ++build)
+    {
+        // A quarter of the square's width, further to the right each time.
+        const float left = static_cast<float>(build) * 0.25F;
+        const std::array<float, 12> c_corners{left, 0, 0, left + 0.25F, 0, 0, left + 0.25F, 1, 0, left, 1, 0};
+        m_device->waitIdle();
+        std::memcpy(m_device->mappedMemory(m_positions).data(), c_corners.data(), sizeof(c_corners));
+        runFrame(
+            [&](IRhiCommandList& list)
+            {
+                const BufferHandle mesh = m_device->accelerationStructureBuffer(m_mesh);
+                if (build > 0)
+                {
+                    list.barrier(mesh, ResourceState::AccelerationRead, ResourceState::AccelerationWrite);
+                }
+                list.buildMeshStructure(m_mesh, m_positions, m_indices);
+                list.barrier(mesh, ResourceState::AccelerationWrite, ResourceState::AccelerationRead);
+            });
+        const std::array<RayInstance, 1> c_instances{squareAt(0, 0, 3)};
+        const std::array<std::uint32_t, c_grid * c_grid> hits = trace(c_instances);
+        for (std::uint32_t x = 0; x < c_grid; ++x)
+        {
+            // The rays cover −1..1, so the square is columns 4 to 7 of rows 4 to 7.
+            EXPECT_EQ(hits[5 * c_grid + x], x == 4 + build ? 4U : 0U) << "build " << build << ", ray " << x;
+        }
+    }
+}
+
 TEST_F(RayQueryTest, FindsTheInstancesInFrontOfEachRay)
 {
     // One square over the lower left quarter, one over the upper right.

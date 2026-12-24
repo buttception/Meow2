@@ -1,6 +1,7 @@
 /// @file
 /// @brief Tests for PlayMode (play.start / play.stop) and the collider outlines (offscreen, no GPU).
 
+#include "Assets/SkinnedBar.h"
 #include "Editing/AssetCommands.h"
 #include "Editing/ColliderLines.h"
 #include "Editing/PlayMode.h"
@@ -130,6 +131,83 @@ TEST_F(PlayModeTest, PlayStepsAndStopRestores)
 
     EXPECT_TRUE(m_commands.isEnabled(u"scene.saveAs"));
     EXPECT_FALSE(m_commands.execute(u"play.stop")) << "not playing";
+}
+
+// #312: a skinned model dropped into a scene comes with an Animator that plays its first animation in Play only; Stop
+// puts the pose back; a copy of the model has joints of its own.
+TEST_F(PlayModeTest, SkinnedModelPlaysItsAnimation)
+{
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Editor::PlayMode play{{.commands = m_commands,
+                                  .history = m_history,
+                                  .world = m_world,
+                                  .jobs = m_jobs,
+                                  .physics = &physics,
+                                  .log = m_log}};
+    const Meow2::Editor::AssetCommands assetCommands{{.commands = m_commands,
+                                                      .document = *m_document,
+                                                      .assets = m_assets,
+                                                      .world = m_world,
+                                                      .jobs = m_jobs,
+                                                      .log = m_log}};
+    std::filesystem::create_directories(m_project / "Models");
+    std::ofstream{m_project / "Models" / "Bar.gltf", std::ios::binary} << Meow2::Assets::Testing::skinnedBarGltf();
+    ok(m_commands, u"asset.importModel", {{u"path"_s, u"Models/Bar.gltf"_s}});
+
+    const QJsonArray animations = ok(m_commands, u"animation.list").value(u"animations").toArray();
+    ASSERT_EQ(animations.size(), 2);
+    EXPECT_EQ(animations[0].toObject().value(u"name").toString(), u"Bar: Bend"_s);
+    EXPECT_NEAR(animations[0].toObject().value(u"seconds").toDouble(), 1.0, 1e-6);
+    EXPECT_EQ(animations[1].toObject().value(u"name").toString(), u"Bar: Grow"_s);
+
+    auto& before = m_world.scene().registry();
+    ASSERT_EQ(before.view<Meow2::Animation::Animator>().size(), 1U);
+    const entt::entity root = before.view<Meow2::Animation::Animator>().front();
+    EXPECT_EQ(QString::fromStdString(before.get<Meow2::Animation::Animator>(root).animation.uuid().toString()),
+              animations[0].toObject().value(u"id").toString());
+    ASSERT_EQ(before.view<Meow2::Animation::SkinnedMesh>().size(), 1U);
+
+    // The copy's mesh follows the copy's joints.
+    const QString copyId = ok(m_commands, u"entity.duplicate",
+                              {{u"id"_s, QString::fromStdString(m_world.scene().idOf(root).uuid().toString())}})
+                               .value(u"id")
+                               .toString();
+    const entt::entity copy = entityOf(m_world, copyId);
+    ASSERT_TRUE(copy != entt::null);
+    std::vector<entt::entity> roots;
+    for (const auto [entity, skinned] : before.view<Meow2::Animation::SkinnedMesh>().each())
+    {
+        roots.push_back(skinned.root);
+    }
+    EXPECT_TRUE(std::ranges::find(roots, root) != roots.end());
+    EXPECT_TRUE(std::ranges::find(roots, copy) != roots.end());
+
+    const auto turnOfTop = [this]
+    {
+        auto& registry = m_world.scene().registry();
+        for (const auto [entity, name] : registry.view<Meow2::Scene::NameComponent>().each())
+        {
+            if (name.name == "Top")
+            {
+                return std::abs(registry.get<Meow2::Scene::LocalTransform>(entity).value.rotation.z);
+            }
+        }
+        return -1.0F;
+    };
+    m_world.updateAnimations(0.0F); // Nothing but Play calls it; here it must not matter to what Stop restores.
+    const float rest = turnOfTop();
+    EXPECT_NEAR(rest, 0.0F, 1e-5F);
+    const Meow2::Result<QJsonValue> started = m_commands.execute(u"play.start");
+    if (!started && started.error().code == Meow2::ErrorCode::Unsupported)
+    {
+        GTEST_SKIP() << "built without physics (MEOW2_PHYSICS_BACKEND=None)";
+    }
+    ASSERT_TRUE(started) << started.error().message;
+    play.update(0.0F);
+    play.update(0.5F);
+    EXPECT_NEAR(turnOfTop(), std::sin(Meow2::Math::c_pi / 8.0F), 1e-3F) << "half of a quarter turn";
+    ok(m_commands, u"play.stop");
+    EXPECT_NEAR(turnOfTop(), rest, 1e-5F);
 }
 
 TEST_F(PlayModeTest, RefusedWithoutPhysics)

@@ -8,6 +8,9 @@ configure_file(src/Core/Version.h.in "${meow2GeneratedDir}/Meow2/Core/Version.h"
 
 target_sources(Meow2Engine
     PRIVATE
+        src/Animation/AnimationComponents.cpp
+        src/Animation/AnimationLibrary.cpp
+        src/Animation/AnimationSystem.cpp
         src/Assets/AssetManager.cpp
         src/Assets/Font/Font.cpp
         src/Assets/Gltf/GltfAnimation.cpp
@@ -58,6 +61,7 @@ target_sources(Meow2Engine
         src/Game/GameSession.cpp
         src/Game/LightOccluders2D.cpp
         src/Game/GameWorld.cpp
+        src/Game/MeshPoser.cpp
         src/GameUi/UiComponents.cpp
         src/GameUi/UiDraw.cpp
         src/GameUi/UiLayout.cpp
@@ -77,6 +81,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/DepthPositionView.cpp
         src/Graphics/Renderer/FrameResources.cpp
         src/Graphics/Renderer/GpuScene.cpp
+        src/Graphics/Renderer/GpuSceneDeform.cpp
         src/Graphics/Renderer/GpuSceneLightShadows.cpp
         src/Graphics/Renderer/GpuSceneProbes.cpp
         src/Graphics/Renderer/GpuSceneRayShadows.cpp
@@ -135,6 +140,9 @@ target_sources(Meow2Engine
             include
             "${meow2GeneratedDir}"
         FILES
+            include/Meow2/Animation/AnimationComponents.h
+            include/Meow2/Animation/AnimationLibrary.h
+            include/Meow2/Animation/AnimationSystem.h
             include/Meow2/Assets/AssetManager.h
             include/Meow2/Assets/Font/Font.h
             include/Meow2/Assets/Gltf/GltfImporter.h
@@ -194,6 +202,7 @@ target_sources(Meow2Engine
             include/Meow2/Game/GameSession.h
             include/Meow2/Game/LightOccluders2D.h
             include/Meow2/Game/GameWorld.h
+            include/Meow2/Game/MeshPoser.h
             include/Meow2/GameUi/UiComponents.h
             include/Meow2/GameUi/UiDraw.h
             include/Meow2/GameUi/UiLayout.h

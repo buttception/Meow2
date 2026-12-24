@@ -19,11 +19,17 @@ float3 unpackOctahedral(uint encoded)
     return normalize(float3(xy, z));
 }
 
-/// The inverse of Math::quantizePosition.
-float3 unpackPosition(PackedVertex stored, MeshDraw mesh)
+/// The inverse of Math::quantizePosition, for a position quantised in a box.
+float3 unpackPosition(PackedVertex stored, float3 center, float3 extents)
 {
     const float3 fraction = float3(stored.xy & 0xFFFF, stored.xy >> 16, stored.z & 0xFFFF) / 65535.0;
-    return mesh.boundsCenter.xyz - mesh.boundsExtents.xyz + fraction * 2.0 * mesh.boundsExtents.xyz;
+    return center - extents + fraction * 2.0 * extents;
+}
+
+/// A mesh's vertex.
+float3 unpackPosition(PackedVertex stored, MeshDraw mesh)
+{
+    return unpackPosition(stored, mesh.boundsCenter.xyz, mesh.boundsExtents.xyz);
 }
 
 /// A vertex's texture coordinates.

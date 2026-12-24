@@ -141,12 +141,13 @@ struct PipelineD3D12
 struct AccelerationStructureD3D12
 {
     BufferHandle buffer{};     ///< The memory it lives in.
-    BufferHandle scratch{};    ///< Memory a build works in; a mesh's is freed after its one build.
+    BufferHandle scratch{};    ///< Memory a build works in; a mesh's is freed after its one build, unless dynamic.
     std::uint64_t address = 0; ///< Its GPU address.
     AccelerationStructureKind kind = AccelerationStructureKind::Mesh; ///< A mesh or a scene.
     std::uint32_t vertexCount = 0;                                    ///< Mesh: positions.
     std::uint32_t indexCount = 0;                                     ///< Mesh: indices.
     std::uint32_t maxInstances = 0;                                   ///< Scene: the most instances.
+    bool dynamic = false;                                             ///< Mesh: built more than once.
 };
 
 /// @brief Records into one ID3D12GraphicsCommandList7.
@@ -234,6 +235,10 @@ private:
     /// @return The buffer side of the copy.
     [[nodiscard]] static D3D12_TEXTURE_COPY_LOCATION
     bufferFootprint(const TextureD3D12& texture, ID3D12Resource* buffer, std::uint32_t mipLevel, std::uint64_t offset);
+
+    /// @brief Waits for earlier builds: the last one of the same structure used the same scratch memory, maybe in the
+    ///        frame before.
+    void waitForScratch();
 
     /// @brief Records a build of a whole structure.
     /// @param record The structure.

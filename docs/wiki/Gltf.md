@@ -65,7 +65,8 @@ A model seen from a camera at `(-x, y, z)` in the engine looks exactly like the 
 | Triangle primitives | `ImportedPrimitive`: positions, normals, tangents, UV set 0, vertex colours (`COLOR_0`), 32-bit indices | Points, lines and strips are skipped with a warning. Missing normals are computed from the triangles, missing tangents from the UVs (in glTF's space, before mirroring), missing UVs are zeros, missing colours white |
 | Metallic-roughness materials | `ImportedMaterial` | Every core parameter and texture slot, alpha mode, double-sided |
 | Cameras | `ImportedCamera`, `ImportedNode::camera` | Perspective (vertical field of view, near, far) and orthographic (`ymag`); they still look along the node's −Z, see [Renderer → Cameras](Renderer.md#cameras) |
-| Animations | `ImportedAnimation` with `ImportedChannel`s | Translation, rotation and scale of the imported nodes, with step, linear and cubic-spline keys, converted to left-handed space like node transforms (positions negate x; quaternions negate y and z). `animatedTransform()` samples one node at a time. Morph-target weights are skipped with a warning |
+| Animations | `ImportedAnimation` with `ImportedChannel`s | Translation, rotation and scale of the imported nodes, with step, linear and cubic-spline keys, converted to left-handed space like node transforms (positions negate x; quaternions negate y and z). `animatedTransform()` samples one node at a time, `sampleWeights()` its morph-target weights |
+| Skins, morph targets | `ImportedSkin`, `ImportedPrimitive::influences` and `morphs` | Four joints per vertex (the heaviest, with a warning when there are more). See [Animation](Animation.md) |
 | Samplers | `ImportedSampler` | Linear or nearest, wrap per axis (repeat, clamp, mirrored repeat) |
 | `KHR_texture_transform` | `ImportedTexture::offset`, `rotation`, `scale` | Per texture slot; a transform that picks another UV set is a warning |
 | PNG and JPEG images | `Image`, RGBA8 | A missing or broken image is a warning: the model draws without it |
@@ -87,7 +88,7 @@ How they're drawn (PBR, normal maps, mips, double-sided, mirrored and blended su
 - UV sets other than 0, and the `KHR_materials_*` extensions.
 - glTF's sampler `minFilter` is reduced to "mipmaps or not": every texture has mips, and nearest filtering applies to them too.
 - Scene files: models are imported each run (M7).
-- Skins, morph targets and an animation system (blending, events): M14. Animations are only sampled per node.
+- Blending between animations: M14's next step ([Animation](Animation.md)).
 - Images are decoded in parallel when `importGltf()` gets a job system (the editor and Meow2Renderer pass theirs), and `uploadModel()` cooks (mipmaps, compresses) every texture a model's materials use in parallel when `TextureCooking::jobs` is set, then adds them to the GPU scene in the same order as without jobs, so texture indices and golden images don't change. Sponza in a Debug editor: 0.2 s to decode its 69 images and 0.4 s to cook them, instead of 1.2 s and 3.4 s on one thread. The editor logs each scene's time (`<scene>: models read in … s, uploaded in … s`).
 
 ## Tests

@@ -27,6 +27,7 @@
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -56,11 +57,20 @@ struct AssetRecord
     friend bool operator==(const AssetRecord&, const AssetRecord&) = default;
 };
 
-/// @brief A part of an asset with an ID of its own: one mesh of a model. Plain data.
+/// @brief What a part of an asset is.
+enum class SubAssetKind : std::uint8_t
+{
+    Mesh,     ///< One mesh of a model.
+    Animation ///< One animation of a model.
+};
+
+/// @brief A part of an asset with an ID of its own: one mesh or animation of a model. Plain data.
 struct SubAssetRecord
 {
-    AssetId owner;         ///< The asset it belongs to (the model).
-    std::size_t index = 0; ///< Which part (the mesh's index in the model).
+    AssetId owner;                          ///< The asset it belongs to (the model).
+    std::size_t index = 0;                  ///< Which part (the mesh's or animation's index in the model).
+    SubAssetKind kind = SubAssetKind::Mesh; ///< What it is.
+    std::string name{};                     ///< An animation's name in the model; empty for a mesh.
 
     /// @brief Records are equal when all fields are.
     friend bool operator==(const SubAssetRecord&, const SubAssetRecord&) = default;
@@ -184,10 +194,26 @@ public:
     /// @return One ID per mesh, or an error (unknown model, unreadable or read-only `.meta`).
     [[nodiscard]] Result<std::vector<AssetId>> meshIds(AssetId model, std::size_t count);
 
-    /// @brief Which model and mesh a mesh ID names (from a `.meta` registered by scan(), importSource() or meshIds()).
-    /// @param id The mesh ID.
+    /// @brief Stable IDs for a model's animations, kept in its `.meta` like meshIds() (`animations = [...]`, with
+    ///        their names in `animationNames`).
+    ///
+    /// An animation keeps its ID while it keeps its name, wherever it is in the file, and a renamed one keeps it while
+    /// it stays in its place.
+    /// @param model The model asset (importSource() or scan() made its record).
+    /// @param names Every animation's name in the model, in order; names may repeat or be empty.
+    /// @return One ID per animation, or an error (unknown model, unreadable or read-only `.meta`).
+    [[nodiscard]] Result<std::vector<AssetId>> animationIds(AssetId model, std::span<const std::string> names);
+
+    /// @brief What a mesh or animation ID names (from a `.meta` registered by scan(), importSource(), meshIds() or
+    ///        animationIds()).
+    /// @param id The ID.
     /// @return Its model and index, or nothing.
     [[nodiscard]] std::optional<SubAssetRecord> findSubAsset(AssetId id) const;
+
+    /// @brief Every registered part of one kind, for lists to choose from.
+    /// @param kind Which.
+    /// @return Each part's ID and record, in no particular order.
+    [[nodiscard]] std::vector<std::pair<AssetId, SubAssetRecord>> subAssets(SubAssetKind kind) const;
 
     /// @brief The file system, for `loadAsset()` functions.
     /// @return The FileSystem given to the constructor.
@@ -269,7 +295,7 @@ private:
     Log::Logger& m_log;
     mutable std::shared_mutex m_mutex; ///< Guards the two tables below; never held during I/O.
     std::unordered_map<AssetId, AssetRecord> m_records;
-    std::unordered_map<AssetId, SubAssetRecord> m_subAssets; ///< Mesh ID → model and index.
+    std::unordered_map<AssetId, SubAssetRecord> m_subAssets; ///< Mesh or animation ID → model and index.
     std::unordered_map<AssetId, LoadedAsset> m_loaded;
 };
 } // namespace Meow2::Assets

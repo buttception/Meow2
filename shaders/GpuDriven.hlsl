@@ -9,6 +9,7 @@
 //   msMain draws the ones left.
 #include "Common.hlsli"
 #include "DebugColors.hlsli"
+#include "Deform.hlsli" // csDeform
 #include "Lighting.hlsli" // shading, shared with Deferred.hlsl
 #include "Vertices.hlsli"
 
@@ -321,8 +322,14 @@ VertexOutput shadeStoredVertex(uint instanceIndex, Instance instance, MeshDraw m
     output.position = mul(float4(world.xyz - frame.cameraPosition.xyz, 1.0), MEOW2_ROWS(frame, viewProjectionRelative));
     output.worldPosition = world.xyz;
 #if GBUFFER
-    const float3 before =
-        float3(dot(instance.previous0, local), dot(instance.previous1, local), dot(instance.previous2, local));
+    float4 localBefore = local;
+    if (mesh.previousVertices != 0) // it bends: where this vertex was, in last frame's shape
+    {
+        localBefore.xyz =
+            unpackPosition(loadElement<PackedVertex>(mesh.vertexBuffer, mesh.previousVertices + index), mesh);
+    }
+    const float3 before = float3(dot(instance.previous0, localBefore), dot(instance.previous1, localBefore),
+                                 dot(instance.previous2, localBefore));
     output.previousClip = mul(float4(before - frame.previousCameraPosition.xyz, 1.0),
                               MEOW2_ROWS(frame, previousViewProjectionRelative)).xyw;
 #endif
@@ -441,7 +448,7 @@ void asMain(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
             const MeshDraw mesh = loadElement<MeshDraw>(g_push.userData, instance.mesh);
             meshletIndex = item.firstMeshlet + thread;
             const Meshlet meshlet = loadElement<Meshlet>(mesh.meshletBuffer, meshletIndex);
-            visible = meshletVisible(cull, instance, meshlet, drawList);
+            visible = (mesh.flags & MEOW2_MESH_DEFORMED) != 0 || meshletVisible(cull, instance, meshlet, drawList);
             triangles = meshlet.triangleCount;
         }
     }

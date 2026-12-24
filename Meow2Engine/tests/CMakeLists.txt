@@ -243,6 +243,13 @@ meow2_add_test_suite(
         GameUi/UiWidgetsTests.cpp)
 target_include_directories(Meow2EngineGameUiTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# Animation: clips bound to entities, sampled, and joints turned into matrices.
+meow2_add_test_suite(
+    TARGET    Meow2EngineAnimationTests
+    MODULE    Animation
+    SOURCES   Animation/AnimationSystemTests.cpp)
+target_include_directories(Meow2EngineAnimationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
 # Audio: AudioSystem on its Manual output, sound settings, the components and AudioScene; skipped without sound.
 meow2_add_test_suite(
     TARGET    Meow2EngineAudioTests
@@ -310,3 +317,4 @@ meow2_add_test_suite(
     TARGET    Meow2EngineGameTests
     MODULE    Game
     SOURCES   Game/GameSessionTests.cpp Game/LightOccluders2DTests.cpp)
+target_include_directories(Meow2EngineGameTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

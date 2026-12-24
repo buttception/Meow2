@@ -646,6 +646,13 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                 choices.emplace_back(QString::fromStdString(name), QString::fromStdString(mesh.uuid().toString()));
             }
         }
+        else if (type == u"asset"_s && assetKind == u"animation"_s)
+        {
+            for (const auto& [animation, name] : m_world.animationNames())
+            {
+                choices.emplace_back(QString::fromStdString(name), QString::fromStdString(animation.uuid().toString()));
+            }
+        }
         else if (type == u"asset"_s)
         {
             // The project's files of that kind (sounds, textures, scripts, materials), named by their path.

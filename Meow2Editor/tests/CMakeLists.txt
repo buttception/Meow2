@@ -34,6 +34,7 @@ meow2_add_test_suite(
         WindowPlacementTests.cpp
     LIBRARIES Meow2EditorCore)
 # The theme tests load the bundled font from the source tree.
+target_include_directories(Meow2EditorTests PRIVATE "${PROJECT_SOURCE_DIR}/Meow2Engine/tests") # Assets/SkinnedBar.h
 target_compile_definitions(Meow2EditorTests PRIVATE MEOW2_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
 # The MCP tests talk HTTP to the server (an httplib client), and start the editor itself headless.
 target_link_libraries(Meow2EditorTests PRIVATE httplib::httplib)

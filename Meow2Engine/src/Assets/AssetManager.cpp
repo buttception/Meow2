@@ -43,11 +43,11 @@ Result<AssetId> readMetaId(std::string_view text, const std::string& metaPath)
     return id;
 }
 
-/// @brief Reads the `meshes` list of a model's `.meta`; entries that aren't asset IDs are skipped.
-std::vector<AssetId> readMetaMeshes(const toml::table& table)
+/// @brief Reads a list of IDs from a model's `.meta`, up to the first entry that isn't one.
+std::vector<AssetId> readMetaIds(const toml::table& table, std::string_view key)
 {
-    std::vector<AssetId> meshes;
-    if (const toml::array* list = table["meshes"].as_array())
+    std::vector<AssetId> ids;
+    if (const toml::array* list = table[key].as_array())
     {
         for (const toml::node& entry : *list)
         {
@@ -66,10 +66,59 @@ std::vector<AssetId> readMetaMeshes(const toml::table& table)
             {
                 break; // indices after a broken entry would shift, so stop there; meshIds() refills the rest
             }
-            meshes.push_back(*id);
+            ids.push_back(*id);
         }
     }
-    return meshes;
+    return ids;
+}
+
+/// @brief Reads `animationNames`, one per animation; missing ones are empty.
+std::vector<std::string> readMetaAnimationNames(const toml::table& table, std::size_t count)
+{
+    std::vector<std::string> names;
+    if (const toml::array* list = table["animationNames"].as_array())
+    {
+        for (const toml::node& entry : *list)
+        {
+            names.emplace_back(entry.value_or(std::string_view{}));
+        }
+    }
+    names.resize(count);
+    return names;
+}
+
+/// @brief Reads and parses a `.meta` file.
+Result<toml::table> readMetaTable(const FileSystem::FileSystem& files, const std::string& metaPath)
+{
+    Result<std::string> text = files.readText(metaPath);
+    if (!text)
+    {
+        return Unexpected<Error>{text.error()};
+    }
+    toml::parse_result parsed = toml::parse(*text);
+    if (!parsed)
+    {
+        return fail(ErrorCode::ParseError, std::format("{}: {}", metaPath, parsed.error().description()));
+    }
+    return std::move(parsed.table());
+}
+
+/// @brief Writes a `.meta` file. toml++ uses its own (sorted) layout, which for a model's is the same every time.
+Result<void> writeMetaTable(FileSystem::FileSystem& files, const std::string& metaPath, const toml::table& table)
+{
+    std::ostringstream out;
+    out << table << '\n';
+    return files.writeText(metaPath, out.str());
+}
+
+toml::array idList(const std::vector<AssetId>& ids)
+{
+    toml::array list;
+    for (const AssetId id : ids)
+    {
+        list.push_back(id.uuid().toString());
+    }
+    return list;
 }
 } // namespace
 
@@ -137,9 +186,13 @@ Result<void> AssetManager::registerMeta(const std::string& metaPath)
     }
     AssetRecord record{*id, metaPath.substr(0, metaPath.size() - c_metaExtension.size()), metaPath};
     std::vector<AssetId> meshes;
+    std::vector<AssetId> animations;
+    std::vector<std::string> animationNames;
     if (toml::parse_result parsed = toml::parse(*text))
     {
-        meshes = readMetaMeshes(parsed.table());
+        meshes = readMetaIds(parsed.table(), "meshes");
+        animations = readMetaIds(parsed.table(), "animations");
+        animationNames = readMetaAnimationNames(parsed.table(), animations.size());
     }
 
     const std::unique_lock lock{m_mutex};
@@ -155,6 +208,12 @@ Result<void> AssetManager::registerMeta(const std::string& metaPath)
     for (std::size_t i = 0; i < meshes.size(); ++i)
     {
         m_subAssets.insert_or_assign(meshes[i], SubAssetRecord{.owner = *id, .index = i});
+    }
+    for (std::size_t i = 0; i < animations.size(); ++i)
+    {
+        m_subAssets.insert_or_assign(
+            animations[i],
+            SubAssetRecord{.owner = *id, .index = i, .kind = SubAssetKind::Animation, .name = animationNames[i]});
     }
     return {};
 }
@@ -228,35 +287,20 @@ Result<std::vector<AssetId>> AssetManager::meshIds(AssetId model, std::size_t co
     {
         return fail(ErrorCode::NotFound, std::format("no asset {}", model.uuid().toString()));
     }
-    Result<std::string> text = m_files.readText(record->metaPath);
-    if (!text)
+    Result<toml::table> table = readMetaTable(m_files, record->metaPath);
+    if (!table)
     {
-        return Unexpected<Error>{text.error()};
+        return Unexpected<Error>{table.error()};
     }
-    toml::parse_result parsed = toml::parse(*text);
-    if (!parsed)
-    {
-        return fail(ErrorCode::ParseError, std::format("{}: {}", record->metaPath, parsed.error().description()));
-    }
-    toml::table table = std::move(parsed.table());
-    std::vector<AssetId> meshes = readMetaMeshes(table);
+    std::vector<AssetId> meshes = readMetaIds(*table, "meshes");
     if (meshes.size() < count)
     {
         while (meshes.size() < count)
         {
             meshes.push_back(m_ids.next<IdKind::Asset>());
         }
-        // The other keys stay; toml++ writes the table back in its own (sorted) layout, which for a model's .meta
-        // (just `id` and `meshes`) is the same every time.
-        toml::array list;
-        for (const AssetId id : meshes)
-        {
-            list.push_back(id.uuid().toString());
-        }
-        table.insert_or_assign("meshes", std::move(list));
-        std::ostringstream out;
-        out << table << '\n';
-        if (Result<void> written = m_files.writeText(record->metaPath, out.str()); !written)
+        table->insert_or_assign("meshes", idList(meshes)); // the other keys stay
+        if (Result<void> written = writeMetaTable(m_files, record->metaPath, *table); !written)
         {
             return Unexpected<Error>{written.error()};
         }
@@ -271,6 +315,95 @@ Result<std::vector<AssetId>> AssetManager::meshIds(AssetId model, std::size_t co
     // A model that lost meshes keeps the extra IDs in its .meta, so they come back if the meshes do.
     meshes.resize(count);
     return meshes;
+}
+
+Result<std::vector<AssetId>> AssetManager::animationIds(AssetId model, std::span<const std::string> names)
+{
+    const std::optional<AssetRecord> record = find(model);
+    if (!record)
+    {
+        return fail(ErrorCode::NotFound, std::format("no asset {}", model.uuid().toString()));
+    }
+    Result<toml::table> table = readMetaTable(m_files, record->metaPath);
+    if (!table)
+    {
+        return Unexpected<Error>{table.error()};
+    }
+    const std::vector<AssetId> oldIds = readMetaIds(*table, "animations");
+    const std::vector<std::string> oldNames = readMetaAnimationNames(*table, oldIds.size());
+    std::vector<std::optional<AssetId>> found(names.size());
+    std::vector<bool> taken(oldIds.size(), false);
+    // The same name first, wherever it is; then whatever was in the same place, if nothing else claimed it.
+    for (std::size_t i = 0; i < names.size(); ++i)
+    {
+        for (std::size_t old = 0; old < oldIds.size() && !found[i]; ++old)
+        {
+            if (!taken[old] && oldNames[old] == names[i])
+            {
+                found[i] = oldIds[old];
+                taken[old] = true;
+            }
+        }
+    }
+    std::vector<AssetId> ids;
+    std::vector<std::string> allNames{names.begin(), names.end()};
+    for (std::size_t i = 0; i < names.size(); ++i)
+    {
+        if (!found[i] && i < oldIds.size() && !taken[i])
+        {
+            found[i] = oldIds[i];
+            taken[i] = true;
+        }
+        ids.push_back(found[i] ? *found[i] : m_ids.next<IdKind::Asset>());
+    }
+    // Animations the model lost keep their IDs at the end, so they come back if the animations do.
+    for (std::size_t old = 0; old < oldIds.size(); ++old)
+    {
+        if (!taken[old])
+        {
+            ids.push_back(oldIds[old]);
+            allNames.push_back(oldNames[old]);
+        }
+    }
+    if (ids != oldIds || allNames != oldNames)
+    {
+        table->insert_or_assign("animations", idList(ids));
+        toml::array list;
+        for (const std::string& name : allNames)
+        {
+            list.push_back(name);
+        }
+        table->insert_or_assign("animationNames", std::move(list));
+        if (Result<void> written = writeMetaTable(m_files, record->metaPath, *table); !written)
+        {
+            return Unexpected<Error>{written.error()};
+        }
+    }
+    {
+        const std::unique_lock lock{m_mutex};
+        for (std::size_t i = 0; i < ids.size(); ++i)
+        {
+            m_subAssets.insert_or_assign(
+                ids[i],
+                SubAssetRecord{.owner = model, .index = i, .kind = SubAssetKind::Animation, .name = allNames[i]});
+        }
+    }
+    ids.resize(names.size());
+    return ids;
+}
+
+std::vector<std::pair<AssetId, SubAssetRecord>> AssetManager::subAssets(SubAssetKind kind) const
+{
+    const std::shared_lock lock{m_mutex};
+    std::vector<std::pair<AssetId, SubAssetRecord>> result;
+    for (const auto& [id, record] : m_subAssets)
+    {
+        if (record.kind == kind)
+        {
+            result.emplace_back(id, record);
+        }
+    }
+    return result;
 }
 
 std::optional<SubAssetRecord> AssetManager::findSubAsset(AssetId id) const

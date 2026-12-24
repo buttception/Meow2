@@ -2,6 +2,9 @@
 /// @brief Tests for the Game subsystem: a scene played by GameSession (physics and scripts), as both the editor's Play
 ///        and Meow2Player run it.
 
+#include "Assets/SkinnedBar.h"
+
+#include <Meow2/Animation/AnimationComponents.h>
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
@@ -56,6 +59,7 @@ return Counter
         Meow2::Scene::registerSceneComponents(m_components);
         Meow2::Physics::registerPhysicsComponents(m_components);
         Meow2::Scripting::registerScriptComponents(m_components);
+        Meow2::Animation::registerAnimationComponents(m_components);
     }
 
     ~GameSessionTest() override
@@ -69,7 +73,7 @@ return Counter
 
     void SetUp() override
     {
-        ASSERT_TRUE(m_files.mountDirectory("game", m_root).has_value());
+        ASSERT_TRUE(m_files.mountDirectory("game", m_root, Meow2::FileSystem::MountAccess::ReadWrite));
         ASSERT_TRUE(m_assets.scan("game").has_value());
     }
 
@@ -140,5 +144,63 @@ TEST_F(GameSessionTest, PlaysPhysicsAndScripts)
 
     session->reset();
     EXPECT_FALSE(world.playing());
+}
+
+// #312: a saved scene with an animated model, opened as a game opens it: the model's animations are loaded from what
+// the Animator names, play while the session runs, hold while it's paused, and a non-looping one ends.
+TEST_F(GameSessionTest, PlaysAnimations)
+{
+    write(m_root / "Assets/Bar.gltf", Meow2::Assets::Testing::skinnedBarGltf());
+    const Meow2::Game::GameWorldDeps deps{
+        .ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = m_assets, .log = m_log, .uiFont = {}};
+    {
+        Meow2::Game::GameWorld made{deps};
+        made.newScene();
+        const auto entities = made.importModel("game/Assets/Bar.gltf", nullptr);
+        ASSERT_TRUE(entities) << entities.error().message;
+        made.scene().registry().get<Meow2::Animation::Animator>(entities->front()).loop = false;
+        // Another entity names the other animation, so both are looked for.
+        made.scene().registry().emplace<Meow2::Animation::Animator>(
+            made.scene().create("Empty"),
+            Meow2::Animation::Animator{.animation = made.animationNames().at(1).first, .time = 0.5F});
+        const Meow2::Result<void> saved = made.saveScene("game/Bar.m2scene");
+        ASSERT_TRUE(saved) << saved.error().message;
+    }
+    Meow2::Assets::AssetManager assets{m_files, m_ids, m_log};
+    ASSERT_TRUE(assets.scan("game").has_value());
+    Meow2::Game::GameWorld world{
+        {.ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = assets, .log = m_log, .uiFont = {}}};
+    const auto opened = world.openScene("game/Bar.m2scene");
+    ASSERT_TRUE(opened) << opened.error().message;
+    auto session = Meow2::Game::GameSession::start({.world = world,
+                                                    .jobs = m_jobs,
+                                                    .log = m_log,
+                                                    .physics = &m_physics,
+                                                    .physics2D = &m_physics2D,
+                                                    .projectLanguage = Meow2::Scripting::ScriptLanguage::Lua,
+                                                    .reloadScripts = false});
+    ASSERT_TRUE(session.has_value()) << session.error().message;
+    auto& registry = world.scene().registry();
+    entt::entity root = entt::null;
+    for (const auto [entity, animator] : registry.view<Meow2::Animation::Animator>().each())
+    {
+        EXPECT_NE(world.animationLibrary().clip(animator.animation), nullptr);
+        root = animator.time == 0.0F ? entity : root;
+    }
+    ASSERT_TRUE(root != entt::null);
+    const auto run = [&](float seconds)
+    {
+        (*session)->update(seconds);
+        world.update(nullptr);
+        return registry.get<Meow2::Animation::Animator>(root);
+    };
+    EXPECT_FLOAT_EQ(run(0.25F).time, 0.0F) << "the first frame shows the start";
+    EXPECT_FLOAT_EQ(run(0.25F).time, 0.25F);
+    (*session)->setPaused(true);
+    EXPECT_FLOAT_EQ(run(0.25F).time, 0.25F);
+    (*session)->setPaused(false);
+    const Meow2::Animation::Animator ended = run(5.0F);
+    EXPECT_FLOAT_EQ(ended.time, 1.0F);
+    EXPECT_FALSE(ended.playing);
 }
 } // namespace
