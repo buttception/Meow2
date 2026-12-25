@@ -34,6 +34,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
@@ -207,6 +208,78 @@ TEST_F(InspectorDockTest, EditsIssueCommands)
     emit name->editingFinished();
     EXPECT_EQ(m_commands.execute(u"entity.get", {{u"id"_s, id}}).value().toObject().value(u"name").toString(),
               u"Crate"_s);
+}
+
+// Owner report: setting a field made the Inspector flicker, because every edit made all its widgets again.
+// given a selected entity, when a field changes, then only that field's widget is new and the focus stays; another
+// entity's change or an undo touches no more than it must, and a component coming rebuilds the panel
+TEST_F(InspectorDockTest, SettingAFieldKeepsTheOthers)
+{
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    const QString id = create(m_commands, u"Box"_s);
+    const QString other = create(m_commands, u"Other"_s);
+    ASSERT_TRUE(m_commands.execute(u"selection.set", {{u"ids"_s, QJsonArray{id}}}));
+    window.tick();
+    auto& dock = window.inspectorDock();
+    const auto box = [&dock](const QString& name)
+    {
+        return dock.findChild<QDoubleSpinBox*>(name);
+    };
+    const QPointer<QDoubleSpinBox> x = box(u"LocalTransform.position.0"_s);
+    const QPointer<QDoubleSpinBox> scale = box(u"LocalTransform.scale.0"_s);
+    const QPointer<QLineEdit> name = dock.findChild<QLineEdit*>(u"Name"_s);
+    ASSERT_TRUE(x && scale && name);
+    scale->findChild<QLineEdit*>()->setText(u"3"_s); // half typed, not entered yet
+
+    const auto setX = [this](const QString& entity, double value)
+    {
+        return m_commands.execute(u"component.setField", {{u"id"_s, entity},
+                                                          {u"component"_s, u"LocalTransform"_s},
+                                                          {u"field"_s, u"position"_s},
+                                                          {u"value"_s, QJsonArray{value, 0.0, 0.0}}});
+    };
+    ASSERT_TRUE(setX(id, 5.0));
+    window.tick();
+    ASSERT_NE(box(u"LocalTransform.position.0"_s), nullptr);
+    EXPECT_DOUBLE_EQ(box(u"LocalTransform.position.0"_s)->value(), 5.0);
+    ASSERT_TRUE(scale) << "the other fields' widgets stay";
+    EXPECT_TRUE(name);
+    EXPECT_EQ(scale->findChild<QLineEdit*>()->text(), u"3"_s) << "with what's being typed in them";
+
+    // Another entity's change replaces nothing.
+    const QPointer<QDoubleSpinBox> shown = box(u"LocalTransform.position.0"_s);
+    ASSERT_TRUE(setX(other, 7.0));
+    window.tick();
+    EXPECT_TRUE(shown);
+
+    // Undo is shown, and the replaced field comes right before the next one for Tab.
+    m_history.undo();
+    m_history.undo();
+    window.tick();
+    auto* back = box(u"LocalTransform.position.0"_s);
+    ASSERT_NE(back, nullptr);
+    EXPECT_DOUBLE_EQ(back->value(), 0.0);
+    EXPECT_TRUE(scale);
+    QWidget* next = back;
+    QStringList stops;
+    do
+    {
+        next = next->nextInFocusChain();
+        if (next->focusProxy() == nullptr && next->objectName().startsWith(u"LocalTransform."_s))
+        {
+            stops << next->objectName();
+        }
+    } while (next != back && stops.size() < 3);
+    ASSERT_EQ(stops.size(), 3);
+    EXPECT_EQ(stops.at(0), u"LocalTransform.position.1"_s);
+    EXPECT_EQ(stops.at(1), u"LocalTransform.position.2"_s);
+    EXPECT_EQ(stops.at(2), u"LocalTransform.rotation.0"_s);
+
+    // Other components: the whole panel again.
+    ASSERT_TRUE(m_commands.execute(u"component.add", {{u"id"_s, id}, {u"component"_s, u"Camera"_s}}));
+    window.tick();
+    EXPECT_FALSE(scale);
+    EXPECT_NE(dock.findChild<QWidget*>(u"Remove.Camera"_s), nullptr);
 }
 
 // Owner request: mesh and entity fields show names to pick from, not IDs.
