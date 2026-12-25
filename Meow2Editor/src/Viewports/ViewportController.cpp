@@ -900,6 +900,27 @@ void ViewportController::tick(float deltaSeconds)
     // Models edited on disk (a texture repainted, a model re-exported) are reloaded while the editor runs.
     m_deps.world.reloadChangedModels(renderer != nullptr ? &renderer->scene() : nullptr);
     const std::vector<EntityId> selection = m_deps.sceneEditor.selection();
+    // Characters are animated for whoever's looking: the viewports on screen.
+    std::optional<std::vector<Game::Viewer>> viewers;
+    if (renderer != nullptr && m_debugTools.levels())
+    {
+        viewers.emplace();
+        const auto watch = [this, &viewers](const std::optional<ViewportId>& id, const QWidget& widget, float scale,
+                                            const std::optional<Math::Transform>& camera)
+        {
+            if (id && shown(widget))
+            {
+                const auto [width, height] = sizeOf(widget);
+                viewers->push_back({.camera = camera,
+                                    .lens = m_camera.lens(),
+                                    .width = static_cast<float>(width) * scale,
+                                    .height = static_cast<float>(height) * scale});
+            }
+        };
+        watch(m_editorViewport, m_deps.editorViewport, 1.0F, m_camera.transform());
+        watch(m_gameViewport, m_deps.gameViewport, static_cast<float>(renderScalePercent()) / 100.0F, std::nullopt);
+    }
+    m_deps.world.setViewers(std::move(viewers));
     m_deps.world.update(renderer != nullptr ? &renderer->scene() : nullptr, selection);
     if (std::exchange(m_frameAfterUpdate, false) && m_camera.is2D())
     {

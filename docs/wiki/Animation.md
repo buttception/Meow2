@@ -18,6 +18,7 @@ On the entity above the model's nodes.
 | `speed` | 1 | 0.5 is half speed; a negative speed plays backwards |
 | `time` | 0 | Where it is, in seconds. Set it to start somewhere else |
 | `fade` | 0.2 | How many seconds a change of `animation` takes to blend over; 0 changes at once |
+| `alwaysPosed` | off | Poses it every frame, however small or out of sight ([Levels of detail](LevelsOfDetail.md#animation)). For one whose joints matter beyond its looks: a script aims from its hand |
 | `returnToBlend` | on | With an AnimationBlend: an animation that doesn't loop goes back to the blend when it ends |
 
 - **It plays in Play and in exported games,** not while editing. While editing, a skinned model follows its joints: turn the `Head` entity and the mesh bends.
@@ -116,6 +117,8 @@ A model's animations are parts of it, as its meshes are: each has an `AssetId`, 
 **Crowds** (#316). The work is in three steps: each Animator's time, events and layers in turn; then every pose on the job system, each job writing only its own results; then those results into the scene, in turn again. So two characters that share an entity can't race, and the outcome never depends on the threads.
 
 Which entity is which joint is looked up by name once per character and kept. It's checked again only when something in the scene got or lost a transform or a parent (`TransformHierarchy::structureVersion()`), and the search uses one list of everybody's children, made once per change rather than once per character.
+
+**Far away or unseen** (#318), a character is posed only every few frames, and its mesh moves smoothly from pose to pose: [Levels of detail](LevelsOfDetail.md#animation).
 
 500 characters of 40 joints, half of them blending, on a Ryzen 9 9950X3D (RelWithDebInfo):
 

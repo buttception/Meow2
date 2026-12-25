@@ -33,8 +33,8 @@ struct DebugToolsDeps
 /// - `debug.setView` {view}: a debug view by key (`shaded`, `baseColor`, …, Renderer::debugViewEntries()); a 2D scene
 ///   refuses those that say nothing about sprites, and shows shaded when one was chosen before it was opened;
 /// - `debug.setWireframe` {mode}: `off`, `overlay` or `only`;
-/// - `debug.setCulling` {freeze?, showFrustum?, occlusion?}: keep culling with the camera of the moment, and draw that
-/// frustum;
+/// - `debug.setCulling` {freeze?, showFrustum?, occlusion?, levels?}: keep culling with the camera of the moment, and
+/// draw that frustum;
 /// - `debug.setGrid` {on}: the ground grid;
 /// - `debug.state` (query): all of the above, and whether a debug pipeline failed;
 /// - `stats.frame` (query): frame times, the GPU and its memory, the scene's counts, memory per tag.
@@ -80,6 +80,13 @@ public:
         return m_grid;
     }
 
+    /// @brief Whether small and unseen things are drawn and animated with less work.
+    /// @return True by default.
+    [[nodiscard]] bool levels() const
+    {
+        return m_state.levels;
+    }
+
     /// @brief The frame times kept for the Stats dock.
     /// @return Them.
     [[nodiscard]] const Time::FrameTimes& frameTimes() const
@@ -112,6 +119,8 @@ inline constexpr const char* c_debugViewKey = "editor.debug.view";
 inline constexpr const char* c_debugWireframeKey = "editor.debug.wireframe";
 /// @brief `editor.debug.showFrustum`: draw the frozen camera's frustum while culling is frozen.
 inline constexpr const char* c_debugShowFrustumKey = "editor.debug.showFrustum";
+/// @brief Config key: levels of detail, of meshes in the editor viewport and of animations.
+inline constexpr const char* c_debugLevelsKey = "editor.debug.levelsOfDetail";
 /// @brief Config key: occlusion culling in the editor viewport.
 inline constexpr const char* c_debugOcclusionKey = "editor.debug.occlusionCulling";
 /// @brief `editor.debug.grid`: the ground grid (on by default).

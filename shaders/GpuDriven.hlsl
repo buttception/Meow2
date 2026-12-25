@@ -175,6 +175,31 @@ float3 worldNormal(Instance instance, float3 normal)
     return side * (normal.x * cross(b, c) + normal.y * cross(c, a) + normal.z * cross(a, b));
 }
 
+/// Which part of a mesh's indices and meshlets to draw: the simplest level nobody can tell from the full mesh. As
+/// MeshDraw::level0: first index, indices, first meshlet, meshlets.
+uint4 pickLevel(CullConstants cull, MeshDraw mesh, float3 center, float radius, float scale, out uint level)
+{
+    const float away = max(length(center - cull.levelOrigin.xyz) - radius, 0.0);
+    const float allowed = (cull.levelError + away * cull.levelOrigin.w) / max(scale, 1e-12);
+    level = 3;
+    if (mesh.levelCount > 2 && mesh.levelErrors.z < allowed)
+    {
+        return mesh.level2;
+    }
+    level = 2;
+    if (mesh.levelCount > 1 && mesh.levelErrors.y < allowed)
+    {
+        return mesh.level1;
+    }
+    level = 1;
+    if (mesh.levelCount > 0 && mesh.levelErrors.x < allowed)
+    {
+        return mesh.level0;
+    }
+    level = 0;
+    return uint4(mesh.firstIndex, mesh.indexCount, 0, mesh.meshletCount);
+}
+
 [numthreads(64, 1, 1)]
 void csCull(uint3 id : SV_DispatchThreadID)
 {
@@ -212,7 +237,8 @@ void csCull(uint3 id : SV_DispatchThreadID)
 
     const float3 center = mul(float4(mesh.boundsCenter.xyz, 1.0), MEOW2_ROWS(instance, world)).xyz;
     const float3 scales = axisScales(instance);
-    const float radius = mesh.boundsCenter.w * max(scales.x, max(scales.y, scales.z));
+    const float largest = max(scales.x, max(scales.y, scales.z));
+    const float radius = mesh.boundsCenter.w * largest;
     if (!sphereInFrustum(cull, center, radius))
     {
         return;
@@ -233,10 +259,18 @@ void csCull(uint3 id : SV_DispatchThreadID)
         }
     }
 
+    // Both phases of occlusion culling have this frame's camera here, so they pick the same level.
+    uint level = 0;
+    const uint4 part = pickLevel(cull, mesh, center, radius, largest, level);
+
     if ((cull.flags & MEOW2_CULL_COUNT) != 0)
     {
         RWByteAddressBuffer counts = ResourceDescriptorHeap[cull.taskCounts];
         counts.InterlockedAdd(MEOW2_TASK_COUNT_INSTANCES * 4, 1);
+        if (level != 0)
+        {
+            counts.InterlockedAdd(MEOW2_TASK_COUNT_SIMPLER * 4, 1);
+        }
     }
     if ((cull.flags & MEOW2_CULL_TEST_DEPTH) != 0)
     {
@@ -262,7 +296,7 @@ void csCull(uint3 id : SV_DispatchThreadID)
     if (cull.meshlets != 0)
     {
         // Meshlet path: one TaskItem per 32 meshlets, in consecutive slots taken with one atomic add.
-        const uint items = (mesh.meshletCount + MEOW2_TASK_MESHLETS - 1) / MEOW2_TASK_MESHLETS;
+        const uint items = (part.w + MEOW2_TASK_MESHLETS - 1) / MEOW2_TASK_MESHLETS;
         if (items == 0)
         {
             return;
@@ -279,8 +313,8 @@ void csCull(uint3 id : SV_DispatchThreadID)
         {
             TaskItem item;
             item.instance = id.x;
-            item.firstMeshlet = k * MEOW2_TASK_MESHLETS;
-            item.meshletCount = min(MEOW2_TASK_MESHLETS, mesh.meshletCount - item.firstMeshlet);
+            item.firstMeshlet = part.z + k * MEOW2_TASK_MESHLETS;
+            item.meshletCount = min(MEOW2_TASK_MESHLETS, part.w - k * MEOW2_TASK_MESHLETS);
             item.mask = 0xFFFFFFFFu;
             tasks.Store<TaskItem>((drawList * cull.taskCapacity + first + k) * sizeof(TaskItem), item);
         }
@@ -297,11 +331,11 @@ void csCull(uint3 id : SV_DispatchThreadID)
 
     RWByteAddressBuffer draws = ResourceDescriptorHeap[cull.drawBuffer];
     IndirectDraw draw;
-    draw.instance = id.x;
-    draw.vertexCount = mesh.indexCount;
+    draw.instance = id.x | (level << MEOW2_LEVEL_SHIFT);
+    draw.vertexCount = part.y;
     draw.instanceCount = 1;
-    draw.firstVertex = mesh.firstIndex;
-    draw.firstInstance = id.x;
+    draw.firstVertex = 0;
+    draw.firstInstance = draw.instance;
     draw.padding0 = 0;
     draw.padding1 = 0;
     draw.padding2 = 0;
@@ -400,11 +434,16 @@ VertexOutput shadeStoredVertex(uint instanceIndex, Instance instance, MeshDraw m
 }
 
 /// One vertex of an instance on the indirect path: draws are non-indexed, so the index comes from the index buffer.
-VertexOutput shadeVertex(uint instanceIndex, uint vertexId)
+/// `level`: which of the mesh's levels of detail, as in IndirectDraw::instance.
+VertexOutput shadeVertex(uint instanceIndex, uint vertexId, uint level)
 {
     const Instance instance = loadInstance(g_push.instanceBuffer, frameConstants().instanceInfoBuffer, instanceIndex);
     const MeshDraw mesh = loadElement<MeshDraw>(g_push.userData, instance.mesh);
-    const uint index = loadElement<uint>(mesh.indexBuffer, mesh.firstIndex + vertexId);
+    const uint firstIndex = level == 0   ? mesh.firstIndex
+                            : level == 1 ? mesh.level0.x
+                            : level == 2 ? mesh.level1.x
+                                         : mesh.level2.x;
+    const uint index = loadElement<uint>(mesh.indexBuffer, firstIndex + vertexId);
     VertexOutput output = shadeStoredVertex(instanceIndex, instance, mesh, index);
 #if DEBUG_VIEW == 1
     // Not SV_PrimitiveID: in a pixel shader it needs geometry-shader support on Vulkan, which many GPUs lack.
@@ -416,13 +455,14 @@ VertexOutput shadeVertex(uint instanceIndex, uint vertexId)
 /// The indirect lists.
 VertexOutput vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
-    return shadeVertex(indirectInstance(instanceId), vertexId);
+    const uint instance = indirectInstance(instanceId);
+    return shadeVertex(instance & ((1u << MEOW2_LEVEL_SHIFT) - 1), vertexId, instance >> MEOW2_LEVEL_SHIFT);
 }
 
 /// Blended instances: one direct draw each, the instance in g_push.instance.
 VertexOutput vsBlend(uint vertexId : SV_VertexID)
 {
-    return shadeVertex(g_push.instance, vertexId);
+    return shadeVertex(g_push.instance, vertexId, 0);
 }
 
 /// What a task group hands its mesh groups: the instance, and its meshlets that survived, one per mesh group.

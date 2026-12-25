@@ -125,6 +125,7 @@ void AnimationSystem::update(float seconds)
 {
     MEOW2_PROFILE_ZONE_NAMED("Animation");
     m_events.clear();
+    ++m_updates;
     const Scene::Scene::Registry& registry = m_scene.registry();
     bool added = false;
     // In turn: time, events and what each one mixes. Then the poses on jobs, and in turn again, writing them.
@@ -135,6 +136,10 @@ void AnimationSystem::update(float seconds)
         const auto [found, fresh] = m_states.try_emplace(entity);
         added = added || fresh;
         State& state = found->second;
+        if (fresh)
+        {
+            state.turn = m_nextTurn++;
+        }
         const bool started = followFields(animator, blend, state);
         if (state.layers.empty())
         {
@@ -143,45 +148,66 @@ void AnimationSystem::update(float seconds)
         // The first update shows where an animation starts; time passes from the next one on.
         advance(entity, animator, blend, state, seconds, started);
 
-        // What each layer adds: it covers what's below, so the older ones get what the newer leave.
-        if (count == m_work.size())
-        {
-            m_work.emplace_back();
-        }
-        Work& work = m_work[count];
-        work.sources.clear();
-        float left = 1.0F;
-        std::size_t covered = 0; // layers below this one are hidden
-        for (std::size_t i = state.layers.size(); i-- > 0;)
-        {
-            const Layer& layer = state.layers[i];
-            const float cover = i == 0 ? 1.0F : coverage(layer.faded, layer.fade);
-            addSources(layer, blend, state, left * cover, work.sources);
-            left *= 1.0F - cover;
-            covered = cover >= 1.0F && covered == 0 ? i : covered;
-        }
         // Standing still, it leaves its entities to whatever else moves them.
+        const Layer& top = state.layers.back();
         const float value = state.blendValue.value_or(0.0F);
-        const bool still = state.posed && state.layers.size() == 1 && animator.time == state.writtenTime &&
-                           (state.layers.back().clip != nullptr || value == state.posedValue);
-        const float shown = state.layers.back().clip != nullptr
-                                ? state.layers.back().time
-                                : state.layers.back().time * (blend != nullptr ? blendLength(*blend, value) : 0.0F);
+        const bool still = state.posed && !state.behind && state.layers.size() == 1 &&
+                           animator.time == state.writtenTime && (top.clip != nullptr || value == state.posedValue);
+        const float shown =
+            top.clip != nullptr ? top.time : top.time * (blend != nullptr ? blendLength(*blend, value) : 0.0F);
         if (!still || shown != state.writtenTime)
         {
-            for (Source& source : work.sources)
+            // Turns are counted, not taken from the entity's number: the characters of a crowd made from one model are
+            // evenly apart in those, and could all get the same one.
+            state.behind = state.posed && (m_updates + state.turn) % state.rate.interval != 0;
+            if (!state.behind)
             {
-                source.entities = bind(source.clip->rig, entity).entities;
+                if (count == m_work.size())
+                {
+                    m_work.emplace_back();
+                }
+                count += mixLayers(entity, blend, state, m_work[count]) ? 1U : 0U;
             }
-            count += work.sources.empty() ? 0U : 1U;
-            state.posed = true;
-            state.posedValue = value;
         }
-        // Only now: posed once more without them, what only they moved is at rest.
-        state.layers.erase(state.layers.begin(), state.layers.begin() + static_cast<std::ptrdiff_t>(covered));
         animator.time = shown;
         state.writtenTime = shown;
     }
+    pose(count);
+    if (added)
+    {
+        forgetGone();
+    }
+}
+
+bool AnimationSystem::mixLayers(entt::entity entity, const AnimationBlend* blend, State& state, Work& work)
+{
+    // What each layer adds: it covers what's below, so the older ones get what the newer leave.
+    work.sources.clear();
+    float left = 1.0F;
+    std::size_t covered = 0; // layers below this one are hidden
+    for (std::size_t i = state.layers.size(); i-- > 0;)
+    {
+        const Layer& layer = state.layers[i];
+        const float cover = i == 0 ? 1.0F : coverage(layer.faded, layer.fade);
+        addSources(layer, blend, state, left * cover, work.sources);
+        left *= 1.0F - cover;
+        covered = cover >= 1.0F && covered == 0 ? i : covered;
+    }
+    for (Source& source : work.sources)
+    {
+        source.entities = bind(source.clip->rig, entity).entities;
+    }
+    // Only now: posed once more without them, what only they moved is at rest.
+    state.layers.erase(state.layers.begin(), state.layers.begin() + static_cast<std::ptrdiff_t>(covered));
+    state.posed = true;
+    state.posedValue = state.blendValue.value_or(0.0F);
+    state.posedAt = m_updates;
+    state.behind = false;
+    return !work.sources.empty();
+}
+
+void AnimationSystem::pose(std::size_t count)
+{
     const auto workOutRange = [this](std::uint32_t begin, std::uint32_t end, std::uint32_t threadIndex)
     {
         for (std::uint32_t i = begin; i < end; ++i)
@@ -204,10 +230,53 @@ void AnimationSystem::update(float seconds)
         apply(m_work[i].posed);
         m_work[i].sources.clear(); // lets go of the clips
     }
-    if (added)
+}
+
+void AnimationSystem::setRate(entt::entity entity, const PoseRate& rate)
+{
+    if (const auto found = m_states.find(entity); found != m_states.end())
     {
-        forgetGone();
+        PoseRate& kept = found->second.rate;
+        kept = rate;
+        kept.interval = std::max(rate.interval, 1U);
+        kept.hold = std::clamp(rate.hold, 1U, kept.interval);
     }
+}
+
+std::size_t AnimationSystem::catchUp(std::span<const entt::entity> entities)
+{
+    const Scene::Scene::Registry& registry = m_scene.registry();
+    std::size_t count = 0;
+    for (const entt::entity entity : entities)
+    {
+        const auto found = m_states.find(entity);
+        if (found == m_states.end() || !found->second.behind || !registry.valid(entity))
+        {
+            continue;
+        }
+        if (count == m_work.size())
+        {
+            m_work.emplace_back();
+        }
+        count += mixLayers(entity, registry.try_get<AnimationBlend>(entity), found->second, m_work[count]) ? 1U : 0U;
+    }
+    pose(count);
+    return count;
+}
+
+std::optional<PoseTurn> AnimationSystem::turnOf(entt::entity entity) const
+{
+    const auto found = m_states.find(entity);
+    if (found == m_states.end() || found->second.rate == PoseRate{})
+    {
+        return std::nullopt;
+    }
+    const State& state = found->second;
+    if (!state.behind && m_updates - state.posedAt >= state.rate.interval)
+    {
+        return std::nullopt; // it stands still, and something else may move its entities
+    }
+    return PoseTurn{.rate = state.rate, .posedAt = state.posedAt, .now = m_updates, .place = state.turn};
 }
 
 bool AnimationSystem::followFields(const Animator& animator, const AnimationBlend* blend, State& state)

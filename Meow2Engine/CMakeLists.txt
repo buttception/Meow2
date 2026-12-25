@@ -61,6 +61,7 @@ target_sources(Meow2Engine
         src/Game/GameSession.cpp
         src/Game/LightOccluders2D.cpp
         src/Game/GameWorld.cpp
+        src/Game/AnimationAudience.cpp
         src/Game/MeshPoser.cpp
         src/GameUi/UiComponents.cpp
         src/GameUi/UiDraw.cpp
@@ -203,6 +204,7 @@ target_sources(Meow2Engine
             include/Meow2/Game/GameSession.h
             include/Meow2/Game/LightOccluders2D.h
             include/Meow2/Game/GameWorld.h
+            include/Meow2/Game/AnimationAudience.h
             include/Meow2/Game/MeshPoser.h
             include/Meow2/GameUi/UiComponents.h
             include/Meow2/GameUi/UiDraw.h

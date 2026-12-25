@@ -1042,6 +1042,9 @@ int main(int argc, char** argv)
                     renderDebug->state().occlusion =
                         Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_occlusionSetting);
                     view->gpu().setOcclusionCulling(renderDebug->occlusionCulling());
+                    renderDebug->state().levels =
+                        Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_levelsSetting);
+                    view->gpu().setLevelError(renderDebug->levelError());
                     clear = renderDebug->clearColor(c_clear);
                 }
                 if (sun.mode == Meow2::Scene::SceneMode::TwoD)
@@ -1302,8 +1305,8 @@ int main(int argc, char** argv)
     if (view && view->gpu().occlusionStats().valid)
     {
         const Meow2::Renderer::OcclusionStats hidden = view->gpu().occlusionStats();
-        MEOW2_LOG_INFO(appLog, "Instances in view: {}, hidden {}; meshlets hidden {}", hidden.instances,
-                       hidden.instancesHidden, hidden.meshletsHidden);
+        MEOW2_LOG_INFO(appLog, "Instances in view: {}, hidden {}, simpler {}; meshlets hidden {}", hidden.instances,
+                       hidden.instancesHidden, hidden.instancesSimpler, hidden.meshletsHidden);
     }
 
     if (ui)

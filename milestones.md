@@ -401,6 +401,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - `KHR_materials_*` extensions (clearcoat, transmission, sheen, …)
 - **Virtual texturing** (megatexture-style), only if a game needs it (owner question 2026-11-29): huge unique textures split into tiles and streamed in at the detail the camera needs, through a feedback pass, a page table and a tile cache; for 3D terrain and large hand-painted 2D worlds. 2D level streaming (M9) comes first
 - ✅ Occlusion culling (two phases against a depth pyramid, per object and per meshlet), and crowds of animated characters measured and made faster: #316
+- ✅ Levels of detail (owner request): simpler meshes picked by their error on screen, and characters posed less often when small or unseen: #318
 - HDR output, async compute, ray tracing (PIX and Nsight for the ray-tracing pipeline)
 
 ## M15 — Game AI ⬜
@@ -496,3 +497,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-25 — Owner request: M15 is Game AI (navigation meshes, behaviour trees with an editor that lights up the branches taken); Platforms is M16. M14: the animation state machine graph comes after PR 2 of 3D animation.
 - 2026-12-25 — M14: animation blending, events and the Animation window (#314 / PR #315).
 - 2026-12-25 — M14: occlusion culling, and crowds of animated characters measured (#316 / PR #317).
+- 2026-12-25 — M14: levels of detail for meshes and animation, ahead of FSR and DLSS (owner request, #318 / PR #319).

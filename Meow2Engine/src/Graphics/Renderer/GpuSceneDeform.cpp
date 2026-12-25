@@ -179,6 +179,10 @@ Result<void> GpuScene::uploadDeformed(Rhi::IRhiDevice& device, std::uint32_t mes
     draw.flags = MEOW2_MESH_DEFORMED;
     draw.boundsCenter = {0.0F, 0.0F, 0.0F, std::sqrt(3.0F)};
     draw.boundsExtents = {1.0F, 1.0F, 1.0F, 0.0F};
+    // The copy's units are the pose's reach, about the rest pose's: the levels' errors in those.
+    const Math::Vec3& rest = m_meshes[deformed.source].bounds.extents;
+    const float reach = std::max({rest.x, rest.y, rest.z, 1e-6F});
+    draw.levelErrors = {draw.levelErrors.x / reach, draw.levelErrors.y / reach, draw.levelErrors.z / reach, 0.0F};
     writeMeshDraw(device, mesh, draw);
     m_indexBuffers.resize(std::max<std::size_t>(m_indexBuffers.size(), std::size_t{mesh} + 1));
     m_indexBuffers[mesh] = m_indexBuffers[deformed.source];

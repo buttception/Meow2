@@ -189,11 +189,11 @@ struct InstanceUpdate
 /// instance: the command signature writes it into PushConstants::instance before each draw (see indirectInstance()).
 struct IndirectDraw
 {
-    uint instance;      ///< The instance's index in the InstanceData array, for D3D12.
+    uint instance;      ///< The instance's index, and above MEOW2_LEVEL_SHIFT its level of detail, for D3D12.
     uint vertexCount;   ///< Vertices.
     uint instanceCount; ///< Instances; 1.
-    uint firstVertex;   ///< SV_VertexID of the first vertex: the mesh's first index.
-    uint firstInstance; ///< The instance's index again, for Vulkan, where SV_InstanceID includes it.
+    uint firstVertex;   ///< 0: D3D12's SV_VertexID leaves it out, Vulkan's doesn't.
+    uint firstInstance; ///< `instance` again, for Vulkan, where SV_InstanceID includes it.
     uint padding0;      ///< Pads to 32 bytes.
     uint padding1;      ///< Pads to 32 bytes.
     uint padding2;      ///< Pads to 32 bytes.
@@ -345,9 +345,19 @@ struct MeshDraw
     uint meshletCount;          ///< Meshlets.
     uint previousVertices;      ///< Where last frame's vertices start in vertexBuffer; 0 when they're the same ones.
     uint flags;                 ///< MEOW2_MESH_* bits.
-    uint padding0;              ///< Pads to 80 bytes.
-    uint padding1;              ///< Pads to 80 bytes.
+    uint levelCount;            ///< Simpler levels below; at most MEOW2_MESH_LEVELS.
+    uint padding0;              ///< Pads to 16 bytes.
+    uint4 level0;               ///< The first simpler level: x where its indices start, y how many, z its first meshlet,
+                                ///< w its meshlets. In the same buffers, over the same vertices.
+    uint4 level1;               ///< The next simpler one.
+    uint4 level2;               ///< The simplest.
+    float4 levelErrors;         ///< How far each level's surface strays from the full mesh's, in the mesh's units.
 };
+
+/// Simpler levels a mesh can have beside the full one (MeshDraw::level0 to level2).
+#define MEOW2_MESH_LEVELS 3u
+/// An indirect draw's instance number holds its level from this bit: 0 the full mesh, 1 to 3 MeshDraw::level0 to level2.
+#define MEOW2_LEVEL_SHIFT 30u
 
 /// MeshDraw::flags: its vertices are written every frame (csDeform), so its meshlets' spheres and cones, made from the
 /// rest pose, say nothing about where they are.
@@ -448,6 +458,7 @@ struct TaskItem
 #define MEOW2_TASK_COUNT_INSTANCES 8u  ///< With occlusion culling, on both paths: opaque instances in the frustum.
 #define MEOW2_TASK_COUNT_HIDDEN 9u     ///< Of those, how many were hidden behind others.
 #define MEOW2_TASK_COUNT_MESHLETS_HIDDEN 10u ///< Meshlets of the others that were hidden.
+#define MEOW2_TASK_COUNT_SIMPLER 11u ///< Of MEOW2_TASK_COUNT_INSTANCES, those a simpler level is good enough for.
 #define MEOW2_TASK_COUNT_SIZE 12u      ///< uints in the buffer.
 
 /// What deferred lighting (Deferred.hlsl's psLighting) reads: the G-buffer and depth, as heap indices. Written by GpuScene
@@ -694,8 +705,9 @@ struct CullConstants
     uint pyramidLevels;  ///< Its levels.
     uint hiddenBuffer;   ///< Writable heap index of a uint per instance: 1 if the first phase found it hidden.
     uint listBase;       ///< The first list to fill: 0, or MEOW2_DRAW_LIST_COUNT for the second phase.
+    float levelError;    ///< Levels of detail: how far a simpler surface may stray anywhere (world units).
     uint padding0;       ///< Pads to 16 bytes.
-    uint padding1;       ///< Pads to 16 bytes.
+    float4 levelOrigin;  ///< And how much more per unit of distance (w) from a point (xyz). All 0: full meshes only.
 };
 
 /// CullConstants::flags. A view's camera has three records: the first phase, the second, and one that ignores occlusion

@@ -252,6 +252,7 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
             addDeformation(packed, primitive);
             // Ordered for the GPU's caches and split into meshlets once, here, rather than on every backend switch.
             optimizeMesh(packed);
+            buildLevels(packed);
             buildMeshlets(packed);
             Result<std::uint32_t> uploaded = scene.addMesh(packed);
             if (!uploaded)

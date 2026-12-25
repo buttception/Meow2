@@ -505,4 +505,113 @@ TEST_F(AnimationSystemTest, FindsJointsThatComeAndGo)
     m_system.update(0.25F);
     EXPECT_FLOAT_EQ(turned(), found);
 }
+
+// given an animator nobody sees, when time passes, then its pose waits while its time and events go on; when it's
+// caught up, it's posed as if it had never waited
+TEST_F(AnimationSystemTest, UnseenKeepTheirPose)
+{
+    Animator& animator = animate(m_bend); // 1 s
+    animator.loop = false;
+    m_system.update(0.0F);
+    m_system.update(0.1F);
+    const float before = turned();
+    m_system.setRate(m_root, {.interval = 1024, .shown = false});
+    std::size_t ends = 0;
+    for (int i = 0; i < 4; ++i)
+    {
+        m_system.update(0.1F);
+        ends += m_system.events().size();
+        EXPECT_FLOAT_EQ(turned(), before);
+    }
+    EXPECT_NEAR(m_scene.registry().get<Animator>(m_root).time, 0.5F, 1e-5F);
+    const std::optional<PoseTurn> turn = m_system.turnOf(m_root);
+    ASSERT_TRUE(turn);
+    EXPECT_EQ(turn->now - turn->posedAt, 4U);
+    EXPECT_FALSE(turn->rate.shown);
+
+    EXPECT_EQ(m_system.catchUp(std::array{m_root}), 1U);
+    const float caught = turned();
+    EXPECT_GT(std::abs(caught - before), 1.0F);
+    EXPECT_EQ(m_system.catchUp(std::array{m_root}), 0U) << "nothing left to do";
+    for (int i = 0; i < 6; ++i)
+    {
+        m_system.update(0.1F);
+        ends += m_system.events().size();
+    }
+    EXPECT_EQ(ends, 1U) << "its end was told on time";
+    EXPECT_EQ(m_system.catchUp(std::array{m_root}), 1U);
+    const float last = turned();
+
+    // The same moments with a pose every update.
+    Animator& again = animate(m_bend);
+    again.loop = false;
+    m_system.setRate(m_root, {});
+    m_system.play(m_root, m_bend, {.fade = 0.0F, .loop = false, .restart = true});
+    m_system.update(0.0F);
+    for (int i = 0; i < 5; ++i)
+    {
+        m_system.update(0.1F);
+    }
+    EXPECT_NEAR(turned(), caught, 0.01F);
+    for (int i = 0; i < 6; ++i)
+    {
+        m_system.update(0.1F);
+    }
+    EXPECT_NEAR(turned(), last, 0.01F);
+}
+
+// given animators posed every 4th update, when updated 8 times, then each is posed twice, not all at once, and one
+// that stops is left alone
+TEST_F(AnimationSystemTest, SmallOnesTakeTurns)
+{
+    std::vector<entt::entity> roots{m_root};
+    animate(m_bend).speed = 0.1F;
+    for (int i = 0; i < 7; ++i)
+    {
+        const entt::entity root = m_scene.create("Another");
+        m_hierarchy.add(root);
+        const entt::entity bar = m_scene.create("Bar");
+        m_hierarchy.add(bar, {}, root);
+        m_scene.registry().emplace<Animator>(root, Animator{.animation = m_bend, .speed = 0.1F});
+        roots.push_back(root);
+    }
+    m_system.update(0.0F);
+    std::vector<std::uint64_t> last;
+    for (const entt::entity root : roots)
+    {
+        m_system.setRate(root, {.interval = 4, .shown = true, .hold = 2});
+        last.push_back(m_system.turnOf(root).value_or(PoseTurn{}).posedAt);
+    }
+    std::vector<int> poses(roots.size());
+    int most = 0;
+    for (int i = 0; i < 8; ++i)
+    {
+        m_system.update(0.1F);
+        int now = 0;
+        for (std::size_t r = 0; r < roots.size(); ++r)
+        {
+            const std::optional<PoseTurn> turn = m_system.turnOf(roots[r]);
+            ASSERT_TRUE(turn);
+            EXPECT_EQ(turn->rate.hold, 2U);
+            if (turn->posedAt != last[r])
+            {
+                EXPECT_EQ((turn->now + turn->place) % 4, 0U);
+                EXPECT_EQ(turn->posedAt, turn->now);
+                last[r] = turn->posedAt;
+                ++poses[r];
+                ++now;
+            }
+        }
+        most = std::max(most, now);
+    }
+    EXPECT_EQ(poses, std::vector<int>(roots.size(), 2));
+    EXPECT_EQ(most, 2) << "spread evenly over the updates";
+
+    m_scene.registry().get<Animator>(m_root).playing = false;
+    for (int i = 0; i < 9; ++i)
+    {
+        m_system.update(0.1F);
+    }
+    EXPECT_FALSE(m_system.turnOf(m_root)) << "still: its joints may be moved by something else";
+}
 } // namespace Meow2::Animation

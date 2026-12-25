@@ -77,6 +77,11 @@ inline constexpr BoolSetting c_occlusionSetting{"renderer.occlusionCulling", "OC
                                                 "last frame and then of this one. The image is the same.",
                                                 true, SettingEffect::Now};
 
+/// @brief `renderer.levelsOfDetail`: draw simpler versions of meshes that are small on screen.
+inline constexpr BoolSetting c_levelsSetting{"renderer.levelsOfDetail", "LEVELS OF DETAIL",
+                                             "Draw simpler versions of meshes where the difference is under a pixel.",
+                                             true, SettingEffect::Now};
+
 /// @brief `renderer.grid`: the infinite grid on the ground plane (y = 0), worked out in a compute pass.
 inline constexpr BoolSetting c_gridSetting{"renderer.grid", "GRID",
                                            "An endless grid on the ground (y = 0): the X axis red, the Z axis "
@@ -98,10 +103,10 @@ inline constexpr BoolSetting c_shadowsSetting{"renderer.shadows", "SHADOWS",
                                               true, SettingEffect::Now};
 
 /// @brief Every setting the window shows, in its order.
-inline constexpr std::array<BoolSetting, 11> c_boolSettings{
+inline constexpr std::array<BoolSetting, 12> c_boolSettings{
     c_validationSetting,       c_vsyncSetting, c_renderDocSetting, c_renderDocWindowSetting,
     c_compressTexturesSetting, c_skySetting,   c_meshletsSetting,  c_occlusionSetting,
-    c_deferredSetting,         c_gridSetting,  c_shadowsSetting};
+    c_deferredSetting,         c_gridSetting,  c_shadowsSetting,   c_levelsSetting};
 
 /// @brief Where ImGui's window layout is kept in the config (ImGuiLayer::loadLayout(), takeLayoutChange()).
 inline constexpr std::string_view c_uiLayoutKey = "renderer.uiLayout";

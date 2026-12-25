@@ -85,10 +85,11 @@ enum class OcclusionCulling : std::uint8_t
 /// @brief What occlusion culling skipped in a view, for statistics. Plain data.
 struct OcclusionStats
 {
-    std::uint32_t instances = 0;       ///< Opaque instances in the frustum, a few frames ago.
-    std::uint32_t instancesHidden = 0; ///< Of those, how many were hidden as a whole.
-    std::uint32_t meshletsHidden = 0;  ///< Meshlets of the others that were hidden (meshlet path only).
-    bool valid = false;                ///< False until a frame with occlusion culling has come back from the GPU.
+    std::uint32_t instances = 0;        ///< Opaque instances in the frustum, a few frames ago.
+    std::uint32_t instancesHidden = 0;  ///< Of those, how many were hidden as a whole.
+    std::uint32_t instancesSimpler = 0; ///< Of those in view, how many a simpler level was good enough for.
+    std::uint32_t meshletsHidden = 0;   ///< Meshlets of the others that were hidden (meshlet path only).
+    bool valid = false;                 ///< False until a frame with occlusion culling has come back from the GPU.
 };
 
 /// @brief What to create a GpuScene with. Plain data.
@@ -146,6 +147,16 @@ bouncedLightSettings(Scene::BounceQuality quality, Scene::BounceTracing tracing 
     return {.rays = 128, .newest = 0.02F, .software = software};
 }
 
+/// @brief A simpler version of a mesh, drawn when nobody can tell (levels of detail). Plain data.
+/// @see MeshProcessing.h: buildLevels().
+struct MeshLevel
+{
+    std::vector<std::uint32_t> indices{}; ///< Three per triangle, into the mesh's own vertices.
+    float error = 0.0F;             ///< How far its surface strays from the full mesh's, in the mesh's units; > 0.
+    std::uint32_t firstMeshlet = 0; ///< Where its meshlets start in MeshData::meshlets.
+    std::uint32_t meshletCount = 0; ///< How many.
+};
+
 /// @brief A mesh ready to upload: quantised positions, octahedral normals and tangents, half-float UVs, RGBA8 colours,
 ///        32-bit indices, and its meshlets. Plain data.
 /// @see MeshProcessing.h: optimizeMesh() and buildMeshlets().
@@ -161,6 +172,10 @@ struct MeshData
     std::vector<Shader::VertexInfluences> influences{}; ///< Which joints move each vertex; empty without a skin.
     /// @brief Each morph target's deltas, one per vertex; empty without any.
     std::vector<std::vector<Shader::MorphDelta>> morphs{};
+    /// @brief Simpler versions, each with fewer triangles than the one before; at most MEOW2_MESH_LEVELS. Their
+    /// meshlets
+    ///        follow the full mesh's in `meshlets`.
+    std::vector<MeshLevel> levels{};
 };
 
 /// @brief One vertex before packing. Plain data.
@@ -251,6 +266,9 @@ struct DeformedPose
                                ///< a move.
     std::uint32_t version = 0; ///< For InstanceDesc::pose: another number whenever the shape is another.
 };
+
+/// @brief GpuScene::setLevelError() for a picture nobody can tell from full meshes: a surface moves less than a pixel.
+inline constexpr float c_levelErrorPixels = 1.0F;
 
 /// @brief Identifies one of a GpuScene's views (cameras drawn each frame), from GpuScene::addView().
 using ViewId = std::uint32_t;
@@ -405,6 +423,14 @@ public:
     /// @param view Which view.
     /// @return The counts.
     [[nodiscard]] OcclusionStats occlusionStats(ViewId view = c_mainView) const;
+
+    /// @brief Lets a view draw simpler versions of meshes (MeshData::levels) where the difference is too small to see.
+    ///
+    /// The camera's passes allow this many pixels, its sun shadows as many texels of the shadow map. Blended surfaces
+    /// and ray tracing keep the full mesh. Off (0) until this is called.
+    /// @param pixels How far a simpler surface may stray on screen; 1 is hard to see, 0 draws full meshes only.
+    /// @param view   Which view.
+    void setLevelError(float pixels, ViewId view = c_mainView);
 
     /// @brief Adds a view: a camera drawn each frame with its own culling lists, G-buffer and shadow maps (an editor's
     ///        second viewport). Its buffers are made at once; its textures at its first frame.
@@ -1071,6 +1097,7 @@ private:
         std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> shadowConstantBuffers{}; ///< ShadowConstants.
         /// The casters' FrameConstants (the camera's, with the cascade's view-projection), per frame slot and cascade.
         std::array<std::array<Rhi::BufferHandle, c_maxShadowCascades>, Rhi::c_maxFramesInFlight> shadowFrameBuffers{};
+        float levelError = 0.0F;               ///< setLevelError().
         std::uint32_t staticShadowDirty = ~0U; ///< A bit per cascade whose cached map must be drawn again.
         std::uint32_t staticShadowRedraws = 0; ///< staticShadowRedraws().
         LightGrid lightGrid;                   ///< Its point and spot lights, from the last setView().
@@ -1269,10 +1296,22 @@ private:
     /// @param view      Whose lists they're culled into.
     /// @param constants Its frame constants (the materials).
     /// @param frustum   What the map sees.
+    /// @param relative  (World - `eye`) → the map's clip space.
+    /// @param eye       The light, or the camera for the sun's.
+    /// @param texels    The map's height.
     /// @param movable   The movable casters, or the static ones.
     /// @return The record, for csCull.
     [[nodiscard]] Shader::CullConstants casterCull(const View& view, const Shader::FrameConstants& constants,
-                                                   const Math::Frustum& frustum, bool movable) const;
+                                                   const Math::Frustum& frustum, const Math::Mat4& relative,
+                                                   const Math::Vec3& eye, float texels, bool movable) const;
+    /// @brief Fills in how far a simpler mesh may stray (CullConstants::levelError and levelOrigin).
+    /// @param cull     [in,out] The record.
+    /// @param relative (World - `eye`) → clip space.
+    /// @param eye      The point the projection starts from; any for a parallel one.
+    /// @param height   The target's height in pixels.
+    /// @param pixels   How many pixels are allowed; 0 for full meshes only.
+    static void allowLevels(Shader::CullConstants& cull, const Math::Mat4& relative, const Math::Vec3& eye,
+                            float height, float pixels);
     /// @brief Adds, per cascade, the static casters (if its cache is stale), the copy and the movable casters.
     void addShadowPasses(View& view, RenderGraph& graph, std::uint32_t frameSlot, const Shader::PushConstants& push);
     /// @brief The accesses every pass that reads instances needs: both instance buffers.

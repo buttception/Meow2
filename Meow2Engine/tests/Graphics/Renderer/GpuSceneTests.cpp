@@ -17,10 +17,12 @@
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/Game/AnimationAudience.h>
 #include <Meow2/Game/MeshPoser.h>
 #include <Meow2/Graphics/Renderer/FrameResources.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/MaterialLibrary.h>
+#include <Meow2/Graphics/Renderer/MeshProcessing.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Graphics/Renderer/SkyAtmosphere.h>
 #include <Meow2/Math/Bounds.h>
@@ -32,6 +34,7 @@
 #include <Meow2/Math/Transform.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scene/Light.h>
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
@@ -1012,6 +1015,92 @@ TEST_F(GpuSceneTest, MeshletCullingSkipsHiddenClusters)
     drawn = drawBoth(instanceOf(at({0.0F, 0.0F, 4.0F}), *sphere, *twoSided));
     EXPECT_EQ(drawn, sphereMeshlets);
     EXPECT_EQ(m_lastMeshletCounts[MEOW2_TASK_COUNT_TRIANGLES], m_scene->meshletStats().triangles);
+}
+
+/// @brief A detailed sphere with its simpler levels.
+MeshData leveledSphere()
+{
+    MeshData sphere = makeSphere(64, 128);
+    optimizeMesh(sphere);
+    buildLevels(sphere);
+    buildMeshlets(sphere);
+    return sphere;
+}
+
+// given a detailed sphere near and far, when levels of detail are on, then the near one is drawn in full and the far
+// one from fewer triangles, on both draw paths, and nobody can tell; off, nothing changes
+TEST_F(GpuSceneTest, PicksLevelsBySize)
+{
+    for (const bool meshlets : {false, true})
+    {
+        m_scene.reset();
+        m_target.reset();
+        if (m_depth.isSet())
+        {
+            m_render->device().destroy(m_depth);
+            m_depth = {};
+        }
+        makeScene(4);
+        m_scene->setMeshlets(meshlets);
+        if (meshlets && !m_scene->meshletsAvailable())
+        {
+            continue;
+        }
+        SCOPED_TRACE(meshlets ? "meshlets" : "indirect");
+        const Result<std::uint32_t> sphere = m_scene->addMesh(leveledSphere());
+        const Result<std::uint32_t> material = m_scene->addMaterial({.metallic = 0.0F});
+        ASSERT_TRUE(sphere && material);
+        Math::Frustum frustum{};
+        m_scene->setOcclusionCulling(OcclusionCulling::On); // it counts, and draws in two phases
+        const auto simplerAt = [&](float distance)
+        {
+            const std::vector<InstanceDesc> instances{instanceOf(at({0.0F, 0.0F, distance}), *sphere, *material)};
+            m_scene->setInstances(instances);
+            m_scene->setLevelError(0.0F);
+            EXPECT_EQ(occlusionAfter(frustum).instancesSimpler, 0U) << "off";
+            const std::vector<std::uint8_t> full = image();
+            const std::uint32_t triangles = m_lastMeshletCounts[MEOW2_TASK_COUNT_TRIANGLES];
+            m_scene->setLevelError(1.0F);
+            const OcclusionStats stats = occlusionAfter(frustum);
+            EXPECT_EQ(stats.instances, 1U);
+            EXPECT_LT(differentPixels(full, image(), 24), 12U) << "at " << distance;
+            if (meshlets && stats.instancesSimpler != 0)
+            {
+                EXPECT_LT(m_lastMeshletCounts[MEOW2_TASK_COUNT_TRIANGLES] * 2, triangles);
+                EXPECT_GT(m_lastMeshletCounts[MEOW2_TASK_COUNT_TRIANGLES], 0U);
+            }
+            return stats.instancesSimpler;
+        };
+        EXPECT_EQ(simplerAt(1.3F), 0U) << "close enough to touch";
+        EXPECT_EQ(simplerAt(12.0F), 1U);
+        EXPECT_EQ(simplerAt(40.0F), 1U);
+    }
+}
+
+// given a static caster with levels and the sun's cached shadow maps, when the camera only turns or the level error
+// stays, then no static map is drawn again; another level error draws them all again
+TEST_F(GpuSceneTest, StaticShadowsStayCached)
+{
+    m_withShadows = true;
+    makeScene(3);
+    m_scene->setShadows({.cascades = {.count = 2, .resolution = 512}});
+    m_scene->setLevelError(1.0F);
+    const Result<std::uint32_t> sphere = m_scene->addMesh(leveledSphere());
+    const Result<std::uint32_t> material = m_scene->addMaterial({.metallic = 0.0F});
+    ASSERT_TRUE(sphere && material);
+    const std::vector<InstanceDesc> instances{instanceOf(at({0.0F, 0.0F, 9.0F}), *sphere, *material)};
+    m_scene->setInstances(instances);
+    Math::Frustum frustum{};
+    (void)runFrame(frustum);
+    const std::uint32_t first = m_scene->staticShadowRedraws();
+    EXPECT_EQ(first, 2U);
+    m_cameraPosition = {0.0F, 0.0F, 0.001F}; // less than a texel
+    m_scene->setLevelError(1.0F);
+    (void)runFrame(frustum);
+    EXPECT_EQ(m_scene->staticShadowRedraws(), first);
+    m_scene->setLevelError(0.0F);
+    (void)runFrame(frustum);
+    EXPECT_EQ(m_scene->staticShadowRedraws(), first + 2U);
 }
 
 // given a wall in front of small cubes and one beside it, when occlusion culling is on, then the cubes behind are
@@ -3719,5 +3808,180 @@ TEST_F(DeformedMeshTest, AnimatedModelBends)
     const Result<std::uint32_t> next = m_scene->acquireDeformedMesh(source);
     ASSERT_TRUE(next);
     EXPECT_EQ(*next, part->mesh);
+}
+
+// given an animated bar, when it's near, far, or behind the camera, then it's posed every frame, less often, or now and
+// then; between two poses its mesh moves on, and one that comes into view is right in that very frame
+TEST_F(GpuSceneTest, AnimatesForWhoeverLooks)
+{
+    const std::filesystem::path folder = std::filesystem::path{::testing::TempDir()} / "meow2-audience";
+    std::error_code ignored;
+    std::filesystem::create_directories(folder, ignored);
+    ASSERT_TRUE(m_files.mountDirectory("audience", folder, FileSystem::MountAccess::ReadWrite).has_value());
+    ASSERT_TRUE(m_files.writeText("audience/Bar.gltf", Assets::Testing::skinnedBarGltf()).has_value());
+    makeScene(4);
+    const Result<Assets::ImportedModel> model = Assets::importGltf(m_files, "audience/Bar.gltf", m_log);
+    ASSERT_TRUE(model) << model.error().message;
+    RenderMeshes meshes;
+    const Result<std::vector<AssetId>> meshIds = uploadModel(*m_scene, *model, m_ids, meshes, m_log);
+    ASSERT_TRUE(meshIds) << meshIds.error().message;
+    const std::vector<AssetId> clips{m_ids.next<IdKind::Asset>(), m_ids.next<IdKind::Asset>()};
+    Scene::Scene world{m_ids, Memory::globalTracker()};
+    world.registerComponent<Scene::Light>();
+    Scene::TransformHierarchy hierarchy{world, m_jobs};
+    Animation::AnimationLibrary library;
+    library.addModel(*model, *meshIds, clips);
+    Animation::AnimationSystem animations{world, hierarchy, library, m_jobs};
+    Game::MeshPoser poser{*m_scene, m_log};
+    Game::AnimationAudience audience;
+    const entt::entity root = world.create();
+    const auto placedAt = [](float z)
+    {
+        Math::Transform place;
+        place.position = {0.0F, -1.0F, z};
+        return place;
+    };
+    hierarchy.add(root, placedAt(4.0F));
+    const std::vector<entt::entity> nodes = instantiateModel(world, hierarchy, *model, *meshIds, root);
+    Animation::addModelAnimation(world, *model, nodes, root, clips);
+    auto& animator = world.registry().get<Animation::Animator>(root);
+
+    Math::Frustum frustum;
+    std::optional<Math::Vec3> sun;
+    const std::vector<Game::Viewer> viewers{
+        {.camera = Math::Transform{}, .lens = {}, .width = 1280.0F, .height = 720.0F}};
+    std::uint32_t bent = 0;
+    const auto frame = [&](float seconds, bool reduce = true)
+    {
+        animations.update(seconds);
+        hierarchy.update();
+        const std::span<const entt::entity> waiting =
+            reduce ? audience.decide(world, hierarchy, animations, poser, viewers, sun, 0.016F)
+                   : audience.showAll(world, animations);
+        if (animations.catchUp(waiting) > 0)
+        {
+            hierarchy.update();
+        }
+        poser.update(world, animations, library, meshes);
+        std::vector<InstanceDesc> instances;
+        static_cast<void>(gatherInstances(world, meshes, instances, nullptr, {}, poser.lookup()));
+        m_scene->setInstances(instances);
+        static_cast<void>(runFrame(frustum));
+        bent = m_scene->deformedLastFrame();
+    };
+
+    frame(0.0F);
+    frame(0.01F);
+    EXPECT_EQ(audience.stats().characters, 1U);
+    EXPECT_EQ(audience.stats().reduced + audience.stats().unseen, 0U) << "it fills the view";
+    EXPECT_FALSE(animations.turnOf(root));
+
+    hierarchy.setLocal(root, placedAt(60.0F));
+    frame(0.01F);
+    EXPECT_EQ(audience.stats().reduced, 1U);
+    for (int i = 0; i < 8; ++i)
+    {
+        frame(0.01F); // until its first pose at this rate
+    }
+    std::uint32_t poses = 0;
+    std::uint32_t moved = 0;
+    std::uint64_t last = animations.turnOf(root).value_or(Animation::PoseTurn{}).posedAt;
+    for (int i = 0; i < 16; ++i)
+    {
+        frame(0.01F);
+        const std::uint64_t now = animations.turnOf(root).value_or(Animation::PoseTurn{}).posedAt;
+        poses += now != last ? 1U : 0U;
+        last = now;
+        moved += bent > 0 ? 1U : 0U;
+    }
+    EXPECT_EQ(poses, 2U) << "every 8th";
+    EXPECT_GE(moved, 14U) << "but its mesh moves every frame";
+
+    // Smaller still, its mesh keeps its shape from pose to pose, and is only moved along with it.
+    hierarchy.setLocal(root, placedAt(400.0F));
+    for (int i = 0; i < 17; ++i)
+    {
+        frame(0.01F);
+    }
+    entt::entity bar = entt::null;
+    for (const auto [entity, skinned] : world.registry().view<Animation::SkinnedMesh>().each())
+    {
+        bar = entity;
+    }
+    const std::uint32_t part = meshes.find(world.registry().get<MeshRenderer>(bar).mesh).front().mesh;
+    std::uint32_t shapes = 0;
+    std::uint32_t followed = 0;
+    PosedPart before = poser.find(bar, part).value_or(PosedPart{});
+    for (int i = 0; i < 16; ++i)
+    {
+        hierarchy.setLocal(root, placedAt(400.0F - static_cast<float>(i + 1)));
+        frame(0.01F);
+        const PosedPart after = poser.find(bar, part).value_or(PosedPart{});
+        const bool held = after.pose.version == before.pose.version;
+        shapes += held ? 0U : 1U;
+        followed += held && std::abs(before.pose.world._43 - after.pose.world._43 - 1.0F) < 0.01F ? 1U : 0U;
+        before = after;
+    }
+    EXPECT_EQ(shapes, 2U) << "every 8th";
+    EXPECT_EQ(followed, 14U) << "one metre a frame, as the character";
+
+    // Carrying something, it doesn't glide away from it.
+    const entt::entity held = world.create();
+    hierarchy.add(held, {}, nodes.back());
+    world.registry().emplace<MeshRenderer>(held, MeshRenderer{.mesh = meshIds->front()});
+    frame(0.01F);
+    EXPECT_EQ(audience.stats().reduced, 0U);
+    EXPECT_FALSE(animations.turnOf(root));
+    world.destroy(held);
+
+    hierarchy.setLocal(root, placedAt(-20.0F));
+    frame(0.01F);
+    EXPECT_EQ(audience.stats().unseen, 1U);
+    animator.time = 0.0F;
+    for (int i = 0; i < 4; ++i)
+    {
+        frame(0.0F);
+    }
+    frame(0.4F);
+    moved = 0;
+    for (int i = 0; i < 6; ++i)
+    {
+        frame(0.02F);
+        moved += bent > 0 ? 1U : 0U;
+    }
+    EXPECT_LE(moved, 2U) << "nobody sees it";
+
+    // Its shadow falls into the view with a low sun behind the camera; or a lamp behind it throws one ahead.
+    sun = Math::Vec3{0.0F, 0.1F, -0.995F};
+    frame(0.0F);
+    EXPECT_EQ(audience.stats().unseen, 0U);
+    sun = Math::Vec3{0.0F, 0.1F, 0.995F};
+    frame(0.0F);
+    EXPECT_EQ(audience.stats().unseen, 1U);
+    const entt::entity lamp = world.create();
+    hierarchy.add(lamp, placedAt(-24.0F));
+    world.registry().emplace<Scene::Light>(lamp, Scene::Light{.range = 40.0F, .castShadows = true});
+    frame(0.0F);
+    EXPECT_EQ(audience.stats().unseen, 0U);
+    world.registry().get<Scene::Light>(lamp).castShadows = false;
+    frame(0.0F);
+    EXPECT_EQ(audience.stats().unseen, 1U);
+
+    // Into view in one step, mid-animation: as if it had been posed all along.
+    frame(0.2F);
+    hierarchy.setLocal(root, placedAt(4.0F));
+    frame(0.0F);
+    EXPECT_FALSE(animations.turnOf(root));
+    const std::vector<std::uint8_t> arrived = image();
+    animations.update(0.0F);
+    animations.play(root, animator.animation, {.restart = false});
+    frame(0.0F, false);
+    EXPECT_EQ(differentPixels(arrived, image()), 0U);
+
+    animator.alwaysPosed = true;
+    hierarchy.setLocal(root, placedAt(-20.0F));
+    frame(0.01F);
+    frame(0.01F);
+    EXPECT_FALSE(animations.turnOf(root)) << "asked to be posed always";
 }
 } // namespace Meow2::Renderer

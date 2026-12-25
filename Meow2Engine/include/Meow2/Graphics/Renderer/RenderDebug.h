@@ -99,6 +99,7 @@ struct RenderDebugState
     bool freezeCulling = false;                   ///< Keep culling with the frustum from when this was turned on.
     bool showFrustum = true;                      ///< While frozen, draw the frozen camera's frustum.
     bool occlusion = true;                        ///< Skip what's hidden behind other things.
+    bool levels = true;                           ///< Draw simpler versions of small meshes.
 };
 
 /// @brief The debug views' pipelines and the state that picks them, applied to a GpuScene each frame.
@@ -164,6 +165,13 @@ public:
     /// @brief How the view the tools are for culls by occlusion: off, on, or frozen along with the frustum.
     /// @return The mode, for GpuScene::setOcclusionCulling().
     [[nodiscard]] OcclusionCulling occlusionCulling() const;
+
+    /// @brief How far simpler versions of meshes may stray on screen.
+    /// @return Pixels, for GpuScene::setLevelError(); 0 with levels of detail off.
+    [[nodiscard]] float levelError() const
+    {
+        return m_state.levels ? c_levelErrorPixels : 0.0F;
+    }
 
     /// @brief The camera culling was frozen with, while it is and its frustum is to be drawn.
     /// @return Its frame constants, or nothing (not frozen, or showFrustum off).

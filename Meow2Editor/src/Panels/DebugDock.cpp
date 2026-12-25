@@ -132,6 +132,12 @@ DebugDock::DebugDock(EditorCommandRegistry& commands, Log::Logger& log, QWidget*
     connect(m_occlusion, &QCheckBox::clicked, this,
             [this](bool on) { run(u"debug.setCulling"_s, {{u"occlusion"_s, on}}); });
     cullingRow->addWidget(m_occlusion);
+    m_levels = new QCheckBox(u"Levels"_s, content);
+    m_levels->setObjectName(u"LevelsOfDetail"_s);
+    m_levels->setToolTip(u"Levels of detail: draw simpler versions of small meshes, and animate characters less often "
+                         u"that are small or out of sight. Wireframe shows it best."_s);
+    connect(m_levels, &QCheckBox::clicked, this, [this](bool on) { run(u"debug.setCulling"_s, {{u"levels"_s, on}}); });
+    cullingRow->addWidget(m_levels);
     cullingRow->addStretch(1);
     layout->addLayout(cullingRow);
 
@@ -231,6 +237,7 @@ void DebugDock::show(const QJsonObject& state)
     m_freeze->setChecked(state.value(u"freezeCulling").toBool());
     m_showFrustum->setChecked(state.value(u"showFrustum").toBool());
     m_occlusion->setChecked(state.value(u"occlusion").toBool());
+    m_levels->setChecked(state.value(u"levels").toBool());
     m_grid->setChecked(state.value(u"grid").toBool());
     m_failed->setVisible(state.value(u"failed").toBool());
 }
