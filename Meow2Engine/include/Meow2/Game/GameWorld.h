@@ -264,6 +264,14 @@ public:
         return m_revision;
     }
 
+    /// @brief How many scenes it has held: another number means scene() and hierarchy() are others, so whatever points
+    ///        into the old ones must go.
+    /// @return The count.
+    [[nodiscard]] std::uint64_t sceneCount() const
+    {
+        return m_sceneCount;
+    }
+
     /// @brief A new entity ID from the editor's generator (for copies made from snapshots).
     /// @return The ID.
     [[nodiscard]] EntityId newEntityId()
@@ -582,6 +590,7 @@ private:
     std::unordered_set<AssetId> m_failedSpriteTextures; ///< Sprite textures that can't be loaded (reported once).
     std::chrono::steady_clock::time_point m_spriteClock = std::chrono::steady_clock::now(); ///< Animations' start.
     Math::Sphere m_bounds{.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};
-    std::uint64_t m_revision = 0; ///< revision().
+    std::uint64_t m_revision = 0;   ///< revision().
+    std::uint64_t m_sceneCount = 0; ///< sceneCount().
 };
 } // namespace Meow2::Game

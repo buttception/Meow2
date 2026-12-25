@@ -52,6 +52,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | 2D scenes (`mode = "2d"`, the 2D editor view and gizmo, `RigidBody2D` and `Collider2D` in Play, test scenes) | [Scenes2D](Scenes2D.md) | 🟨 M9 |
 | Scripting (`Script` component, Lua 5.4 and C# on .NET side by side, one API for every language, hot reload, Play runs scripts) | [Scripting](Scripting.md) | ✅ M10 |
 | Behaviour trees (`.m2tree`: selectors, sequences, conditions, decorators, sub-trees; actions in Lua or C#, a blackboard per character, interrupting; a graph window that lights up the branches a character goes through) | [Behaviour trees](BehaviorTrees.md) | 🟨 M15 |
+| Navigation (meshes built from the scene's colliders, path finding, agents that avoid each other, links for jumps and doors; 3D and top-down 2D; from scripts and over MCP) | [Navigation](Navigation.md) | 🟨 M15 |
 | Audio (`AudioSystem`, `AudioSource`, `AudioListener`: miniaudio, buses with fades, ducking and effects, 3D and 2D, sound groups and variation, decoded or streamed sounds, from scripts and the editor) | [Audio](Audio.md) | ✅ M11 |
 | Game UI (`UiCanvas`, `UiRect`, `UiImage`, `UiText`, layout groups: anchors, canvas scaling, 9-slice images, distance-field text from `.ttf` fonts with rich-text tags, drawn over the scene; buttons, toggles, sliders, input fields, scroll views, drop-downs; scripts hear their events) | [GameUi](GameUi.md) | ✅ M12 |
 | Regex (linear-time regular expressions for the engine, input fields and scripts) | [Regex](Regex.md) | ✅ M12 |

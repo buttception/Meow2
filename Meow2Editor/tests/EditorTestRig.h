@@ -9,6 +9,7 @@
 #include "Commands/EditorCommands.h"
 #include "Commands/EditorSettings.h"
 #include "Commands/UndoStack.h"
+#include "Editing/NavigationCommands.h"
 #include "Editing/SceneEditor.h"
 #include "Editing/TilemapCommands.h"
 #include "Editing/TilePainter.h"
@@ -31,6 +32,7 @@
 #include <Meow2/Core/Platform.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
+#include <Meow2/Navigation/NavigationComponents.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics2D/PhysicsComponents2D.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
@@ -104,6 +106,13 @@ protected:
                                                                                        .files = m_files,
                                                                                        .assets = m_assets,
                                                                                        .log = m_log});
+        m_navigation =
+            std::make_unique<Editor::NavigationCommands>(Editor::NavigationCommandsDeps{.commands = m_commands,
+                                                                                        .settings = m_settings,
+                                                                                        .document = *m_document,
+                                                                                        .assets = m_assets,
+                                                                                        .world = m_world,
+                                                                                        .log = m_log});
     }
 
     /// @brief What the main window needs, made from the members.
@@ -120,7 +129,8 @@ protected:
                 .renderer = nullptr,
                 .audio = m_audio.get(),
                 .sounds = m_sounds.get(),
-                .tilePainter = &m_tilePainter};
+                .tilePainter = &m_tilePainter,
+                .navigation = m_navigation.get()};
     }
 
     /// @brief Records a step that sets `m_value` from `from` to `to`, as a command would.
@@ -175,6 +185,7 @@ protected:
         Scripting::registerScriptComponents(registry);
         Audio::registerAudioComponents(registry);
         Ai::registerAiComponents(registry);
+        Navigation::registerNavigationComponents(registry);
         Animation::registerAnimationComponents(registry);
         GameUi::registerUiComponents(registry);
         return registry;
@@ -187,8 +198,9 @@ protected:
         {.commands = m_commands, .world = m_world, .components = m_components, .log = m_log}};
     Editor::TilemapCommands m_tilemapCommands{m_commands, m_world};               ///< The tilemap commands.
     Editor::TilePainter m_tilePainter{m_commands, m_sceneEditor, m_world, m_log}; ///< The Tile palette.
-    std::filesystem::path m_project;                   ///< The project folder (temporary, per test).
-    std::unique_ptr<Editor::SceneDocument> m_document; ///< Made in the constructor, after the project is set.
+    std::filesystem::path m_project;                          ///< The project folder (temporary, per test).
+    std::unique_ptr<Editor::SceneDocument> m_document;        ///< Made in the constructor, after the project is set.
+    std::unique_ptr<Editor::NavigationCommands> m_navigation; ///< The navigation commands, over the document.
 
 private:
     /// @brief A settings file in a fresh folder per test.

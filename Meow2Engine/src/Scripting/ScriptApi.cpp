@@ -9,11 +9,13 @@
 #include <Meow2/Core/Text/Regex.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/GameUi/UiWidgets.h>
+#include <Meow2/Navigation/NavigationScene.h>
 #include <Meow2/Physics/PhysicsScene.h>
 #include <Meow2/Physics/PhysicsWorld.h>
 #include <Meow2/Physics2D/PhysicsScene2D.h>
 #include <Meow2/Physics2D/PhysicsWorld2D.h>
 #include <Meow2/Platform/Input/InputSystem.h>
+#include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 #include <Meow2/Scripting/ScriptApi.h>
 
@@ -1461,6 +1463,171 @@ Result<ScriptValue> entityRestartBehavior(ApiContext& context, Arguments argumen
     return restarted ? Result<ScriptValue>{ScriptValue{}} : Result<ScriptValue>{Unexpected<Error>{restarted.error()}};
 }
 
+// ---- navigation --------------------------------------------------------------------------------------------------
+
+/// @brief What finds ways, its mesh made if it wasn't yet, or why nothing does.
+Result<Navigation::NavigationScene*> navigationOf(const ApiContext& context)
+{
+    if (context.navigation == nullptr)
+    {
+        return fail(ErrorCode::Unsupported, "nothing finds ways here");
+    }
+    const Result<void> ready = context.navigation->prepare();
+    return ready ? Result<Navigation::NavigationScene*>{context.navigation}
+                 : Result<Navigation::NavigationScene*>{Unexpected<Error>{ready.error()}};
+}
+
+/// @brief How an order to go somewhere stands, as behaviour tree actions answer.
+std::string_view moveResult(Navigation::NavMoveStatus status)
+{
+    switch (status)
+    {
+        case Navigation::NavMoveStatus::Moving:
+            return "running";
+        case Navigation::NavMoveStatus::Arrived:
+            return "success";
+        case Navigation::NavMoveStatus::Idle:
+        case Navigation::NavMoveStatus::Failed:
+            break;
+    }
+    return "failure";
+}
+
+Result<ScriptValue> entityMoveTo(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const bool planar = Scene::is2D(context.scene);
+    if (!planar && !std::holds_alternative<double>(arguments[3]))
+    {
+        return fail(ErrorCode::InvalidArgument, "a 3D scene needs x, y and z");
+    }
+    const Math::Vec3 target{
+        static_cast<float>(std::get<double>(arguments[1])), static_cast<float>(std::get<double>(arguments[2])),
+        static_cast<float>(std::holds_alternative<double>(arguments[3]) ? std::get<double>(arguments[3]) : 0.0)};
+    if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z))
+    {
+        return fail(ErrorCode::InvalidArgument, "the place must be finite");
+    }
+    const Result<Navigation::NavigationScene*> navigation = navigationOf(context);
+    if (!navigation)
+    {
+        return Unexpected<Error>{navigation.error()};
+    }
+    const Result<Navigation::NavMoveStatus> status = (*navigation)->moveTo(entity, target);
+    return status ? Result<ScriptValue>{std::string{moveResult(*status)}}
+                  : Result<ScriptValue>{Unexpected<Error>{status.error()}};
+}
+
+Result<ScriptValue> entityStopMoving(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (context.navigation != nullptr)
+    {
+        context.navigation->stopMoving(entity);
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entityIsMoving(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    return context.navigation != nullptr && context.navigation->status(entity) == Navigation::NavMoveStatus::Moving;
+}
+
+Result<ScriptValue> navigationFindPath(ApiContext& context, Arguments arguments)
+{
+    const bool planar = Scene::is2D(context.scene);
+    const Result<Math::Vec3> from = vectorArgument(arguments[0], "from", planar);
+    const Result<Math::Vec3> to = vectorArgument(arguments[1], "to", planar);
+    if (!from || !to)
+    {
+        return Unexpected<Error>{!from ? from.error() : to.error()};
+    }
+    const Result<Navigation::NavigationScene*> navigation = navigationOf(context);
+    if (!navigation)
+    {
+        return Unexpected<Error>{navigation.error()};
+    }
+    const Result<Navigation::NavPath> path = (*navigation)->findPath(*from, *to);
+    if (!path)
+    {
+        return ScriptValue{}; // nowhere to stand at one end: no way, not a mistake
+    }
+    std::vector<double> points;
+    for (const Navigation::NavPathPoint& point : path->points)
+    {
+        const std::vector<double> numbers = numbersOf(point.position);
+        points.insert(points.end(), numbers.begin(), numbers.end());
+    }
+    return ScriptRecord{{{"points", std::move(points)},
+                         {"complete", path->complete},
+                         {"length", Scene::Detail::floatToDouble(path->length)}}};
+}
+
+Result<ScriptValue> navigationNearestPoint(ApiContext& context, Arguments arguments)
+{
+    const Result<Math::Vec3> position = vectorArgument(arguments[0], "position", Scene::is2D(context.scene));
+    if (!position)
+    {
+        return Unexpected<Error>{position.error()};
+    }
+    const double reach = std::holds_alternative<double>(arguments[1]) ? std::get<double>(arguments[1]) : 0.0;
+    if (!std::isfinite(reach) || reach < 0.0)
+    {
+        return fail(ErrorCode::InvalidArgument, "distance must be a finite number ≥ 0");
+    }
+    const Result<Navigation::NavigationScene*> navigation = navigationOf(context);
+    if (!navigation)
+    {
+        return Unexpected<Error>{navigation.error()};
+    }
+    const std::optional<Math::Vec3> point = (*navigation)->nearestPoint(*position, static_cast<float>(reach));
+    return point ? ScriptValue{numbersOf(*point)} : ScriptValue{};
+}
+
+Result<ScriptValue> navigationRaycast(ApiContext& context, Arguments arguments)
+{
+    const bool planar = Scene::is2D(context.scene);
+    const Result<Math::Vec3> from = vectorArgument(arguments[0], "from", planar);
+    const Result<Math::Vec3> to = vectorArgument(arguments[1], "to", planar);
+    if (!from || !to)
+    {
+        return Unexpected<Error>{!from ? from.error() : to.error()};
+    }
+    const Result<Navigation::NavigationScene*> navigation = navigationOf(context);
+    if (!navigation)
+    {
+        return Unexpected<Error>{navigation.error()};
+    }
+    const Result<Navigation::NavRaycast> ray = (*navigation)->raycast(*from, *to);
+    if (!ray || !ray->hit)
+    {
+        return ScriptValue{};
+    }
+    return ScriptRecord{{{"point", numbersOf(ray->position)}, {"normal", numbersOf(ray->normal)}}};
+}
+
+Result<ScriptValue> navigationRandomPoint(ApiContext& context, Arguments arguments)
+{
+    const Result<Math::Vec3> around = vectorArgument(arguments[0], "around", Scene::is2D(context.scene));
+    if (!around)
+    {
+        return Unexpected<Error>{around.error()};
+    }
+    const double radius = std::get<double>(arguments[1]);
+    if (!std::isfinite(radius) || radius <= 0.0)
+    {
+        return fail(ErrorCode::InvalidArgument, "radius must be a finite number > 0");
+    }
+    const Result<Navigation::NavigationScene*> navigation = navigationOf(context);
+    if (!navigation)
+    {
+        return Unexpected<Error>{navigation.error()};
+    }
+    const std::optional<Math::Vec3> point = (*navigation)->randomPoint(*around, static_cast<float>(radius));
+    return point ? ScriptValue{numbersOf(*point)} : ScriptValue{};
+}
+
 // ---- animation ---------------------------------------------------------------------------------------------------
 
 /// @brief Fails when an entity can't play animations here.
@@ -2140,6 +2307,21 @@ std::span<const ApiFunction> scriptApi()
          Nil,
          entityRestartBehavior},
         {"entity",
+         "moveTo",
+         "Sends it to a place around the walls (it needs a NavAgent), and says how that stands: \"running\", "
+         "\"success\" once there, \"failure\" when there's no way. Call it every step, as a behaviour tree action "
+         "does, or once and look at isMoving(). In a 2D scene x and y are enough.",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number, true}},
+         String,
+         entityMoveTo},
+        {"entity", "stopMoving", "Ends moveTo() where it is.", {c_self}, Nil, entityStopMoving},
+        {"entity",
+         "isMoving",
+         "Whether moveTo(), or its NavAgent's target, is moving it.",
+         {c_self},
+         Bool,
+         entityIsMoving},
+        {"entity",
          "playAnimation",
          "Plays an animation on its Animator, fading from the pose shown: by its name in the model's file, or an "
          "animation asset's ID. One that already plays goes on, so this may be called every frame. Options: fade "
@@ -2332,6 +2514,31 @@ std::span<const ApiFunction> scriptApi()
          {{"center", Numbers}, {"radius", Number}},
          Entities,
          physicsOverlapSphere},
+        {"navigation",
+         "findPath",
+         "The shortest walk between two places: {points, complete, length}, points being x, y, z of each corner one "
+         "after the other. Not complete: it ends as near as one can get. Nil when nobody can stand at an end.",
+         {{"from", Numbers}, {"to", Numbers}},
+         Record,
+         navigationFindPath},
+        {"navigation",
+         "nearestPoint",
+         "The nearest place one can stand, within a distance (metres, optional: about the agent's size), or nil.",
+         {{"position", Numbers}, {"distance", Number, true}},
+         Numbers,
+         navigationNearestPoint},
+        {"navigation",
+         "raycast",
+         "Where walking straight from one place to another is stopped: {point, normal}, or nil when it isn't.",
+         {{"from", Numbers}, {"to", Numbers}},
+         Record,
+         navigationRaycast},
+        {"navigation",
+         "randomPoint",
+         "A random place one can walk to from another, within a radius, or nil.",
+         {{"around", Numbers}, {"radius", Number}},
+         Numbers,
+         navigationRandomPoint},
         {"physics2d",
          "raycast",
          "The first 2D body a ray in the XY plane hits ({x, y}; a z is ignored): {entity, point, normal, distance}, "

@@ -35,6 +35,11 @@ namespace Meow2::Ai
 class BehaviorRunner;
 } // namespace Meow2::Ai
 
+namespace Meow2::Navigation
+{
+class NavigationScene;
+} // namespace Meow2::Navigation
+
 namespace Meow2::Physics
 {
 class PhysicsLibrary;
@@ -96,8 +101,8 @@ struct GameSessionDeps
 ///   the scripts (each `onStart`, after the bodies exist). What can't be built is a warning (warnings()), not a
 ///   refusal: a game with a broken script still runs.
 /// - **fixedUpdate():** player input to `playerInput` characters, the scripts' `onFixedUpdate`, the behaviour trees,
-/// the
-///   physics steps, then the steps' contact and sensor events to the scripts.
+///   the characters finding their way (NavigationScene), the physics steps, then the steps' contact and sensor events
+///   to the scripts.
 /// - **update():** the game UI's events (clicks, value changes) to the scripts, `onUpdate`, the sound sources and
 ///   listener moved where the frame left them, and (with `reloadScripts`) changed scripts reloaded.
 /// - **Paused** (setPaused()): nothing steps or runs, the voices pause, and the UI's events are dropped.
@@ -171,7 +176,7 @@ public:
     }
 
     /// @brief The scripts' errors so far, with file and line, then the behaviour trees' (a tree that can't run, a
-    ///        function no script has).
+    ///        function no script has) and the navigation's.
     /// @return One message per error.
     [[nodiscard]] std::vector<std::string> scriptErrors() const;
 
@@ -183,6 +188,10 @@ public:
     /// @param entity The entity.
     /// @return The runner, until the session next steps; null when it runs no tree.
     [[nodiscard]] const Ai::BehaviorRunner* behaviorOf(entt::entity entity) const;
+
+    /// @brief The scene's navigation at work: its mesh, and where its agents are going.
+    /// @return It, while the session lives; without a mesh when nothing has needed one.
+    [[nodiscard]] const Navigation::NavigationScene& navigation() const;
 
 private:
     /// @brief Only start() can make one: the constructor needs a value of this private type.

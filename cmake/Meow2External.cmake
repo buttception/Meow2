@@ -419,6 +419,34 @@ if(MEOW2_PHYSICS2D_BACKEND STREQUAL "Box2D")
     endif()
 endif()
 
+# ---- Navigation backend (techstack.md §3, M15) ----------------------------------------------------------------------
+# MEOW2_NAVIGATION_BACKEND picks which src/Navigation/<Backend>/ the engine compiles: Recast (default), or None (the
+# engine without navigation meshes; NavMesh::build() then reports Unsupported).
+set(MEOW2_NAVIGATION_BACKEND "Recast" CACHE STRING "Navigation library: Recast or None")
+set_property(CACHE MEOW2_NAVIGATION_BACKEND PROPERTY STRINGS Recast None)
+if(NOT MEOW2_NAVIGATION_BACKEND MATCHES "^(Recast|None)$")
+    message(FATAL_ERROR "MEOW2_NAVIGATION_BACKEND must be Recast or None, not '${MEOW2_NAVIGATION_BACKEND}'")
+endif()
+message(STATUS "Navigation: ${MEOW2_NAVIGATION_BACKEND}")
+
+# ---- Recast Navigation (the navigation backend) ---------------------------------------------------------------------
+# Three of its libraries in one target, built from their sources without its CMake project (a demo, tests, install
+# rules), outside the engine's warnings: Recast (builds meshes), Detour (finds paths) and DetourCrowd (moves groups).
+# Its own asserts are on without NDEBUG and go to ours (src/Navigation/Recast/). Only src/Navigation/Recast/
+# includes it.
+if(MEOW2_NAVIGATION_BACKEND STREQUAL "Recast")
+    set(meow2RecastDir "${PROJECT_SOURCE_DIR}/external/recastnavigation")
+    meow2_require_submodule(recastnavigation "${meow2RecastDir}/Recast")
+    file(GLOB meow2RecastSources CONFIGURE_DEPENDS "${meow2RecastDir}/Recast/Source/*.cpp"
+                                                   "${meow2RecastDir}/Detour/Source/*.cpp"
+                                                   "${meow2RecastDir}/DetourCrowd/Source/*.cpp")
+    add_library(meow2_recast STATIC ${meow2RecastSources})
+    target_include_directories(meow2_recast SYSTEM PUBLIC "${meow2RecastDir}/Recast/Include"
+                                                          "${meow2RecastDir}/Detour/Include"
+                                                          "${meow2RecastDir}/DetourCrowd/Include")
+    set_target_properties(meow2_recast PROPERTIES FOLDER "External")
+endif()
+
 # ---- Audio backend (techstack.md §3, M11) ---------------------------------------------------------------------------
 # MEOW2_AUDIO_BACKEND picks which src/Audio/<Backend>/ the engine compiles: Miniaudio (default), or None (the engine
 # without sound; AudioSystem::create() then reports Unsupported).

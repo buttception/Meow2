@@ -56,6 +56,7 @@
 #include <Meow2/Math/Color.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Transform.h>
+#include <Meow2/Navigation/NavigationComponents.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputEvents.h>
 #include <Meow2/Platform/Input/InputSystem.h>
@@ -242,6 +243,7 @@ int main(int argc, char** argv)
     Meow2::Scene::registerSceneComponents(components);
     Meow2::Renderer::registerRenderComponents(components);
     Meow2::Ai::registerAiComponents(components);
+    Meow2::Navigation::registerNavigationComponents(components);
     Meow2::Animation::registerAnimationComponents(components);
     Meow2::GameUi::registerUiComponents(components);
     const std::filesystem::path appFolder = Meow2::executablePath().parent_path();

@@ -115,7 +115,7 @@ AssetsDock::AssetsDock(QWidget* parent)
     // the project file.
     m_model->setNameFilters({u"*.m2scene"_s, u"*.m2material"_s, u"*.gltf"_s, u"*.glb"_s, u"*.png"_s, u"*.jpg"_s,
                              u"*.jpeg"_s, u"*.hlsl"_s, u"*.lua"_s, u"*.cs"_s, u"*.wav"_s, u"*.mp3"_s, u"*.flac"_s,
-                             u"*.ogg"_s, u"*.m2soundgroup"_s, u"*.m2tree"_s, u"*.ttf"_s, u"*.otf"_s});
+                             u"*.ogg"_s, u"*.m2soundgroup"_s, u"*.m2tree"_s, u"*.m2nav"_s, u"*.ttf"_s, u"*.otf"_s});
     m_model->setNameFilterDisables(false); // hide what doesn't match, rather than greying it out
     m_tree->setModel(m_model);
     m_tree->setObjectName(u"AssetsTree"_s);

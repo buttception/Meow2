@@ -330,8 +330,8 @@ TEST_F(SceneEditorTest, EnvironmentIsASceneSetting)
         listedAsComponent = listedAsComponent || entry.toObject().value(u"name").toString() == u"Environment"_s;
     }
     EXPECT_FALSE(listedAsComponent);
-    // The Environment first, then the audio buses' mixes (MasterBus … VoiceBus, AudioComponents.h).
-    ASSERT_EQ(list.value(u"settings").toArray().size(), 1 + static_cast<qsizetype>(Meow2::Audio::c_busCount));
+    // The Environment and Navigation, and the audio buses' mixes (MasterBus … VoiceBus, AudioComponents.h).
+    ASSERT_EQ(list.value(u"settings").toArray().size(), 2 + static_cast<qsizetype>(Meow2::Audio::c_busCount));
     EXPECT_EQ(list.value(u"settings").toArray().at(0).toObject().value(u"name").toString(), u"Environment"_s);
 
     const QString id = ok(m_commands, u"entity.create", {{u"name"_s, u"Box"_s}}).value(u"id").toString();

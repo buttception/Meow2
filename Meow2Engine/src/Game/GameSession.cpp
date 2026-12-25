@@ -3,13 +3,14 @@
 
 #include <Meow2/Ai/AiScene.h>
 #include <Meow2/Assets/AssetManager.h>
-#include <Meow2/Assets/Texture/Image.h>
 #include <Meow2/Audio/AudioScene.h>
 #include <Meow2/Audio/AudioSystem.h>
 #include <Meow2/Audio/SoundBank.h>
 #include <Meow2/Game/GameSession.h>
-#include <Meow2/Graphics/Renderer/SceneModel.h>
+#include <Meow2/Game/SceneShapes.h>
 #include <Meow2/Graphics/Renderer/Sprites.h>
+#include <Meow2/Navigation/NavigationComponents.h>
+#include <Meow2/Navigation/NavigationScene.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics/PhysicsScene.h>
 #include <Meow2/Physics/PhysicsWorld.h>
@@ -60,6 +61,7 @@ struct GameSession::Parts
     std::unique_ptr<Physics::PhysicsScene> physicsScene;       ///< With physics; goes before its world.
     std::unique_ptr<Physics2D::PhysicsWorld2D> physicsWorld2D; ///< With 2D bodies.
     std::unique_ptr<Physics2D::PhysicsScene2D> physicsScene2D; ///< With 2D bodies; goes before its world.
+    std::unique_ptr<Navigation::NavigationScene> navigation;   ///< Always; makes its mesh when it's first needed.
     std::unique_ptr<Audio::AudioScene> audioScene;             ///< With sound.
     std::unique_ptr<Ai::AiScene> ai;                           ///< Always; its trees call the scripts.
     std::unique_ptr<Scripting::ScriptScene> scripts;           ///< Always (a scene without scripts runs none).
@@ -81,6 +83,7 @@ GameSession::~GameSession()
     {
         m_deps.audio->setPaused(false);
     }
+    m_parts->navigation.reset(); // before the physics, which moves its agents
     m_parts->physicsScene2D.reset();
     m_parts->physicsWorld2D.reset();
     m_parts->physicsScene.reset();
@@ -96,6 +99,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
     std::vector<std::string>& warnings = session->m_warnings;
     world.animations().setPreview(entt::null, {}, 0.0F); // bodies are made where the scene has them
     world.hierarchy().update();
+    const Navigation::NavGeometrySource shapes = shapesOf(world);
     if (deps.physics != nullptr)
     {
         Result<std::unique_ptr<Physics::PhysicsWorld>> physicsWorld =
@@ -105,34 +109,14 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
             return Unexpected<Error>{physicsWorld.error()};
         }
         parts.physicsWorld = std::move(*physicsWorld);
-        parts.physicsScene = std::make_unique<Physics::PhysicsScene>(Physics::PhysicsSceneDeps{
-            .scene = world.scene(),
-            .transforms = world.hierarchy(),
-            .world = *parts.physicsWorld,
-            .meshes = world.collisionMeshes(),
-            // A mesh Collider uses what the entity shows (the renderer's MeshRenderer: Physics doesn't know about it).
-            .meshOf = [](const Scene::Scene& scene, entt::entity entity) -> std::optional<AssetId>
-            {
-                const auto* renderer = scene.registry().try_get<Renderer::MeshRenderer>(entity);
-                return renderer != nullptr ? std::optional<AssetId>{renderer->mesh} : std::nullopt;
-            },
-            .log = deps.log,
-            // Height-field Colliders: a grayscale texture of the project, decoded once per build.
-            .heightMapOf = [&world](AssetId texture) -> std::optional<Physics::HeightMap>
-            {
-                Assets::AssetManager& assets = world.assets();
-                const std::optional<Assets::AssetRecord> record = assets.find(texture);
-                Result<std::vector<std::byte>> bytes =
-                    record ? assets.files().readFile(record->sourcePath)
-                           : Result<std::vector<std::byte>>{fail(ErrorCode::NotFound, "no such texture")};
-                Result<Assets::Image> image =
-                    bytes ? Assets::decodeImage(*bytes) : Result<Assets::Image>{Unexpected<Error>{bytes.error()}};
-                if (!image)
-                {
-                    return std::nullopt;
-                }
-                return Physics::heightMapFromImage(*image);
-            }});
+        parts.physicsScene =
+            std::make_unique<Physics::PhysicsScene>(Physics::PhysicsSceneDeps{.scene = world.scene(),
+                                                                              .transforms = world.hierarchy(),
+                                                                              .world = *parts.physicsWorld,
+                                                                              .meshes = world.collisionMeshes(),
+                                                                              .meshOf = shapes.meshOf,
+                                                                              .log = deps.log,
+                                                                              .heightMapOf = shapes.heightMapOf});
         warnings = parts.physicsScene->build();
     }
     // 2D bodies (RigidBody2D, Collider2D) in their own world, when the scene has any.
@@ -145,27 +129,43 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
         if (world2D)
         {
             parts.physicsWorld2D = std::move(*world2D);
-            parts.physicsScene2D = std::make_unique<Physics2D::PhysicsScene2D>(Physics2D::PhysicsScene2DDeps{
-                .scene = world.scene(),
-                .transforms = world.hierarchy(),
-                .world = *parts.physicsWorld2D,
-                .log = deps.log,
-                // Tilemap colliders: the renderer's Tilemap, its non-empty cells solid.
-                .tilesOf = [](const Scene::Scene& scene, entt::entity entity) -> std::optional<Physics2D::TileGrid>
-                {
-                    const auto* map = scene.registry().try_get<Renderer::Tilemap>(entity);
-                    if (map == nullptr)
-                    {
-                        return std::nullopt;
-                    }
-                    return tileGridOf(*map);
-                }});
+            parts.physicsScene2D = std::make_unique<Physics2D::PhysicsScene2D>(
+                Physics2D::PhysicsScene2DDeps{.scene = world.scene(),
+                                              .transforms = world.hierarchy(),
+                                              .world = *parts.physicsWorld2D,
+                                              .log = deps.log,
+                                              .tilesOf = shapes.tilesOf});
             std::vector<std::string> warnings2D = parts.physicsScene2D->build();
             warnings.insert(warnings.end(), warnings2D.begin(), warnings2D.end());
         }
         else
         {
             warnings.push_back(std::format("2D physics: {}", world2D.error().message));
+        }
+    }
+    // Navigation before the scripts, whose onStart may send characters off. A scene without agents gets its mesh only
+    // when a script asks for one: building it takes time, and most scenes don't need it.
+    parts.navigation = std::make_unique<Navigation::NavigationScene>(Navigation::NavigationSceneDeps{
+        .scene = world.scene(),
+        .transforms = world.hierarchy(),
+        .jobs = deps.jobs,
+        .log = deps.log,
+        .source = shapes,
+        .physics = parts.physicsScene.get(),
+        .world = parts.physicsWorld.get(),
+        .physics2D = parts.physicsScene2D.get(),
+        .world2D = parts.physicsWorld2D.get(),
+        .readBaked = [&world](AssetId id) -> Result<std::vector<std::byte>>
+        {
+            const std::optional<Assets::AssetRecord> record = world.assets().find(id);
+            return record ? world.assets().files().readFile(record->sourcePath)
+                          : Result<std::vector<std::byte>>{fail(ErrorCode::NotFound, "the file isn't in the project")};
+        }});
+    if (!registry.view<Navigation::NavAgent>().empty())
+    {
+        if (const Result<void> built = parts.navigation->prepare(); !built)
+        {
+            warnings.push_back(std::format("navigation: {}", built.error().message));
         }
     }
     // Sound before the scripts, which use it; the files are read again, so edits since the last Play are heard.
@@ -256,6 +256,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
         .audio = Scripting::ScriptAudio{.scene = parts.audioScene.get(), .system = deps.audio},
         .animation = Scripting::ScriptAnimation{.system = &world.animations(), .library = &world.animationLibrary()},
         .ai = parts.ai.get(),
+        .navigation = parts.navigation.get(),
         // Scripts come from the project, and a required path never leaves its requiring file's mount (LuaRuntime),
         // so everything read here is the project's.
         .readFile = [&world](std::string_view path) -> Result<std::string>
@@ -296,6 +297,8 @@ std::vector<std::string> GameSession::scriptErrors() const
     std::vector<std::string> all{errors.begin(), errors.end()};
     const std::span<const std::string> aiErrors = m_parts->ai->errors();
     all.insert(all.end(), aiErrors.begin(), aiErrors.end());
+    const std::vector<std::string>& navigationErrors = m_parts->navigation->errors();
+    all.insert(all.end(), navigationErrors.begin(), navigationErrors.end());
     return all;
 }
 
@@ -307,6 +310,11 @@ std::size_t GameSession::behaviorTrees() const
 const Ai::BehaviorRunner* GameSession::behaviorOf(entt::entity entity) const
 {
     return m_parts->ai->runnerOf(entity);
+}
+
+const Navigation::NavigationScene& GameSession::navigation() const
+{
+    return *m_parts->navigation;
 }
 
 void GameSession::setPaused(bool paused)
@@ -331,8 +339,9 @@ void GameSession::fixedUpdate(float seconds)
     {
         feedPlayerInput();
     }
-    m_parts->scripts->fixedUpdate(seconds); // gameplay before the physics step, as Unity's FixedUpdate
-    m_parts->ai->fixedUpdate(seconds);      // after the scripts, which write what they noticed to the blackboards
+    m_parts->scripts->fixedUpdate(seconds);    // gameplay before the physics step, as Unity's FixedUpdate
+    m_parts->ai->fixedUpdate(seconds);         // after the scripts, which write what they noticed to the blackboards
+    m_parts->navigation->fixedUpdate(seconds); // after both, which say where to go, and before the physics that move
     if (m_parts->physicsScene)
     {
         m_parts->physicsScene->step(seconds);

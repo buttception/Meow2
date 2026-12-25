@@ -37,6 +37,7 @@
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Graphics/Renderer/PerformanceOverlay.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
+#include <Meow2/Navigation/NavigationComponents.h>
 #include <Meow2/Packaging/GamePackage.h>
 #include <Meow2/Packaging/PlayerBuild.h>
 #include <Meow2/Physics/PhysicsComponents.h>
@@ -183,6 +184,7 @@ int main(int argc, char** argv)
     Meow2::Scripting::registerScriptComponents(components);
     Meow2::Audio::registerAudioComponents(components);
     Meow2::Ai::registerAiComponents(components);
+    Meow2::Navigation::registerNavigationComponents(components);
     Meow2::Animation::registerAnimationComponents(components);
     Meow2::GameUi::registerUiComponents(components);
     std::optional<Meow2::Packaging::OpenedGame> game;

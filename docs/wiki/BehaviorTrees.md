@@ -8,7 +8,7 @@ and its own memory (the *blackboard*).
   `AiComponents.h`, `AiScene.h` (every character of a scene)
 - Private code: `src/Ai/`; the editor's commands in `Meow2Editor/src/Editing/Behavior*.cpp`, its window in
   `Meow2Editor/src/Panels/BehaviorTreeDock.cpp` and `BehaviorGraphView.cpp`
-- Not here yet: finding a path around obstacles (navigation meshes)
+- Finding a way around obstacles: `return self.entity:moveTo(x, y, z)` in an action ([Navigation](Navigation.md))
 
 ## Using one
 

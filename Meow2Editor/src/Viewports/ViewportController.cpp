@@ -6,6 +6,7 @@
 #include "Commands/CommandSchema.h"
 #include "Editing/AudioLines.h"
 #include "Editing/ColliderLines.h"
+#include "Editing/NavigationCommands.h"
 #include "Viewports/QtInputSource.h"
 
 #include <Meow2/Game/GameInput.h>
@@ -576,10 +577,17 @@ void ViewportController::updateGizmoLines()
     ViewportOverlay overlay;
     if (view)
     {
+        // The navigation mesh first: it covers the ground, so everything else goes over it.
+        if (m_deps.navigation != nullptr)
+        {
+            NavigationShapes navigation = m_deps.navigation->shapes(m_camera.transform().position);
+            overlay.lines = std::move(navigation.lines);
+            overlay.triangles = std::move(navigation.triangles);
+        }
         // Icons for what nothing draws (cameras), so it isn't invisible; before the gizmo, which draws over them.
         GizmoShapes icons = iconShapes(*view, placedIcons());
-        overlay.lines = std::move(icons.lines);
-        overlay.triangles = std::move(icons.triangles);
+        overlay.lines.insert(overlay.lines.end(), icons.lines.begin(), icons.lines.end());
+        overlay.triangles.insert(overlay.triangles.end(), icons.triangles.begin(), icons.triangles.end());
         // The selection's colliders, under the gizmo too.
         std::vector<entt::entity> selected;
         for (const EntityId& id : m_deps.sceneEditor.selection())

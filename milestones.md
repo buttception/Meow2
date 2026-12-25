@@ -410,12 +410,10 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 **Goal:** characters that find their way and decide what to do, and an editor that shows why they did it (owner request 2026-12-25).
 **Depends on:** M7, M8, M10; the animation blending in M14 so they walk well
 
-- **Navigation meshes:** the walkable surface built from the scene's static colliders for an agent's size, slope and step height; saved with the scene and drawn in the viewport; rebuilt where the level changes
-- Path finding and a `NavAgent` component: move to a point, steer around other agents, links for jumps and doors; from scripts and MCP
-- **⚠ OPEN:** the library (Recast and Detour considered; a new submodule needs approval) or our own, and whether 2D scenes get navigation too
 - ✅ **PR 1 Behaviour trees** — #325 / PR #326: a `.m2tree` asset with selectors, sequences, decorators, conditions and sub-trees; actions written in Lua or C#; a blackboard of values per character; interruption; what each node did is recorded
 - ✅ **PR 2 Behaviour tree editor** — #327 / PR #328: in the style of the tool shown for *The Division* (owner request): the tree is edited as a graph, and while the game runs the branches the selected character goes through light up, with the result of each node
-- Order (owner decision 2026-12-25): behaviour trees and their editor first, navigation meshes after; until then characters move in straight lines
+- ✅ **PR 3 Navigation** — #329 / PR #330 (owner decisions 2026-12-25: Recast Navigation v1.6.0, 3D and top-down 2D): the walkable surface built from the scene's static colliders for an agent's size, slope and step height, saved beside the scene, drawn in the viewport and rebuilt where the level changes; path finding and a `NavAgent` that steers around others; links for jumps and doors; from scripts and MCP
+- Later: several agent sizes in one scene, areas that cost more to cross, platformer navigation
 
 ## M16 — Platforms ⬜
 **Goal:** Linux and Android.
@@ -504,3 +502,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-25 — M14: upscaling with FSR and our own temporal anti-aliasing (#323 / PR #324); DLSS later.
 - 2026-12-25 — M15 started with behaviour trees (owner decision): PR 1 the trees and how they run (#325 / PR #326), their editor next, then navigation meshes.
 - 2026-12-25 — M15 PR 2: the behaviour tree window (#327 / PR #328); navigation meshes next (owner decision).
+- 2026-12-25 — M15 PR 3: navigation meshes, path finding and agents on Recast (#329 / PR #330).

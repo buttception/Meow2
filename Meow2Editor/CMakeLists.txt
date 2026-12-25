@@ -64,6 +64,10 @@ add_library(Meow2EditorCore STATIC
     src/Editing/LightIcons.h
     src/Editing/MaterialPreview.cpp
     src/Editing/MaterialPreview.h
+    src/Editing/NavigationCommands.cpp
+    src/Editing/NavigationCommands.h
+    src/Editing/NavigationLines.cpp
+    src/Editing/NavigationLines.h
     src/Editing/PlayMode.cpp
     src/Editing/PlayMode.h
     src/Editing/RectTool.cpp

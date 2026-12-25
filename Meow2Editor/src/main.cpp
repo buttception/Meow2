@@ -7,6 +7,7 @@
 #include "Commands/EditorSettings.h"
 #include "Commands/UndoStack.h"
 #include "Editing/AssetCommands.h"
+#include "Editing/NavigationCommands.h"
 #include "Editing/PlayMode.h"
 #include "Editing/SceneEditor.h"
 #include "Editing/TilemapCommands.h"
@@ -47,6 +48,7 @@
 #include <Meow2/Core/Time/GameLoopConfig.h>
 #include <Meow2/Core/Version.h>
 #include <Meow2/GameUi/UiComponents.h>
+#include <Meow2/Navigation/NavigationComponents.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics2D/PhysicsComponents2D.h>
@@ -228,6 +230,7 @@ int main(int argc, char** argv)
     Meow2::Scripting::registerScriptComponents(components);
     Meow2::Audio::registerAudioComponents(components);
     Meow2::Ai::registerAiComponents(components);
+    Meow2::Navigation::registerNavigationComponents(components);
     Meow2::Animation::registerAnimationComponents(components);
     Meow2::GameUi::registerUiComponents(components);
     // The physics library's process-wide state (techstack.md §14), for Play; it outlives the window, whose Play uses
@@ -347,6 +350,14 @@ int main(int argc, char** argv)
     // The Tile palette (tilePalette.*): painting the selected Tilemap in the editor viewport, through tilemaps.
     Meow2::Editor::TilePainter tilePainter{commands, editor, world, appLog};
 
+    // The navigation commands (navigation.*), and the mesh in the editor viewport.
+    Meow2::Editor::NavigationCommands navigation{{.commands = commands,
+                                                  .settings = settings,
+                                                  .document = document,
+                                                  .assets = assets,
+                                                  .world = world,
+                                                  .log = appLog}};
+
     // The material and texture commands (material.*, texture.*, mesh.slots) the asset windows and agents run.
     Meow2::Editor::AssetCommands assetCommands{{.commands = commands,
                                                 .document = document,
@@ -374,7 +385,8 @@ int main(int argc, char** argv)
                                             .audio = audio.get(),
                                             .sounds = sounds.get(),
                                             .assets = &assetCommands,
-                                            .tilePainter = &tilePainter}};
+                                            .tilePainter = &tilePainter,
+                                            .navigation = &navigation}};
     if (!arguments->headless)
     {
         Meow2::Editor::showWithDesc(
