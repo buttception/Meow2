@@ -36,6 +36,7 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QRegularExpression>
@@ -91,6 +92,29 @@ QString assetKindOf(const std::string& path)
     return {};
 }
 
+/// @brief What an entity has besides its field values: its name, components, unknown ones, and the anchors (their
+///        preset button is drawn from them). A change here needs the whole panel again.
+QJsonObject outlineOf(const QJsonObject& entity)
+{
+    QJsonArray components;
+    QJsonArray anchors;
+    for (const QJsonValue& entry : entity.value(u"components").toArray())
+    {
+        const QString name = entry.toObject().value(u"name").toString();
+        components.append(name);
+        if (name == u"UiRect"_s)
+        {
+            const QJsonObject fields = entry.toObject().value(u"fields").toObject();
+            anchors = {fields.value(u"anchorMinX"), fields.value(u"anchorMinY"), fields.value(u"anchorMaxX"),
+                       fields.value(u"anchorMaxY")};
+        }
+    }
+    return {{u"name"_s, entity.value(u"name")},
+            {u"components"_s, components},
+            {u"unknown"_s, entity.value(u"unknown")},
+            {u"anchors"_s, anchors}};
+}
+
 /// @brief Whether two rotations are the same (q and −q are).
 bool sameRotation(const Math::Quat& a, const Math::Quat& b)
 {
@@ -131,6 +155,7 @@ void InspectorDock::setField(const QString& component, const QString& field, con
 {
     if (m_shown)
     {
+        m_edited.insert(component + u'.' + field);
         QJsonObject parameters{{u"id"_s, QString::fromStdString(m_shown->uuid().toString())},
                                {u"component"_s, component},
                                {u"field"_s, field},
@@ -212,10 +237,168 @@ void InspectorDock::refresh()
     {
         return;
     }
+    const bool sameEntity = m_built && target == m_shown;
     m_shown = target;
     m_shownRevision = m_world.revision();
     m_built = true;
-    build();
+    if (!sameEntity || !updateFields())
+    {
+        auto* bar = static_cast<FittingScrollArea*>(widget())->verticalScrollBar();
+        const int scrolled = sameEntity ? bar->value() : 0;
+        build();
+        bar->setValue(scrolled);
+    }
+    m_edited.clear();
+}
+
+bool InspectorDock::updateFields()
+{
+    if (!m_shown)
+    {
+        return true; // still nothing selected
+    }
+    const Result<QJsonValue> entity =
+        m_commands.execute(u"entity.get", {{u"id"_s, QString::fromStdString(m_shown->uuid().toString())}});
+    if (!entity || outlineOf(entity->toObject()) != m_outline)
+    {
+        return false;
+    }
+    std::map<QString, QJsonObject> values;
+    for (const QJsonValue& component : entity->toObject().value(u"components").toArray())
+    {
+        values[component.toObject().value(u"name").toString()] = component.toObject().value(u"fields").toObject();
+    }
+    for (FieldRow& row : m_rows)
+    {
+        const QString fieldName = row.description.value(u"name").toString();
+        const QJsonValue value = values[row.component].value(fieldName);
+        QStringList sources = sourcesOf(row.component, row.description);
+        if (value == row.value && sources == row.sources && !m_edited.contains(row.component + u'.' + fieldName))
+        {
+            continue;
+        }
+        QWidget* old = row.editor;
+        QWidget* focused = QApplication::focusWidget();
+        const QString focusedName =
+            focused != nullptr && (focused == old || old->isAncestorOf(focused)) ? focused->objectName() : QString{};
+        QWidget* editor = fieldEditor(row.component, row.description, value, old->parentWidget());
+        // In the old one's place for Tab too: a new widget is otherwise last in the window.
+        QWidget* previous = old;
+        QList<QWidget*> stops = editor->findChildren<QWidget*>();
+        stops.push_front(editor);
+        for (QWidget* stop : stops)
+        {
+            if (stop->focusPolicy() != Qt::NoFocus && stop->focusProxy() == nullptr)
+            {
+                QWidget::setTabOrder(previous, stop);
+                previous = stop;
+            }
+        }
+        auto* label = qobject_cast<QLabel*>(row.form->labelForField(old));
+        // Going away takes the focus, which would send a half-typed text as an edit.
+        old->blockSignals(true);
+        for (QWidget* child : old->findChildren<QWidget*>())
+        {
+            child->blockSignals(true);
+        }
+        delete row.form->replaceWidget(old, editor);
+        delete old;
+        if (label != nullptr)
+        {
+            label->setBuddy(editor);
+        }
+        editor->show();
+        if (!focusedName.isEmpty())
+        {
+            if (QWidget* next = editor->objectName() == focusedName ? editor : editor->findChild<QWidget*>(focusedName))
+            {
+                next->setFocus(Qt::TabFocusReason); // selects the number, as arriving with Tab did
+            }
+        }
+        row.value = value;
+        row.sources = std::move(sources);
+        row.editor = editor;
+    }
+    return true;
+}
+
+QStringList InspectorDock::sourcesOf(const QString& component, const QJsonObject& description) const
+{
+    const QString type = description.value(u"type").toString();
+    const QString kind = description.value(u"assetKind").toString();
+    QStringList sources;
+    const auto addAssets = [&sources](const std::vector<std::pair<AssetId, std::string>>& assets)
+    {
+        for (const auto& [id, name] : assets)
+        {
+            sources << QString::fromStdString(id.uuid().toString()) << QString::fromStdString(name);
+        }
+    };
+    if (type == u"entity"_s)
+    {
+        const auto& registry = m_world.scene().registry();
+        for (const auto [entity, idComponent] : registry.storage<Scene::IdComponent>()->each())
+        {
+            const auto* named = registry.try_get<Scene::NameComponent>(entity);
+            sources << QString::fromStdString(idComponent.id.uuid().toString())
+                    << (named != nullptr ? QString::fromStdString(named->name) : QString{});
+        }
+    }
+    else if ((type == u"asset"_s || type == u"assetList"_s) && kind == u"animation"_s)
+    {
+        addAssets(m_world.animationNames());
+    }
+    else if (type == u"asset"_s && (kind.isEmpty() || kind == u"mesh"_s))
+    {
+        addAssets(m_world.meshNames());
+    }
+    else if (type == u"assetList"_s)
+    {
+        if (const Result<QJsonValue> materials = m_commands.execute(u"material.list"))
+        {
+            sources << QString::fromUtf8(QJsonDocument{materials->toObject()}.toJson());
+        }
+    }
+    else if (type == u"asset"_s)
+    {
+        for (const Assets::AssetRecord& record : m_world.assets().records())
+        {
+            if (assetKindOf(record.sourcePath) == kind)
+            {
+                sources << QString::fromStdString(record.id.uuid().toString())
+                        << QString::fromStdString(record.sourcePath);
+            }
+        }
+        sources.sort(); // records come in no order
+    }
+    const std::optional<entt::entity> entity = m_shown ? m_world.scene().find(*m_shown) : std::nullopt;
+    if (type == u"assetList"_s && component == u"MeshRenderer"_s && entity)
+    {
+        // Its rows are the mesh's slots.
+        if (const auto* renderer = m_world.scene().registry().try_get<Renderer::MeshRenderer>(*entity))
+        {
+            for (const GameWorld::MaterialSlot& slot : m_world.materialSlots(renderer->mesh))
+            {
+                sources << QString::number(slot.slot) << QString::fromStdString(slot.name);
+            }
+        }
+    }
+    if (component == u"Script"_s && description.value(u"name").toString() == u"properties"_s && entity)
+    {
+        // Its rows are the scripts' properties.
+        if (const auto* script = m_world.scene().registry().try_get<Scripting::Script>(*entity))
+        {
+            for (const AssetId id : script->scripts)
+            {
+                const QString text = QString::fromStdString(id.uuid().toString());
+                const Result<QJsonValue> described = m_commands.execute(u"script.describe", {{u"script"_s, text}});
+                sources << text
+                        << (described ? QString::fromUtf8(QJsonDocument{described->toObject()}.toJson())
+                                      : QString::fromStdString(described.error().message));
+            }
+        }
+    }
+    return sources;
 }
 
 void InspectorDock::build()
@@ -224,8 +407,16 @@ void InspectorDock::build()
     m_content = new QWidget();
     m_layout = new QVBoxLayout(m_content);
     m_layout->setContentsMargins(6, 6, 6, 6);
+    m_rows.clear();
+    m_outline = {};
+    buildContent();
+    // Only now, complete: filled while it was on screen, it showed half laid out for a frame.
     scroll->setWidget(m_content); // deletes the previous editors
     scroll->contentChanged();     // the dock's minimum width follows the new fields
+}
+
+void InspectorDock::buildContent()
+{
     if (!m_shown)
     {
         m_layout->addWidget(new QLabel(u"Select one entity to see its components."_s, m_content));
@@ -241,6 +432,7 @@ void InspectorDock::build()
         return;
     }
     const QJsonObject info = entity->toObject();
+    m_outline = outlineOf(info);
 
     auto* name = new QLineEdit(info.value(u"name").toString(), m_content);
     name->setObjectName(u"Name"_s);
@@ -340,7 +532,14 @@ void InspectorDock::build()
         {
             const QJsonObject description = field.toObject();
             const QString fieldName = description.value(u"name").toString();
-            form->addRow(fieldName, fieldEditor(componentName, description, values.value(fieldName), body));
+            QWidget* editor = fieldEditor(componentName, description, values.value(fieldName), body);
+            form->addRow(fieldName, editor);
+            m_rows.push_back({.component = componentName,
+                              .description = description,
+                              .value = values.value(fieldName),
+                              .sources = sourcesOf(componentName, description),
+                              .form = form,
+                              .editor = editor});
         }
         if (componentName == u"UiRect"_s && !present.contains(u"UiCanvas"_s))
         {
@@ -716,6 +915,10 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                 });
         return box;
     }
+    if (type == u"assetList"_s && field.value(u"assetKind").toString() == u"animation"_s)
+    {
+        return animationList(component, fieldName, value.toArray(), objectName, parent);
+    }
     if (type == u"assetList"_s)
     {
         // Material slots (MeshRenderer.materials): a row per slot of the entity's mesh, named after the model's
@@ -821,7 +1024,9 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
         }
         auto* edit = new QLineEdit(parts.join(u' '), parent);
         edit->setObjectName(objectName);
-        edit->setPlaceholderText(type == u"floatList"_s ? u"x y x y …"_s : u"1 2 3 …"_s);
+        edit->setPlaceholderText(component == u"AnimationBlend"_s ? u"One per animation, e.g. 0 1.5 4"_s
+                                 : type == u"floatList"_s         ? u"x y x y …"_s
+                                                                  : u"1 2 3 …"_s);
         connect(edit, &QLineEdit::editingFinished, this,
                 [this, edit, component, fieldName, before = edit->text()]() mutable
                 {
@@ -858,6 +1063,60 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                 }
             });
     return edit;
+}
+
+QWidget* InspectorDock::animationList(const QString& component, const QString& fieldName, const QJsonArray& current,
+                                      const QString& objectName, QWidget* parent)
+{
+    auto* list = new QWidget(parent);
+    list->setObjectName(objectName);
+    auto* rows = new QVBoxLayout(list);
+    rows->setContentsMargins(0, 0, 0, 0);
+    const auto names = m_world.animationNames();
+    for (qsizetype row = 0; row <= current.size(); ++row) // the last one adds
+    {
+        const bool adds = row == current.size();
+        auto* box = new QComboBox(list);
+        box->setObjectName(objectName + u'.' + QString::number(row));
+        box->addItem(adds ? u"(add…)"_s : u"(remove)"_s, QString{});
+        for (const auto& [animation, name] : names)
+        {
+            box->addItem(QString::fromStdString(name), QString::fromStdString(animation.uuid().toString()));
+        }
+        const QString chosen = adds ? QString{} : current.at(row).toString();
+        int index = box->findData(chosen);
+        if (index < 0)
+        {
+            box->addItem(u"(not found) "_s + chosen, chosen);
+            index = box->count() - 1;
+        }
+        box->setCurrentIndex(index);
+        connect(box, &QComboBox::activated, this,
+                [this, box, component, fieldName, current, row](int picked)
+                {
+                    const QString id = box->itemData(picked).toString();
+                    QJsonArray next = current;
+                    if (row == next.size())
+                    {
+                        if (id.isEmpty())
+                        {
+                            return;
+                        }
+                        next.append(id);
+                    }
+                    else if (id.isEmpty())
+                    {
+                        next.removeAt(row);
+                    }
+                    else
+                    {
+                        next[row] = id;
+                    }
+                    setField(component, fieldName, next);
+                });
+        rows->addWidget(box);
+    }
+    return list;
 }
 
 QWidget* InspectorDock::scriptProperties(const QJsonArray& entries, const QString& objectName, QWidget* parent)

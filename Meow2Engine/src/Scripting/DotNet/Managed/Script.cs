@@ -16,7 +16,8 @@ namespace Meow2
     /// The engine calls these methods when a script declares them (any access, no override needed):
     /// <c>OnStart()</c>, <c>OnFixedUpdate(float dt)</c>, <c>OnUpdate(float dt)</c>, <c>OnDestroy()</c>,
     /// <c>OnCollisionEnter(Entity other, double[] point, double[] normal)</c>, <c>OnCollisionExit(Entity other)</c>,
-    /// <c>OnTriggerEnter(Entity other)</c>, <c>OnTriggerExit(Entity other)</c>. Parameters may be left off the end.
+    /// <c>OnTriggerEnter(Entity other)</c>, <c>OnTriggerExit(Entity other)</c>, <c>OnAnimationEvent(string name)</c>,
+    /// <c>OnAnimationEnd(string name)</c>. Parameters may be left off the end.
     /// </remarks>
     public abstract class Script
     {

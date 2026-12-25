@@ -21,8 +21,11 @@
 #include <QJsonValue>
 #include <QSet>
 #include <QString>
+#include <QStringList>
+#include <vector>
 
 class QAbstractSpinBox;
+class QFormLayout;
 class QVBoxLayout;
 class QWidget;
 
@@ -100,11 +103,40 @@ private:
     /// @param send  Sends a field value: (value, from, preview).
     void addScrub(QAbstractSpinBox& box, double step, std::function<QJsonValue()> value,
                   std::function<void(const QJsonValue&, const QJsonValue&, bool)> send);
-    /// @brief Makes the editors (the shown entity is set).
+    /// @brief One field's row: what it shows and what that depends on, so refresh() replaces it only when needed.
+    struct FieldRow
+    {
+        QString component;       ///< The component's name.
+        QJsonObject description; ///< The field, as `component.list` describes it.
+        QJsonValue value;        ///< The value shown.
+        QStringList sources;     ///< sourcesOf() then.
+        QFormLayout* form;       ///< The layout the editor is in.
+        QWidget* editor;         ///< The editor.
+    };
+
+    /// @brief Makes the editors (the shown entity is set) and puts them on screen.
     void build();
+    /// @brief build()'s part that fills m_content.
+    void buildContent();
+    /// @brief Replaces the editors of the fields that changed, leaving the others, the focus and the scrolling alone.
+    /// @return False if more than values changed (components came or went, the name): build() is needed.
+    [[nodiscard]] bool updateFields();
+    /// @brief What a field's editor shows besides its value: the names a drop-down offers, a script's properties.
+    /// @param component   The component's name.
+    /// @param description The field, as `component.list` describes it.
+    /// @return Equal lists mean the editor would offer the same.
+    [[nodiscard]] QStringList sourcesOf(const QString& component, const QJsonObject& description) const;
     /// @brief The editor for one field.
     [[nodiscard]] QWidget* fieldEditor(const QString& component, const QJsonObject& field, const QJsonValue& value,
                                        QWidget* parent);
+    /// @brief A list of animations (AnimationBlend): a drop-down per entry, which also removes it, and one that adds.
+    /// @param component  The component's name.
+    /// @param fieldName  The list's.
+    /// @param current    The animations' IDs now.
+    /// @param objectName The editor's object name (its rows are `objectName.<index>`).
+    /// @param parent     Owns the editor.
+    [[nodiscard]] QWidget* animationList(const QString& component, const QString& fieldName, const QJsonArray& current,
+                                         const QString& objectName, QWidget* parent);
     /// @brief The Script component's `properties`: each listed script's properties (script.describe) with their
     ///        defaults; an edited one becomes a `name=value` entry (shown bold, with a reset button).
     /// @param entries    The field's entries now.
@@ -125,6 +157,10 @@ private:
     /// @brief Euler angles (degrees) the user typed, by "<entity> <component>.<field>", kept while they still give
     ///        the stored rotation.
     std::map<QString, Math::Vec3> m_typedAngles;
-    QSet<QString> m_folded; ///< Component types folded shut, kept across rebuilds.
+    std::vector<FieldRow> m_rows; ///< The fields shown.
+    QJsonObject m_outline;        ///< What the shown entity has besides field values (outlineOf()).
+    QSet<QString> m_edited;       ///< Fields ("<component>.<field>") edited here since the last refresh: shown again
+                                  ///< even if the value is the old one, as a refused or rounded entry would stay.
+    QSet<QString> m_folded;       ///< Component types folded shut, kept across rebuilds.
 };
 } // namespace Meow2::Editor

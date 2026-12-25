@@ -31,7 +31,7 @@ struct PackageMount
     std::string folder;                     ///< The package folder mounted, `""` for all of it.
 };
 
-/// @brief What a mount reads from. A variant, not a virtual interface (techstack.md §3): Android assets (M15) become
+/// @brief What a mount reads from. A variant, not a virtual interface (techstack.md §3): Android assets (M16) become
 ///        a further alternative.
 using MountSource = std::variant<DirectoryMount, PackageMount>;
 

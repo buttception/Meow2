@@ -23,6 +23,11 @@
 #include <string_view>
 #include <vector>
 
+namespace Meow2::Animation
+{
+struct AnimationEvent;
+} // namespace Meow2::Animation
+
 namespace Meow2::Input
 {
 class InputSystem;
@@ -113,6 +118,7 @@ struct ScriptSceneDeps
     const Input::InputSystem* input = nullptr;  ///< What `input.*` reads; null: nothing is ever down.
     ScriptPhysics physics{};                    ///< What scripts' physics functions use; events come from it.
     ScriptAudio audio{};                        ///< What scripts' sound functions use; none: they do nothing.
+    ScriptAnimation animation{};                ///< What scripts' animation functions use; none: they fail.
     ReadScriptFile readFile{};                  ///< Reads files scripts `require`; unset: require fails.
     DotNetLibrary* dotnet = nullptr;            ///< Runs C# scripts (started at the first one); null: they fail.
     /// @brief The project's one script language (owner decision 2026-12-13): scripts in another are reported and make
@@ -178,6 +184,12 @@ public:
     ///        that are gone are skipped.
     /// @param events From GameUi::UiInteraction this frame.
     void dispatchUiEvents(std::span<const GameUi::UiEvent> events);
+
+    /// @brief Calls the animation callbacks on the scripts of each Animator's entity, in order:
+    ///        `onAnimationEvent(name)` for a named moment it passed, `onAnimationEnd(name)` when an animation that
+    ///        doesn't loop ended.
+    /// @param events AnimationSystem::events(), after its update().
+    void dispatchAnimationEvents(std::span<const Animation::AnimationEvent> events);
 
     /// @brief One frame: `onUpdate(seconds)` of every running instance.
     /// @param seconds The frame's time.

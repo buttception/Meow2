@@ -444,6 +444,17 @@ public:
         m_animations->update(seconds);
     }
 
+    /// @brief What plays the scene's animations: for scripts, their events and the editor's preview.
+    /// @return It; another one after the scene was replaced.
+    [[nodiscard]] Animation::AnimationSystem& animations()
+    {
+        return *m_animations;
+    }
+
+    /// @brief Takes an animation's events from its model's `.meta` again, after they were changed.
+    /// @param animation The animation.
+    void refreshAnimationEvents(AssetId animation);
+
     /// @brief The animations and skins of the models loaded so far.
     /// @return The library.
     [[nodiscard]] const Animation::AnimationLibrary& animationLibrary() const
@@ -478,7 +489,11 @@ private:
     /// @brief Makes `fresh` the current scene; its meshes start empty.
     void adopt(Fresh fresh);
 
-    /// @brief The animations the scene's Animators name that no loaded model has.
+    /// @brief Keeps a model's animations and rig, with the animations' events.
+    void takeAnimations(const Assets::ImportedModel& model, std::span<const AssetId> meshIds,
+                        std::span<const AssetId> animationIds);
+
+    /// @brief The animations the scene's Animators and AnimationBlends name that no loaded model has.
     [[nodiscard]] std::vector<AssetId> missingAnimations() const;
 
     /// @brief Starts watching a model's folder for reloadChangedModels(); once per model.

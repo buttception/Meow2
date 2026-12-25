@@ -91,6 +91,8 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
     Parts& parts = *session->m_parts;
     GameWorld& world = deps.world;
     std::vector<std::string>& warnings = session->m_warnings;
+    world.animations().setPreview(entt::null, {}, 0.0F); // bodies are made where the scene has them
+    world.hierarchy().update();
     if (deps.physics != nullptr)
     {
         Result<std::unique_ptr<Physics::PhysicsWorld>> physicsWorld =
@@ -212,6 +214,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
                                             .scene2D = parts.physicsScene2D.get(),
                                             .world2D = parts.physicsWorld2D.get()},
         .audio = Scripting::ScriptAudio{.scene = parts.audioScene.get(), .system = deps.audio},
+        .animation = Scripting::ScriptAnimation{.system = &world.animations(), .library = &world.animationLibrary()},
         // Scripts come from the project, and a required path never leaves its requiring file's mount (LuaRuntime),
         // so everything read here is the project's.
         .readFile = [&world](std::string_view path) -> Result<std::string>
@@ -308,6 +311,7 @@ void GameSession::update(float seconds)
     m_parts->scripts->dispatchUiEvents(uiEvents);
     m_parts->scripts->update(seconds);
     m_deps.world.updateAnimations(seconds); // after the scripts, which choose what plays
+    m_parts->scripts->dispatchAnimationEvents(m_deps.world.animations().events());
     if (m_parts->audioScene)
     {
         m_parts->audioScene->update(); // after the scripts: sources and the listener where this frame left them

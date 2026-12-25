@@ -1,11 +1,15 @@
 /// @file
 /// @brief Tests for the material and texture commands and windows (#246, T8–T11): offscreen, no GPU.
 
+#include "Assets/SkinnedBar.h"
 #include "Editing/AssetCommands.h"
 #include "Editing/TextureChannels.h"
 #include "EditorTestRig.h"
+#include "Panels/AnimationDock.h"
+#include "Panels/AnimationTimeline.h"
 #include "Panels/AssetsDock.h"
 #include "Panels/AudioDock.h"
+#include "Panels/InspectorDock.h"
 #include "Panels/MaterialEditorDock.h"
 #include "Panels/SoundGroupEditorDock.h"
 #include "Panels/TextureViewerDock.h"
@@ -16,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -23,8 +28,11 @@
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QToolButton>
@@ -91,6 +99,71 @@ using AssetsDockMaterials = AssetEditorTest;
 using MaterialOverrides = AssetEditorTest;
 using AssetCommands = AssetEditorTest;
 using FontCommands = AssetEditorTest;
+
+/// @brief A project with a model of two animations ("Bend", 1 s, and "Grow", 2 s) in its scene.
+class AnimationDockTest : public AssetEditorTest
+{
+protected:
+    void SetUp() override
+    {
+        std::ofstream{m_project / "Assets" / "Bar.gltf", std::ios::binary} << Meow2::Assets::Testing::skinnedBarGltf();
+        ok(u"asset.importModel", {{u"path"_s, u"Assets/Bar.gltf"_s}});
+        for (const auto [entity, animator] : m_world.scene().registry().view<Meow2::Animation::Animator>().each())
+        {
+            m_root = entity;
+        }
+        ASSERT_TRUE(m_root != entt::null);
+        ok(u"selection.set", {{u"ids"_s, QJsonArray{idOf(m_root)}}});
+        for (const auto& [id, name] : m_world.animationNames())
+        {
+            (name.ends_with("Bend") ? m_bend : m_grow) = QString::fromStdString(id.uuid().toString());
+        }
+        m_dock.show();
+        m_dock.resize(600, 200);
+        m_dock.refresh(0.0F);
+        m_world.update(nullptr);
+    }
+
+    /// @brief An entity's ID, as commands take it.
+    QString idOf(entt::entity entity)
+    {
+        return QString::fromStdString(
+            m_world.scene().registry().get<Meow2::Scene::IdComponent>(entity).id.uuid().toString());
+    }
+
+    /// @brief A widget of the dock.
+    template <typename Widget>
+    Widget& child(const QString& name)
+    {
+        return *m_dock.findChild<Widget*>(name);
+    }
+
+    /// @brief The "Top" joint's world rotation, which Bend turns: as its matrix' first element.
+    float topX()
+    {
+        const auto& registry = m_world.scene().registry();
+        for (const auto [entity, name] : registry.view<Meow2::Scene::NameComponent>().each())
+        {
+            if (name.name == "Top")
+            {
+                return registry.get<Meow2::Scene::WorldTransform>(entity).matrix.m[0][0];
+            }
+        }
+        return -2.0F;
+    }
+
+    /// @brief One frame of the editor.
+    void frame(float seconds)
+    {
+        m_dock.refresh(seconds);
+        m_world.update(nullptr);
+    }
+
+    entt::entity m_root = entt::null;
+    QString m_bend;
+    QString m_grow;
+    Meow2::Editor::AnimationDock m_dock{m_commands, m_sceneEditor, m_world, m_log};
+};
 } // namespace
 
 // T8: the viewer shows the texture's size, format and mips; channels change the picture; a settings change is saved
@@ -679,4 +752,162 @@ TEST_F(FontCommands, Info)
         broken << "not a font";
     }
     EXPECT_FALSE(m_commands.execute(u"font.info", {{u"font"_s, u"Assets/Broken.ttf"_s}}));
+}
+
+// #314 T10: the dock lists the selected model's animations and previews them in the scene view, without changing the
+//           scene.
+TEST_F(AnimationDockTest, PreviewsWithoutChangingTheScene)
+{
+    auto& animations = child<QComboBox>(u"AnimationChoice"_s);
+    ASSERT_EQ(animations.count(), 2);
+    EXPECT_EQ(animations.currentText(), u"Bend"_s) << "the Animator's own";
+    EXPECT_EQ(child<QLabel>(u"AnimationClock"_s).text(), u"0.00 / 1.00 s"_s);
+    const float rest = topX();
+    EXPECT_NEAR(rest, 1.0F, 1e-4F);
+    const auto stateId = m_document->hasUnsavedChanges();
+
+    m_dock.scrub(1.0F);
+    frame(0.0F);
+    EXPECT_NEAR(topX(), 0.0F, 1e-3F) << "turned by 90 degrees";
+    EXPECT_TRUE(m_dock.previewing());
+    EXPECT_FLOAT_EQ(m_world.scene().registry().get<Meow2::Animation::Animator>(m_root).time, 0.0F);
+    EXPECT_EQ(m_document->hasUnsavedChanges(), stateId);
+    child<QPushButton>(u"AnimationStop"_s).click();
+    frame(0.0F);
+    EXPECT_NEAR(topX(), rest, 1e-4F);
+
+    // Playing: its time passes; without Loop it stays at the end.
+    child<QCheckBox>(u"AnimationLoop"_s).setChecked(false);
+    m_dock.showAnimation(m_dock.animation());
+    child<QPushButton>(u"AnimationPlay"_s).click();
+    frame(0.75F);
+    EXPECT_FLOAT_EQ(m_dock.time(), 0.75F);
+    frame(0.75F);
+    EXPECT_FLOAT_EQ(m_dock.time(), 1.0F);
+    EXPECT_NEAR(topX(), 0.0F, 1e-3F);
+    child<QCheckBox>(u"AnimationLoop"_s).setChecked(true);
+    child<QPushButton>(u"AnimationPlay"_s).click();
+    EXPECT_FLOAT_EQ(m_dock.time(), 0.0F) << "from the start again";
+    frame(1.25F);
+    EXPECT_FLOAT_EQ(m_dock.time(), 0.25F);
+
+    // A joint selects its model; nothing selected ends the preview, and so does closing the window.
+    ok(u"selection.set", {{u"ids"_s, QJsonArray{}}});
+    frame(0.1F);
+    EXPECT_FALSE(m_dock.previewing());
+    EXPECT_NEAR(topX(), rest, 1e-4F);
+    EXPECT_EQ(animations.count(), 0);
+    for (const auto [entity, name] : m_world.scene().registry().view<Meow2::Scene::NameComponent>().each())
+    {
+        if (name.name == "Top")
+        {
+            ok(u"selection.set", {{u"ids"_s, QJsonArray{idOf(entity)}}});
+        }
+    }
+    frame(0.0F);
+    EXPECT_EQ(animations.count(), 2);
+    m_dock.scrub(1.0F);
+    m_dock.hide();
+    frame(0.0F);
+    EXPECT_FALSE(m_dock.previewing());
+    EXPECT_NEAR(topX(), rest, 1e-4F);
+
+    EXPECT_FALSE(m_commands.execute(u"animation.preview", {{u"entity"_s, idOf(m_root)}, {u"animation"_s, u"x"_s}}));
+}
+
+// #314 T11: events are added, moved, renamed and removed on the timeline, each one step to undo, and saved in the
+// .meta.
+TEST_F(AnimationDockTest, EditsEvents)
+{
+    const auto events = [this]
+    {
+        QStringList list;
+        for (const QJsonValue& event : ok(u"animation.info", {{u"animation"_s, m_bend}}).value(u"events").toArray())
+        {
+            list << u"%1@%2"_s.arg(event[u"name"].toString()).arg(event[u"time"].toDouble(), 0, 'f', 2);
+        }
+        return list.join(u' ');
+    };
+    Meow2::Editor::AnimationTimeline& timeline = m_dock.timeline();
+    const auto mouse = [&timeline](QEvent::Type type, float time, int y)
+    {
+        const QPointF at{timeline.xOf(time), static_cast<double>(y)};
+        QMouseEvent event{type, at, timeline.mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+        QApplication::sendEvent(&timeline, &event);
+    };
+    const int row = timeline.eventRow();
+
+    mouse(QEvent::MouseButtonDblClick, 0.5F, row);
+    EXPECT_EQ(events(), u"event@0.50"_s);
+    auto& name = child<QLineEdit>(u"AnimationEventName"_s);
+    EXPECT_EQ(name.text(), u"event"_s) << "selected, ready for its name";
+    name.setText(u"step"_s);
+    emit name.editingFinished();
+    EXPECT_EQ(events(), u"step@0.50"_s);
+
+    // A click alone moves nothing; a drag does, at its end.
+    mouse(QEvent::MouseButtonPress, 0.5F, row);
+    mouse(QEvent::MouseButtonRelease, 0.5F, row);
+    EXPECT_EQ(events(), u"step@0.50"_s);
+    mouse(QEvent::MouseButtonPress, 0.5F, row);
+    mouse(QEvent::MouseMove, 0.75F, row);
+    EXPECT_EQ(events(), u"step@0.50"_s);
+    mouse(QEvent::MouseButtonRelease, 0.75F, row);
+    EXPECT_EQ(events(), u"step@0.75"_s);
+    EXPECT_EQ(timeline.selected(), 0);
+
+    // The playhead, and an event there before the first: the list is by time, and the new one selected.
+    mouse(QEvent::MouseButtonPress, 0.25F, 5);
+    mouse(QEvent::MouseButtonRelease, 0.25F, 5);
+    EXPECT_NEAR(m_dock.time(), 0.25F, 1e-3F);
+    child<QPushButton>(u"AnimationAddEvent"_s).click();
+    EXPECT_EQ(events(), u"event@0.25 step@0.75"_s);
+    EXPECT_EQ(timeline.selected(), 0);
+    QKeyEvent press{QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier};
+    QApplication::sendEvent(&timeline, &press);
+    EXPECT_EQ(events(), u"step@0.75"_s);
+
+    ok(u"edit.undo");
+    ok(u"edit.undo");
+    EXPECT_EQ(events(), u"step@0.75"_s);
+    ok(u"edit.undo");
+    EXPECT_EQ(events(), u"step@0.50"_s);
+    frame(0.0F);
+    ASSERT_EQ(timeline.events().size(), 1U) << "an undo shows in the timeline";
+    EXPECT_FLOAT_EQ(timeline.events()[0].time, 0.5F);
+    std::ifstream meta{m_project / "Assets" / "Bar.gltf.meta"};
+    const std::string text{std::istreambuf_iterator<char>{meta}, {}};
+    EXPECT_NE(text.find("step"), std::string::npos) << text;
+
+    const auto refused = [this](double time, const QString& called)
+    {
+        const QJsonArray list{QJsonObject{{u"time"_s, time}, {u"name"_s, called}}};
+        return !m_commands.execute(u"animation.setEvents", {{u"animation"_s, m_bend}, {u"events"_s, list}});
+    };
+    EXPECT_TRUE(refused(1.5, u"late"_s)) << "the animation is a second long";
+    EXPECT_TRUE(refused(-0.5, u"early"_s));
+    EXPECT_TRUE(refused(0.5, u" "_s));
+}
+
+// #314 T11: an AnimationBlend's animations are picked by name in the Inspector: one row each, and one that adds.
+TEST_F(AnimationDockTest, InspectorListsBlendAnimations)
+{
+    ok(u"component.add", {{u"id"_s, idOf(m_root)}, {u"component"_s, u"AnimationBlend"_s}});
+    Meow2::Editor::InspectorDock inspector{m_commands, m_sceneEditor, m_world, m_log};
+    inspector.show();
+    const auto pick = [&inspector](int row, const QString& id)
+    {
+        inspector.refresh();
+        auto* box = inspector.findChild<QComboBox*>(u"AnimationBlend.animations.%1"_s.arg(row));
+        ASSERT_NE(box, nullptr);
+        emit box->activated(box->findData(id));
+    };
+    const auto& blend = m_world.scene().registry().get<Meow2::Animation::AnimationBlend>(m_root);
+    pick(0, m_grow);
+    pick(1, m_bend);
+    ASSERT_EQ(blend.animations.size(), 2U);
+    EXPECT_EQ(QString::fromStdString(blend.animations[1].uuid().toString()), m_bend);
+    pick(0, QString{}); // removes it
+    ASSERT_EQ(blend.animations.size(), 1U);
+    EXPECT_EQ(QString::fromStdString(blend.animations[0].uuid().toString()), m_bend);
 }

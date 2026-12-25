@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <QDockWidget>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QString>
 
 class QVBoxLayout;
@@ -49,5 +50,6 @@ private:
     const GameWorld& m_world;
     Log::Logger& m_log;
     std::uint64_t m_shownRevision = ~std::uint64_t{0}; ///< The world revision the fields show.
+    QJsonValue m_shownSettings{QJsonValue::Undefined}; ///< `scene.settings` as the fields show it.
 };
 } // namespace Meow2::Editor

@@ -238,6 +238,32 @@ TEST_F(AssetManagerTest, AnimationIdsAreStable)
     EXPECT_EQ(fresh.subAssets(SubAssetKind::Mesh).size(), 1U) << "the mesh IDs stay beside them";
 }
 
+TEST_F(AssetManagerTest, KeepsAnimationEvents)
+{
+    write("assets/Robot.gltf", "{}");
+    const AssetId model = *m_assets.importSource("assets/Robot.gltf");
+    const std::vector<AssetId> ids = *m_assets.animationIds(model, std::vector<std::string>{"Walk", "Run"});
+    EXPECT_TRUE(m_assets.animationEvents(ids[0]).empty());
+    EXPECT_FALSE(m_assets.setAnimationEvents(model, {}).has_value()) << "a model isn't an animation";
+
+    const Result<void> set =
+        m_assets.setAnimationEvents(ids[0], {{.time = 0.75F, .name = "right"}, {.time = 0.25F, .name = "left"}});
+    ASSERT_TRUE(set.has_value()) << set.error().message;
+    const std::vector<AnimationEventMark> sorted{{.time = 0.25F, .name = "left"}, {.time = 0.75F, .name = "right"}};
+    EXPECT_EQ(m_assets.animationEvents(ids[0]), sorted);
+
+    // Another order of animations rewrites the .meta and keeps them.
+    ASSERT_TRUE(m_assets.animationIds(model, std::vector<std::string>{"Run", "Walk"}).has_value());
+    AssetManager fresh{m_files, m_ids, m_log};
+    ASSERT_TRUE(fresh.scan("assets").has_value());
+    EXPECT_EQ(fresh.animationEvents(ids[0]), sorted);
+    EXPECT_TRUE(fresh.animationEvents(ids[1]).empty());
+
+    ASSERT_TRUE(fresh.setAnimationEvents(ids[0], {}).has_value());
+    EXPECT_TRUE(fresh.animationEvents(ids[0]).empty());
+    EXPECT_EQ(m_files.readText("assets/Robot.gltf.meta")->find("animationEvents"), std::string::npos);
+}
+
 TEST_F(AssetManagerTest, MeshIdsAreStable)
 {
     write("assets/Robot.gltf", "{}");

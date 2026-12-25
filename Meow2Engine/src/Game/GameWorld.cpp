@@ -319,15 +319,35 @@ void GameWorld::loadMissingModels(Renderer::GpuScene* gpu)
 std::vector<AssetId> GameWorld::missingAnimations() const
 {
     std::vector<AssetId> missing;
+    const auto need = [this, &missing](AssetId animation)
+    {
+        if (animation.isValid() && m_animationLibrary.clip(animation) == nullptr &&
+            std::ranges::find(missing, animation) == missing.end())
+        {
+            missing.push_back(animation);
+        }
+    };
     for (const auto [entity, animator] : m_scene->registry().view<Animation::Animator>().each())
     {
-        if (animator.animation.isValid() && m_animationLibrary.clip(animator.animation) == nullptr &&
-            std::ranges::find(missing, animator.animation) == missing.end())
-        {
-            missing.push_back(animator.animation);
-        }
+        need(animator.animation);
+    }
+    for (const auto [entity, blend] : m_scene->registry().view<Animation::AnimationBlend>().each())
+    {
+        std::ranges::for_each(blend.animations, need);
     }
     return missing;
+}
+
+void GameWorld::takeAnimations(const Assets::ImportedModel& model, std::span<const AssetId> meshIds,
+                               std::span<const AssetId> animationIds)
+{
+    m_animationLibrary.addModel(model, meshIds, animationIds);
+    std::ranges::for_each(animationIds, [this](AssetId id) { refreshAnimationEvents(id); });
+}
+
+void GameWorld::refreshAnimationEvents(AssetId animation)
+{
+    m_animationLibrary.setEvents(animation, m_deps.assets.animationEvents(animation));
 }
 
 void GameWorld::takeModels(const Renderer::SceneModels& models, Renderer::GpuScene* gpu, std::string_view what)
@@ -337,7 +357,7 @@ void GameWorld::takeModels(const Renderer::SceneModels& models, Renderer::GpuSce
         const std::optional<Assets::AssetRecord> record = m_deps.assets.find(model.model);
         nameMeshes(record ? record->sourcePath : std::string{}, model.data, model.meshIds);
         keepCollisionMeshes(model.data, model.meshIds);
-        m_animationLibrary.addModel(model.data, model.meshIds, model.animationIds);
+        takeAnimations(model.data, model.meshIds, model.animationIds);
         if (record)
         {
             watchModel(record->sourcePath, model.meshIds);
@@ -363,6 +383,7 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
 {
     m_hierarchy->update();
     loadMissingModels(gpu);
+    m_animations->applyPreview();
     if (gpu == nullptr)
     {
         return;
@@ -651,7 +672,7 @@ Result<std::vector<entt::entity>> GameWorld::importModel(std::string_view source
     }
     nameMeshes(source, *model, *meshIds);
     keepCollisionMeshes(*model, *meshIds);
-    m_animationLibrary.addModel(*model, *meshIds, *animationIds);
+    takeAnimations(*model, *meshIds, *animationIds);
     watchModel(source, *meshIds);
     std::string name{source.substr(source.find_last_of('/') + 1)};
     name = name.substr(0, name.find_last_of('.'));
@@ -962,9 +983,8 @@ std::size_t GameWorld::reloadChangedModels(Renderer::GpuScene* gpu, bool now)
         const Result<std::vector<AssetId>> animationIds =
             modelId ? Renderer::animationIds(m_deps.assets, *modelId, *imported)
                     : Result<std::vector<AssetId>>{std::vector<AssetId>{}};
-        m_animationLibrary.addModel(*imported, model.meshIds,
-                                    animationIds ? std::span<const AssetId>{*animationIds}
-                                                 : std::span<const AssetId>{});
+        takeAnimations(*imported, model.meshIds,
+                       animationIds ? std::span<const AssetId>{*animationIds} : std::span<const AssetId>{});
         MEOW2_LOG_INFO(m_deps.log, "Reloaded {} (its file or a texture changed)", model.source);
         ++m_revision;
         ++reloaded;

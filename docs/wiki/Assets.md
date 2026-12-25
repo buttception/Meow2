@@ -38,6 +38,7 @@ assets.reload<Texture>(*id);                                  // every handle se
 - **Copied `.meta` files are errors:** two files with one ID would make references ambiguous, so `scan()` returns `AlreadyExists`.
 - **Threads:** any thread may load. Nothing is locked during file reads. Two threads loading one asset may both build it, and the first to finish wins.
 - **Memory:** loads run under `MemTag::Assets`.
+- **Animation events** (`animationEvents(id)`, `setAnimationEvents(id, events)`): named moments of a model's animations, in the `.meta`'s `[animationEvents]` table by the animation's ID ([Animation](Animation.md#the-animation-window)).
 - **Parts with IDs of their own:** a model's meshes get stable IDs listed in its `.meta` (`meshes = [...]`): `meshIds(model, count)` makes the missing ones once and returns the same ones from then on, and `findSubAsset(meshId)` says which model and mesh an ID names. Scene files refer to meshes by these IDs ([Scene files](SceneFiles.md#meshes-stable-ids-in-the-models-meta)).
 
 ## Tests

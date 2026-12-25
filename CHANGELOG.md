@@ -21,6 +21,8 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Bounced light for 2D scenes: turn on `bouncedLight` in Scene settings, and glowing sprites light what's around them without a lamp, lit walls pass their colour on, and colliders block it. It has no noise and doesn't lag. Off by default, with a strength and a debug view of its own. (#309)
 - Bounced light for 3D scenes: turn on `bouncedLight` in Scene settings, and sun through a window lights the whole room, coloured walls tint what's near them, glowing materials light their surroundings, and the sky no longer shines into closed rooms. It follows moving lights and objects within a few frames and stays steady elsewhere, with a `bounceQuality` setting (low, medium, high) that trades GPU time for steadier light. Off by default. GPUs without ray tracing trace through a voxel copy of the scene instead (or every GPU, with `bounceTracing` set to `software`): the same light, a little coarser. Two debug views: the bounced light alone, and the probes that hold it. (#311)
 - Animated characters: glTF models with a skeleton or morph targets bend and play their animations in Play and in exported games, with shadows, ray tracing and bounced light following them. Import a model and it gets an `Animator` with its first animation; pick another in the Inspector, or set its speed, looping and time. Joints are entities, so a sword parented to a hand follows it. Over MCP: `animation.list`. (#313)
+- Animations blend: a new one fades in from the pose shown, and an `AnimationBlend` mixes idle, walk and run by speed with the steps kept together. Scripts play them by name (`playAnimation`, `stopAnimation`, `setAnimationBlend`, …) and hear marked moments and ends (`onAnimationEvent`, `onAnimationEnd`), for footsteps or hits. Changing `Animator.animation` now fades over 0.2 s; set `fade` to 0 for the old cut. (#315)
+- Editor: an Animation window with a timeline: look at any animation without pressing Play, and mark its events. Over MCP: `animation.info`, `animation.setEvents`, `animation.preview`, `animation.stopPreview`. (#315)
 - A Lights debug view showing how many lights each part of the screen has, and the number of lights in the Stats dock. (#301)
 
 ### Changed
@@ -31,6 +33,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 ### Fixed
 - Gizmos, selected icons, light ranges, collider lines, sprites and a 2D scene's background were darker the higher a scene's exposure was (dark orange instead of orange in new scenes, darker still with automatic exposure in a dim one); now they keep their colours. (#303)
 - A mesh given to an entity after its scene was opened, in the Inspector, by a script or over MCP, stayed invisible until the scene was opened again if nothing else used its model; now its model is loaded right away. (#303)
+- The Inspector flickered, lost its focus and jumped to the top at every edit, because all its fields were made again; now only the fields that changed are, and Scene settings stays as it is when an entity changes. (#315)
 
 ## [0.14.0] — 2026-12-18
 

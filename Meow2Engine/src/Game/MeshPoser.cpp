@@ -73,7 +73,7 @@ void MeshPoser::update(Scene::Scene& scene, Animation::AnimationSystem& animatio
                 copies.push_back({.source = part.mesh, .posed = {.mesh = *acquired, .pose = {}}});
                 copy = copies.end() - 1;
             }
-            copy->posed.pose = m_gpu.setPose(copy->posed.mesh, m_joints, skinned.weights);
+            copy->posed.pose = m_gpu.setPose(copy->posed.mesh, m_joints, animations.weightsOf(entity, skinned));
             copy->seen = m_update;
         }
     }

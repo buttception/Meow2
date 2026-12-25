@@ -8,6 +8,7 @@
 #include "Editing/PlayMode.h"
 #include "Editing/SceneEditor.h"
 #include "EditorTheme.h"
+#include "Panels/AnimationDock.h"
 #include "Panels/AssetsDock.h"
 #include "Panels/AudioDock.h"
 #include "Panels/ConsoleDock.h"
@@ -122,6 +123,7 @@ constexpr QLatin1StringView c_exportPanel{"export"};
 constexpr QLatin1StringView c_scenePanel{"scene"};
 constexpr QLatin1StringView c_gamePanel{"game"};
 constexpr QLatin1StringView c_assetsPanel{"assets"};
+constexpr QLatin1StringView c_animationPanel{"animation"};
 constexpr QLatin1StringView c_audioPanel{"audio"};
 constexpr QLatin1StringView c_hierarchyPanel{"hierarchy"};
 constexpr QLatin1StringView c_inspectorPanel{"inspector"};
@@ -157,6 +159,7 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     , m_assetsDock(new AssetsDock(this))
     , m_debugDock(new DebugDock(deps.commands, deps.log, this))
     , m_statsDock(new StatsDock(deps.commands, this))
+    , m_animationDock(new AnimationDock(deps.commands, deps.editor, deps.world, deps.log, this))
     , m_audioDock(new AudioDock(deps.commands, this))
     , m_renderGraphDock(new RenderGraphDock(deps.commands, deps.log, this))
 {
@@ -209,6 +212,7 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     m_console->setMinimumSize(320, 110);
     m_debugDock->setMinimumHeight(160);
     m_statsDock->setMinimumSize(240, 110);
+    m_animationDock->setMinimumSize(280, 160);
     m_audioDock->setMinimumSize(280, 160);
     m_renderGraphDock->setMinimumSize(320, 200);
     m_assetsDock->setProject(QString::fromStdString(m_document.projectFolder().string()));
@@ -322,6 +326,7 @@ void EditorMainWindow::tick(float deltaSeconds)
     m_hierarchyDock->refresh();
     m_inspectorDock->refresh();
     m_sceneSettingsDock->refresh();
+    m_animationDock->refresh(static_cast<float>(deltaSeconds)); // before the tick: its preview shows in this frame
     m_viewports->tick(deltaSeconds);
     m_debugDock->refresh(); // after the tick: a command run there shows at once
     m_statsDock->refresh();
@@ -372,7 +377,8 @@ void EditorMainWindow::applyDefaultLayout()
     const std::vector<QDockWidget*> left{m_hierarchyDock};
     const std::vector<QDockWidget*> middle{m_sceneDock, m_gameDock};
     const std::vector<QDockWidget*> right{m_inspectorDock, m_sceneSettingsDock, m_debugDock, m_tilePaletteDock};
-    const std::vector<QDockWidget*> bottom{m_assetsDock, m_console, m_statsDock, m_renderGraphDock, m_audioDock};
+    const std::vector<QDockWidget*> bottom{m_assetsDock, m_console,         m_animationDock,
+                                           m_statsDock,  m_renderGraphDock, m_audioDock};
     for (const std::vector<QDockWidget*>* group : {&left, &middle, &right, &bottom})
     {
         for (QDockWidget* dock : *group)
@@ -419,7 +425,8 @@ void EditorMainWindow::applyDefaultLayout()
     }
     for (QDockWidget* dock : {static_cast<QDockWidget*>(m_sceneSettingsDock), static_cast<QDockWidget*>(m_debugDock),
                               static_cast<QDockWidget*>(m_tilePaletteDock), static_cast<QDockWidget*>(m_statsDock),
-                              static_cast<QDockWidget*>(m_renderGraphDock), static_cast<QDockWidget*>(m_audioDock)})
+                              static_cast<QDockWidget*>(m_renderGraphDock), static_cast<QDockWidget*>(m_audioDock),
+                              static_cast<QDockWidget*>(m_animationDock)})
     {
         if (dock != nullptr)
         {
@@ -567,6 +574,7 @@ void EditorMainWindow::refreshActions()
     m_sceneSettingsAction->setChecked(m_sceneSettingsDock->isVisible());
     m_debugAction->setChecked(m_debugDock->isVisible());
     m_statsAction->setChecked(m_statsDock->isVisible());
+    m_animationAction->setChecked(m_animationDock->isVisible());
     m_audioAction->setChecked(m_audioDock->isVisible());
     m_tilePaletteAction->setEnabled(m_tilePaletteDock != nullptr);
     m_tilePaletteAction->setChecked(m_tilePaletteDock != nullptr && m_tilePaletteDock->isVisible());
@@ -820,6 +828,10 @@ void EditorMainWindow::createMenusAndToolbar()
     m_statsAction->setCheckable(true);
     connect(m_statsAction, &QAction::triggered, this,
             [this](bool shown) { run(u"view.showPanel"_s, {{u"panel"_s, c_statsPanel}, {u"visible"_s, shown}}); });
+    m_animationAction = new QAction(u"Animation"_s, this);
+    m_animationAction->setCheckable(true);
+    connect(m_animationAction, &QAction::triggered, this,
+            [this](bool shown) { run(u"view.showPanel"_s, {{u"panel"_s, c_animationPanel}, {u"visible"_s, shown}}); });
     m_audioAction = new QAction(u"Audio"_s, this);
     m_audioAction->setCheckable(true);
     connect(m_audioAction, &QAction::triggered, this,
@@ -1014,6 +1026,7 @@ void EditorMainWindow::createMenusAndToolbar()
     window->addAction(m_consoleAction);
     window->addSeparator();
     window->addAction(m_sceneSettingsAction);
+    window->addAction(m_animationAction);
     window->addAction(m_debugAction);
     window->addAction(m_statsAction);
     window->addAction(m_audioAction);
@@ -1059,6 +1072,7 @@ void EditorMainWindow::createMenusAndToolbar()
 QWidget* EditorMainWindow::panelWidget(const QString& name) const
 {
     const std::pair<QLatin1StringView, QWidget*> panels[] = {{c_assetsPanel, m_assetsDock},
+                                                             {c_animationPanel, m_animationDock},
                                                              {c_audioPanel, m_audioDock},
                                                              {c_consolePanel, m_console},
                                                              {c_debugPanel, m_debugDock},
@@ -1079,14 +1093,16 @@ QWidget* EditorMainWindow::panelWidget(const QString& name) const
 void EditorMainWindow::registerViewCommands()
 {
     QJsonObject panel = propertySchema(u"string"_s, u"Which panel."_s);
-    const QJsonArray names{c_assetsPanel,        c_audioPanel,     c_consolePanel,   c_debugPanel,       c_exportPanel,
-                           c_gamePanel,          c_hierarchyPanel, c_inspectorPanel, c_renderGraphPanel, c_scenePanel,
-                           c_sceneSettingsPanel, c_settingsPanel,  c_statsPanel,     c_tilePalettePanel};
+    const QJsonArray names{c_animationPanel, c_assetsPanel,      c_audioPanel,      c_consolePanel,
+                           c_debugPanel,     c_exportPanel,      c_gamePanel,       c_hierarchyPanel,
+                           c_inspectorPanel, c_renderGraphPanel, c_scenePanel,      c_sceneSettingsPanel,
+                           c_settingsPanel,  c_statsPanel,       c_tilePalettePanel};
     panel.insert(u"enum", names);
     [[maybe_unused]] const Result<void> added = m_commands.add(
         {.name = u"view.showPanel"_s,
          .description =
-             u"Opens (in front) or closes a window: the Assets, Audio, console, Debug, game view, Hierarchy, "
+             u"Opens (in front) or closes a window: the Animation, Assets, Audio, console, Debug, game view, "
+             u"Hierarchy, "
              u"Inspector, Render graph, scene view, Scene settings, Stats or Tile palette dock, or the Export game or "
              u"settings window. view.panels says which are open."_s,
          .parameters = objectSchema({{.name = u"panel"_s, .schema = panel, .required = true},
@@ -1195,6 +1211,11 @@ DebugDock& EditorMainWindow::debugDock()
 StatsDock& EditorMainWindow::statsDock()
 {
     return *m_statsDock;
+}
+
+AnimationDock& EditorMainWindow::animationDock()
+{
+    return *m_animationDock;
 }
 
 AudioDock& EditorMainWindow::audioDock()

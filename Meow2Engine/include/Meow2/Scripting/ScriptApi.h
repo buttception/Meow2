@@ -37,6 +37,12 @@ class PhysicsScene2D;
 class PhysicsWorld2D;
 } // namespace Meow2::Physics2D
 
+namespace Meow2::Animation
+{
+class AnimationLibrary;
+class AnimationSystem;
+} // namespace Meow2::Animation
+
 namespace Meow2::Audio
 {
 class AudioScene;
@@ -148,6 +154,14 @@ struct ScriptAudio
     Audio::AudioSystem* system = nullptr; ///< Voices by id and bus volumes.
 };
 
+/// @brief The animation scripts reach: what plays the scene's Animators, and the animations by name. Both or neither
+///        may be null (a scene that isn't played by a game session): animation functions then fail. Plain data.
+struct ScriptAnimation
+{
+    Animation::AnimationSystem* system = nullptr;         ///< `entity:playAnimation()` and the like.
+    const Animation::AnimationLibrary* library = nullptr; ///< The loaded models' animations.
+};
+
 /// @brief What API functions work on: the scene, its transforms and components, input, time and the log. Set by
 ///        ScriptScene before each call into a script. Plain data (references).
 struct ApiContext
@@ -163,6 +177,7 @@ struct ApiContext
     std::string_view script{};                  ///< The running script's path, for log lines.
     ScriptPhysics physics{};                    ///< What `physics.*` and the body functions use.
     ScriptAudio audio{};                        ///< What `audio.*` and the sound functions use.
+    ScriptAnimation animation{};                ///< What the animation functions use.
 };
 
 /// @brief One parameter of an API function. Plain data.

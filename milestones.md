@@ -394,14 +394,26 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - **Inferred mobility**: static or movable from the components (rigid bodies, animation, scripts that write transforms, a movable parent), a runtime demotion when a "static" object moves anyway (logged in Debug), an optional override; used by every cache (shadows, ray-tracing BVH, baked data)
 - **3D animation** (owner request 2026-12-24), planned as two PRs:
   - ✅ **PR 1 Skinned models** — #312 / PR #313: skins, morph targets and animations from glTF, an `Animator` that plays them in Play and in games, bent once per frame in compute so shadows, rays and motion vectors follow
-  - **PR 2 Blending**: crossfades and blending by speed (idle, walk, run), script functions, an animation window in the editor
+  - ✅ **PR 2 Blending** — #314 / PR #315: fades between animations, an `AnimationBlend` by speed (idle, walk, run), script functions and callbacks, animation events, an Animation window in the editor
+  - Later: a state machine graph (owner decision 2026-12-25: after PR 2): states and transitions edited as boxes and arrows, for what scripts do by hand until then
 - **Live2D-style 2D animation**, our own (owner decisions 2026-11-29 and 2026-12-05, moved here from M9): layered 2D meshes that deform with parameters (breathing, blinking, head turns) and bones, edited in the editor; no Cubism SDK
 - Compression: Draco and meshopt meshes, Basis Universal textures
 - `KHR_materials_*` extensions (clearcoat, transmission, sheen, …)
 - **Virtual texturing** (megatexture-style), only if a game needs it (owner question 2026-11-29): huge unique textures split into tiles and streamed in at the detail the camera needs, through a feedback pass, a page table and a tile cache; for 3D terrain and large hand-painted 2D worlds. 2D level streaming (M9) comes first
 - HZB occlusion culling, HDR output, async compute, ray tracing (PIX and Nsight for the ray-tracing pipeline)
 
-## M15 — Platforms ⬜
+## M15 — Game AI ⬜
+**Goal:** characters that find their way and decide what to do, and an editor that shows why they did it (owner request 2026-12-25).
+**Depends on:** M7, M8, M10; the animation blending in M14 so they walk well
+
+- **Navigation meshes:** the walkable surface built from the scene's static colliders for an agent's size, slope and step height; saved with the scene and drawn in the viewport; rebuilt where the level changes
+- Path finding and a `NavAgent` component: move to a point, steer around other agents, links for jumps and doors; from scripts and MCP
+- **⚠ OPEN:** the library (Recast and Detour considered; a new submodule needs approval) or our own, and whether 2D scenes get navigation too
+- **Behaviour trees:** a `.m2tree` asset with selectors, sequences, decorators and conditions; actions written in Lua or C#; a blackboard of values per character
+- **Behaviour tree editor**, in the style of the tool shown for *The Division* (owner request): the tree is edited as a graph, and while the game runs the branches the selected character goes through light up, with the result of each node
+- Look first: study that tool's published talks before designing ours
+
+## M16 — Platforms ⬜
 **Goal:** Linux and Android.
 **Depends on:** M5 (Vulkan)
 
@@ -480,3 +492,5 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-20 — M14: 2D bounced light done (#308 / PR #309); DDGI next.
 - 2026-12-20 — M14 PR 4: bounced light for 3D scenes, our own DDGI (#310 / PR #311).
 - 2026-12-24 — M14: 3D animation planned as two PRs (owner request); PR 1 skinned models (#312 / PR #313).
+- 2026-12-25 — Owner request: M15 is Game AI (navigation meshes, behaviour trees with an editor that lights up the branches taken); Platforms is M16. M14: the animation state machine graph comes after PR 2 of 3D animation.
+- 2026-12-25 — M14: animation blending, events and the Animation window (#314 / PR #315).

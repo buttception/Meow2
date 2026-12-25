@@ -58,6 +58,7 @@ SceneSettingsDock::SceneSettingsDock(EditorCommandRegistry& commands, const Game
 
 void SceneSettingsDock::run(const QString& command, const QJsonObject& parameters)
 {
+    m_shownSettings = QJsonValue{QJsonValue::Undefined}; // shown again even if the value ends up the same
     if (const Result<QJsonValue> ran = m_commands.execute(command, parameters); !ran)
     {
         MEOW2_LOG_WARN(m_log, "{}: {}", command.toStdString(), ran.error());
@@ -71,7 +72,14 @@ void SceneSettingsDock::refresh()
         return;
     }
     m_shownRevision = m_world.revision();
+    // Most edits are to entities: the fields stay unless a setting changed.
+    const Result<QJsonValue> settings = m_commands.execute(u"scene.settings");
+    if (settings && *settings == m_shownSettings)
+    {
+        return;
+    }
     build();
+    m_shownSettings = settings ? *settings : QJsonValue{QJsonValue::Undefined};
 }
 
 void SceneSettingsDock::build()
@@ -80,14 +88,20 @@ void SceneSettingsDock::build()
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
     layout->setContentsMargins(6, 6, 6, 6);
-    scroll->setWidget(content); // deletes the previous fields
-    scroll->contentChanged();   // the dock's minimum width follows the new fields
-
+    // On screen only once it's complete: filled there, it showed half laid out for a frame.
+    const auto show = [scroll, content]
+    {
+        const int scrolled = scroll->verticalScrollBar()->value();
+        scroll->setWidget(content); // deletes the previous fields
+        scroll->contentChanged();   // the dock's minimum width follows the new fields
+        scroll->verticalScrollBar()->setValue(scrolled);
+    };
     const Result<QJsonValue> list = m_commands.execute(u"component.list");
     const Result<QJsonValue> values = m_commands.execute(u"scene.settings");
     if (!list || !values)
     {
         layout->addWidget(new QLabel(u"The scene's settings can't be read."_s, content));
+        show();
         return;
     }
     for (const QJsonValue& entry : list->toObject().value(u"settings").toArray())
@@ -198,5 +212,6 @@ void SceneSettingsDock::build()
         layout->addLayout(form);
     }
     layout->addStretch(1);
+    show();
 }
 } // namespace Meow2::Editor

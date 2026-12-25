@@ -126,6 +126,8 @@ private:
     void registerCommands();
     /// @brief Registers `sound.*`, `soundGroup.*` and `audio.state` (SoundCommands.cpp).
     void registerSoundCommands();
+    /// @brief Registers `animation.*` but `animation.list` (AnimationCommands.cpp).
+    void registerAnimationCommands();
     /// @brief Registers `font.info` (FontCommands.cpp).
     void registerFontCommands();
 

@@ -2,6 +2,7 @@
 /// @brief Tests for scripting: the language-neutral API table and the Script component, and the contract every
 ///        language passes (Lua and C#, the same scenarios). Language tests skip in a build without it.
 
+#include <Meow2/Animation/AnimationSystem.h>
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Assets/SceneFile.h>
 #include <Meow2/Audio/AudioComponents.h>
@@ -132,6 +133,7 @@ protected:
                             .input = &m_input,
                             .physics = m_physics,
                             .audio = m_scriptAudio,
+                            .animation = m_scriptAnimation,
                             .readFile = [this](std::string_view path) -> Result<std::string>
                             {
                                 const auto found = m_files.find(std::string{path});
@@ -171,6 +173,7 @@ protected:
     std::map<std::string, std::string> m_files;      ///< What `require` reads, by path.
     ScriptPhysics m_physics{};                       ///< The physics scripts see (set by the physics tests).
     ScriptAudio m_scriptAudio{};                     ///< The sound scripts hear (set by the audio tests).
+    ScriptAnimation m_scriptAnimation{};             ///< What plays animations (set by the animation tests).
     std::unique_ptr<DotNetLibrary> m_dotnet;         ///< C# fixtures' runtime (started by the first C# script).
     std::optional<ScriptLanguage> m_projectLanguage; ///< The project's one language; unset: every language runs.
 };
@@ -2382,4 +2385,155 @@ TEST(DotNetRuntime, FindsTheOneBesideTheHostFirst)
     const Meow2::Result<Meow2::Scripting::DotNetRuntimeFiles> installed =
         Meow2::Scripting::findDotNetRuntime(root / "nothing");
     EXPECT_TRUE(!installed.has_value() || installed->root != root);
+}
+
+// ---- animation (#314) -----------------------------------------------------------------------------------------------
+
+namespace
+{
+/// @brief Scripts with an AnimationSystem and a model that has the animations "Walk" and "Jump", a second each.
+class AnimationScriptTest : public ScriptTest
+{
+protected:
+    void registerMore() override
+    {
+        Animation::registerAnimationComponents(m_components);
+        Assets::ImportedModel model;
+        model.nodes.push_back({.name = "Hip"});
+        model.animations.push_back({.name = "Walk", .duration = 1.0F});
+        model.animations.push_back({.name = "Jump", .duration = 1.0F});
+        m_walk = AssetId{m_ids.next<IdKind::Asset>()};
+        m_jump = AssetId{m_ids.next<IdKind::Asset>()};
+        m_library.addModel(model, {}, std::array{m_walk, m_jump});
+        m_library.setEvents(m_walk, {{.time = 0.5F, .name = "step"}});
+        m_scriptAnimation = ScriptAnimation{.system = &m_animations, .library = &m_library};
+    }
+
+    /// @brief One frame as GameSession runs it.
+    void frame(ScriptScene& scene, float seconds)
+    {
+        scene.update(seconds);
+        m_animations.update(seconds);
+        scene.dispatchAnimationEvents(m_animations.events());
+    }
+
+    /// @brief An entity's name, which the scripts write what they saw into.
+    std::string nameOf(entt::entity entity)
+    {
+        return m_scene.registry().get<Scene::NameComponent>(entity).name;
+    }
+
+    /// @brief What both languages' scripts must do.
+    void check(AssetId script)
+    {
+        const entt::entity entity = make("Hero", {script});
+        m_scene.registry().emplace<Animation::Animator>(entity, Animation::Animator{.animation = m_walk});
+        m_scene.registry().emplace<Animation::AnimationBlend>(entity);
+        std::unique_ptr<ScriptScene> scene = scripts();
+        const std::vector<std::string> report = scene->build();
+        ASSERT_TRUE(report.empty()) << report.front();
+        const auto& animator = m_scene.registry().get<Animation::Animator>(entity);
+        EXPECT_FLOAT_EQ(m_scene.registry().get<Animation::AnimationBlend>(entity).value, 1.5F);
+        frame(*scene, 0.25F);
+        frame(*scene, 0.25F);
+        EXPECT_EQ(animator.animation, m_walk);
+        frame(*scene, 0.25F); // passes 0.5 s: the script answers the step with a jump
+        EXPECT_EQ(animator.animation, m_jump);
+        EXPECT_FLOAT_EQ(animator.speed, 2.0F);
+        EXPECT_FLOAT_EQ(animator.fade, 0.5F);
+        EXPECT_FALSE(animator.loop);
+        frame(*scene, 0.25F);
+        frame(*scene, 0.5F);
+        EXPECT_EQ(nameOf(entity), "bad:true length:1 playing:true step Jump");
+        EXPECT_TRUE(scene->errors().empty());
+    }
+
+    Animation::AnimationLibrary m_library;
+    Animation::AnimationSystem m_animations{m_scene, m_transforms, m_library};
+    AssetId m_walk;
+    AssetId m_jump;
+};
+
+/// @brief The animation contract in Lua.
+class LuaAnimationTest : public AnimationScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::Lua;
+    }
+};
+
+/// @brief The animation contract in C#.
+class CSharpAnimationTest : public AnimationScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::CSharp;
+    }
+};
+} // namespace
+
+// #314 T9: a script plays animations by name with options, is refused unknown names and options, and hears of named
+//          moments and ends.
+TEST_F(LuaAnimationTest, PlaysAnimations)
+{
+    check(addScript("Scripts/Hero.lua", R"(
+local Hero = {}
+function Hero:onStart()
+    self.entity:setAnimationBlend(1.5)
+    local fine = pcall(self.entity.playAnimation, self.entity, "Fly")
+    local option = pcall(self.entity.playAnimation, self.entity, "Walk", { bogus = 1 })
+    self.seen = string.format("bad:%s length:%d playing:%s", tostring(not fine and not option),
+        self.entity:animationLength("Jump"),
+        tostring(self.entity:isPlayingAnimation("Walk") and not self.entity:isPlayingAnimation("Jump")))
+end
+function Hero:onUpdate()
+    if not self.jumped then self.entity:playAnimation("Walk") end
+end
+function Hero:onAnimationEvent(name)
+    self.jumped = true
+    self.seen = self.seen .. " " .. name
+    self.entity:playAnimation("Jump", { fade = 0.5, speed = 2, loop = false })
+end
+function Hero:onAnimationEnd(name)
+    self.entity:setName(self.seen .. " " .. name)
+end
+return Hero
+)"));
+}
+
+TEST_F(CSharpAnimationTest, PlaysAnimations)
+{
+    check(addScript("Scripts/Hero.cs", R"(
+public class Hero : Script
+{
+    string seen = "";
+    bool jumped;
+    static bool Fails(Action action)
+    {
+        try { action(); return false; } catch (Exception) { return true; }
+    }
+    public void OnStart()
+    {
+        Entity.SetAnimationBlend(1.5);
+        bool bad = Fails(() => Entity.PlayAnimation("Fly")) &&
+                   Fails(() => Entity.PlayAnimation("Walk", new Record { { "bogus", 1 } }));
+        bool playing = Entity.IsPlayingAnimation("Walk") && !Entity.IsPlayingAnimation("Jump");
+        seen = $"bad:{(bad ? "true" : "false")} length:{Entity.AnimationLength("Jump")} playing:{(playing ? "true" : "false")}";
+    }
+    public void OnUpdate(float dt)
+    {
+        if (!jumped) Entity.PlayAnimation("Walk");
+    }
+    public void OnAnimationEvent(string name)
+    {
+        jumped = true;
+        seen += " " + name;
+        Entity.PlayAnimation("Jump", new Record { { "fade", 0.5 }, { "speed", 2 }, { "loop", false } });
+    }
+    public void OnAnimationEnd(string name) => Entity.SetName(seen + " " + name);
+}
+)"));
 }

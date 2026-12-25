@@ -158,7 +158,9 @@ TEST_F(GameSessionTest, PlaysAnimations)
         made.newScene();
         const auto entities = made.importModel("game/Assets/Bar.gltf", nullptr);
         ASSERT_TRUE(entities) << entities.error().message;
-        made.scene().registry().get<Meow2::Animation::Animator>(entities->front()).loop = false;
+        auto& animator = made.scene().registry().get<Meow2::Animation::Animator>(entities->front());
+        animator.loop = false;
+        ASSERT_TRUE(m_assets.setAnimationEvents(animator.animation, {{.time = 0.25F, .name = "tick"}}));
         // Another entity names the other animation, so both are looked for.
         made.scene().registry().emplace<Meow2::Animation::Animator>(
             made.scene().create("Empty"),
@@ -196,6 +198,8 @@ TEST_F(GameSessionTest, PlaysAnimations)
     };
     EXPECT_FLOAT_EQ(run(0.25F).time, 0.0F) << "the first frame shows the start";
     EXPECT_FLOAT_EQ(run(0.25F).time, 0.25F);
+    ASSERT_EQ(world.animations().events().size(), 1U) << "kept in the model's .meta";
+    EXPECT_EQ(world.animations().events()[0].name, "tick");
     (*session)->setPaused(true);
     EXPECT_FLOAT_EQ(run(0.25F).time, 0.25F);
     (*session)->setPaused(false);

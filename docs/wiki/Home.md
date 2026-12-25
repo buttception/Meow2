@@ -46,7 +46,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Game (`GameWorld`, `GameRenderer`, `GameSession`: a scene played the same in the editor's Play and `Meow2Player`, which runs packages) | [Game](Game.md) | 🟨 M13 |
 | Physics (`PhysicsWorld`: bodies, shapes, layers, queries, contact events, joints, height fields, characters; Jolt or None) | [Physics](Physics.md) | ✅ M8 |
 | Physics 2D (`PhysicsWorld2D`: bodies, circles to chains, one-way platforms, layers, queries, contact events; Box2D or None) | [Physics2D](Physics2D.md) | 🟨 M9 |
-| Animation (`Animator`, `SkinnedMesh`: skeletons and morph targets from glTF, played in Play and in games, bent on the GPU) | [Animation](Animation.md) | 🟨 M14 |
+| Animation (`Animator`, `SkinnedMesh`: skeletons and morph targets from glTF, played in Play and in games, bent on the GPU; fades, `AnimationBlend` by speed, events, the Animation window) | [Animation](Animation.md) | 🟨 M14 |
 | Sprites (`SpriteRenderer`, `SpriteAnimation`, `SpritePass`: atlases, sprite sheets, 9-slice, sorting) | [Sprites](Sprites.md) | 🟨 M9 |
 | Tilemaps (`Tilemap`: tile grids drawn as sprites, tilemap colliders, `tilemap.*` commands) | [Tilemaps](Tilemaps.md) | 🟨 M9 |
 | 2D scenes (`mode = "2d"`, the 2D editor view and gizmo, `RigidBody2D` and `Collider2D` in Play, test scenes) | [Scenes2D](Scenes2D.md) | 🟨 M9 |

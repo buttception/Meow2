@@ -1,6 +1,7 @@
 /// @file
 /// @brief The script API's table and functions (ScriptApi.h).
 
+#include <Meow2/Animation/AnimationSystem.h>
 #include <Meow2/Audio/AudioComponents.h>
 #include <Meow2/Audio/AudioScene.h>
 #include <Meow2/Audio/AudioSystem.h>
@@ -1323,6 +1324,176 @@ Result<ScriptValue> entityIsPlayingSound(ApiContext& context, Arguments argument
     return context.audio.scene != nullptr && context.audio.scene->isPlaying(entity);
 }
 
+// ---- animation ---------------------------------------------------------------------------------------------------
+
+/// @brief Fails when an entity can't play animations here.
+Result<void> needAnimator(const ApiContext& context, entt::entity entity)
+{
+    if (context.animation.system == nullptr || context.animation.library == nullptr)
+    {
+        return fail(ErrorCode::Unsupported, "nothing plays animations here");
+    }
+    if (!context.scene.registry().all_of<Animation::Animator>(entity))
+    {
+        return fail(ErrorCode::NotFound, "the entity has no Animator");
+    }
+    return {};
+}
+
+/// @brief The animation a script names: an animation asset's ID, or a name in the file, first of the entity's model.
+Result<AssetId> animationNamed(const ApiContext& context, entt::entity entity, const std::string& name)
+{
+    if (const Result<Uuid> id = Uuid::parse(name); id && id->kind() == IdKind::Asset)
+    {
+        return AssetId{*id};
+    }
+    return context.animation.library->findClip(name, context.animation.system->rigOf(entity).get());
+}
+
+/// @brief entity:playAnimation's options, read from a record: fade, speed, loop, restart, returnToBlend.
+Result<Animation::PlayOptions> animationOptions(const ScriptValue& value)
+{
+    Animation::PlayOptions options;
+    const auto* record = std::get_if<ScriptRecord>(&value);
+    if (record == nullptr)
+    {
+        return options;
+    }
+    for (const auto& [name, field] : record->fields)
+    {
+        if (name == "fade" || name == "speed")
+        {
+            const auto* whole = std::get_if<std::int64_t>(&field);
+            const auto* number = std::get_if<double>(&field);
+            const double read = whole != nullptr ? static_cast<double>(*whole) : (number != nullptr ? *number : 0.0);
+            if ((whole == nullptr && number == nullptr) || !std::isfinite(read) || (name == "fade" && read < 0.0))
+            {
+                return fail(ErrorCode::InvalidArgument, name == "fade" ? "option fade must be seconds, 0 or more"
+                                                                       : "option speed must be a number");
+            }
+            if (name == "fade")
+            {
+                options.fade = static_cast<float>(read);
+            }
+            else
+            {
+                options.speed = static_cast<float>(read);
+            }
+            continue;
+        }
+        bool* flag = name == "loop"            ? &options.loop
+                     : name == "restart"       ? &options.restart
+                     : name == "returnToBlend" ? &options.returnToBlend
+                                               : nullptr;
+        if (flag == nullptr)
+        {
+            return fail(ErrorCode::InvalidArgument, std::format("no option \"{}\"", name));
+        }
+        const auto* set = std::get_if<bool>(&field);
+        if (set == nullptr)
+        {
+            return fail(ErrorCode::InvalidArgument, std::format("option {} must be true or false", name));
+        }
+        *flag = *set;
+    }
+    return options;
+}
+
+Result<ScriptValue> entityPlayAnimation(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needAnimator(context, entity); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    const Result<AssetId> animation = animationNamed(context, entity, std::get<std::string>(arguments[1]));
+    if (!animation)
+    {
+        return Unexpected<Error>{animation.error()};
+    }
+    const Result<Animation::PlayOptions> options = animationOptions(arguments[2]);
+    if (!options)
+    {
+        return Unexpected<Error>{options.error()};
+    }
+    context.animation.system->play(entity, *animation, *options);
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entityStopAnimation(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needAnimator(context, entity); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    const auto* fade = std::get_if<double>(&arguments[1]);
+    if (fade != nullptr && !(*fade >= 0.0))
+    {
+        return fail(ErrorCode::InvalidArgument, "fade must be 0 or more");
+    }
+    context.animation.system->stop(entity, fade != nullptr ? std::optional{static_cast<float>(*fade)} : std::nullopt);
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entityIsPlayingAnimation(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needAnimator(context, entity); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    const auto& animator = context.scene.registry().get<Animation::Animator>(entity);
+    const auto* name = std::get_if<std::string>(&arguments[1]);
+    if (!animator.playing || !animator.animation.isValid() || name == nullptr)
+    {
+        return animator.playing && animator.animation.isValid();
+    }
+    const Result<AssetId> animation = animationNamed(context, entity, *name);
+    if (!animation)
+    {
+        return Unexpected<Error>{animation.error()};
+    }
+    return *animation == animator.animation;
+}
+
+Result<ScriptValue> entityAnimationLength(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needAnimator(context, entity); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    const Result<AssetId> animation = animationNamed(context, entity, std::get<std::string>(arguments[1]));
+    if (!animation)
+    {
+        return Unexpected<Error>{animation.error()};
+    }
+    const std::shared_ptr<const Animation::Clip> clip = context.animation.library->clip(*animation);
+    if (clip == nullptr)
+    {
+        return fail(ErrorCode::NotFound, "the animation isn't loaded");
+    }
+    return static_cast<double>(clip->duration);
+}
+
+Result<ScriptValue> entitySetAnimationBlend(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    auto* blend = context.scene.registry().try_get<Animation::AnimationBlend>(entity);
+    if (blend == nullptr)
+    {
+        return fail(ErrorCode::NotFound, "the entity has no AnimationBlend");
+    }
+    const double value = std::get<double>(arguments[1]);
+    if (!std::isfinite(value))
+    {
+        return fail(ErrorCode::InvalidArgument, "the value must be a number");
+    }
+    blend->value = static_cast<float>(value);
+    return ScriptValue{};
+}
+
 // ---- game UI -----------------------------------------------------------------------------------------------------
 
 Result<ScriptValue> entityText(ApiContext& context, Arguments arguments)
@@ -1807,6 +1978,40 @@ std::span<const ApiFunction> scriptApi()
          {c_self, {"volume", Number}, {"fade", Number, true}},
          Nil,
          entitySetSoundVolume},
+        {"entity",
+         "playAnimation",
+         "Plays an animation on its Animator, fading from the pose shown: by its name in the model's file, or an "
+         "animation asset's ID. One that already plays goes on, so this may be called every frame. Options: fade "
+         "(seconds), loop (true), speed (1), restart (false), returnToBlend (true: an animation that doesn't loop goes "
+         "back to its AnimationBlend at the end).",
+         {c_self, {"animation", String}, {"options", Record, true}},
+         Nil,
+         entityPlayAnimation},
+        {"entity",
+         "stopAnimation",
+         "Ends its Animator's animation: fades back to its AnimationBlend over `fade` seconds (optional), or "
+         "without one stops in the pose shown.",
+         {c_self, {"fade", Number, true}},
+         Nil,
+         entityStopAnimation},
+        {"entity",
+         "isPlayingAnimation",
+         "Whether its Animator is playing an animation, or the one given (optional). Its AnimationBlend doesn't count.",
+         {c_self, {"animation", String, true}},
+         Bool,
+         entityIsPlayingAnimation},
+        {"entity",
+         "animationLength",
+         "An animation's length in seconds, at speed 1.",
+         {c_self, {"animation", String}},
+         Number,
+         entityAnimationLength},
+        {"entity",
+         "setAnimationBlend",
+         "Sets its AnimationBlend's value, such as the speed that mixes idle, walk and run.",
+         {c_self, {"value", Number}},
+         Nil,
+         entitySetAnimationBlend},
         {"entity",
          "text",
          "Its UiInputField's typed text, or its UiText's text (an error without either).",
