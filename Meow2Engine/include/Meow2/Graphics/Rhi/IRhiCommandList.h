@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <Meow2/Graphics/Rhi/IRhiUpscaler.h>
 #include <Meow2/Graphics/Rhi/RhiTypes.h>
 #include <Meow2/Graphics/Shader/BindlessLayout.h>
 #include <Meow2/Math/Color.h>
@@ -145,6 +146,15 @@ public:
     /// @pre Outside beginRendering() (asserted).
     virtual void buildSceneStructure(AccelerationStructureHandle structure, BufferHandle instances,
                                      std::uint32_t count) = 0;
+
+    /// @brief Rebuilds a full-size picture from this frame and the ones before.
+    /// @param upscaler The view's upscaler, from the same device.
+    /// @param inputs   The frame's textures, in the states UpscaleInputs names, with the sizes the upscaler was made
+    /// for.
+    /// @return False if the upscaler refused; the output is then undefined, and the reason is logged.
+    /// @pre Outside beginRendering() (asserted).
+    /// @note Set the pipeline again afterwards: the upscaler uses its own.
+    virtual bool upscale(IRhiUpscaler& upscaler, const UpscaleInputs& inputs) = 0;
 
     /// @brief Makes earlier work on a buffer finish before later work on it starts.
     /// @param buffer The buffer.

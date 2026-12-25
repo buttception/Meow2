@@ -27,6 +27,7 @@
 namespace Meow2::Rhi
 {
 class RhiDeviceVulkan;
+class FfxLibrary;
 class RhiSwapchainVulkan;
 
 /// @brief The name of a Vulkan result, for error messages.
@@ -174,6 +175,7 @@ public:
                             BufferHandle indices) override;
     void buildSceneStructure(AccelerationStructureHandle structure, BufferHandle instances,
                              std::uint32_t count) override;
+    bool upscale(IRhiUpscaler& upscaler, const UpscaleInputs& inputs) override;
     void barrier(BufferHandle buffer, ResourceState from, ResourceState to) override;
     void barrier(TextureHandle texture, ResourceState from, ResourceState to) override;
     void barrier(IRhiSwapchain& swapchain) override;
@@ -246,6 +248,11 @@ public:
         return m_adapter;
     }
     [[nodiscard]] Result<std::unique_ptr<IRhiSwapchain>> createSwapchain(const RhiSwapchainDesc& desc) override;
+    [[nodiscard]] Result<std::unique_ptr<IRhiUpscaler>> createUpscaler(const UpscalerDesc& desc) override;
+
+    /// @brief Binds the heap, the one binding every list needs: at its start, and after a library bound its own.
+    /// @param commands The command buffer.
+    void bindHeap(VkCommandBuffer commands) const;
     [[nodiscard]] Result<IRhiCommandList*> beginFrame() override;
     [[nodiscard]] bool acquire(IRhiSwapchain& swapchain) override;
     [[nodiscard]] Result<IRhiCommandList*> commandList(std::uint32_t threadIndex) override;
@@ -538,6 +545,8 @@ private:
     std::vector<RhiSwapchainVulkan*> m_acquired;
     std::uint32_t m_swapchainCount = 0;
     RhiAdapterInfo m_adapter;
+    std::filesystem::path m_upscalerFolder;
+    std::shared_ptr<FfxLibrary> m_ffx; ///< Loaded by the first createUpscaler().
     std::atomic<std::uint64_t> m_validationErrors{0};
 
     VkDescriptorSetLayout m_heapLayout = VK_NULL_HANDLE;

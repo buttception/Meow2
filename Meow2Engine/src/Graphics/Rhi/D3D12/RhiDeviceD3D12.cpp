@@ -363,6 +363,7 @@ Result<void> RhiDeviceD3D12::createQueue(const RhiDeviceDesc& desc)
 {
     MEOW2_ASSERT(desc.recordingThreads > 0, "At least one thread records");
     m_recordingThreads = desc.recordingThreads;
+    m_upscalerFolder = desc.upscalerFolder;
     m_device->SetName(L"Meow2 device");
 
     if (m_debugLayer && SUCCEEDED(m_device.As(&m_infoQueue)))
@@ -448,13 +449,19 @@ Result<void> RhiDeviceD3D12::beginList(const RecordedList& recorded)
     {
         return fail(ErrorCode::Unknown, std::format("Command list Reset: {}", hresultName(result)));
     }
-    // Bound once per list and never again: nothing else in the engine is ever bound (techstack.md §11).
+    // Bound once per list: nothing else in the engine is ever bound (techstack.md §11), except by an upscaler, which
+    // is followed by another call.
+    bindHeaps(list);
+    return {};
+}
+
+void RhiDeviceD3D12::bindHeaps(ID3D12GraphicsCommandList7* list) const
+{
     const std::array<ID3D12DescriptorHeap*, 2> heaps{m_resourceHeap.heap.Get(), m_samplerHeap.heap.Get()};
     list->SetDescriptorHeaps(static_cast<UINT>(heaps.size()), heaps.data());
     list->SetGraphicsRootSignature(m_rootSignature.Get());
     list->SetComputeRootSignature(m_rootSignature.Get());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    return {};
 }
 
 RhiDeviceD3D12::~RhiDeviceD3D12()

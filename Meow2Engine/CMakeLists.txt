@@ -106,6 +106,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/Sprites.cpp
         src/Graphics/Renderer/ToneMapPass.cpp
         src/Graphics/Renderer/UiPass.cpp
+        src/Graphics/Renderer/Upscaling.cpp
         src/Graphics/Rhi/GpuPassLog.cpp
         src/Graphics/Rhi/GpuPassLog.h
         src/Graphics/Rhi/RenderDocCapture.cpp
@@ -245,9 +246,11 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/Sprites.h
             include/Meow2/Graphics/Renderer/ToneMapPass.h
             include/Meow2/Graphics/Renderer/UiPass.h
+            include/Meow2/Graphics/Renderer/Upscaling.h
             include/Meow2/Graphics/Rhi/IRhiCommandList.h
             include/Meow2/Graphics/Rhi/IRhiDevice.h
             include/Meow2/Graphics/Rhi/IRhiSwapchain.h
+            include/Meow2/Graphics/Rhi/IRhiUpscaler.h
             include/Meow2/Graphics/Rhi/RenderDocCapture.h
             include/Meow2/Graphics/Rhi/RhiHandle.h
             include/Meow2/Graphics/Rhi/RhiTypes.h
@@ -345,6 +348,7 @@ if(MEOW2_RHI_VULKAN)
         src/Graphics/Rhi/Vulkan/RhiResourcesVulkan.cpp
         src/Graphics/Rhi/Vulkan/RhiSwapchainVulkan.cpp
         src/Graphics/Rhi/Vulkan/RhiSwapchainVulkan.h
+        src/Graphics/Rhi/Vulkan/UpscalerVulkan.cpp
         src/Graphics/Rhi/Vulkan/VulkanDeviceFault.cpp
         src/Graphics/Rhi/Vulkan/VulkanDeviceFault.h
         src/Graphics/Rhi/Vulkan/VulkanRequirements.cpp
@@ -382,11 +386,23 @@ if(MEOW2_RHI_D3D12)
         src/Graphics/Rhi/D3D12/RhiGpuTimerD3D12.h
         src/Graphics/Rhi/D3D12/RhiResourcesD3D12.cpp
         src/Graphics/Rhi/D3D12/RhiSwapchainD3D12.cpp
-        src/Graphics/Rhi/D3D12/RhiSwapchainD3D12.h)
+        src/Graphics/Rhi/D3D12/RhiSwapchainD3D12.h
+        src/Graphics/Rhi/D3D12/UpscalerD3D12.cpp)
     target_link_libraries(Meow2Engine PRIVATE meow2_d3d12ma)
     target_compile_definitions(Meow2Engine PUBLIC MEOW2_RHI_D3D12=1)
 else()
     target_compile_definitions(Meow2Engine PUBLIC MEOW2_RHI_D3D12=0)
+endif()
+
+# AMD FSR behind IRhiUpscaler: headers only, the DLLs are loaded at runtime (cmake/Meow2Fsr.cmake).
+if(MEOW2_FSR)
+    target_sources(Meow2Engine PRIVATE
+        src/Graphics/Rhi/Ffx/FfxUpscaler.cpp
+        src/Graphics/Rhi/Ffx/FfxUpscaler.h)
+    target_link_libraries(Meow2Engine PRIVATE meow2_fsr_api)
+    target_compile_definitions(Meow2Engine PUBLIC MEOW2_FSR=1)
+else()
+    target_compile_definitions(Meow2Engine PUBLIC MEOW2_FSR=0)
 endif()
 
 # The shader compiler: DXC's headers only, the library is loaded at runtime (techstack.md §12).

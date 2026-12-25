@@ -649,6 +649,22 @@ public:
     /// @return True if the G-buffer and Lighting passes were added.
     [[nodiscard]] bool drewDeferred(ViewId view = c_mainView) const;
 
+    /// @brief Whether the next frame into a texture will be drawn deferred, as far as can be told beforehand.
+    /// @return True unless it's switched off, a pipeline override is set or its pipelines weren't built.
+    [[nodiscard]] bool drawsDeferred() const;
+
+    /// @brief This frame's motion vectors in the graph (gBuffer()[4]): how far each drawn pixel moved since the last
+    ///        frame, now minus before, in clip space, without the frame's jitter. Zero where nothing was drawn.
+    /// @param view Which view.
+    /// @return The resource.
+    /// @pre drewDeferred() (asserted).
+    [[nodiscard]] GraphResource motionResource(ViewId view = c_mainView) const;
+
+    /// @brief This frame's clip space → last frame's, for what stands still, without either frame's jitter.
+    /// @param view Which view, after setView() and before endFrame().
+    /// @return The matrix; the identity on a view's first frame.
+    [[nodiscard]] Math::Mat4 clipToPrevious(ViewId view = c_mainView) const;
+
     /// @brief The G-buffer textures (created on the first deferred frame, at the colour target's size): albedo
     ///        (RGBA8 sRGB), normal (RGBA16F), material (RGBA8: metallic, roughness, occlusion), emissive (RGBA16F).
     /// @param view Which view.
@@ -707,7 +723,7 @@ public:
     /// @brief Sets a view's camera for this frame. FrameConstants::viewProjectionRelative is worked out here from
     ///        `viewProjection` and `cameraPosition`.
     /// @param frameSlot IRhiDevice::frameSlot().
-    /// @param frame     What shaders see.
+    /// @param frame     What shaders see. Its `jitter` is applied here, on top of its matrices.
     /// @param frustum   What's visible, in world space like the instances.
     /// @param view      Which view.
     void setView(std::uint32_t frameSlot, const Shader::FrameConstants& frame, const Math::Frustum& frustum,
@@ -1113,13 +1129,17 @@ private:
         RayShadows rays;                ///< Its ray-traced shadows.
         Probes probes;                  ///< Its bounced light.
         bool showProbes = false;        ///< The debug view that draws them is on.
-        Math::Mat4 relative{};          ///< viewProjectionRelative of its last setView().
+        Math::Mat4 relative{};          ///< viewProjectionRelative of its last setView(), without the jitter.
+        Math::Mat4 drawnRelative{};     ///< The same with it: what the depth was drawn with.
         Math::Mat4 projection{};        ///< Ditto, the projection.
         Math::Vec4 camera{};            ///< Ditto, cameraPosition.
         Math::Mat4 previousRelative{};  ///< Those of the last frame drawn, for motion vectors.
         Math::Vec4 previousCamera{};    ///< Ditto.
         bool hasPrevious = false;       ///< Whether a frame was drawn before.
     };
+
+    /// @brief clipToPrevious() of a view.
+    [[nodiscard]] static Math::Mat4 clipToPrevious(const View& view);
 
     /// @brief One slot of the instance buffers, as the CPU keeps it.
     struct InstanceRecord

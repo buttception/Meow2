@@ -24,6 +24,8 @@ struct uint4
     std::uint32_t z = 0; ///< Third.
     std::uint32_t w = 0; ///< Fourth.
 };
+/// @brief HLSL's `float2`, for the shared structs.
+using float2 = Math::Vec2;
 /// @brief HLSL's `float4`, for the shared structs.
 using float4 = Math::Vec4;
 /// @brief HLSL's `float4x4`, row-major on both sides (`-Zpr`), for the shared structs.
@@ -37,7 +39,8 @@ using float4x4 = Math::Mat4;
 
 // C++'s half of the size checks; shaders/Common.hlsli has the HLSL half.
 static_assert(sizeof(PushConstants) == 16, "16 bytes: Vulkan guarantees 128, and D3D12 root constants are costly");
-static_assert(sizeof(FrameConstants) == 592);
+static_assert(sizeof(FrameConstants) == 608);
+static_assert(sizeof(TemporalConstants) == 144);
 static_assert(sizeof(RayShadowConstants) == 256);
 static_assert(sizeof(VertexInfluences) == 16);
 static_assert(sizeof(MorphDelta) == 24);

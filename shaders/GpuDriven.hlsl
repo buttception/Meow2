@@ -647,7 +647,7 @@ float4 sampleMaterial(uint texture, uint sampler, float2 uv, float4 fallback)
     }
     // The index differs between draws, so it's marked non-uniform for drivers that need to know.
     Texture2D<float4> image = ResourceDescriptorHeap[NonUniformResourceIndex(texture)];
-    return image.Sample(heapSampler(NonUniformResourceIndex(sampler)), uv);
+    return image.SampleBias(heapSampler(NonUniformResourceIndex(sampler)), uv, frameConstants().jitter.z);
 }
 
 /// The sun's shadow casters (depth only, no colour target): only alpha-masked materials need a pixel shader, to cut out
@@ -787,9 +787,10 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
     gbuffer.normal = float4(normal, 1.0);
     gbuffer.material = float4(metallic, roughness, occlusion, 1.0);
     gbuffer.emissive = float4(emissive, 1.0);
-    // Where the pixel is now comes from the rasterizer, where it was from the vertices' last placement and camera.
+    // Where the pixel is now comes from the rasterizer, less this frame's shift; where it was from the vertices' last
+    // placement and camera, which had none.
     const float2 now = float2(input.position.x * frame.viewport.z * 2.0 - 1.0,
-                              1.0 - input.position.y * frame.viewport.w * 2.0);
+                              1.0 - input.position.y * frame.viewport.w * 2.0) - frame.jitter.xy;
     gbuffer.motion = now - input.previousClip.xy / max(input.previousClip.z, 1e-6);
     return gbuffer;
 #else

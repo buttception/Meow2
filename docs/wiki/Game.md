@@ -41,7 +41,7 @@ auto session = Meow2::Game::GameSession::start({.world = world, .jobs = jobs, .l
 5. At exit it prints how many scripts ran and stopped, and whether the C# compiler was loaded (it must not be: a packed game runs compiled scripts); for a C# game also which .NET folder it ran on.
 6. The editor's [export](Packaging.md#exporting-a-game) ships it renamed to the game, next to the package.
 
-Settings: `--package <file>`, `player.render` (default true), `overlay.mode` and `overlay.key` (the [performance overlay](PerformanceOverlay.md)), `rhi.backend` (`vulkan` or `d3d12`), `rhi.validation`, `audio.output` (`device` or `silent`), plus the usual window and loop settings ([Window](Window.md), [GameLoop](GameLoop.md)).
+Settings: `--package <file>`, `player.render` (default true), `overlay.mode` and `overlay.key` (the [performance overlay](PerformanceOverlay.md)), `player.upscaling`, `player.upscalingQuality` and `player.upscalingSharpness` ([Upscaling](Upscaling.md)), `rhi.backend` (`vulkan` or `d3d12`), `rhi.validation`, `audio.output` (`device` or `silent`), plus the usual window and loop settings ([Window](Window.md), [GameLoop](GameLoop.md)).
 
 ## How it works
 

@@ -77,6 +77,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Theme: colours, fonts, app and asset icons (Renderer and Editor) | [Theme](Theme.md) | ✅ |
 | RHI (Vulkan and D3D12, bindless, render graph, GPU-driven drawing, switching backends while running) | [Rhi](Rhi.md) | ✅ M5 |
 | Jobs (`JobSystem`, enkiTS) | [Jobs](Jobs.md) | ✅ M1 |
+| Upscaling and temporal anti-aliasing (FSR, TAA) | [Upscaling](Upscaling.md) | 🟨 M14 |
 | Performance overlay (F3) | [Performance overlay](PerformanceOverlay.md) | 🟨 M14 |
 | Profiling (Tracy) | [Profiling](Profiling.md) | ✅ M1 |
 | Releases (zip, GitHub Releases) | [Releases](Releases.md) | ✅ M1 |

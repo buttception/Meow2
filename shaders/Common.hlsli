@@ -66,7 +66,8 @@ float2 transformUv(float4 row0, float4 row1, float2 uv)
 // HLSL's half of the size checks; BindlessLayout.h has the C++ half.
 // A wrong size makes an array of negative length, a compile error: DXC has no global _Static_assert.
 typedef uint Meow2CheckPushConstants[sizeof(PushConstants) == 16 ? 1 : -1];
-typedef uint Meow2CheckFrameConstants[sizeof(FrameConstants) == 592 ? 1 : -1];
+typedef uint Meow2CheckFrameConstants[sizeof(FrameConstants) == 608 ? 1 : -1];
+typedef uint Meow2CheckTemporalConstants[sizeof(TemporalConstants) == 144 ? 1 : -1];
 typedef uint Meow2CheckRayShadowConstants[sizeof(RayShadowConstants) == 256 ? 1 : -1];
 typedef uint Meow2CheckRayShadowLight[sizeof(RayShadowLight) == 96 ? 1 : -1];
 typedef uint Meow2CheckProbeState[sizeof(ProbeState) == 48 ? 1 : -1];

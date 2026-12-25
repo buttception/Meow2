@@ -12,10 +12,11 @@ namespace Meow2::Editor
 class ViewportWidget;
 
 /// @brief The game viewport's dock: a native viewport widget under a small toolbar with the render scale (100, 75,
-///        50 or 25 %).
+///        50 or 25 %) and the upscaling that can replace it.
 ///
-/// The drop-down only *asks*: choosing a value runs `viewport.setRenderScale` (the main window connects it), and
-/// showRenderScale() puts the setting back into it, so an agent's change over MCP shows here too.
+/// The drop-downs only *ask*: choosing a value runs `viewport.setRenderScale` or `viewport.setUpscaling` (the main
+/// window connects them), and showRenderScale() and showUpscaling() put the settings back into them, so an agent's
+/// change over MCP shows here too.
 /// @par Thread safety
 /// Not thread-safe; GUI thread only, like every QWidget.
 class GameViewportDock final : public QDockWidget
@@ -46,8 +47,30 @@ public:
     /// @param percent 25 to 100; a value the list doesn't offer is added.
     void showRenderScale(int percent);
 
+    /// @brief The upscaling method's drop-down (each item's data is its name in commands).
+    /// @return The combo box, owned by the dock.
+    [[nodiscard]] QComboBox& upscalingBox()
+    {
+        return *m_upscaling;
+    }
+
+    /// @brief The upscaling quality's drop-down (each item's data is its name in commands).
+    /// @return The combo box, owned by the dock.
+    [[nodiscard]] QComboBox& upscalingQualityBox()
+    {
+        return *m_quality;
+    }
+
+    /// @brief Shows the upscaling without emitting a change. While it's on, it decides the scene's size, so the render
+    ///        scale is greyed out; while it's off, its quality is.
+    /// @param method  `off`, `taa` or `fsr`.
+    /// @param quality `native`, `quality`, `balanced`, `performance` or `ultraPerformance`.
+    void showUpscaling(const QString& method, const QString& quality);
+
 private:
     ViewportWidget* m_viewport; ///< Owned by Qt (parent–child).
     QComboBox* m_scale;         ///< Owned by Qt.
+    QComboBox* m_upscaling;     ///< Owned by Qt.
+    QComboBox* m_quality;       ///< Owned by Qt.
 };
 } // namespace Meow2::Editor

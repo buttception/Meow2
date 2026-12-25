@@ -105,6 +105,8 @@ Result<std::vector<CopyItem>> planCopies(const GameExportDesc& desc, const fs::p
     // The D3D12 runtime. Its debug layer (d3d12SDKLayers.dll) is for development, so it stays behind.
     addFolder(items, playerFolder / "D3D12", "D3D12",
               [](const fs::path& file) { return lowered(textOf(file.filename())) != "d3d12sdklayers.dll"; });
+    // AMD FSR with its licence; a player built without it has no such folder.
+    addFolder(items, playerFolder / "FSR", "FSR");
     // The C++ runtime: in redist/ in a build folder (cmake/Meow2Packaging.cmake), next to the player in a release zip.
     for (const fs::path& folder : {playerFolder / "redist", playerFolder})
     {
@@ -239,7 +241,7 @@ void keepGameFiles(const fs::path& old, const fs::path& fresh, std::error_code& 
     const std::vector<fs::path> games = exportedGames(old);
     const auto writtenByExport = [&games](const fs::path& name)
     {
-        return name == "fonts" || name == "D3D12" || name == "dotnet" || isCppRuntime(name) ||
+        return name == "fonts" || name == "D3D12" || name == "FSR" || name == "dotnet" || isCppRuntime(name) ||
                std::ranges::any_of(games,
                                    [&name](const fs::path& game)
                                    {

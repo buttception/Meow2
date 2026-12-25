@@ -4,6 +4,7 @@
 #include "Panels/SettingsDialog.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QJsonObject>
@@ -34,6 +35,17 @@ SettingsDialog::SettingsDialog(EditorCommandRegistry& commands, const EditorSett
             auto* box = new QCheckBox(this);
             connect(box, &QCheckBox::toggled, this, [this, key](bool on) { apply(key, on); });
             field = box;
+        }
+        else if (info.type == SettingType::Choice)
+        {
+            auto* list = new QComboBox(this);
+            for (const QString& choice : info.choices)
+            {
+                list->addItem(choice);
+            }
+            connect(list, &QComboBox::currentTextChanged, this,
+                    [this, key](const QString& choice) { apply(key, choice); });
+            field = list;
         }
         else
         {
@@ -72,6 +84,10 @@ void SettingsDialog::refresh()
         if (auto* box = qobject_cast<QCheckBox*>(field))
         {
             box->setChecked(m_settings.value(key).toBool());
+        }
+        else if (auto* list = qobject_cast<QComboBox*>(field))
+        {
+            list->setCurrentIndex(static_cast<int>(m_settings.intValue(key)));
         }
         else if (auto* spin = qobject_cast<QSpinBox*>(field))
         {

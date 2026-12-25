@@ -302,6 +302,8 @@ On D3D12:
 - Optional: mesh shader tier 1, for the meshlet path
 - Optional: raytracing tier 1.1, for ray-traced shadows
 
+Optional on both: AMD's FSR, from the DLLs in `FSR/` next to the exe (`IRhiDevice::createUpscaler()`, `IRhiCommandList::upscale()`; [Upscaling](Upscaling.md)).
+
 ## Settings
 
 | Key | Default | Meaning |

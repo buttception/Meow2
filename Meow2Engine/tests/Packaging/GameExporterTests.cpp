@@ -89,6 +89,8 @@ protected:
         writeNative(player / "fonts/BarlowSemiCondensed/BarlowSemiCondensed-Regular.ttf", "font");
         writeNative(player / "D3D12/D3D12Core.dll", "core");
         writeNative(player / "D3D12/d3d12SDKLayers.dll", "debug layer");
+        writeNative(player / "FSR/amd_fidelityfx_loader_vk.dll", "loader");
+        writeNative(player / "FSR/LICENSE.md", "AMD's");
         writeNative(player / "vcruntime140.dll", "runtime");
         writeNative(player / "Qt6Core.dll", "the editor's");
         writeNative(player / "Meow2Editor.exe", "the editor");
@@ -171,6 +173,8 @@ TEST_F(GameExportTest, ExportsALuaGame)
     EXPECT_EQ(readNative(folder / c_game), fakePlayer("Release", Meow2::getVersionString()));
     EXPECT_TRUE(fs::exists(folder / "fonts/BarlowSemiCondensed/BarlowSemiCondensed-Regular.ttf"));
     EXPECT_TRUE(fs::exists(folder / "D3D12/D3D12Core.dll"));
+    EXPECT_TRUE(fs::exists(folder / "FSR/amd_fidelityfx_loader_vk.dll"));
+    EXPECT_TRUE(fs::exists(folder / "FSR/LICENSE.md")) << "AMD's licence asks for it";
     EXPECT_TRUE(fs::exists(folder / "vcruntime140.dll"));
     EXPECT_FALSE(fs::exists(folder / "D3D12/d3d12SDKLayers.dll"));
     EXPECT_FALSE(fs::exists(folder / "Qt6Core.dll"));

@@ -1409,11 +1409,15 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
     constants.instanceInfoBuffer = device.bindlessIndex(m_infoBuffer);
     // The camera is subtracted on the GPU (world - camera, then this), so moving the camera changes no instance and
     // a far position keeps its precision through the projection: translate back by the camera, then project.
-    const XMMATRIX viewProjection = XMLoadFloat4x4(&frame.viewProjection);
-    XMStoreFloat4x4(
-        &constants.viewProjectionRelative,
-        XMMatrixMultiply(XMMatrixTranslation(frame.cameraPosition.x, frame.cameraPosition.y, frame.cameraPosition.z),
-                         viewProjection));
+    const XMMATRIX steady = XMLoadFloat4x4(&frame.viewProjection);
+    const XMMATRIX toCamera =
+        XMMatrixTranslation(frame.cameraPosition.x, frame.cameraPosition.y, frame.cameraPosition.z);
+    XMStoreFloat4x4(&view.relative, XMMatrixMultiply(toCamera, steady));
+    // The shift moves the finished picture: clip.xy += jitter * clip.w. Drawing and reading positions back from depth
+    // use it; motion vectors don't, or a still scene would seem to shake.
+    const XMMATRIX viewProjection = XMMatrixMultiply(steady, XMMatrixTranslation(frame.jitter.x, frame.jitter.y, 0.0F));
+    XMStoreFloat4x4(&constants.viewProjection, viewProjection);
+    XMStoreFloat4x4(&constants.viewProjectionRelative, XMMatrixMultiply(toCamera, viewProjection));
     // Deferred lighting rebuilds each pixel's position from its depth with this.
     XMStoreFloat4x4(&constants.inverseViewProjection, XMMatrixInverse(nullptr, viewProjection));
     Math::Vec3 sun;
@@ -1433,7 +1437,7 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
         constants.groundColor.w = m_sky->settings().cameraAltitudeKm;
     }
     // Motion vectors compare with the last frame drawn; on the first there's none, so nothing has moved.
-    view.relative = constants.viewProjectionRelative;
+    view.drawnRelative = constants.viewProjectionRelative;
     view.projection = frame.projection;
     view.camera = frame.cameraPosition;
     constants.previousViewProjectionRelative = view.hasPrevious ? view.previousRelative : view.relative;
@@ -1879,8 +1883,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         }
     }
     current.hasMeshLists = meshlets;
-    view.frameDeferred = m_deferred && !m_override && m_gBufferPipelines && m_lightingPipeline &&
-                         swapchain == nullptr && ensureGBuffer(device, view, color);
+    view.frameDeferred = drawsDeferred() && swapchain == nullptr && ensureGBuffer(device, view, color);
     if (view.frameDeferred)
     {
         // Deferred: the draw lists write each surface's properties into the G-buffer (and depth), then one full-screen
@@ -2435,6 +2438,36 @@ const std::array<Rhi::TextureHandle, c_maxShadowCascades>& GpuScene::shadowMaps(
 bool GpuScene::drewDeferred(ViewId id) const
 {
     return view(id).frameDeferred;
+}
+
+bool GpuScene::drawsDeferred() const
+{
+    return m_deferred && !m_override && m_gBufferPipelines && m_lightingPipeline;
+}
+
+GraphResource GpuScene::motionResource(ViewId id) const
+{
+    MEOW2_ASSERT(view(id).frameDeferred, "Only deferred frames have motion vectors");
+    return view(id).gBufferResources[4];
+}
+
+Math::Mat4 GpuScene::clipToPrevious(ViewId id) const
+{
+    return clipToPrevious(view(id));
+}
+
+Math::Mat4 GpuScene::clipToPrevious(const View& view)
+{
+    using namespace DirectX;
+    // Back to where the point is around this camera, over to the last one, and through its projection.
+    const Math::Mat4& before = view.hasPrevious ? view.previousRelative : view.relative;
+    const Math::Vec4& camera = view.hasPrevious ? view.previousCamera : view.camera;
+    const XMMATRIX inverse = XMMatrixInverse(nullptr, XMLoadFloat4x4(&view.relative));
+    const XMMATRIX moved =
+        XMMatrixTranslation(view.camera.x - camera.x, view.camera.y - camera.y, view.camera.z - camera.z);
+    Math::Mat4 result;
+    XMStoreFloat4x4(&result, XMMatrixMultiply(XMMatrixMultiply(inverse, moved), XMLoadFloat4x4(&before)));
+    return result;
 }
 
 const std::array<Rhi::TextureHandle, 5>& GpuScene::gBuffer(ViewId id) const

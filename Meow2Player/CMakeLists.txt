@@ -7,6 +7,7 @@ meow2_track_global_new(Meow2Player) # every new/delete through the memory tracke
 if(MEOW2_RHI_D3D12)
     meow2_use_agility(Meow2Player) # the D3D12 runtime in D3D12/ next to the exe
 endif()
+meow2_use_fsr(Meow2Player) # AMD FSR in FSR/ next to the exe; does nothing without MEOW2_FSR
 meow2_gui_subsystem_in_release(Meow2Player) # no console window in Release
 meow2_install_app(Meow2Player)               # into the release zip (cmake/Meow2Packaging.cmake)
 meow2_app_icon(Meow2Player Meow2)             # the plain cat: exported games ship it

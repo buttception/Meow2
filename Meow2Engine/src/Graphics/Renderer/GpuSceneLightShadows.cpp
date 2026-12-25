@@ -391,6 +391,7 @@ void GpuScene::writeLightShadowDraw(const View& view, std::uint32_t frameSlot, c
     Shader::FrameConstants caster = constants;
     XMStoreFloat4x4(&caster.viewProjectionRelative,
                     XMMatrixMultiply(toLight, XMMatrixMultiply(XMLoadFloat4x4(&relative), toTile)));
+    caster.jitter = {}; // the picture's: a cached map must not depend on it
     caster.debugView = 0;
     caster.shadowBuffer = 0;
     std::memcpy(device.mappedMemory(shadows.frameBuffers[frameSlot]).data() + draw.record * sizeof(caster), &caster,
