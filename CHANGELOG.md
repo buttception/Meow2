@@ -24,6 +24,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Animations blend: a new one fades in from the pose shown, and an `AnimationBlend` mixes idle, walk and run by speed with the steps kept together. Scripts play them by name (`playAnimation`, `stopAnimation`, `setAnimationBlend`, …) and hear marked moments and ends (`onAnimationEvent`, `onAnimationEnd`), for footsteps or hits. Changing `Animator.animation` now fades over 0.2 s; set `fade` to 0 for the old cut. (#315)
 - Editor: an Animation window with a timeline: look at any animation without pressing Play, and mark its events. Over MCP: `animation.info`, `animation.setEvents`, `animation.preview`, `animation.stopPreview`. (#315)
 - Objects hidden behind others are no longer drawn, nor are the hidden parts of large ones: with 2000 detailed models behind a wall a frame takes 1 ms instead of 7 on an RTX 4080. It needs no setup and nothing pops in. The Stats window counts what was skipped; turn it off in the Debug window or with `renderer.occlusionCulling`. (#317)
+- Levels of detail: detailed models are drawn from fewer triangles where nobody can tell, picked by size on screen with nothing to set up. Animated characters that are small on screen are posed less often, and those out of sight hardly at all, while their time and events go on; `alwaysPosed` on an Animator keeps one at full rate. (#319)
 - A Lights debug view showing how many lights each part of the screen has, and the number of lights in the Stats dock. (#301)
 
 ### Changed

@@ -125,6 +125,7 @@ Opaque surfaces are drawn **deferred** by default (`GpuScene::setDeferred()`, Me
 
 MeshData mesh = makeMesh(arrays, bounds);
 optimizeMesh(mesh);   // same triangles, an order the GPU's caches like
+buildLevels(mesh);    // up to three simpler versions, see LevelsOfDetail.md
 buildMeshlets(mesh);  // clusters of ≤ 64 vertices and ≤ 124 triangles, with bounds
 scene.addMesh(mesh);  // builds the meshlets itself if they're missing
 ```
@@ -304,7 +305,7 @@ The sun casts **cascaded shadow maps** (`GpuScene::setShadows()`, `shaders/Shado
   3. **Movable shadow N** draws the movable casters over the copy, every frame.
 
   Lighting reads the result: static and movable shadows combined. An instance is movable when its `InstanceDesc::movable` is set (`MEOW2_INSTANCE_MOVABLE` on the GPU), which `gatherInstances()` takes from `MeshRenderer::movable`. Until the editor infers mobility from components (M14), Meow2Renderer marks what the file's animations move, and their children.
-- **Drawing casters.** Each set is culled against the cascade's box by the same `csCull` (its record picked by `g_push.instance`, and `CullConstants::mobility` keeping only static or only movable instances), then drawn through the indirect path with depth-only pipelines (no colour target, [Rhi](Rhi.md#depth-only-passes)). `psShadow` cuts out alpha-masked materials, so leaves and fences cast their shape. Meshlets aren't used for casters yet.
+- **Drawing casters.** Each set is culled against the cascade's box by the same `csCull` (its record picked by `g_push.instance`, and `CullConstants::mobility` keeping only static or only movable instances), then drawn through the indirect path with depth-only pipelines (no colour target, [Rhi](Rhi.md#depth-only-passes)). `psShadow` cuts out alpha-masked materials, so leaves and fences cast their shape. Meshlets aren't used for casters yet. Small casters are drawn from [simpler meshes](LevelsOfDetail.md).
 - **Reading the shadow.** In `lightSurface()`, forward and deferred alike, sunlight is multiplied by `sunShadow()`:
   - the cascade is picked by the point's view distance;
   - in the last 10 % of a cascade it blends into the next, and after the last the shadow fades out;
@@ -323,7 +324,7 @@ The sun casts **cascaded shadow maps** (`GpuScene::setShadows()`, `shaders/Shado
 - Rotated texture transforms don't rotate the tangent frame, so a rotated normal map is lit slightly wrong (rare in practice).
 - Exact MikkTSpace tangents (needs a library, with approval).
 - Contact shadows; virtual shadow maps; meshlets for shadow casters. (Point and spot lights' shadows: [Lights](Lights.md#shadows).)
-- Levels of detail; meshlets cooked into files with the mesh at import (M7) rather than built on load.
+- Meshlets and levels of detail cooked into files with the mesh at import (M7) rather than built on load.
 
 ## Tests
 

@@ -186,6 +186,17 @@ void StatsDock::show(const QJsonObject& stats)
                 scene += u" (and %1 meshlets)"_s.arg(static_cast<qint64>(meshlets));
             }
         }
+        if (const double simpler = stats.value(u"instancesSimpler").toDouble(); simpler > 0.0)
+        {
+            scene += u"\nDrawn as a simpler version %1"_s.arg(static_cast<qint64>(simpler));
+        }
+        if (stats.contains(u"characters"))
+        {
+            scene += u"\nAnimated characters %1, small %2, unseen %3"_s
+                         .arg(static_cast<qint64>(stats.value(u"characters").toDouble()))
+                         .arg(static_cast<qint64>(stats.value(u"charactersReduced").toDouble()))
+                         .arg(static_cast<qint64>(stats.value(u"charactersUnseen").toDouble()));
+        }
         if (const double maps = stats.value(u"lightShadowMaps").toDouble(); maps > 0.0)
         {
             scene += u"\nLights with shadows %1 (%2 maps, %3 drawn)"_s

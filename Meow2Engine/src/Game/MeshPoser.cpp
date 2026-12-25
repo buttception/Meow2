@@ -7,9 +7,11 @@
 #include "Meow2/Scene/TransformHierarchy.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <memory>
 #include <span>
+#include <utility>
 
 namespace Meow2::Game
 {
@@ -38,7 +40,21 @@ void MeshPoser::update(Scene::Scene& scene, Animation::AnimationSystem& animatio
         {
             continue;
         }
-        if (skinned.skin >= 0)
+        const auto* root = skinned.root != entt::null && registry.valid(skinned.root)
+                               ? registry.try_get<Scene::WorldTransform>(skinned.root)
+                               : nullptr;
+        const std::optional<Animation::PoseTurn> turn =
+            skinned.skin >= 0 && root != nullptr ? animations.turnOf(skinned.root) : std::nullopt;
+        std::optional<bool> changed;
+        if (turn)
+        {
+            changed = glide(entity, skinned, *turn, root->matrix, animations, library.rigOfMesh(renderer->mesh));
+        }
+        if (changed)
+        {
+            // m_joints has them.
+        }
+        else if (skinned.skin >= 0)
         {
             animations.jointMatrices(skinned, library.rigOfMesh(renderer->mesh), m_joints);
             if (m_joints.empty())
@@ -73,7 +89,31 @@ void MeshPoser::update(Scene::Scene& scene, Animation::AnimationSystem& animatio
                 copies.push_back({.source = part.mesh, .posed = {.mesh = *acquired, .pose = {}}});
                 copy = copies.end() - 1;
             }
-            copy->posed.pose = m_gpu.setPose(copy->posed.mesh, m_joints, animations.weightsOf(entity, skinned));
+            if (changed.value_or(true) || copy->seen == 0)
+            {
+                if (!changed.value_or(true))
+                {
+                    placeJoints(m_glides.at(entity), root->matrix); // a new mesh, in the middle of a held shape
+                }
+                copy->posed.pose = m_gpu.setPose(copy->posed.mesh, m_joints, animations.weightsOf(entity, skinned));
+                if (root != nullptr)
+                {
+                    extendReach(skinned.root, root->matrix, copy->posed.pose.world);
+                }
+                if (changed)
+                {
+                    DirectX::XMVECTOR determinant;
+                    copy->toRoot = Math::storeMat4(
+                        DirectX::XMMatrixMultiply(Math::load(copy->posed.pose.world),
+                                                  DirectX::XMMatrixInverse(&determinant, Math::load(root->matrix))));
+                }
+            }
+            else
+            {
+                // The same shape, moved along with the character: nothing for the GPU to bend.
+                copy->posed.pose.world =
+                    Math::storeMat4(DirectX::XMMatrixMultiply(Math::load(copy->toRoot), Math::load(root->matrix)));
+            }
             copy->seen = m_update;
         }
     }
@@ -92,6 +132,126 @@ void MeshPoser::update(Scene::Scene& scene, Animation::AnimationSystem& animatio
                       });
         entry = entry->second.empty() ? m_copies.erase(entry) : std::next(entry);
     }
+    std::erase_if(m_glides, [this](const auto& entry) { return entry.second.seen != m_update; });
+    std::erase_if(m_reaches, [&registry](const auto& entry) { return !registry.valid(entry.first); });
+}
+
+std::optional<bool> MeshPoser::glide(entt::entity entity, const Animation::SkinnedMesh& skinned,
+                                     const Animation::PoseTurn& turn, const Math::Mat4& root,
+                                     Animation::AnimationSystem& animations,
+                                     const std::shared_ptr<const Animation::Rig>& rig)
+{
+    using namespace DirectX;
+    Glide& glide = m_glides[entity];
+    glide.seen = m_update;
+    const XMMATRIX rootWorld = Math::load(root);
+    const bool posed = glide.to.empty() || glide.posedAt != turn.posedAt;
+    if (posed)
+    {
+        animations.jointMatrices(skinned, rig, m_joints);
+        XMVECTOR determinant;
+        const XMMATRIX toRoot = XMMatrixInverse(&determinant, rootWorld);
+        if (m_joints.empty() || std::abs(XMVectorGetX(determinant)) < 1e-12F)
+        {
+            m_glides.erase(entity);
+            return std::nullopt;
+        }
+        for (Math::Mat4& joint : m_joints)
+        {
+            XMStoreFloat4x4(&joint, XMMatrixMultiply(Math::load(joint), toRoot));
+        }
+        glide.to = m_joints;
+        glide.posedAt = turn.posedAt;
+        // From where it's seen now, so it never jumps, however late the pose comes.
+        glide.from = !glide.unseen && glide.shown.size() == glide.to.size() ? glide.shown : glide.to;
+    }
+    if (!turn.rate.shown)
+    {
+        glide.unseen = true;
+        if (!posed)
+        {
+            return false;
+        }
+        glide.from = glide.to; // posed only to know where it is
+    }
+    else if (std::exchange(glide.unseen, false))
+    {
+        glide.from = glide.to;
+    }
+    if (!posed && (turn.now + turn.place) % turn.rate.hold != 0)
+    {
+        return false;
+    }
+    // As far as it should be at the end of the hold.
+    const float t = std::min(
+        static_cast<float>(turn.now - turn.posedAt + turn.rate.hold) / static_cast<float>(turn.rate.interval), 1.0F);
+    glide.shown.resize(glide.to.size());
+    for (std::size_t i = 0; i < glide.to.size(); ++i)
+    {
+        // Matrices, not rotations: over a few frames, at the sizes this is for, nobody sees the difference.
+        const XMMATRIX from = Math::load(glide.from[i]);
+        const XMMATRIX to = Math::load(glide.to[i]);
+        XMMATRIX between;
+        for (std::size_t row = 0; row < 4; ++row)
+        {
+            between.r[row] = XMVectorLerp(from.r[row], to.r[row], t);
+        }
+        XMStoreFloat4x4(&glide.shown[i], between);
+    }
+    placeJoints(glide, root);
+    return true;
+}
+
+void MeshPoser::placeJoints(const Glide& glide, const Math::Mat4& root)
+{
+    m_joints.resize(glide.shown.size());
+    std::ranges::transform(glide.shown, m_joints.begin(), [world = Math::load(root)](const Math::Mat4& joint)
+                           { return Math::storeMat4(DirectX::XMMatrixMultiply(Math::load(joint), world)); });
+}
+
+void MeshPoser::extendReach(entt::entity root, const Math::Mat4& rootWorld, const Math::Mat4& pose)
+{
+    using namespace DirectX;
+    XMVECTOR determinant;
+    const XMMATRIX toRoot = XMMatrixInverse(&determinant, Math::load(rootWorld));
+    if (std::abs(XMVectorGetX(determinant)) < 1e-12F)
+    {
+        return;
+    }
+    // The pose's matrix takes a cube from -1 to 1 to the box around it.
+    const XMMATRIX box = XMMatrixMultiply(Math::load(pose), toRoot);
+    Math::Sphere sphere{.center = Math::storeVec3(box.r[3])};
+    sphere.radius = std::sqrt(XMVectorGetX(XMVector3LengthSq(box.r[0])) + XMVectorGetX(XMVector3LengthSq(box.r[1])) +
+                              XMVectorGetX(XMVector3LengthSq(box.r[2])));
+    Reach& reach = m_reaches[root];
+    if (reach.seen != m_update)
+    {
+        reach = {.sphere = sphere, .seen = m_update};
+        return;
+    }
+    // Another of its meshes: the smallest sphere around both.
+    const XMVECTOR first = Math::load(reach.sphere.center);
+    const XMVECTOR offset = XMVectorSubtract(Math::load(sphere.center), first);
+    const float distance = XMVectorGetX(XMVector3Length(offset));
+    if (distance + sphere.radius <= reach.sphere.radius)
+    {
+        return;
+    }
+    if (distance + reach.sphere.radius <= sphere.radius)
+    {
+        reach.sphere = sphere;
+        return;
+    }
+    const float radius = (distance + reach.sphere.radius + sphere.radius) * 0.5F;
+    reach.sphere.center =
+        Math::storeVec3(XMVectorAdd(first, XMVectorScale(offset, (radius - reach.sphere.radius) / distance)));
+    reach.sphere.radius = radius;
+}
+
+std::optional<Math::Sphere> MeshPoser::reachOf(entt::entity root) const
+{
+    const auto found = m_reaches.find(root);
+    return found != m_reaches.end() ? std::optional{found->second.sphere} : std::nullopt;
 }
 
 std::optional<Renderer::PosedPart> MeshPoser::find(entt::entity entity, std::uint32_t mesh) const
@@ -123,5 +283,7 @@ void MeshPoser::clear()
         }
     }
     m_copies.clear();
+    m_glides.clear();
+    m_reaches.clear();
 }
 } // namespace Meow2::Game

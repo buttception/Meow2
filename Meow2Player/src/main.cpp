@@ -381,6 +381,8 @@ int main(int argc, char** argv)
                                   Meow2::Game::uiNavigationInput(input, pasted), static_cast<float>(seconds));
                  session->update(static_cast<float>(seconds));
              }
+             world.setViewers(std::vector{
+                 Meow2::Game::Viewer{.width = static_cast<float>(width), .height = static_cast<float>(height)}});
              world.update(renderer ? &renderer->scene() : nullptr);
              std::vector<Meow2::GameUi::UiQuad> ui = world.buildUi(width, height);
              if (renderer && viewport)

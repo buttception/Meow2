@@ -197,6 +197,7 @@ add_library(meow2_meshoptimizer STATIC
     "${meow2MeshoptimizerDir}/src/indexanalyzer.cpp" "${meow2MeshoptimizerDir}/src/indexgenerator.cpp"
     "${meow2MeshoptimizerDir}/src/meshletutils.cpp"
     "${meow2MeshoptimizerDir}/src/overdrawoptimizer.cpp" "${meow2MeshoptimizerDir}/src/vcacheoptimizer.cpp"
+    "${meow2MeshoptimizerDir}/src/simplifier.cpp"
     "${meow2MeshoptimizerDir}/src/vfetchoptimizer.cpp")
 target_include_directories(meow2_meshoptimizer SYSTEM PUBLIC "${meow2MeshoptimizerDir}/src")
 set_target_properties(meow2_meshoptimizer PROPERTIES FOLDER "External")

@@ -41,6 +41,8 @@ TEST_F(DebugCommandsTest, SettingsRoundTripAndSave)
         ASSERT_TRUE(m_commands.execute(u"debug.setCulling", {{u"freeze"_s, true}, {u"showFrustum"_s, false}}));
         EXPECT_TRUE(debugState(m_commands).value(u"occlusion").toBool()) << "on by default";
         ASSERT_TRUE(m_commands.execute(u"debug.setCulling", {{u"occlusion"_s, false}}));
+        EXPECT_TRUE(debugState(m_commands).value(u"levels").toBool()) << "on by default";
+        ASSERT_TRUE(m_commands.execute(u"debug.setCulling", {{u"levels"_s, false}}));
         EXPECT_TRUE(debugState(m_commands).value(u"freezeCulling").toBool()) << "the others stay";
         ASSERT_TRUE(m_commands.execute(u"debug.setGrid", {{u"on"_s, false}}));
 
@@ -56,6 +58,7 @@ TEST_F(DebugCommandsTest, SettingsRoundTripAndSave)
         EXPECT_EQ(m_config.getString(Meow2::Editor::c_debugWireframeKey, ""), "overlay");
         EXPECT_FALSE(m_config.getBool(Meow2::Editor::c_debugShowFrustumKey, true));
         EXPECT_FALSE(m_config.getBool(Meow2::Editor::c_debugOcclusionKey, true));
+        EXPECT_FALSE(m_config.getBool(Meow2::Editor::c_debugLevelsKey, true));
         EXPECT_FALSE(m_config.getBool(Meow2::Editor::c_debugGridKey, true));
     }
     // The next run starts from the saved choices, culling not frozen.

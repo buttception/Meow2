@@ -787,6 +787,15 @@ Result<void> GpuScene::restoreBuffers(Rhi::IRhiDevice& device)
     return {};
 }
 
+namespace
+{
+/// @brief How many meshlets the full mesh has; its simpler levels' follow them.
+std::uint32_t fullMeshlets(const MeshData& mesh)
+{
+    return mesh.levels.empty() ? static_cast<std::uint32_t>(mesh.meshlets.size()) : mesh.levels.front().firstMeshlet;
+}
+} // namespace
+
 Result<void> GpuScene::uploadMesh(Rhi::IRhiDevice& device, const MeshData& mesh, std::uint32_t index)
 {
     // One upload buffer per array, copied in and named in the mesh's record. An empty array gets no buffer (heap index
@@ -811,9 +820,22 @@ Result<void> GpuScene::uploadMesh(Rhi::IRhiDevice& device, const MeshData& mesh,
         return device.bindlessIndex(*buffer);
     };
     Shader::MeshDraw draw{};
+    // The levels' indices follow the full mesh's.
+    std::vector<std::uint32_t> indices = mesh.indices;
+    const std::array<Shader::uint4*, MEOW2_MESH_LEVELS> levels{&draw.level0, &draw.level1, &draw.level2};
+    const std::array<float*, MEOW2_MESH_LEVELS> errors{&draw.levelErrors.x, &draw.levelErrors.y, &draw.levelErrors.z};
+    draw.levelCount = static_cast<std::uint32_t>(std::min(mesh.levels.size(), levels.size()));
+    for (std::size_t i = 0; i < draw.levelCount; ++i)
+    {
+        const MeshLevel& level = mesh.levels[i];
+        *levels[i] = {static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(level.indices.size()),
+                      level.firstMeshlet, level.meshletCount};
+        *errors[i] = level.error;
+        indices.insert(indices.end(), level.indices.begin(), level.indices.end());
+    }
     const std::array<std::tuple<std::span<const std::byte>, const char*, std::uint32_t*>, 5> arrays{
         std::tuple{std::as_bytes(std::span{mesh.vertices}), "Mesh vertices", &draw.vertexBuffer},
-        std::tuple{std::as_bytes(std::span{mesh.indices}), "Mesh indices", &draw.indexBuffer},
+        std::tuple{std::as_bytes(std::span{indices}), "Mesh indices", &draw.indexBuffer},
         std::tuple{std::as_bytes(std::span{mesh.meshlets}), "Meshlets", &draw.meshletBuffer},
         std::tuple{std::as_bytes(std::span{mesh.meshletVertices}), "Meshlet vertices", &draw.meshletVertexBuffer},
         std::tuple{std::as_bytes(std::span{mesh.meshletTriangles}), "Meshlet triangles", &draw.meshletTriangleBuffer}};
@@ -850,7 +872,7 @@ Result<void> GpuScene::uploadMesh(Rhi::IRhiDevice& device, const MeshData& mesh,
     }
 
     const Math::Vec3& extents = mesh.bounds.extents;
-    draw.meshletCount = static_cast<std::uint32_t>(mesh.meshlets.size());
+    draw.meshletCount = fullMeshlets(mesh);
     draw.firstIndex = 0;
     draw.indexCount = static_cast<std::uint32_t>(mesh.indices.size());
     draw.boundsCenter = {mesh.bounds.center.x, mesh.bounds.center.y, mesh.bounds.center.z,
@@ -1274,8 +1296,8 @@ void GpuScene::refreshDerived()
                 addShadowCaster(slot, instance);
             }
             const MeshData& mesh = drawnMesh(instance.mesh);
-            items += (mesh.meshlets.size() + MEOW2_TASK_MESHLETS - 1) / MEOW2_TASK_MESHLETS;
-            m_meshletTotals.meshlets += static_cast<std::uint32_t>(mesh.meshlets.size());
+            items += (fullMeshlets(mesh) + MEOW2_TASK_MESHLETS - 1) / MEOW2_TASK_MESHLETS; // simpler levels need fewer
+            m_meshletTotals.meshlets += fullMeshlets(mesh);
             m_meshletTotals.triangles += static_cast<std::uint32_t>(mesh.indices.size() / 3);
         }
     }
@@ -1353,6 +1375,7 @@ void GpuScene::readMeshletStats(Rhi::IRhiDevice& device, View& view, std::uint32
     {
         view.occlusion.stats = {.instances = counts[MEOW2_TASK_COUNT_INSTANCES],
                                 .instancesHidden = counts[MEOW2_TASK_COUNT_HIDDEN],
+                                .instancesSimpler = counts[MEOW2_TASK_COUNT_SIMPLER],
                                 .meshletsHidden = counts[MEOW2_TASK_COUNT_MESHLETS_HIDDEN],
                                 .valid = true};
     }
@@ -1465,6 +1488,19 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
     cull.taskCounts = device.bindlessStorageIndex(view.taskCountBuffer);
     cull.taskCapacity = view.taskCapacity;
     cull.taskArguments = device.bindlessStorageIndex(view.taskArgsBuffer);
+    allowLevels(cull, view.relative, {frame.cameraPosition.x, frame.cameraPosition.y, frame.cameraPosition.z},
+                frame.viewport.y, view.levelError);
+}
+
+void GpuScene::setLevelError(float pixels, ViewId viewId)
+{
+    View& changed = view(viewId);
+    const float wanted = std::max(pixels, 0.0F);
+    if (wanted != changed.levelError)
+    {
+        changed.levelError = wanted;
+        changed.staticShadowDirty = ~0U; // the cached maps hold other levels
+    }
 }
 
 void GpuScene::writeLights(View& view, std::uint32_t frameSlot, const Math::Frustum& frustum,

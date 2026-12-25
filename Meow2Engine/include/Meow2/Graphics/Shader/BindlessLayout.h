@@ -16,6 +16,14 @@ namespace Meow2::Shader
 {
 /// @brief HLSL's `uint`, for the shared structs.
 using uint = std::uint32_t;
+/// @brief HLSL's `uint4`, for the shared structs. Plain data.
+struct uint4
+{
+    std::uint32_t x = 0; ///< First.
+    std::uint32_t y = 0; ///< Second.
+    std::uint32_t z = 0; ///< Third.
+    std::uint32_t w = 0; ///< Fourth.
+};
 /// @brief HLSL's `float4`, for the shared structs.
 using float4 = Math::Vec4;
 /// @brief HLSL's `float4x4`, row-major on both sides (`-Zpr`), for the shared structs.
@@ -64,10 +72,10 @@ static_assert(sizeof(MaterialData) == 272);
 static_assert(sizeof(DeferredInputs) == 32);
 static_assert(sizeof(UiDraw) == 32);
 static_assert(sizeof(DebugDisplay) == 32);
-static_assert(sizeof(MeshDraw) == 80);
+static_assert(sizeof(MeshDraw) == 144);
 static_assert(sizeof(Meshlet) == 48);
 static_assert(sizeof(TaskItem) == 16);
-static_assert(sizeof(CullConstants) == 288);
+static_assert(sizeof(CullConstants) == 304);
 static_assert(sizeof(SkyConstants) == 160);
 static_assert(offsetof(FrameConstants, cameraPosition) == 192);
 static_assert(offsetof(InstanceData, material) == 64);

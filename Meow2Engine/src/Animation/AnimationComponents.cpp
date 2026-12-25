@@ -18,7 +18,8 @@ void registerAnimationComponents(Scene::ComponentRegistry& registry)
          field<A>("loop", [](A& c) -> auto& { return c.loop; }),
          field<A>("speed", [](A& c) -> auto& { return c.speed; }),
          field<A>("time", [](A& c) -> auto& { return c.time; }), field<A>("fade", [](A& c) -> auto& { return c.fade; }),
-         field<A>("returnToBlend", [](A& c) -> auto& { return c.returnToBlend; })}));
+         field<A>("returnToBlend", [](A& c) -> auto& { return c.returnToBlend; }),
+         field<A>("alwaysPosed", [](A& c) -> auto& { return c.alwaysPosed; })}));
     using B = AnimationBlend;
     registry.add(component<B>(
         "AnimationBlend", 1,

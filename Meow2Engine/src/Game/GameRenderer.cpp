@@ -321,6 +321,7 @@ RenderStats GameRenderer::stats() const
         const Renderer::OcclusionStats hidden = m_scene->occlusionStats(viewport.view);
         occlusion.instances += hidden.instances;
         occlusion.instancesHidden += hidden.instancesHidden;
+        occlusion.instancesSimpler += hidden.instancesSimpler;
         occlusion.meshletsHidden += hidden.meshletsHidden;
         occlusion.valid = occlusion.valid || hidden.valid;
         const Renderer::LightShadowStats view = m_scene->lightShadowStats(viewport.view);
@@ -942,6 +943,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         const Renderer::OcclusionCulling occlusion =
             debugging ? m_debug->occlusionCulling() : Renderer::OcclusionCulling::On;
         m_scene->setOcclusionCulling(m_twoD ? Renderer::OcclusionCulling::Off : occlusion, viewport.view);
+        m_scene->setLevelError(debugging ? m_debug->levelError() : Renderer::c_levelErrorPixels, viewport.view);
         m_scene->setExposure(viewport.exposure);
         m_scene->setView(slot, frame, frustum, viewport.view);
         if (const std::uint32_t dropped = m_scene->lightsDropped(viewport.view); dropped > 0 && !m_warnedLights)

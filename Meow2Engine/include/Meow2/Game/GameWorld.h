@@ -13,6 +13,7 @@
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Game/AnimationAudience.h>
 #include <Meow2/Game/LightOccluders2D.h>
 #include <Meow2/Game/MeshPoser.h>
 #include <Meow2/GameUi/UiDraw.h>
@@ -174,6 +175,21 @@ public:
     /// @brief Destroys entities (an undone import), children before parents.
     /// @param entities The entities; ones already gone are skipped.
     void destroyEntities(std::span<const entt::entity> entities);
+
+    /// @brief Tells who looks at the scene, for the next update(): characters small in every view or in none are then
+    ///        animated less often (AnimationAudience). Until this is called all are animated every frame.
+    /// @param viewers The views that will be drawn; empty: everyone is animated every frame.
+    void setViewers(std::optional<std::vector<Viewer>> viewers)
+    {
+        m_viewers = std::move(viewers);
+    }
+
+    /// @brief How the characters were animated in the last update().
+    /// @return The counts; zeros without setViewers().
+    [[nodiscard]] const AnimationStats& animationStats() const
+    {
+        return m_audience.stats();
+    }
 
     /// @brief Updates world transforms, and the GPU scene's instances from them, and gathers the sprites (sprites()).
     /// @param gpu      The GPU scene; null to update the transforms only.
@@ -442,6 +458,7 @@ public:
     void updateAnimations(float seconds)
     {
         m_animations->update(seconds);
+        m_animationSeconds = seconds;
     }
 
     /// @brief What plays the scene's animations: for scripts, their events and the editor's preview.
@@ -517,6 +534,9 @@ private:
     std::unique_ptr<Scene::TransformHierarchy> m_hierarchy;                 ///< Likewise; destroyed before the scene.
     Animation::AnimationLibrary m_animationLibrary;                         ///< animationLibrary().
     std::unique_ptr<Animation::AnimationSystem> m_animations;               ///< The scene's; destroyed before it.
+    AnimationAudience m_audience;                                           ///< Sets the animators' rates.
+    std::optional<std::vector<Viewer>> m_viewers;                           ///< setViewers().
+    float m_animationSeconds = 0.0F;                                        ///< Of the last updateAnimations().
     std::unique_ptr<MeshPoser> m_poser;                                     ///< Bends meshes in m_materialGpu.
     Renderer::RenderMeshes m_meshes;                                        ///< Mesh AssetId → GPU mesh and material.
     std::unordered_map<AssetId, std::string> m_meshNames;                   ///< meshName().

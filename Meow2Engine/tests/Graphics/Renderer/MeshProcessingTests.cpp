@@ -247,4 +247,140 @@ TEST(MeshProcessing, OptimizeKeepsInfluencesAndMorphsWithTheirVertices)
     }
     EXPECT_EQ(odds, 1U);
 }
+
+namespace
+{
+/// @brief A closed bumpy sphere, its poles and seam sharing vertices where they can.
+MeshData bumpySphere(std::uint32_t rings, std::uint32_t segments)
+{
+    std::vector<Math::Vec3> positions;
+    std::vector<Math::Vec3> normals;
+    std::vector<Math::Vec2> uvs;
+    std::vector<std::uint32_t> indices;
+    for (std::uint32_t r = 0; r <= rings; ++r)
+    {
+        const float theta = Math::c_pi * static_cast<float>(r) / static_cast<float>(rings);
+        for (std::uint32_t c = 0; c <= segments; ++c)
+        {
+            const float phi = 2.0F * Math::c_pi * static_cast<float>(c) / static_cast<float>(segments);
+            const Math::Vec3 out{std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi)};
+            const float reach = 0.95F + 0.03F * std::sin(3.0F * phi) * std::sin(theta);
+            positions.push_back({out.x * reach, out.y * reach, out.z * reach});
+            normals.push_back(out);
+            uvs.push_back({static_cast<float>(c) / static_cast<float>(segments),
+                           static_cast<float>(r) / static_cast<float>(rings)});
+        }
+    }
+    for (std::uint32_t r = 0; r < rings; ++r)
+    {
+        for (std::uint32_t c = 0; c < segments; ++c)
+        {
+            const std::uint32_t a = r * (segments + 1) + c;
+            const std::uint32_t b = a + segments + 1;
+            indices.insert(indices.end(), {a, b, b + 1, a, b + 1, a + 1});
+        }
+    }
+    return makeMesh({.positions = positions, .normals = normals, .uvs = uvs, .indices = indices},
+                    {.center = {0.0F, 0.0F, 0.0F}, .extents = {1.0F, 1.0F, 1.0F}});
+}
+
+/// @brief How many triangles a run of meshlets holds.
+std::size_t trianglesOf(const MeshData& mesh, std::size_t first, std::size_t count)
+{
+    std::size_t triangles = 0;
+    for (std::size_t i = first; i < first + count; ++i)
+    {
+        triangles += mesh.meshlets[i].triangleCount;
+    }
+    return triangles;
+}
+} // namespace
+
+// given a detailed mesh, when levels are built, then each has fewer triangles and a larger error than the one before,
+// uses the mesh's own vertices, stays within its error of the surface, and has meshlets of its own
+TEST(MeshProcessing, BuildsLevels)
+{
+    MeshData mesh = bumpySphere(48, 96);
+    optimizeMesh(mesh);
+    const std::vector<std::uint32_t> full = mesh.indices;
+    buildLevels(mesh);
+    buildMeshlets(mesh);
+    EXPECT_EQ(mesh.indices, full) << "the full mesh is untouched";
+    ASSERT_EQ(mesh.levels.size(), MEOW2_MESH_LEVELS);
+    std::size_t triangles = full.size() / 3;
+    float error = 0.0F;
+    std::size_t meshlets = mesh.levels.front().firstMeshlet;
+    EXPECT_EQ(trianglesOf(mesh, 0, meshlets), triangles);
+    for (const MeshLevel& level : mesh.levels)
+    {
+        ASSERT_EQ(level.indices.size() % 3, 0U);
+        EXPECT_LT(level.indices.size() / 3, triangles);
+        EXPECT_GT(level.indices.size(), 0U);
+        EXPECT_GE(level.error, error);
+        EXPECT_GT(level.error, 0.0F);
+        EXPECT_LT(level.error, 0.2F);
+        triangles = level.indices.size() / 3;
+        error = level.error;
+        for (std::size_t t = 0; t < level.indices.size(); t += 3)
+        {
+            Math::Vec3 middle{};
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                ASSERT_LT(level.indices[t + c], mesh.vertices.size());
+                const Math::Vec3 at = positionOf(mesh, level.indices[t + c]);
+                middle = {middle.x + at.x / 3.0F, middle.y + at.y / 3.0F, middle.z + at.z / 3.0F};
+            }
+            const float reach = std::sqrt(middle.x * middle.x + middle.y * middle.y + middle.z * middle.z);
+            EXPECT_GT(reach, 0.92F - 3.0F * level.error); // the error is an average, not a hard limit
+            EXPECT_LT(reach, 0.98F + 3.0F * level.error);
+        }
+        EXPECT_EQ(level.firstMeshlet, meshlets);
+        EXPECT_EQ(trianglesOf(mesh, level.firstMeshlet, level.meshletCount), triangles);
+        meshlets += level.meshletCount;
+    }
+    EXPECT_EQ(meshlets, mesh.meshlets.size());
+    EXPECT_LT(mesh.levels.back().indices.size() * 10, full.size()) << "the last is much simpler";
+
+    optimizeMesh(mesh);
+    EXPECT_TRUE(mesh.levels.empty()) << "vertices moved, so the old levels are gone";
+}
+
+// given a cube or a mesh with too many morph targets, when levels are built, then there are none; the edge of an open
+// mesh stays where it was
+TEST(MeshProcessing, KeepsSimpleMeshes)
+{
+    MeshData small = scrambledGrid(4);
+    buildLevels(small);
+    EXPECT_TRUE(small.levels.empty());
+
+    MeshData empty;
+    buildLevels(empty);
+    EXPECT_TRUE(empty.levels.empty());
+
+    MeshData face = bumpySphere(16, 32);
+    face.morphs.assign(40, std::vector<Shader::MorphDelta>(face.vertices.size()));
+    buildLevels(face);
+    EXPECT_TRUE(face.levels.empty());
+
+    MeshData grid = scrambledGrid(32);
+    optimizeMesh(grid);
+    buildLevels(grid);
+    ASSERT_FALSE(grid.levels.empty()) << "flat: it needs few triangles inside";
+    const auto onEdge = [&grid](const std::vector<std::uint32_t>& indices)
+    {
+        std::vector<std::uint32_t> edge;
+        for (const std::uint32_t index : indices)
+        {
+            const Math::Vec3 at = positionOf(grid, index);
+            if (std::max(std::abs(at.x), std::abs(at.y)) > 0.999F)
+            {
+                edge.push_back(index);
+            }
+        }
+        std::sort(edge.begin(), edge.end());
+        edge.erase(std::unique(edge.begin(), edge.end()), edge.end());
+        return edge;
+    };
+    EXPECT_EQ(onEdge(grid.levels.front().indices), onEdge(grid.indices));
+}
 } // namespace Meow2::Renderer

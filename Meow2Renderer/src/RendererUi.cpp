@@ -240,6 +240,7 @@ StatsActions drawStatsWindow(const StatsInfo& info, const UiFonts& fonts, SunCon
     {
         ImGui::Text("In view %u, hidden %u (and %u meshlets)", info.occlusion.instances, info.occlusion.instancesHidden,
                     info.occlusion.meshletsHidden);
+        ImGui::Text("Drawn simpler %u", info.occlusion.instancesSimpler);
     }
     if (info.shadowCascades > 0)
     {

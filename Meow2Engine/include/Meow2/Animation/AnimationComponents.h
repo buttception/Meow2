@@ -33,6 +33,8 @@ struct Animator
     float fade = 0.2F;         ///< Seconds it takes to fade to another animation; 0 switches at once.
     bool returnToBlend = true; ///< With an AnimationBlend: go back to it at the end of an animation that doesn't loop.
                                ///< Off: hold the last pose.
+    bool alwaysPosed = false;  ///< Pose it every frame, however small or out of sight. For one whose joints matter
+                               ///< beyond its looks: a script aims from its hand, or a sound follows its feet.
 };
 
 /// @brief Beside an Animator: mixes animations by a number, such as idle, walk and run by speed. Plain data.

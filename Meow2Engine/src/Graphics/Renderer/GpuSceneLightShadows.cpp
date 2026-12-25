@@ -395,8 +395,9 @@ void GpuScene::writeLightShadowDraw(const View& view, std::uint32_t frameSlot, c
     caster.shadowBuffer = 0;
     std::memcpy(device.mappedMemory(shadows.frameBuffers[frameSlot]).data() + draw.record * sizeof(caster), &caster,
                 sizeof(caster));
-    const std::array<Shader::CullConstants, 2> culls{casterCull(view, constants, frustum, false),
-                                                     casterCull(view, constants, frustum, true)};
+    const std::array<Shader::CullConstants, 2> culls{
+        casterCull(view, constants, frustum, relative, lightPosition, size, false),
+        casterCull(view, constants, frustum, relative, lightPosition, size, true)};
     std::memcpy(device.mappedMemory(shadows.cullBuffers[frameSlot]).data() + draw.record * sizeof(culls), culls.data(),
                 sizeof(culls));
 }

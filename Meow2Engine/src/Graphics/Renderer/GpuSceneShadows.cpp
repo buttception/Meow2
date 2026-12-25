@@ -165,8 +165,12 @@ void GpuScene::writeShadows(View& view, std::uint32_t frameSlot, const Math::Vec
         std::memcpy(device.mappedMemory(view.shadowFrameBuffers[frameSlot][i]).data(), &caster, sizeof(caster));
 
         const Math::Frustum box = Math::frustumFromMatrix(XMLoadFloat4x4(&cascades[i].viewProjection));
-        culls[i * 2] = casterCull(view, constants, box, false);
-        culls[i * 2 + 1] = casterCull(view, constants, box, true);
+        for (const bool movable : {false, true})
+        {
+            // A parallel projection: the level picked doesn't depend on where the camera is, so the cache stays good.
+            culls[i * 2 + (movable ? 1 : 0)] = casterCull(view, constants, box, cascades[i].viewProjection, {},
+                                                          static_cast<float>(view.shadowMapResolution), movable);
+        }
     }
     std::memcpy(device.mappedMemory(view.shadowCullBuffers[frameSlot]).data(), culls.data(), sizeof(culls));
     constants.shadowBuffer = device.bindlessIndex(view.shadowConstantBuffers[frameSlot]);
@@ -174,7 +178,8 @@ void GpuScene::writeShadows(View& view, std::uint32_t frameSlot, const Math::Vec
 }
 
 Shader::CullConstants GpuScene::casterCull(const View& view, const Shader::FrameConstants& constants,
-                                           const Math::Frustum& frustum, bool movable) const
+                                           const Math::Frustum& frustum, const Math::Mat4& relative,
+                                           const Math::Vec3& eye, float texels, bool movable) const
 {
     Rhi::IRhiDevice& device = m_device.device();
     Shader::CullConstants cull{};
@@ -196,7 +201,25 @@ Shader::CullConstants GpuScene::casterCull(const View& view, const Shader::Frame
     cull.origin = {0.0F, 0.0F, 0.0F, 0.0F}; // no cone culling: that's for meshlets,
     cull.meshlets = 0;                      // and casters draw through the indirect path
     cull.mobility = movable ? 2U : 1U;
+    allowLevels(cull, relative, eye, texels, view.levelError);
     return cull;
+}
+
+void GpuScene::allowLevels(Shader::CullConstants& cull, const Math::Mat4& relative, const Math::Vec3& eye, float height,
+                           float pixels)
+{
+    cull.levelError = 0.0F;
+    cull.levelOrigin = {eye.x, eye.y, eye.z, 0.0F};
+    // How many units of clip space's y a unit of the world covers (at distance 1 in perspective): the length of the
+    // matrix's y column, as the view part only turns.
+    const float cover = std::hypot(relative.m[0][1], relative.m[1][1], relative.m[2][1]);
+    if (pixels <= 0.0F || height <= 0.0F || cover <= 0.0F)
+    {
+        return;
+    }
+    const float size = pixels * 2.0F / (height * cover); // clip space is 2 high
+    const bool perspective = std::hypot(relative.m[0][3], relative.m[1][3], relative.m[2][3]) > 1e-6F;
+    (perspective ? cull.levelOrigin.w : cull.levelError) = size;
 }
 
 void GpuScene::addShadowPasses(View& view, RenderGraph& graph, std::uint32_t frameSlot,

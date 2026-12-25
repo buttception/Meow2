@@ -423,6 +423,17 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
     m_spriteGatherer.gather(*m_scene, spriteTexture, seconds, m_sprites);
     // The scene's bounds: its meshes' box and its sprites' quads (a 2D scene may have no mesh at all).
     std::optional<Math::MinMax> box;
+    // The cameras are where this frame draws from only now, after the transforms.
+    const std::optional<Scene::Environment> sky = environment();
+    const std::span<const entt::entity> waiting =
+        m_viewers ? m_audience.decide(*m_scene, *m_hierarchy, *m_animations, *m_poser, *m_viewers,
+                                      sky ? std::optional{Scene::sunDirection(*sky)} : std::nullopt, m_animationSeconds)
+                  : m_audience.showAll(*m_scene, *m_animations);
+    if (m_animations->catchUp(waiting) > 0)
+    {
+        m_hierarchy->update();
+        m_animations->applyPreview();
+    }
     m_poser->update(*m_scene, *m_animations, m_animationLibrary, m_meshes);
     if (const std::optional<Math::Aabb> meshes = Renderer::gatherInstances(
             *m_scene, m_meshes, m_instances, &m_instanceEntities, m_materialLibrary->lookup(), m_poser->lookup()))
