@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Graphics/Rhi/Vulkan/RhiGpuProfilerVulkan.h"
+#include "Graphics/Rhi/Vulkan/RhiGpuTimerVulkan.h"
 #include "Meow2/Graphics/Rhi/IRhiDevice.h"
 
 // volk must come first, or VMA leaves out its volk import function.
@@ -207,6 +208,7 @@ private:
     bool m_rendering = false;
     std::uint32_t m_openMarkers = 0;
     GpuZoneStack m_gpuZones;
+    std::vector<std::uint32_t> m_timedPasses; ///< GpuTimerVulkan's number for each open marker.
 };
 
 /// @brief An instance, a device, one queue for graphics and compute, the frame loop, and the resources.
@@ -305,6 +307,14 @@ public:
     void destroy(PipelineHandle pipeline) override;
     [[nodiscard]] std::vector<std::byte> pipelineCacheData() override;
     [[nodiscard]] GpuMemoryStats memoryStats() override;
+    void setGpuTiming(bool on) override
+    {
+        m_gpuTimer.setWanted(on);
+    }
+    [[nodiscard]] FrameTimings frameTimings() const override
+    {
+        return m_timings;
+    }
 
     /// @brief The instance.
     /// @return The handle.
@@ -403,6 +413,13 @@ public:
     [[nodiscard]] GpuProfilerVulkan& gpuProfiler()
     {
         return m_gpuProfiler;
+    }
+
+    /// @brief What times passes.
+    /// @return The timer.
+    [[nodiscard]] GpuTimerVulkan& gpuTimer()
+    {
+        return m_gpuTimer;
     }
 
     /// @brief Whether object names and markers are available.
@@ -533,6 +550,9 @@ private:
     std::array<std::atomic<std::uint64_t>, Memory::c_memTagCount> m_bytesByTag{};
     std::uint32_t m_recordingThreads = 1;
     GpuProfilerVulkan m_gpuProfiler;
+    GpuTimerVulkan m_gpuTimer;
+    FrameTimings m_timings; ///< frameTimings().
+    float m_waited = 0.0F;  ///< This frame's waiting so far, milliseconds.
 
     std::shared_mutex m_resourceMutex; ///< Guards everything below. Shared for lookups: recording jobs only read.
     HandlePool<BufferVulkan, BufferTag> m_buffers;

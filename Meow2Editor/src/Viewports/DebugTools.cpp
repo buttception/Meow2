@@ -43,6 +43,8 @@ DebugTools::DebugTools(const DebugToolsDeps& deps)
     m_state.showFrustum = config.getBool(c_debugShowFrustumKey, true);
     m_state.occlusion = config.getBool(c_debugOcclusionKey, true);
     m_state.levels = config.getBool(c_debugLevelsKey, true);
+    m_overlay.setMode(
+        Renderer::overlayModeFromName(config.getString(c_debugOverlayKey, "off")).value_or(Renderer::OverlayMode::Off));
     m_grid = config.getBool(c_debugGridKey, true); // on until turned off (owner request)
     registerCommands();
 }
@@ -50,7 +52,7 @@ DebugTools::DebugTools(const DebugToolsDeps& deps)
 DebugTools::~DebugTools()
 {
     for (const auto* name : {u"debug.setView", u"debug.setWireframe", u"debug.setCulling", u"debug.setGrid",
-                             u"debug.state", u"stats.frame"})
+                             u"debug.setOverlay", u"debug.state", u"stats.frame"})
     {
         m_deps.commands.remove(QStringView{name});
     }
@@ -82,6 +84,7 @@ void DebugTools::save()
     config.setBool(c_debugOcclusionKey, m_state.occlusion);
     config.setBool(c_debugLevelsKey, m_state.levels);
     config.setBool(c_debugGridKey, m_grid);
+    config.setString(c_debugOverlayKey, Renderer::overlayModeName(m_overlay.mode()));
     if (Result<void> saved = config.save(); !saved)
     {
         MEOW2_LOG_WARN(m_deps.log, "Debug tool settings not saved: {}", saved.error());
@@ -102,6 +105,7 @@ QJsonObject DebugTools::stateJson() const
         {u"occlusion"_s, m_state.occlusion},
         {u"levels"_s, m_state.levels},
         {u"grid"_s, m_grid},
+        {u"overlay"_s, toQString(Renderer::overlayModeName(m_overlay.mode()))},
         {u"failed"_s, m_deps.renderer != nullptr && m_deps.renderer->debugFailed()},
     };
 }
@@ -269,6 +273,30 @@ void DebugTools::registerCommands()
                 m_state.levels = parameters.value(u"levels").toBool();
                 save();
             }
+            return CommandOutcome{.result = stateJson()};
+        });
+
+    QJsonArray overlayModes;
+    for (const Renderer::OverlayMode offered : Renderer::c_overlayModes)
+    {
+        overlayModes.append(toQString(Renderer::overlayModeName(offered)));
+    }
+    QJsonObject overlayMode =
+        propertySchema(u"string"_s, u"How much it shows; without one, the next (off, counter, full, off)."_s);
+    overlayMode.insert(u"enum", overlayModes);
+    [[maybe_unused]] const Result<void> setOverlay = commands.add(
+        {.name = u"debug.setOverlay"_s,
+         .description = u"The performance overlay over the viewports: counter shows frames per second and the frame "
+                        u"time; full adds a graph, CPU and GPU time, the longest GPU passes, memory and what's in the "
+                        u"scene. It's in viewport screenshots too. Not undoable; saved."_s,
+         .parameters = objectSchema({{.name = u"mode"_s, .schema = overlayMode}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            // The schema's enum already refused unknown names.
+            m_overlay.setMode(
+                Renderer::overlayModeFromName(std::string_view{parameters.value(u"mode").toString().toStdString()})
+                    .value_or(Renderer::nextOverlayMode(m_overlay.mode())));
+            save();
             return CommandOutcome{.result = stateJson()};
         });
 

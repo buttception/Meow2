@@ -26,6 +26,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Objects hidden behind others are no longer drawn, nor are the hidden parts of large ones: with 2000 detailed models behind a wall a frame takes 1 ms instead of 7 on an RTX 4080. It needs no setup and nothing pops in. The Stats window counts what was skipped; turn it off in the Debug window or with `renderer.occlusionCulling`. (#317)
 - Levels of detail: detailed models are drawn from fewer triangles where nobody can tell, picked by size on screen with nothing to set up. Animated characters that are small on screen are posed less often, and those out of sight hardly at all, while their time and events go on; `alwaysPosed` on an Animator keeps one at full rate. (#319)
 - A Lights debug view showing how many lights each part of the screen has, and the number of lights in the Stats dock. (#301)
+- Performance overlay: press F3 in the editor, Meow2Renderer or the player for frames per second, and again for a graph, the slowest 1 %, CPU and GPU time, the longest GPU passes and memory. In exported games F3 stays the game's own unless `overlay.key` is on. Over MCP: `debug.setOverlay`. (#321)
 
 ### Changed
 - Crowds of animated characters: spawning hundreds at once no longer freezes the game (500 took 1.4 seconds, now 2 milliseconds), and animating them takes a fifth of the time on a CPU with many cores. (#317)
@@ -37,6 +38,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Gizmos, selected icons, light ranges, collider lines, sprites and a 2D scene's background were darker the higher a scene's exposure was (dark orange instead of orange in new scenes, darker still with automatic exposure in a dim one); now they keep their colours. (#303)
 - A mesh given to an entity after its scene was opened, in the Inspector, by a script or over MCP, stayed invisible until the scene was opened again if nothing else used its model; now its model is loaded right away. (#303)
 - The Inspector flickered, lost its focus and jumped to the top at every edit, because all its fields were made again; now only the fields that changed are, and Scene settings stays as it is when an entity changes. (#315)
+- The player no longer sleeps up to 16 ms a frame while it draws: the display alone paces it, so games run at its full refresh rate. (#321)
 
 ## [0.14.0] — 2026-12-18
 

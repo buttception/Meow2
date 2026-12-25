@@ -117,8 +117,11 @@ meow2_add_test_suite(
               Graphics/Renderer/FramePacketTests.cpp Graphics/Renderer/LightGridTests.cpp
               Graphics/Renderer/Lights2DTests.cpp
               Graphics/Renderer/MeshProcessingTests.cpp
+              Graphics/Renderer/PerformanceOverlayTests.cpp
               Graphics/Renderer/RenderGraphTests.cpp Graphics/Renderer/SceneModelTests.cpp
               Graphics/Renderer/ShadowAtlasTests.cpp Graphics/Renderer/ShadowCascadesTests.cpp Graphics/Renderer/SpritesTests.cpp)
+target_compile_definitions(Meow2EngineRendererTests PRIVATE
+    MEOW2_TEST_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/BarlowSemiCondensed/BarlowSemiCondensed-Regular.ttf")
 
 # RHI: handles and the requirements checks need no GPU, and read the backends' private headers.
 set(meow2RhiTestSources "")

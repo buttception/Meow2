@@ -192,12 +192,15 @@ void RhiCommandListD3D12::beginMarker(const char* name)
     constexpr UINT c_ansiString = 1;
     m_list->BeginEvent(c_ansiString, name, static_cast<UINT>(std::strlen(name) + 1));
     m_gpuZones.push(m_device.gpuProfiler(), m_list, name);
+    m_timedPasses.push_back(m_device.gpuTimer().open(m_list, name, m_openMarkers));
     ++m_openMarkers;
 }
 
 void RhiCommandListD3D12::endMarker()
 {
     MEOW2_ASSERT(m_openMarkers > 0, "endMarker() without beginMarker()");
+    m_device.gpuTimer().close(m_list, m_timedPasses.back());
+    m_timedPasses.pop_back();
     m_gpuZones.pop();
     m_list->EndEvent();
     --m_openMarkers;

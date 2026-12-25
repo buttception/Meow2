@@ -141,6 +141,22 @@ DebugDock::DebugDock(EditorCommandRegistry& commands, Log::Logger& log, QWidget*
     cullingRow->addStretch(1);
     layout->addLayout(cullingRow);
 
+    layout->addWidget(heading(u"PERFORMANCE OVERLAY (F3)"_s, content));
+    auto* overlayRow = new QHBoxLayout();
+    auto* overlayGroup = new QButtonGroup(this); // one checked at a time
+    for (const auto& [mode, label] :
+         {std::pair{u"off"_s, u"Off"_s}, std::pair{u"counter"_s, u"Counter"_s}, std::pair{u"full"_s, u"Full"_s}})
+    {
+        auto* radio = new QRadioButton(label, content);
+        radio->setObjectName(u"Overlay."_s + mode);
+        overlayGroup->addButton(radio);
+        connect(radio, &QRadioButton::clicked, this, [this, mode] { run(u"debug.setOverlay"_s, {{u"mode"_s, mode}}); });
+        overlayRow->addWidget(radio);
+        m_overlay.emplace_back(mode, radio);
+    }
+    overlayRow->addStretch(1);
+    layout->addLayout(overlayRow);
+
     layout->addWidget(heading(u"GRID"_s, content));
     m_grid = new QCheckBox(u"Ground grid"_s, content);
     m_grid->setObjectName(u"Grid"_s);
@@ -233,6 +249,11 @@ void DebugDock::show(const QJsonObject& state)
     for (const auto& [mode, radio] : m_wireframe)
     {
         radio->setChecked(mode == wireframe);
+    }
+    const QString overlay = state.value(u"overlay").toString();
+    for (const auto& [mode, radio] : m_overlay)
+    {
+        radio->setChecked(mode == overlay);
     }
     m_freeze->setChecked(state.value(u"freezeCulling").toBool());
     m_showFrustum->setChecked(state.value(u"showFrustum").toBool());

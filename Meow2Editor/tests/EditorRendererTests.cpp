@@ -12,6 +12,8 @@
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/Graphics/Renderer/FontLibrary.h>
+#include <Meow2/Graphics/Renderer/PerformanceOverlay.h>
 #include <Meow2/Graphics/Renderer/Sprites.h>
 #include <Meow2/Math/CameraRig.h>
 #include <Meow2/Math/Quaternion.h>
@@ -30,6 +32,8 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <QByteArray>
@@ -604,6 +608,71 @@ TEST_F(EditorRendererTest, CapturesAFrame)
 }
 
 // A screenshot comes back a frame or two later, at the viewport's size, with what the viewport shows.
+// #320 T4: the overlay covers its corner of the picture and nothing else, and knows the frame's passes.
+TEST_F(EditorRendererTest, PerformanceOverlayCoversItsCorner)
+{
+    constexpr std::uint32_t c_width = 640;
+    constexpr std::uint32_t c_height = 480;
+    std::ifstream file{MEOW2_TEST_FONT, std::ios::binary};
+    const std::vector<char> chars{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+    Meow2::Renderer::FontLibrary fonts{{.gpu = m_renderer->scene(), .assets = m_assets, .log = m_log}};
+    ASSERT_TRUE(fonts.setDefaultFont(std::as_bytes(std::span{chars}), "Barlow"));
+    const std::optional<Meow2::GameUi::UiFont> font = fonts.font({});
+    ASSERT_TRUE(font);
+    const Meow2::Result<ViewportId> viewport = m_renderer->addOffscreenViewport(c_width, c_height, "Large");
+    ASSERT_TRUE(viewport) << viewport.error().message;
+    const auto drawFrame = [&]
+    {
+        m_world.update(&m_renderer->scene());
+        const Math::Sphere bounds = m_world.bounds();
+        std::array<std::optional<ViewportCamera>, 3> cameras{}; // the others aren't drawn
+        cameras.at(*viewport) =
+            ViewportCamera{.transform = Math::orbitTransform(Math::frameScene(bounds.center, bounds.radius)),
+                           .lens = Math::sceneLens(bounds.radius)};
+        ASSERT_TRUE(m_renderer->renderFrame(cameras));
+        m_renderer->device().device().waitIdle();
+    };
+    for (std::uint32_t i = 0; i < 4; ++i)
+    {
+        drawFrame();
+    }
+    const std::vector<std::uint8_t> without = copyPixels(*viewport);
+
+    Meow2::Renderer::PerformanceOverlay overlay;
+    overlay.setMode(Meow2::Renderer::OverlayMode::Full);
+    std::vector<Meow2::GameUi::UiQuad> quads;
+    for (std::uint32_t i = 0; i < 40; ++i)
+    {
+        m_renderer->updateOverlay(overlay, *viewport, 16.0F, 5.0F);
+        quads.clear();
+        overlay.build(*font, c_width, c_height, 1.0F, Meow2::Renderer::OverlayCorner::Right, quads);
+        m_renderer->setUi(*viewport, quads);
+        drawFrame();
+    }
+    EXPECT_GT(overlay.figures().gpuMilliseconds, 0.0F);
+    EXPECT_FALSE(overlay.figures().passes.empty()) << "the render graph marks its passes";
+    const std::vector<std::uint8_t> with = copyPixels(*viewport);
+    ASSERT_EQ(with.size(), without.size());
+    const Meow2::GameUi::UiBox panel = quads.front().box;
+    std::uint32_t inside = 0;
+    std::uint32_t outside = 0;
+    for (std::uint32_t y = 0; y < c_height; ++y)
+    {
+        for (std::uint32_t x = 0; x < c_width; ++x)
+        {
+            const std::size_t i = ((std::size_t{y} * c_width) + x) * 4;
+            const bool changed =
+                with[i] != without[i] || with[i + 1] != without[i + 1] || with[i + 2] != without[i + 2];
+            const bool covered =
+                static_cast<float>(x) + 1.0F >= panel.x && static_cast<float>(x) <= panel.x + panel.width &&
+                static_cast<float>(y) + 1.0F >= panel.y && static_cast<float>(y) <= panel.y + panel.height;
+            (covered ? inside : outside) += changed ? 1U : 0U;
+        }
+    }
+    EXPECT_GT(static_cast<float>(inside), panel.width * panel.height * 0.5F);
+    EXPECT_EQ(outside, 0U);
+}
+
 TEST_F(EditorRendererTest, TakesAScreenshot)
 {
     runFrame();

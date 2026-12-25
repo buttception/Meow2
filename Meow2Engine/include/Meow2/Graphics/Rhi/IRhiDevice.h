@@ -248,6 +248,17 @@ public:
     /// @note Thread-safe.
     [[nodiscard]] virtual GpuMemoryStats memoryStats() = 0;
 
+    /// @brief Times every marked pass on the GPU from the next frame on, or stops. Off at first.
+    /// @param on Whether to. It costs two small GPU commands per pass.
+    /// @note On the thread that runs frames.
+    virtual void setGpuTiming(bool on) = 0;
+
+    /// @brief Where the time went: the CPU's waiting in the last finished frame, and the GPU's passes in the newest
+    ///        frame it was done with when this one began (c_maxFramesInFlight frames ago).
+    /// @return The times; no passes unless setGpuTiming() is on and the GPU can time them.
+    /// @note On the thread that runs frames.
+    [[nodiscard]] virtual FrameTimings frameTimings() const = 0;
+
 protected:
     /// @brief Only backends create devices; use createRhiDevice().
     IRhiDevice() = default;

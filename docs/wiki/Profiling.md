@@ -11,6 +11,8 @@ Release builds contain none of it.
 - Library: Tracy v0.14.1, client only (submodule `external/tracy`), used only in `src/Core/Profiling/Tracy/`.
 - Status: ✅ M1 (#72).
 
+For a first look without Tracy, press F3: the [performance overlay](PerformanceOverlay.md).
+
 ## Looking at a running app
 
 1. Download the **Tracy viewer** (`tracy-profiler.exe`) for **v0.14.1** from https://github.com/wolfpld/tracy/releases. The viewer and client versions must match. The viewer isn't in the repository (techstack.md §4).

@@ -225,12 +225,15 @@ void RhiCommandListVulkan::beginMarker(const char* name)
         vkCmdBeginDebugUtilsLabelEXT(m_commandBuffer, &label);
     }
     m_gpuZones.push(m_device.gpuProfiler(), m_commandBuffer, name);
+    m_timedPasses.push_back(m_device.gpuTimer().open(m_commandBuffer, name, m_openMarkers));
     ++m_openMarkers;
 }
 
 void RhiCommandListVulkan::endMarker()
 {
     MEOW2_ASSERT(m_openMarkers > 0, "endMarker() without beginMarker()");
+    m_device.gpuTimer().close(m_commandBuffer, m_timedPasses.back());
+    m_timedPasses.pop_back();
     m_gpuZones.pop();
     if (m_device.hasDebugUtils())
     {

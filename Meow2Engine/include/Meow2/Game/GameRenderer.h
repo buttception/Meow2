@@ -18,6 +18,7 @@
 #include <Meow2/Graphics/Renderer/FrameResources.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/InfiniteGrid.h>
+#include <Meow2/Graphics/Renderer/PerformanceOverlay.h>
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
 #include <Meow2/Graphics/Renderer/RenderDebug.h>
 #include <Meow2/Graphics/Renderer/RenderDevice.h>
@@ -330,6 +331,14 @@ public:
     {
         return *m_capture;
     }
+
+    /// @brief Feeds a performance overlay the frame, once each frame before its quads go into setUi().
+    /// @param overlay           The overlay.
+    /// @param viewport          The viewport whose size it tells.
+    /// @param frameMilliseconds From the frame before to this one.
+    /// @param workMilliseconds  What the app's last turn of its loop took, waiting included.
+    void updateOverlay(Renderer::PerformanceOverlay& overlay, ViewportId viewport, float frameMilliseconds,
+                       float workMilliseconds) const;
 
     /// @brief What the Stats dock shows about the GPU and the scene on it.
     /// @return The figures, as of the last frame.

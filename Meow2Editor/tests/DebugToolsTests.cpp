@@ -71,6 +71,33 @@ TEST_F(DebugCommandsTest, SettingsRoundTripAndSave)
     EXPECT_FALSE(state.value(u"grid").toBool()) << "turned off, and kept off";
 }
 
+// #320 T5: the performance overlay by name, and step by step as F3 does it.
+TEST_F(DebugCommandsTest, PerformanceOverlay)
+{
+    const auto mode = [this]
+    {
+        return debugState(m_commands).value(u"overlay").toString();
+    };
+    {
+        Meow2::Editor::EditorMainWindow window{windowDeps()};
+        EXPECT_EQ(mode(), u"off"_s) << "the default";
+        ASSERT_TRUE(m_commands.execute(u"debug.setOverlay", {}));
+        EXPECT_EQ(mode(), u"counter"_s);
+        ASSERT_TRUE(m_commands.execute(u"debug.setOverlay", {}));
+        EXPECT_EQ(mode(), u"full"_s);
+        ASSERT_TRUE(m_commands.execute(u"debug.setOverlay", {}));
+        EXPECT_EQ(mode(), u"off"_s);
+        EXPECT_FALSE(m_commands.execute(u"debug.setOverlay", {{u"mode"_s, u"everything"_s}}));
+        window.tick(0.016F);
+        window.debugDock().findChild<QRadioButton*>(u"Overlay.full"_s)->click();
+        EXPECT_EQ(mode(), u"full"_s);
+        EXPECT_EQ(m_config.getString(Meow2::Editor::c_debugOverlayKey, ""), "full");
+        EXPECT_FALSE(m_history.canUndo()) << "nothing to undo";
+    }
+    const Meow2::Editor::EditorMainWindow window{windowDeps()};
+    EXPECT_EQ(mode(), u"full"_s) << "kept for the next run";
+}
+
 TEST_F(DebugCommandsTest, RejectsUnknownValues)
 {
     Meow2::Editor::EditorMainWindow window{windowDeps()};
