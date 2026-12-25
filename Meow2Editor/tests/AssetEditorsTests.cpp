@@ -9,6 +9,7 @@
 #include "Panels/AnimationTimeline.h"
 #include "Panels/AssetsDock.h"
 #include "Panels/AudioDock.h"
+#include "Panels/BehaviorTreeDock.h"
 #include "Panels/InspectorDock.h"
 #include "Panels/MaterialEditorDock.h"
 #include "Panels/SoundGroupEditorDock.h"
@@ -652,6 +653,130 @@ TEST_F(AssetCommands, BehaviorTreeCommands)
     EXPECT_EQ(ok(u"behaviorTree.info", {{u"behaviorTree"_s, path}}).value(u"nodes").toArray().size(), 1);
     ok(u"edit.redo");
     EXPECT_EQ(ok(u"behaviorTree.info", {{u"behaviorTree"_s, path}}).value(u"nodes").toArray(), nodes);
+}
+
+// #327 T5: the small edits of a tree, as an agent uses them: each is one undo step, and bad input changes nothing.
+TEST_F(AssetCommands, BehaviorTreeEditCommands)
+{
+    const QString path = u"Assets/Guard.m2tree"_s;
+    ok(u"behaviorTree.create", {{u"path"_s, path}}); // a selector, 1
+    const auto edit = [&](const QString& command, QJsonObject parameters)
+    {
+        parameters.insert(u"behaviorTree"_s, path);
+        return ok(u"behaviorTree."_s + command, parameters);
+    };
+    const auto info = [&]
+    {
+        return ok(u"behaviorTree.info", {{u"behaviorTree"_s, path}});
+    };
+    const auto nodeOf = [&](int id)
+    {
+        for (const QJsonValue& node : info().value(u"nodes").toArray())
+        {
+            if (node[u"id"].toInt() == id)
+            {
+                return node.toObject();
+            }
+        }
+        return QJsonObject{};
+    };
+    std::vector<QJsonObject> steps{info()};
+    const auto step = [&](const QString& command, const QJsonObject& parameters)
+    {
+        QJsonObject result = edit(command, parameters);
+        steps.push_back(info());
+        EXPECT_NE(steps.back(), steps[steps.size() - 2]) << command.toStdString() << " changed nothing";
+        EXPECT_EQ(result.value(u"problems"), steps.back().value(u"problems"));
+        return result;
+    };
+
+    step(u"setKey"_s, {{u"name"_s, u"home"_s}, {u"type"_s, u"vector"_s}, {u"value"_s, QJsonArray{1, 2, 3}}});
+    EXPECT_EQ(step(u"addNode"_s, {{u"kind"_s, u"action"_s},
+                                  {u"parent"_s, 1},
+                                  {u"fields"_s, QJsonObject{{u"function"_s, u"walk"_s},
+                                                            {u"arguments"_s, QJsonObject{{u"to"_s, u"$home"_s}}}}}})
+                  .value(u"node")
+                  .toInt(),
+              2);
+    EXPECT_TRUE(info().value(u"problems").toArray().isEmpty());
+    step(u"addNode"_s, {{u"kind"_s, u"wait"_s}, {u"parent"_s, 1}, {u"index"_s, 0}});
+    EXPECT_EQ(nodeOf(1).value(u"children").toArray(), (QJsonArray{3, 2}));
+    EXPECT_EQ(info().value(u"positions").toObject().size(), 3);
+    step(u"addNode"_s, {{u"kind"_s, u"invert"_s}, {u"child"_s, 3}, {u"position"_s, QJsonArray{-100, 300}}});
+    EXPECT_EQ(nodeOf(4).value(u"children").toArray(), (QJsonArray{3}));
+    step(u"disconnect"_s, {{u"parent"_s, 1}, {u"child"_s, 3}});
+    step(u"connect"_s, {{u"parent"_s, 1}, {u"child"_s, 4}, {u"index"_s, 0}});
+    EXPECT_EQ(nodeOf(1).value(u"children").toArray(), (QJsonArray{4, 2}));
+    step(u"arrange"_s, {}); // 4 above 2, as they're tried
+    step(u"moveNodes"_s, {{u"positions"_s, QJsonObject{{u"4"_s, QJsonArray{-260, 900}}}}});
+    EXPECT_EQ(nodeOf(1).value(u"children").toArray(), (QJsonArray{2, 4})) << "it's below now";
+    step(u"arrange"_s, {});
+    step(u"setNode"_s, {{u"node"_s, 3}, {u"fields"_s, QJsonObject{{u"seconds"_s, 4}, {u"comment"_s, u"Rest"_s}}}});
+    EXPECT_EQ(nodeOf(3).value(u"seconds").toDouble(), 4.0);
+    step(u"setNode"_s, {{u"node"_s, 3}, {u"fields"_s, QJsonObject{{u"comment"_s, QJsonValue::Null}}}});
+    EXPECT_FALSE(nodeOf(3).contains(u"comment"));
+    EXPECT_EQ(nodeOf(3).value(u"seconds").toDouble(), 4.0) << "only what's given";
+    step(u"setKey"_s, {{u"name"_s, u"home"_s}, {u"newName"_s, u"base"_s}});
+    EXPECT_EQ(nodeOf(2).value(u"arguments").toObject().value(u"to").toString(), u"$base"_s);
+    EXPECT_EQ(info().value(u"keys").toArray().at(0)[u"value"].toArray(), (QJsonArray{1, 2, 3})) << "kept";
+    step(u"setRoot"_s, {{u"node"_s, 4}});
+    step(u"removeNodes"_s, {{u"nodes"_s, QJsonArray{1, 2}}});
+    step(u"removeKey"_s, {{u"name"_s, u"base"_s}});
+
+    const QJsonObject last = info();
+    const auto refused = [&](const QString& command, QJsonObject parameters, std::string_view message)
+    {
+        parameters.insert(u"behaviorTree"_s, path);
+        const auto ran = m_commands.execute(u"behaviorTree."_s + command, parameters);
+        ASSERT_FALSE(ran) << command.toStdString();
+        EXPECT_NE(ran.error().message.find(message), std::string::npos) << ran.error().message;
+    };
+    refused(u"addNode"_s, {{u"kind"_s, u"wait"_s}, {u"parent"_s, 3}}, "can't have children");
+    refused(u"addNode"_s, {{u"kind"_s, u"wait"_s}, {u"position"_s, QJsonArray{1}}}, "[x, y]");
+    refused(u"connect"_s, {{u"parent"_s, 4}, {u"child"_s, 4}}, "");
+    refused(u"setNode"_s, {{u"node"_s, 3}, {u"fields"_s, QJsonObject{{u"children"_s, QJsonArray{4}}}}}, "children");
+    refused(u"setNode"_s, {{u"node"_s, 3}, {u"fields"_s, QJsonObject{{u"secnds"_s, 4}}}}, "secnds");
+    refused(u"setNode"_s, {{u"node"_s, 9}, {u"fields"_s, QJsonObject{}}}, "9");
+    refused(u"moveNodes"_s, {{u"positions"_s, QJsonObject{{u"x"_s, QJsonArray{1, 2}}}}}, "ID");
+    refused(u"setKey"_s, {{u"name"_s, u"a b"_s}}, "name");
+    refused(u"removeKey"_s, {{u"name"_s, u"none"_s}}, "none");
+    EXPECT_EQ(info(), last);
+
+    // Back through every step, and forward again.
+    for (std::size_t i = steps.size() - 1; i-- > 0;)
+    {
+        ok(u"edit.undo");
+        EXPECT_EQ(info(), steps[i]) << "undo to step " << i;
+    }
+    for (std::size_t i = 1; i < steps.size(); ++i)
+    {
+        ok(u"edit.redo");
+    }
+    EXPECT_EQ(info(), last);
+}
+
+// #327 T11: a behaviour tree is listed, and double-clicking it opens its graph, once.
+TEST_F(AssetsDockMaterials, OpensBehaviorTrees)
+{
+    Meow2::Editor::EditorMainWindowDeps deps = windowDeps();
+    deps.assets = &m_assetCommands;
+    Meow2::Editor::EditorMainWindow window{deps};
+    const QString path = u"Assets/Guard.m2tree"_s;
+    ok(u"behaviorTree.create", {{u"path"_s, path}});
+    EXPECT_EQ(ok(u"asset.list").value(u"behaviorTrees").toArray(), (QJsonArray{path}));
+    window.assetsDock().activate(QString::fromStdWString((m_project / "Assets" / "Guard.m2tree").wstring()));
+    std::vector<Meow2::Editor::BehaviorTreeDock*> windows;
+    for (QDockWidget* dock : window.findChildren<QDockWidget*>())
+    {
+        if (auto* tree = dynamic_cast<Meow2::Editor::BehaviorTreeDock*>(dock))
+        {
+            windows.push_back(tree);
+        }
+    }
+    ASSERT_EQ(windows.size(), 1U);
+    EXPECT_EQ(window.openAssetEditor(path), windows.front()) << "one window per asset";
+    EXPECT_EQ(windows.front()->graph().nodes().size(), 1U);
+    window.tick();
 }
 
 // #284 T14: soundGroup.create makes a group, soundGroup.set changes its sounds and pick mode (one undo step each),

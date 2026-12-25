@@ -56,25 +56,27 @@ foreach(dir Meow2Engine Meow2Renderer Meow2Editor Meow2Player Meow2ShaderCompile
     endforeach()
 endforeach()
 # CONFIGURE_DEPENDS: the build re-globs and re-configures when files are added/removed.
-# RELATIVE: every command below runs in the source folder, so the files are passed as short relative paths. With
-# absolute ones, the command line grew with the checkout's depth and passed Windows' 32 767-character limit in a
-# worktree ("name too long", the test not even started).
+# The files go to clang-format as a list in a file: on the command line they passed Windows' 32 767-character limit.
+# RELATIVE: every command below runs in the source folder.
 file(GLOB_RECURSE meow2FormatFiles RELATIVE "${PROJECT_SOURCE_DIR}" CONFIGURE_DEPENDS ${meow2FormatGlobs})
+set(meow2FormatList "${PROJECT_BINARY_DIR}/meow2-format-files.txt")
+list(JOIN meow2FormatFiles "\n" meow2FormatLines)
+file(CONFIGURE OUTPUT "${meow2FormatList}" CONTENT "${meow2FormatLines}\n" @ONLY) # written only when it changes
 
 add_custom_target(format
-    COMMAND "${MEOW2_CLANG_FORMAT}" -i ${meow2FormatFiles}
+    COMMAND "${MEOW2_CLANG_FORMAT}" -i "--files=${meow2FormatList}"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     COMMENT "Formatting Meow2 sources"
     VERBATIM)
 
 add_custom_target(format-check
-    COMMAND "${MEOW2_CLANG_FORMAT}" --dry-run --Werror ${meow2FormatFiles}
+    COMMAND "${MEOW2_CLANG_FORMAT}" --dry-run --Werror "--files=${meow2FormatList}"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     COMMENT "Checking Meow2 source formatting"
     VERBATIM)
 set_target_properties(format format-check PROPERTIES FOLDER "Tools") # IDE solution folder
 
 add_test(NAME Format.Check
-    COMMAND "${MEOW2_CLANG_FORMAT}" --dry-run --Werror ${meow2FormatFiles}
+    COMMAND "${MEOW2_CLANG_FORMAT}" --dry-run --Werror "--files=${meow2FormatList}"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 set_tests_properties(Format.Check PROPERTIES LABELS "lint")

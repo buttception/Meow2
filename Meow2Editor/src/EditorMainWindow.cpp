@@ -11,6 +11,7 @@
 #include "Panels/AnimationDock.h"
 #include "Panels/AssetsDock.h"
 #include "Panels/AudioDock.h"
+#include "Panels/BehaviorTreeDock.h"
 #include "Panels/ConsoleDock.h"
 #include "Panels/DebugDock.h"
 #include "Panels/ExportDialog.h"
@@ -1189,7 +1190,7 @@ void EditorMainWindow::registerViewCommands()
         {.name = u"asset.open"_s,
          .description =
              u"Opens an asset's editor window: the texture viewer for a .png or .jpg, the material editor for "
-             u"a .m2material, the sound group editor for a .m2soundgroup."_s,
+             u"a .m2material, the sound group editor for a .m2soundgroup, the behaviour tree graph for a .m2tree."_s,
          .parameters = objectSchema({{.name = u"path"_s,
                                       .schema = propertySchema(u"string"_s, u"Relative to the project folder."_s),
                                       .required = true}})},
@@ -1198,9 +1199,9 @@ void EditorMainWindow::registerViewCommands()
             const QString path = parameters.value(u"path").toString();
             if (openAssetEditor(path) == nullptr)
             {
-                return fail(
-                    ErrorCode::InvalidArgument,
-                    std::format("'{}' has no editor (textures, materials and sound groups do)", path.toStdString()));
+                return fail(ErrorCode::InvalidArgument,
+                            std::format("'{}' has no editor (textures, materials, sound groups and behaviour trees do)",
+                                        path.toStdString()));
             }
             return CommandOutcome{};
         });
@@ -1324,11 +1325,9 @@ void EditorMainWindow::activateAsset(const QString& nativePath)
     {
         tryRun(u"asset.importModel"_s, {{u"path"_s, path}});
     }
-    else if (path.endsWith(u".lua"_s, Qt::CaseInsensitive) || path.endsWith(u".cs"_s, Qt::CaseInsensitive) ||
-             path.endsWith(u".m2tree"_s, Qt::CaseInsensitive))
+    else if (path.endsWith(u".lua"_s, Qt::CaseInsensitive) || path.endsWith(u".cs"_s, Qt::CaseInsensitive))
     {
-        // Scripts (and behaviour trees, text too, until they have a window) are edited in the user's own text editor;
-        // Play reloads them when they're saved.
+        // Scripts are edited in the user's own text editor; Play reloads them when they're saved.
         QDesktopServices::openUrl(QUrl::fromLocalFile(nativePath));
     }
     else if (const QString suffix = QFileInfo{path}.suffix().toLower();
@@ -1355,6 +1354,7 @@ QDockWidget* EditorMainWindow::openAssetEditor(const QString& path)
         return m_assetCommands != nullptr ? m_assetCommands->revision() : 0;
     };
     QDockWidget* editor = nullptr;
+    QSize size{520, 640};
     std::function<void()> refresh;
     const QString lower = path.toLower();
     if (lower.endsWith(u".png"_s) || lower.endsWith(u".jpg"_s) || lower.endsWith(u".jpeg"_s))
@@ -1409,6 +1409,16 @@ QDockWidget* EditorMainWindow::openAssetEditor(const QString& path)
         };
         editor = group;
     }
+    else if (lower.endsWith(u".m2tree"_s))
+    {
+        auto* tree = new BehaviorTreeDock(m_commands, path, revision, m_log, this);
+        refresh = [tree]
+        {
+            tree->refresh();
+        };
+        editor = tree;
+        size = {1200, 760}; // a graph needs room
+    }
     else
     {
         return nullptr;
@@ -1416,8 +1426,9 @@ QDockWidget* EditorMainWindow::openAssetEditor(const QString& path)
     // A window of its own (Unreal opens asset editors in their own windows); it docks as a tab wherever it's dropped.
     addDockWidget(Qt::RightDockWidgetArea, editor);
     editor->setFloating(true);
-    editor->resize(520, 640);
-    editor->move(geometry().center() - QPoint(260, 320) + QPoint(24, 24) * static_cast<int>(m_assetEditors.size() % 8));
+    editor->resize(size);
+    editor->move(geometry().center() - QPoint(size.width(), size.height()) / 2 +
+                 QPoint(24, 24) * static_cast<int>(m_assetEditors.size() % 8));
     editor->show();
     editor->raise();
     m_assetEditors.insert(path, AssetEditor{.dock = editor, .refresh = std::move(refresh)});
@@ -1489,7 +1500,9 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
         if (const Result<QJsonValue> made = m_commands.execute(u"behaviorTree.create", {{u"path"_s, tree}}); !made)
         {
             MEOW2_LOG_WARN(m_log, "Create behaviour tree: {}", made.error());
+            return;
         }
+        openAssetEditor(tree);
         return;
     }
     if (chosen == createSoundGroup)

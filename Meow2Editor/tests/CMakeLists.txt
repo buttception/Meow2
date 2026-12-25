@@ -4,6 +4,8 @@ meow2_add_test_suite(
     MODULE    Editor
     SOURCES
         AssetEditorsTests.cpp
+        BehaviorEditTests.cpp
+        BehaviorTreeDockTests.cpp
         CameraIconsTests.cpp
         CaptureToolsTests.cpp
         ClickSelectionTests.cpp

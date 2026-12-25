@@ -1,9 +1,11 @@
 /// @file
 /// @brief AssetCommands' behaviour tree commands (`behaviorTree.create`, `.info`, `.set`; AssetCommands.h).
+///        The small edits are in BehaviorEditCommands.cpp.
 ///        `behaviorTree.state`, about a playing character, is PlayMode's.
 
 #include "Commands/CommandSchema.h"
 #include "Editing/AssetCommands.h"
+#include "Editing/BehaviorEdit.h"
 #include "Editing/BehaviorJson.h"
 #include "Project/SceneDocument.h"
 
@@ -151,6 +153,154 @@ QJsonValue behaviorValueJson(const Ai::Value& value)
     return {};
 }
 
+QJsonArray behaviorProblemsJson(const Ai::BehaviorTree& tree)
+{
+    QJsonArray problems;
+    for (const Ai::TreeProblem& problem : Ai::checkBehaviorTree(tree))
+    {
+        problems.append(
+            QJsonObject{{u"node"_s, problem.node}, {u"message"_s, QString::fromStdString(problem.message)}});
+    }
+    return problems;
+}
+
+Result<void> AssetCommands::readBehaviorTree(const QJsonObject& parameters, Ai::BehaviorTree& tree)
+{
+    const QJsonArray keyList = parameters.value(u"keys").toArray();
+    QJsonArray nodeList = parameters.value(u"nodes").toArray();
+    if (Result<void> checked = checkFields(keyList, c_keyFields, "key"); !checked)
+    {
+        return checked;
+    }
+    if (Result<void> checked = checkFields(nodeList, c_nodeFields, "node"); !checked)
+    {
+        return checked;
+    }
+    for (QJsonValueRef entry : nodeList)
+    {
+        QJsonObject node = entry.toObject();
+        node.remove(u"treePath");
+        if (const QString reference = node.value(u"tree").toString(); !reference.isEmpty())
+        {
+            const Result<AssetId> id = assetOf(reference, {Ai::c_behaviorTreeExtension.data()});
+            if (!id)
+            {
+                return Unexpected<Error>{id.error()};
+            }
+            node.insert(u"tree", QString::fromStdString(id->uuid().toString()));
+        }
+        entry = node;
+    }
+    std::string text = "format = \"meow2.behaviortree\"\nversion = 1\n";
+    for (const auto& [name, value] : {std::pair{"root", parameters.value(u"root")},
+                                      std::pair{"key", QJsonValue{keyList}}, std::pair{"node", QJsonValue{nodeList}}})
+    {
+        if (value.isUndefined() || value.isNull())
+        {
+            continue;
+        }
+        const Result<std::string> written = tomlOf(value);
+        if (!written)
+        {
+            return Unexpected<Error>{written.error()};
+        }
+        text += std::format("{} = {}\n", name, *written);
+    }
+    Result<Ai::BehaviorTree> read = Ai::parseBehaviorTree(text, "the tree");
+    if (!read)
+    {
+        return Unexpected<Error>{read.error()};
+    }
+    if (parameters.contains(u"root"))
+    {
+        tree.root = read->root;
+    }
+    if (parameters.contains(u"keys"))
+    {
+        tree.keys = std::move(read->keys);
+    }
+    if (parameters.contains(u"nodes"))
+    {
+        tree.nodes = std::move(read->nodes);
+    }
+    return {};
+}
+
+Result<BehaviorTreeFile> AssetCommands::behaviorTreeOf(const QJsonObject& parameters)
+{
+    const Result<AssetId> id =
+        assetOf(parameters.value(u"behaviorTree").toString(), {Ai::c_behaviorTreeExtension.data()});
+    const std::optional<Assets::AssetRecord> record = id ? m_deps.assets.find(*id) : std::nullopt;
+    if (!record)
+    {
+        return id ? fail(ErrorCode::NotFound, "no such asset") : Unexpected<Error>{id.error()};
+    }
+    if (!Ai::isBehaviorTreePath(record->sourcePath))
+    {
+        return fail(ErrorCode::InvalidArgument, std::format("{} isn't a behaviour tree", record->sourcePath));
+    }
+    const Result<std::string> text = m_deps.assets.files().readText(record->sourcePath);
+    Result<Ai::BehaviorTree> tree = text ? Ai::parseBehaviorTree(*text, record->sourcePath)
+                                         : Result<Ai::BehaviorTree>{Unexpected<Error>{text.error()}};
+    if (!tree)
+    {
+        return Unexpected<Error>{tree.error()};
+    }
+    return BehaviorTreeFile{.source = record->sourcePath, .tree = std::move(*tree)};
+}
+
+Result<CommandOutcome>
+AssetCommands::changeBehaviorTree(const QJsonObject& parameters, const QString& label,
+                                  const std::function<Result<QJsonObject>(Ai::BehaviorTree&)>& change)
+{
+    const Result<BehaviorTreeFile> before = behaviorTreeOf(parameters);
+    if (!before)
+    {
+        return Unexpected<Error>{before.error()};
+    }
+    Ai::BehaviorTree after = before->tree;
+    Result<QJsonObject> result = change(after);
+    if (!result)
+    {
+        return Unexpected<Error>{result.error()};
+    }
+    result->insert(u"problems", behaviorProblemsJson(after));
+    if (after == before->tree)
+    {
+        return CommandOutcome{.result = *result};
+    }
+    const auto write = [this, source = before->source](const Ai::BehaviorTree& tree) -> Result<void>
+    {
+        Result<void> written = m_deps.assets.files().writeText(source, Ai::behaviorTreeText(tree));
+        if (written)
+        {
+            ++m_revision;
+        }
+        return written;
+    };
+    if (Result<void> written = write(after); !written)
+    {
+        return Unexpected<Error>{written.error()};
+    }
+    const auto apply = [this, write](const Ai::BehaviorTree& tree)
+    {
+        if (Result<void> written = write(tree); !written)
+        {
+            MEOW2_LOG_ERROR(m_deps.log, "Behaviour tree not written: {}", written.error());
+        }
+    };
+    const std::string& source = before->source;
+    return CommandOutcome{
+        .result = *result,
+        .undoStep = UndoStep{.label = label + u" in "_s + QString::fromStdString(source.substr(source.find('/') + 1)),
+                             .undo = [apply, old = before->tree] { apply(old); },
+                             .redo =
+                                 [apply, after]
+                             {
+                                 apply(after);
+                             }}};
+}
+
 void AssetCommands::registerBehaviorCommands()
 {
     const auto add = [this](CommandInfo info, CommandHandler handler)
@@ -175,105 +325,6 @@ void AssetCommands::registerBehaviorCommands()
         u"(tree: another tree's asset ID or path). In arguments and value, \"$name\" is a key's value."_s);
     nodes.insert(u"items", QJsonObject{{u"type"_s, u"object"_s}});
 
-    // Reads the fields given into a tree, through the file's parser.
-    const auto readTree = [this](const QJsonObject& parameters, Ai::BehaviorTree& tree) -> Result<void>
-    {
-        const QJsonArray keyList = parameters.value(u"keys").toArray();
-        QJsonArray nodeList = parameters.value(u"nodes").toArray();
-        if (Result<void> checked = checkFields(keyList, c_keyFields, "key"); !checked)
-        {
-            return checked;
-        }
-        if (Result<void> checked = checkFields(nodeList, c_nodeFields, "node"); !checked)
-        {
-            return checked;
-        }
-        for (QJsonValueRef entry : nodeList)
-        {
-            QJsonObject node = entry.toObject();
-            node.remove(u"treePath");
-            if (const QString reference = node.value(u"tree").toString(); !reference.isEmpty())
-            {
-                const Result<AssetId> id = assetOf(reference, {Ai::c_behaviorTreeExtension.data()});
-                if (!id)
-                {
-                    return Unexpected<Error>{id.error()};
-                }
-                node.insert(u"tree", QString::fromStdString(id->uuid().toString()));
-            }
-            entry = node;
-        }
-        std::string text = "format = \"meow2.behaviortree\"\nversion = 1\n";
-        for (const auto& [name, value] :
-             {std::pair{"root", parameters.value(u"root")}, std::pair{"key", QJsonValue{keyList}},
-              std::pair{"node", QJsonValue{nodeList}}})
-        {
-            if (value.isUndefined() || value.isNull())
-            {
-                continue;
-            }
-            const Result<std::string> written = tomlOf(value);
-            if (!written)
-            {
-                return Unexpected<Error>{written.error()};
-            }
-            text += std::format("{} = {}\n", name, *written);
-        }
-        Result<Ai::BehaviorTree> read = Ai::parseBehaviorTree(text, "the tree");
-        if (!read)
-        {
-            return Unexpected<Error>{read.error()};
-        }
-        if (parameters.contains(u"root"))
-        {
-            tree.root = read->root;
-        }
-        if (parameters.contains(u"keys"))
-        {
-            tree.keys = std::move(read->keys);
-        }
-        if (parameters.contains(u"nodes"))
-        {
-            tree.nodes = std::move(read->nodes);
-        }
-        return {};
-    };
-
-    const auto problemsJson = [](const Ai::BehaviorTree& tree)
-    {
-        QJsonArray problems;
-        for (const Ai::TreeProblem& problem : Ai::checkBehaviorTree(tree))
-        {
-            problems.append(
-                QJsonObject{{u"node"_s, problem.node}, {u"message"_s, QString::fromStdString(problem.message)}});
-        }
-        return problems;
-    };
-
-    // The tree a command names, as its file is now.
-    const auto treeOf = [this](const QJsonObject& parameters) -> Result<std::pair<std::string, Ai::BehaviorTree>>
-    {
-        const Result<AssetId> id =
-            assetOf(parameters.value(u"behaviorTree").toString(), {Ai::c_behaviorTreeExtension.data()});
-        const std::optional<Assets::AssetRecord> record = id ? m_deps.assets.find(*id) : std::nullopt;
-        if (!record)
-        {
-            return id ? fail(ErrorCode::NotFound, "no such asset") : Unexpected<Error>{id.error()};
-        }
-        if (!Ai::isBehaviorTreePath(record->sourcePath))
-        {
-            return fail(ErrorCode::InvalidArgument, std::format("{} isn't a behaviour tree", record->sourcePath));
-        }
-        const Result<std::string> text = m_deps.assets.files().readText(record->sourcePath);
-        Result<Ai::BehaviorTree> tree = text ? Ai::parseBehaviorTree(*text, record->sourcePath)
-                                             : Result<Ai::BehaviorTree>{Unexpected<Error>{text.error()}};
-        if (!tree)
-        {
-            return Unexpected<Error>{tree.error()};
-        }
-        return std::pair{record->sourcePath, std::move(*tree)};
-    };
-
     add({.name = u"behaviorTree.create"_s,
          .description =
              u"Creates a behaviour tree (.m2tree): how a character decides what to do. Give it to an entity's "
@@ -289,7 +340,7 @@ void AssetCommands::registerBehaviorCommands()
               {.name = u"root"_s, .schema = root},
               {.name = u"keys"_s, .schema = keys},
               {.name = u"nodes"_s, .schema = nodes}})},
-        [this, readTree, problemsJson](const QJsonObject& parameters) -> Result<CommandOutcome>
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
             const QString path = parameters.value(u"path").toString();
             Result<std::string> source = m_deps.document.virtualPath(path, {Ai::c_behaviorTreeExtension.data()});
@@ -302,7 +353,7 @@ void AssetCommands::registerBehaviorCommands()
                 return fail(ErrorCode::AlreadyExists, std::format("'{}' exists already", path.toStdString()));
             }
             Ai::BehaviorTree tree{.root = 1, .nodes = {{.id = 1, .kind = Ai::NodeKind::Selector}}};
-            if (Result<void> read = readTree(parameters, tree); !read)
+            if (Result<void> read = readBehaviorTree(parameters, tree); !read)
             {
                 return Unexpected<Error>{read.error()};
             }
@@ -319,22 +370,31 @@ void AssetCommands::registerBehaviorCommands()
             MEOW2_LOG_INFO(m_deps.log, "Created {}", *source);
             return CommandOutcome{.result = QJsonObject{{u"id"_s, QString::fromStdString(id->uuid().toString())},
                                                         {u"path"_s, path},
-                                                        {u"problems"_s, problemsJson(tree)}}};
+                                                        {u"problems"_s, behaviorProblemsJson(tree)}}};
         });
 
     add({.name = u"behaviorTree.info"_s,
          .description = u"A behaviour tree: its root, keys and nodes as behaviorTree.set takes them, and `problems`: "
-                        u"what keeps it from running, by node (0: the whole tree)."_s,
+                        u"what keeps it from running, by node (0: the whole tree). `positions`: where the graph shows "
+                        u"each node, by ID (its top left corner; y down), also those that have no position."_s,
          .kind = CommandKind::Query,
          .parameters = objectSchema({{.name = u"behaviorTree"_s, .schema = which, .required = true}})},
-        [this, treeOf, problemsJson](const QJsonObject& parameters) -> Result<CommandOutcome>
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
-            const Result<std::pair<std::string, Ai::BehaviorTree>> found = treeOf(parameters);
+            const Result<BehaviorTreeFile> found = behaviorTreeOf(parameters);
             if (!found)
             {
                 return Unexpected<Error>{found.error()};
             }
-            const Ai::BehaviorTree& tree = found->second;
+            const Ai::BehaviorTree& tree = found->tree;
+            Ai::BehaviorTree placed = tree;
+            placeBehaviorNodes(placed);
+            QJsonObject positions;
+            for (const Ai::BehaviorNode& node : placed.nodes)
+            {
+                positions.insert(QString::number(node.id), QJsonArray{static_cast<double>(node.position[0]),
+                                                                      static_cast<double>(node.position[1])});
+            }
             QJsonArray keyList;
             for (const Ai::BlackboardKey& key : tree.keys)
             {
@@ -352,74 +412,40 @@ void AssetCommands::registerBehaviorCommands()
             {
                 nodeList.append(behaviorNodeJson(node, node.tree.isValid() ? projectPathOf(node.tree) : QString{}));
             }
-            const Result<AssetId> id = m_deps.assets.importSource(found->first);
+            const Result<AssetId> id = m_deps.assets.importSource(found->source);
             return CommandOutcome{
                 .result = QJsonObject{{u"id"_s, id ? QString::fromStdString(id->uuid().toString()) : QString{}},
                                       {u"path"_s, id ? projectPathOf(*id) : QString{}},
                                       {u"root"_s, tree.root},
                                       {u"keys"_s, keyList},
                                       {u"nodes"_s, nodeList},
-                                      {u"problems"_s, problemsJson(tree)}}};
+                                      {u"positions"_s, positions},
+                                      {u"problems"_s, behaviorProblemsJson(tree)}}};
         });
 
     add({.name = u"behaviorTree.set"_s,
          .description =
              u"Changes a behaviour tree: only what's given (keys and nodes replace the whole list; read them "
-             u"with behaviorTree.info first). A tree that can't run yet is saved too: `problems` says why. "
+             u"with behaviorTree.info first). For one node or key use the smaller commands (addNode, setNode, connect, "
+             u"setKey, ...). A tree that can't run yet is saved too: `problems` says why. "
              u"A playing scene uses the change at once. Undoable."_s,
          .parameters = objectSchema({{.name = u"behaviorTree"_s, .schema = which, .required = true},
                                      {.name = u"root"_s, .schema = root},
                                      {.name = u"keys"_s, .schema = keys},
                                      {.name = u"nodes"_s, .schema = nodes}})},
-        [this, readTree, treeOf, problemsJson](const QJsonObject& parameters) -> Result<CommandOutcome>
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
-            const Result<std::pair<std::string, Ai::BehaviorTree>> before = treeOf(parameters);
-            if (!before)
-            {
-                return Unexpected<Error>{before.error()};
-            }
-            Ai::BehaviorTree after = before->second;
-            if (Result<void> read = readTree(parameters, after); !read)
-            {
-                return Unexpected<Error>{read.error()};
-            }
-            const QJsonObject result{{u"problems"_s, problemsJson(after)}};
-            if (after == before->second)
-            {
-                return CommandOutcome{.result = result};
-            }
-            const auto write = [this, source = before->first](const Ai::BehaviorTree& tree) -> Result<void>
-            {
-                Result<void> written = m_deps.assets.files().writeText(source, Ai::behaviorTreeText(tree));
-                if (written)
-                {
-                    ++m_revision;
-                }
-                return written;
-            };
-            if (Result<void> written = write(after); !written)
-            {
-                return Unexpected<Error>{written.error()};
-            }
-            const auto apply = [this, write](const Ai::BehaviorTree& tree)
-            {
-                if (Result<void> written = write(tree); !written)
-                {
-                    MEOW2_LOG_ERROR(m_deps.log, "Behaviour tree not written: {}", written.error());
-                }
-            };
-            const std::string& source = before->first;
-            return CommandOutcome{.result = result,
-                                  .undoStep =
-                                      UndoStep{.label = u"Change behaviour tree "_s +
-                                                        QString::fromStdString(source.substr(source.find('/') + 1)),
-                                               .undo = [apply, old = before->second] { apply(old); },
-                                               .redo =
-                                                   [apply, after]
-                                               {
-                                                   apply(after);
-                                               }}};
+            return changeBehaviorTree(parameters, u"Change the behaviour tree"_s,
+                                      [&](Ai::BehaviorTree& tree) -> Result<QJsonObject>
+                                      {
+                                          if (Result<void> read = readBehaviorTree(parameters, tree); !read)
+                                          {
+                                              return Unexpected<Error>{read.error()};
+                                          }
+                                          return QJsonObject{};
+                                      });
         });
+    registerBehaviorEditCommands();
 }
 
 QJsonObject behaviorNodeJson(const Ai::BehaviorNode& node, const QString& treePath)
