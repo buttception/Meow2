@@ -795,7 +795,9 @@ void PhysicsScene2D::buildCharacters(std::vector<std::string>& warnings)
                 made.error().message));
             continue;
         }
-        m_characters.push_back(Character{.entity = entity, .id = *made});
+        const auto* local = registry.try_get<Scene::LocalTransform>(entity);
+        m_characters.push_back(Character{
+            .entity = entity, .id = *made, .placed = local != nullptr ? local->value.position : Math::Vec3{}});
     }
 }
 
@@ -810,8 +812,21 @@ void PhysicsScene2D::stepCharacters(float seconds)
             continue;
         }
         const CharacterController2D& controller = registry.get<CharacterController2D>(character.entity);
+        // Someone else moved the entity since the last step (a script's setPosition, the Inspector): a teleport. The
+        // local position is compared, so a character under a moving parent isn't dragged along through walls.
+        const auto* local = registry.try_get<Scene::LocalTransform>(character.entity);
+        if (local != nullptr &&
+            (local->value.position.x != character.placed.x || local->value.position.y != character.placed.y))
+        {
+            if (const std::optional<Pose> moved = poseOf(m_deps.scene, character.entity))
+            {
+                m_deps.world.setCharacterPosition(character.id, moved->position);
+                character.fallSpeed = 0.0F;
+            }
+        }
         const GroundState ground = m_deps.world.characterGround(character.id);
-        float walk = controller.moveSpeed * std::clamp(character.move, -1.0F, 1.0F);
+        float walk =
+            character.steered ? character.move : controller.moveSpeed * std::clamp(character.move, -1.0F, 1.0F);
         // Falling and jumping: gravity is ours to add (characters aren't simulated). On the ground it stops falling
         // and rides along with what it stands on (a lift carries it up too).
         if (ground == GroundState::OnGround)
@@ -834,6 +849,10 @@ void PhysicsScene2D::stepCharacters(float seconds)
         }
         const std::optional<Pose> pose = poseOf(m_deps.scene, character.entity);
         writeBack(character.entity, m_deps.world.characterPosition(character.id), pose ? pose->angle : 0.0F);
+        if (local != nullptr)
+        {
+            character.placed = registry.get<Scene::LocalTransform>(character.entity).value.position;
+        }
     }
 }
 
@@ -850,8 +869,26 @@ void PhysicsScene2D::setCharacterInput(entt::entity entity, float move, bool jum
         if (character.entity == entity)
         {
             character.move = move;
+            character.steered = false;
             character.jump = character.jump || jump; // a press waits for the next step
         }
+    }
+}
+
+void PhysicsScene2D::setCharacterVelocity(entt::entity entity, float velocity)
+{
+    if (const auto found = std::ranges::find(m_characters, entity, &Character::entity); found != m_characters.end())
+    {
+        found->move = velocity;
+        found->steered = true;
+    }
+}
+
+void PhysicsScene2D::jumpCharacter(entt::entity entity)
+{
+    if (const auto found = std::ranges::find(m_characters, entity, &Character::entity); found != m_characters.end())
+    {
+        found->jump = true;
     }
 }
 } // namespace Meow2::Physics2D

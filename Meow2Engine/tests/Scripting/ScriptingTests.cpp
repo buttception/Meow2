@@ -1038,6 +1038,107 @@ return Pusher
     EXPECT_EQ(nameOf(ball), std::format("{:.1f},{:.1f},{:.1f}", velocity.x, velocity.y, velocity.z));
 }
 
+// #325 T18: a script walks a CharacterController: a wall stops it, velocity() tells, it jumps, and setPosition
+//           teleports it; on an entity without a controller that's an error.
+TEST_F(LuaPhysicsTest, WalksCharacters)
+{
+    const AssetId steer = addScript("Scripts/Steer.lua", R"(
+local Steer = { steps = 0 }
+function Steer:onFixedUpdate()
+    self.steps = self.steps + 1
+    self.entity:walk(4, 0)
+    if self.steps == 100 then self.entity:jump() end
+    if self.steps == 200 then self.entity:setPosition(5, 0, 0) end
+end
+function Steer:onUpdate()
+    self.entity:setName(string.format("%.1f %s", math.abs(self.entity:velocity()[1]), self.entity:isOnGround()))
+end
+return Steer
+)");
+    const AssetId ghost =
+        addScript("Scripts/Ghost.lua", "return { onStart = function(self) self.entity:walk(1, 0) end }");
+    const entt::entity walker = makeAt("Walker", {}, {steer});
+    m_scene.registry().emplace<Physics::CharacterController>(walker, Physics::CharacterController{.moveSpeed = 1.0F});
+    const entt::entity floor = makeAt("Floor", {0.0F, -0.5F, 0.0F});
+    m_scene.registry().emplace<Physics::Collider>(floor, Physics::Collider{.size = {40.0F, 1.0F, 40.0F}});
+    const entt::entity wall = makeAt("Wall", {3.0F, 1.0F, 0.0F});
+    m_scene.registry().emplace<Physics::Collider>(wall, Physics::Collider{.size = {0.5F, 4.0F, 10.0F}});
+    makeAt("Ghost", {}, {ghost});
+    startPhysics();
+
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_EQ(report.size(), 1U);
+    EXPECT_NE(report[0].find("is no character"), std::string::npos) << report[0];
+    const auto position = [this, walker]
+    {
+        return m_scene.registry().get<Scene::LocalTransform>(walker).value.position;
+    };
+
+    // 4 m/s, past its move speed of 1: at the wall within a second, and held there.
+    play(*scene, 30);
+    EXPECT_NEAR(position().x, 2.0F, 0.2F);
+    play(*scene, 60);
+    EXPECT_NEAR(position().x, 2.45F, 0.1F) << "a radius from the wall's face at 2.75";
+    EXPECT_NEAR(position().y, 0.0F, 0.05F);
+    EXPECT_EQ(nameOf(walker), "0.0 true") << "what it really moved at, not what was asked";
+    EXPECT_NEAR(m_scene.registry().get<Scene::LocalTransform>(walker).value.rotation.w, 1.0F, 1e-4F)
+        << "the script turns it, not the controller";
+
+    // The script jumps at step 100, and at step 200 puts it on the wall's other side, where it walks on.
+    play(*scene, 25);
+    EXPECT_GT(position().y, 0.6F);
+    EXPECT_TRUE(nameOf(walker).ends_with("false")) << nameOf(walker);
+    play(*scene, 85 + 30);
+    EXPECT_NEAR(position().x, 5.0F + 4.0F * 31.0F / 60.0F, 0.2F) << "teleported by setPosition";
+    EXPECT_NEAR(position().y, 0.0F, 0.05F);
+    EXPECT_EQ(scene->errors().size(), 1U) << "only the one that is no character";
+}
+
+// #325 T18: the same for a CharacterController2D, which walks along x.
+TEST_F(LuaPhysicsTest, WalksCharacters2D)
+{
+    if (!Physics2D::physicsAvailable())
+    {
+        GTEST_SKIP() << "this build has no 2D physics";
+    }
+    const AssetId steer = addScript("Scripts/Steer.lua", R"(
+local Steer = { steps = 0 }
+function Steer:onFixedUpdate()
+    self.steps = self.steps + 1
+    self.entity:walk(4)
+    if self.steps == 100 then self.entity:jump() end
+    if self.steps == 200 then self.entity:setPosition(5, 0, 0) end
+end
+function Steer:onUpdate()
+    self.entity:setName(string.format("%.1f %s", math.abs(self.entity:velocity()[1]), self.entity:isOnGround()))
+end
+return Steer
+)");
+    const entt::entity walker = makeAt("Walker", {}, {steer});
+    m_scene.registry().emplace<Physics2D::CharacterController2D>(walker);
+    const entt::entity floor = makeAt("Floor", {0.0F, -0.5F, 0.0F});
+    m_scene.registry().emplace<Physics2D::Collider2D>(floor, Physics2D::Collider2D{.width = 40.0F, .height = 1.0F});
+    const entt::entity wall = makeAt("Wall", {3.0F, 2.0F, 0.0F});
+    m_scene.registry().emplace<Physics2D::Collider2D>(wall, Physics2D::Collider2D{.width = 0.5F, .height = 8.0F});
+    startPhysics();
+    std::unique_ptr<ScriptScene> scene = scripts();
+    EXPECT_TRUE(scene->build().empty());
+    const auto position = [this, walker]
+    {
+        return m_scene.registry().get<Scene::LocalTransform>(walker).value.position;
+    };
+    play(*scene, 90);
+    EXPECT_GT(position().x, 2.0F);
+    EXPECT_LT(position().x, 2.75F) << "the wall holds it";
+    EXPECT_TRUE(nameOf(walker).ends_with("true")) << nameOf(walker);
+    play(*scene, 25);
+    EXPECT_GT(position().y, 0.6F) << "jumped";
+    play(*scene, 85 + 30);
+    EXPECT_NEAR(position().x, 5.0F + 4.0F * 31.0F / 60.0F, 0.2F) << "teleported, and walks on";
+    EXPECT_TRUE(scene->errors().empty());
+}
+
 // #278 T9: physics.raycast finds the first body (with point, normal and distance; `ignore` skips one; nothing hit is
 //          nil) and physics.overlapSphere the entities around a point.
 TEST_F(LuaPhysicsTest, QueriesFindEntities)
@@ -1640,6 +1741,64 @@ TEST_F(ScriptTest, CSharpWithoutLibrary)
     EXPECT_NE(report[0].find("Scripts/Thing.cs: this app runs no C# scripts"), std::string::npos) << report[0];
     EXPECT_EQ(scene->instanceCount(), 0U) << "a script that doesn't load makes no instances";
     EXPECT_FALSE(describeScript({.path = "Scripts/Thing.cs", .text = ""}, {}));
+}
+
+// #325 T18: WalksCharacters in C#.
+TEST_F(CSharpPhysicsTest, WalksCharacters)
+{
+    const AssetId steer = addScript("Scripts/Steer.cs", R"(
+public class Steer : Script
+{
+    int steps = 0;
+    public void OnFixedUpdate()
+    {
+        steps++;
+        Entity.Walk(4, 0);
+        if (steps == 100) Entity.Jump();
+        if (steps == 200) Entity.SetPosition(5, 0, 0);
+    }
+    public void OnUpdate() => Entity.SetName(FormattableString.Invariant(
+        $"{Math.Abs(Entity.Velocity()[0]):0.0} {(Entity.IsOnGround() ? "true" : "false")}"));
+}
+)");
+    const AssetId ghost =
+        addScript("Scripts/Ghost.cs", "public class Ghost : Script { public void OnStart() => Entity.Walk(1, 0); }");
+    const entt::entity walker = makeAt("Walker", {}, {steer});
+    m_scene.registry().emplace<Physics::CharacterController>(walker, Physics::CharacterController{.moveSpeed = 1.0F});
+    const entt::entity floor = makeAt("Floor", {0.0F, -0.5F, 0.0F});
+    m_scene.registry().emplace<Physics::Collider>(floor, Physics::Collider{.size = {40.0F, 1.0F, 40.0F}});
+    const entt::entity wall = makeAt("Wall", {3.0F, 1.0F, 0.0F});
+    m_scene.registry().emplace<Physics::Collider>(wall, Physics::Collider{.size = {0.5F, 4.0F, 10.0F}});
+    makeAt("Ghost", {}, {ghost});
+    startPhysics();
+
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_EQ(report.size(), 1U);
+    EXPECT_NE(report[0].find("is no character"), std::string::npos) << report[0];
+    const auto position = [this, walker]
+    {
+        return m_scene.registry().get<Scene::LocalTransform>(walker).value.position;
+    };
+
+    // 4 m/s, past its move speed of 1: at the wall within a second, and held there.
+    play(*scene, 30);
+    EXPECT_NEAR(position().x, 2.0F, 0.2F);
+    play(*scene, 60);
+    EXPECT_NEAR(position().x, 2.45F, 0.1F) << "a radius from the wall's face at 2.75";
+    EXPECT_NEAR(position().y, 0.0F, 0.05F);
+    EXPECT_EQ(nameOf(walker), "0.0 true") << "what it really moved at, not what was asked";
+    EXPECT_NEAR(m_scene.registry().get<Scene::LocalTransform>(walker).value.rotation.w, 1.0F, 1e-4F)
+        << "the script turns it, not the controller";
+
+    // The script jumps at step 100, and at step 200 puts it on the wall's other side, where it walks on.
+    play(*scene, 25);
+    EXPECT_GT(position().y, 0.6F);
+    EXPECT_TRUE(nameOf(walker).ends_with("false")) << nameOf(walker);
+    play(*scene, 85 + 30);
+    EXPECT_NEAR(position().x, 5.0F + 4.0F * 31.0F / 60.0F, 0.2F) << "teleported by setPosition";
+    EXPECT_NEAR(position().y, 0.0F, 0.05F);
+    EXPECT_EQ(scene->errors().size(), 1U) << "only the one that is no character";
 }
 
 // #280 T10: forces and velocities from C#, and contact and sensor callbacks on both entities (a ball falls through a

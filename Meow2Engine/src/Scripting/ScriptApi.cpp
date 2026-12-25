@@ -970,9 +970,107 @@ Result<ScriptValue> entitySetVelocity(ApiContext& context, Arguments arguments)
     return changeBody(context, arguments, BodyChange::Velocity);
 }
 
+/// @brief The character an entity's controller made: one of the 3D world's, or one of the 2D world's. Plain data.
+struct EntityCharacter
+{
+    std::optional<Physics::CharacterId> character{};     ///< In the 3D world, or
+    std::optional<Physics2D::CharacterId> character2D{}; ///< in the 2D one.
+};
+
+/// @brief The character of an entity with a CharacterController or CharacterController2D, 3D first.
+Result<EntityCharacter> characterOf(const ApiContext& context, entt::entity entity)
+{
+    const ScriptPhysics& physics = context.physics;
+    if (physics.scene != nullptr && physics.world != nullptr)
+    {
+        if (const std::optional<Physics::CharacterId> character = physics.scene->characterOf(entity))
+        {
+            return EntityCharacter{.character = *character, .character2D = std::nullopt};
+        }
+    }
+    if (physics.scene2D != nullptr && physics.world2D != nullptr)
+    {
+        if (const std::optional<Physics2D::CharacterId> character = physics.scene2D->characterOf(entity))
+        {
+            return EntityCharacter{.character = std::nullopt, .character2D = *character};
+        }
+    }
+    return fail(
+        ErrorCode::InvalidArgument,
+        "the entity is no character (it needs a CharacterController or CharacterController2D when Play starts)");
+}
+
+Result<ScriptValue> entityWalk(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const Result<EntityCharacter> found = characterOf(context, entity);
+    if (!found)
+    {
+        return Unexpected<Error>{found.error()};
+    }
+    const auto x = static_cast<float>(std::get<double>(arguments[1]));
+    const auto z =
+        static_cast<float>(std::holds_alternative<double>(arguments[2]) ? std::get<double>(arguments[2]) : 0.0);
+    if (!std::isfinite(x) || !std::isfinite(z))
+    {
+        return fail(ErrorCode::InvalidArgument, "x and z must be finite");
+    }
+    if (found->character)
+    {
+        context.physics.scene->setCharacterVelocity(entity, {x, 0.0F, z});
+    }
+    else
+    {
+        context.physics.scene2D->setCharacterVelocity(entity, x);
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entityJump(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const Result<EntityCharacter> found = characterOf(context, entity);
+    if (!found)
+    {
+        return Unexpected<Error>{found.error()};
+    }
+    if (found->character)
+    {
+        context.physics.scene->jumpCharacter(entity);
+    }
+    else
+    {
+        context.physics.scene2D->jumpCharacter(entity);
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entityIsOnGround(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const Result<EntityCharacter> found = characterOf(context, entity);
+    if (!found)
+    {
+        return Unexpected<Error>{found.error()};
+    }
+    return found->character
+               ? context.physics.world->characterGround(*found->character) == Physics::GroundState::OnGround
+               : context.physics.world2D->characterGround(*found->character2D) == Physics2D::GroundState::OnGround;
+}
+
 Result<ScriptValue> entityVelocity(ApiContext& context, Arguments arguments)
 {
     MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    // A character's: what it really moved at, so one held by a wall reads as standing still.
+    if (const Result<EntityCharacter> walker = characterOf(context, entity))
+    {
+        if (walker->character)
+        {
+            return numbersOf(context.physics.world->characterVelocity(*walker->character));
+        }
+        const Math::Vec2 planar = context.physics.world2D->characterVelocity(*walker->character2D);
+        return numbersOf({planar.x, planar.y, 0.0F});
+    }
     Result<EntityBody> found = bodyOf(context, entity);
     if (!found)
     {
@@ -1996,7 +2094,12 @@ std::span<const ApiFunction> scriptApi()
          {c_self, {"x", Number}, {"y", Number}, {"z", Number, true}},
          Nil,
          entityAddImpulse},
-        {"entity", "velocity", "Its body's velocity in m/s: {x, y, z}.", {c_self}, Numbers, entityVelocity},
+        {"entity",
+         "velocity",
+         "Its body's or character's velocity in m/s: {x, y, z}.",
+         {c_self},
+         Numbers,
+         entityVelocity},
         {"entity",
          "playSound",
          "Plays its AudioSource (from the start, if it was playing), reaching its volume after `fadeIn` seconds "
@@ -2111,6 +2214,26 @@ std::span<const ApiFunction> scriptApi()
          {c_self, {"options", Strings}},
          Nil,
          entitySetOptions},
+        {"entity",
+         "walk",
+         "Walks its CharacterController at a velocity in m/s along the ground, until called again: it's stopped by "
+         "walls, climbs steps and falls. Turning the entity is up to the script. A CharacterController2D walks along "
+         "x.",
+         {c_self, {"x", Number}, {"z", Number, true}},
+         Nil,
+         entityWalk},
+        {"entity",
+         "jump",
+         "Makes its CharacterController (or CharacterController2D) jump, if it stands on the ground.",
+         {c_self},
+         Nil,
+         entityJump},
+        {"entity",
+         "isOnGround",
+         "Whether its CharacterController (or CharacterController2D) stands on something.",
+         {c_self},
+         Bool,
+         entityIsOnGround},
         {"entity",
          "setVelocity",
          "Sets its body's velocity in m/s.",

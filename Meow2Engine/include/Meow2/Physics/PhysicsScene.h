@@ -134,6 +134,17 @@ public:
     /// @param jump   Jump at the next step if standing on the ground.
     void setCharacterInput(entt::entity entity, Math::Vec3 move, bool jump);
 
+    /// @brief Walks a character at a velocity, for code that steers it (scripts, AI). Held until changed; replaces
+    ///        setCharacterInput()'s walk, and is replaced by it. Unlike with it, the character isn't turned: the caller
+    ///        turns its entity.
+    /// @param entity   The CharacterController's entity; others are ignored.
+    /// @param velocity World space, m/s, on the ground (Y is ignored); not limited by its move speed.
+    void setCharacterVelocity(entt::entity entity, Math::Vec3 velocity);
+
+    /// @brief Makes a character jump in the next step, if it stands on the ground then.
+    /// @param entity The CharacterController's entity; others are ignored.
+    void jumpCharacter(entt::entity entity);
+
 private:
     /// @brief One body and the entity it moves. Plain data.
     struct Body
@@ -148,7 +159,9 @@ private:
     {
         entt::entity entity = entt::null; ///< The CharacterController's entity.
         CharacterId id{};                 ///< In the world.
-        Math::Vec3 move{};                ///< setCharacterInput()'s direction.
+        Math::Vec3 move{};                ///< setCharacterInput()'s direction, or setCharacterVelocity()'s velocity.
+        bool steered = false;             ///< `move` is a velocity, and its facing is the caller's.
+        Math::Vec3 placed{};              ///< Its entity's local position as last written: another one is a teleport.
         bool jump = false;                ///< A jump asked for and not yet made.
         float fallSpeed = 0.0F;           ///< Its vertical speed (gravity is ours to add), m/s, up positive.
     };

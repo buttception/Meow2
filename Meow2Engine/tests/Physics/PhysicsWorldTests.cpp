@@ -473,6 +473,7 @@ TEST_F(PhysicsWorldTest, CharacterWalksAndClimbs)
     EXPECT_NEAR(highest, 0.25F, 0.05F) << "up the step";
     const Math::WorldPosition at = m_world->characterPosition(*character);
     EXPECT_NEAR(at.x, 6.0F - 0.3F, 0.1F) << "stopped by the wall, its radius away";
+    EXPECT_NEAR(m_world->characterVelocity(*character).x, 0.0F, 0.05F) << "held by it, whatever was asked for";
     EXPECT_NEAR(at.y, 0.0F, 0.05F) << "back down on the floor past the step";
     EXPECT_EQ(m_world->characterGround(*character), GroundState::OnGround);
 
