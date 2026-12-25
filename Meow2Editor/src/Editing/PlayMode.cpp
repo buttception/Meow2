@@ -5,6 +5,7 @@
 
 #include "Commands/CommandSchema.h"
 #include "Editing/BehaviorJson.h"
+#include "Editing/NavigationCommands.h"
 
 #include <Meow2/Ai/AiComponents.h>
 #include <Meow2/Ai/BehaviorRunner.h>
@@ -99,6 +100,10 @@ Result<void> PlayMode::start()
     }
     m_snapshot = std::move(*snapshot);
     m_session = std::move(*session);
+    if (m_deps.navigation != nullptr)
+    {
+        m_deps.navigation->setSession(&m_session->navigation());
+    }
     m_warnings = m_session->warnings();
     m_seconds = 0.0;
     m_deps.history.setPaused(true);
@@ -113,6 +118,10 @@ Result<void> PlayMode::stop()
     }
     m_seconds = m_session->seconds();
     // The scripts' onDestroy runs on the played scene, then the bodies (which point into it) go, before it's replaced.
+    if (m_deps.navigation != nullptr)
+    {
+        m_deps.navigation->setSession(nullptr);
+    }
     m_session.reset();
     m_deps.history.setPaused(false);
     if (Result<void> restored = m_deps.world.restore(m_snapshot); !restored)

@@ -42,6 +42,11 @@ namespace Meow2::Ai
 class AiScene;
 } // namespace Meow2::Ai
 
+namespace Meow2::Navigation
+{
+class NavigationScene;
+} // namespace Meow2::Navigation
+
 namespace Meow2::Animation
 {
 class AnimationLibrary;
@@ -171,19 +176,20 @@ struct ScriptAnimation
 ///        ScriptScene before each call into a script. Plain data (references).
 struct ApiContext
 {
-    Scene::Scene& scene;                        ///< The entities scripts see.
-    Scene::TransformHierarchy& transforms;      ///< Told about transforms scripts change.
-    const Scene::ComponentRegistry& components; ///< Components and fields by name.
-    Log::Logger& log;                           ///< Where `log.*` and errors go.
-    const Input::InputSystem* input = nullptr;  ///< Keys and mouse buttons; null: nothing is ever down.
-    ScriptPhase phase = ScriptPhase::Start;     ///< The function running.
-    float delta = 0.0F;                         ///< This step's seconds (fixed or frame).
-    double seconds = 0.0;                       ///< Seconds played so far.
-    std::string_view script{};                  ///< The running script's path, for log lines.
-    ScriptPhysics physics{};                    ///< What `physics.*` and the body functions use.
-    ScriptAudio audio{};                        ///< What `audio.*` and the sound functions use.
-    ScriptAnimation animation{};                ///< What the animation functions use.
-    Ai::AiScene* ai = nullptr;                  ///< What the behaviour tree functions use; null: they fail.
+    Scene::Scene& scene;                               ///< The entities scripts see.
+    Scene::TransformHierarchy& transforms;             ///< Told about transforms scripts change.
+    const Scene::ComponentRegistry& components;        ///< Components and fields by name.
+    Log::Logger& log;                                  ///< Where `log.*` and errors go.
+    const Input::InputSystem* input = nullptr;         ///< Keys and mouse buttons; null: nothing is ever down.
+    ScriptPhase phase = ScriptPhase::Start;            ///< The function running.
+    float delta = 0.0F;                                ///< This step's seconds (fixed or frame).
+    double seconds = 0.0;                              ///< Seconds played so far.
+    std::string_view script{};                         ///< The running script's path, for log lines.
+    ScriptPhysics physics{};                           ///< What `physics.*` and the body functions use.
+    ScriptAudio audio{};                               ///< What `audio.*` and the sound functions use.
+    ScriptAnimation animation{};                       ///< What the animation functions use.
+    Ai::AiScene* ai = nullptr;                         ///< What the behaviour tree functions use; null: they fail.
+    Navigation::NavigationScene* navigation = nullptr; ///< What the navigation functions use; null: they fail.
 };
 
 /// @brief One parameter of an API function. Plain data.
@@ -204,10 +210,10 @@ using ApiCall = Result<ScriptValue> (*)(ApiContext& context, std::span<const Scr
 /// a function added here reaches every language without touching its bindings.
 struct ApiFunction
 {
-    std::string_view module;      ///< "entity", "scene", "input", "time", "log", "physics", "physics2d" or "audio".
-    std::string_view name;        ///< Its name (camelCase).
-    std::string_view description; ///< What it does, for documentation and generated bindings.
-    std::vector<ApiParam> params; ///< What it takes, in order.
+    std::string_view module;           ///< "entity", "scene", "physics", "navigation", ….
+    std::string_view name;             ///< Its name (camelCase).
+    std::string_view description;      ///< What it does, for documentation and generated bindings.
+    std::vector<ApiParam> params;      ///< What it takes, in order.
     ValueKind result = ValueKind::Nil; ///< What it returns.
     ApiCall call = nullptr;            ///< The code.
 };

@@ -13,6 +13,9 @@
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Game/GameSession.h>
 #include <Meow2/Game/GameWorld.h>
+#include <Meow2/Navigation/NavigationComponents.h>
+#include <Meow2/Navigation/NavigationScene.h>
+#include <Meow2/Navigation/NavMesh.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics2D/PhysicsLibrary2D.h>
@@ -26,6 +29,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -63,6 +68,7 @@ return Counter
         Meow2::Physics::registerPhysicsComponents(m_components);
         Meow2::Scripting::registerScriptComponents(m_components);
         Meow2::Ai::registerAiComponents(m_components);
+        Meow2::Navigation::registerNavigationComponents(m_components);
         Meow2::Animation::registerAnimationComponents(m_components);
     }
 
@@ -382,6 +388,153 @@ function Guard:patrolStop(result) self:say("stop:" .. result) end
 function Guard:chase(dt) self:say("chase") end
 return Guard
 )";
+
+/// @brief GameSession with a guard behind a wall, whose one action walks it to the other side.
+class GameNavigationTest : public GameSessionTest
+{
+protected:
+    /// @brief Plays the scene with the script until the guard says it's there, and checks its way.
+    void check(Meow2::Scripting::ScriptLanguage language, const std::string& script)
+    {
+        if (!Meow2::Scripting::scriptLanguageAvailable(language) || !Meow2::Navigation::navigationAvailable())
+        {
+            GTEST_SKIP() << "built without the language or navigation";
+        }
+        const bool lua = language == Meow2::Scripting::ScriptLanguage::Lua;
+        const std::string name = lua ? "Walker.lua" : "Walker.cs";
+        const AssetId scriptId = m_ids.next<Meow2::IdKind::Asset>();
+        const AssetId treeId = m_ids.next<Meow2::IdKind::Asset>();
+        write(m_root / "Assets/Scripts" / name, script);
+        write(m_root / "Assets/Scripts" / (name + ".meta"), std::format("id = \"{}\"\n", scriptId.uuid()));
+        write(m_root / "Assets/Walk.m2tree", R"(format = "meow2.behaviortree"
+version = 1
+root = 1
+
+[[node]]
+id = 1
+kind = "sequence"
+children = [2, 3]
+
+[[node]]
+id = 2
+kind = "action"
+function = "go"
+
+[[node]]
+id = 3
+kind = "action"
+function = "arrive"
+)");
+        write(m_root / "Assets/Walk.m2tree.meta", std::format("id = \"{}\"\n", treeId.uuid()));
+        ASSERT_TRUE(m_assets.scan("game").has_value());
+        std::unique_ptr<Meow2::Scripting::DotNetLibrary> dotnet;
+        if (!lua)
+        {
+            dotnet = std::make_unique<Meow2::Scripting::DotNetLibrary>(
+                m_log, Meow2::Scripting::DotNetLibrary::defaultFolder());
+        }
+        Meow2::Game::GameWorld world{
+            {.ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = m_assets, .log = m_log, .uiFont = {}}};
+        world.newScene();
+        auto& registry = world.scene().registry();
+        const auto box = [&](const Meow2::Math::Vec3& at, const Meow2::Math::Vec3& size)
+        {
+            const entt::entity entity = world.scene().create("Box");
+            world.hierarchy().add(entity, {.position = at});
+            registry.emplace<Meow2::Physics::Collider>(entity, Meow2::Physics::Collider{.size = size});
+        };
+        box({0, -0.5F, 0}, {20, 1, 20});
+        box({0, 1, 0}, {0.5F, 2, 8});
+        const entt::entity guard = world.scene().create("Guard");
+        world.hierarchy().add(guard, {.position = {-4, 0, 0}});
+        registry.emplace<Meow2::Navigation::NavAgent>(guard);
+        registry.emplace<Meow2::Physics::CharacterController>(guard);
+        registry.emplace<Meow2::Scripting::Script>(guard, Meow2::Scripting::Script{.scripts = {scriptId}});
+        registry.emplace<Meow2::Ai::BehaviorTreeComponent>(guard, Meow2::Ai::BehaviorTreeComponent{.tree = treeId});
+        auto session = Meow2::Game::GameSession::start({.world = world,
+                                                        .jobs = m_jobs,
+                                                        .log = m_log,
+                                                        .physics = &m_physics,
+                                                        .physics2D = &m_physics2D,
+                                                        .dotnet = dotnet.get(),
+                                                        .projectLanguage = language,
+                                                        .reloadScripts = false});
+        ASSERT_TRUE(session.has_value()) << session.error().message;
+        const auto said = [&]
+        {
+            return registry.get<Meow2::Scene::NameComponent>(guard).name;
+        };
+        float sideways = 0.0F;
+        for (int i = 0; i < 60 * 12 && said() != "there"; ++i)
+        {
+            (*session)->fixedUpdate(1.0F / 60.0F);
+            const Meow2::Math::Vec3& at = registry.get<Meow2::Scene::LocalTransform>(guard).value.position;
+            sideways = std::max(sideways, std::abs(at.z));
+            EXPECT_FALSE(std::abs(at.x) < 0.2F && std::abs(at.z) < 3.9F) << "in the wall";
+        }
+        const std::vector<std::string> errors = (*session)->scriptErrors();
+        EXPECT_TRUE(errors.empty()) << errors.front();
+        EXPECT_EQ(said(), "there");
+        EXPECT_GT(sideways, 4.2F);
+        EXPECT_NEAR(registry.get<Meow2::Scene::LocalTransform>(guard).value.position.x, 4.0F, 0.3F);
+        EXPECT_EQ((*session)->navigation().status(guard), Meow2::Navigation::NavMoveStatus::Idle);
+    }
+};
+
+// #329 T13, T14: a tree's action walks its character around a wall with moveTo(), and scripts ask the mesh questions.
+TEST_F(GameNavigationTest, GuardWalksAroundAWallLua)
+{
+    check(Meow2::Scripting::ScriptLanguage::Lua, R"(
+local Walker = {}
+function Walker:onStart()
+    local path = navigation.findPath(self.entity:position(), {4, 0, 0})
+    assert(path.complete and path.length > 9 and #path.points >= 9, "findPath")
+    assert(navigation.raycast({-4, 0, 0}, {4, 0, 0}).point[1] < 0, "raycast")
+    assert(navigation.raycast({-4, 0, 0}, {-4, 0, 3}) == nil, "clear raycast")
+    assert(navigation.nearestPoint({50, 0, 0}) == nil, "nearestPoint")
+    assert(navigation.nearestPoint({9.9, 0, 0}, 2)[1] < 9.9, "nearestPoint inside")
+    assert(navigation.randomPoint({-4, 0, 0}, 2)[1] < -1.9, "randomPoint")
+    assert(self.entity:moveTo(99, 0, 0) == "failure", "nowhere")
+    assert(not self.entity:isMoving(), "not moving")
+end
+function Walker:go(dt)
+    local result = self.entity:moveTo(4, 0, 0)
+    assert((result == "running") == self.entity:isMoving(), "isMoving")
+    return result
+end
+function Walker:arrive()
+    self.entity:stopMoving()
+    self.entity:setName("there")
+    return "running"
+end
+return Walker
+)");
+}
+
+TEST_F(GameNavigationTest, GuardWalksAroundAWallCSharp)
+{
+    check(Meow2::Scripting::ScriptLanguage::CSharp, R"(
+public class Walker : Script
+{
+    static void Check(bool right, string what) { if (!right) throw new Exception(what); }
+    public void OnStart()
+    {
+        var path = Navigation.FindPath(Entity.Position(), new double[] { 4, 0, 0 })!;
+        Check((bool)path["complete"]! && (double)path["length"]! > 9, "FindPath");
+        Check(Navigation.Raycast(new double[] { -4, 0, 0 }, new double[] { 4, 0, 0 }) != null, "Raycast");
+        Check(Navigation.NearestPoint(new double[] { 50, 0, 0 }).Length == 0, "NearestPoint"); // C# lists are never null
+        Check(Navigation.RandomPoint(new double[] { -4, 0, 0 }, 2)[0] < -1.9, "RandomPoint");
+    }
+    public string Go(float dt) => Entity.MoveTo(4, 0, 0);
+    public string Arrive(float dt)
+    {
+        Entity.StopMoving();
+        Entity.SetName("there");
+        return "running";
+    }
+}
+)");
+}
 
 // #325 T13: a tree runs on the entity's Lua script: actions, a condition, arguments from the blackboard, a value of the
 // entity's own, and an interruption the script is told about.

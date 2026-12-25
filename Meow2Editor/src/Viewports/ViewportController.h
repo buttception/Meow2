@@ -32,6 +32,7 @@
 
 namespace Meow2::Editor
 {
+class NavigationCommands;
 class QtInputSource;
 
 /// @brief `editor.gameRenderScale`: the game viewport's render scale in percent.
@@ -56,6 +57,8 @@ struct ViewportControllerDeps
     /// The Tile palette's painter: while it has a tool and a Tilemap, a press on the map paints instead of picking
     /// (TilePainter::update()), and the map's outline and the hovered cell are drawn. Null: no painting.
     TilePainter* tilePainter = nullptr;
+    /// Draws the navigation mesh in the editor viewport when it's shown; null: never.
+    NavigationCommands* navigation = nullptr;
 };
 
 /// @brief Runs the two viewports: the editor camera from the input, each viewport's size and visibility, the scene's

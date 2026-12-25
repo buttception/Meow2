@@ -54,6 +54,7 @@ void GameWorld::adopt(Fresh fresh)
     m_instances.clear();
     m_bounds = {.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};
     ++m_revision;
+    ++m_sceneCount;
 }
 
 Result<void> GameWorld::buildDefaultScene(Renderer::GpuScene* gpu)

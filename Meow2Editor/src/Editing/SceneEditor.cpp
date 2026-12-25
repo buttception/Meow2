@@ -1278,7 +1278,8 @@ void SceneEditor::registerCommands()
     // Scene settings: one value per scene, not on an entity (the Environment, the audio buses' mix).
     add({.name = u"scene.settings"_s,
          .description = u"The scene's settings and their values: Environment (the sun's angles, colour and strength, "
-                        u"the exposure, 2D or 3D) and, with sound, MasterBus, MusicBus, EffectsBus, UiBus and "
+                        u"the exposure, 2D or 3D), Navigation (the agent the navigation mesh is for) and, with sound, "
+                        u"MasterBus, MusicBus, EffectsBus, UiBus and "
                         u"VoiceBus (each bus's ducking and effects)."_s,
          .kind = CommandKind::Query},
         [this](const QJsonObject&) -> Result<CommandOutcome>
@@ -1305,7 +1306,8 @@ void SceneEditor::registerCommands()
          .parameters = objectSchema(
              {{.name = u"setting"_s,
                .schema = propertySchema(
-                   u"string"_s, u"The setting: Environment, MasterBus, MusicBus, EffectsBus, UiBus or VoiceBus."_s),
+                   u"string"_s,
+                   u"The setting: Environment, Navigation, MasterBus, MusicBus, EffectsBus, UiBus or VoiceBus."_s),
                .required = true},
               {.name = u"field"_s, .schema = propertySchema(u"string"_s, u"The field's name."_s), .required = true},
               {.name = u"value"_s, .schema = propertySchema(QString{}, u"The new value."_s), .required = true}})},

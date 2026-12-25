@@ -16,6 +16,7 @@
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
+#include <Meow2/Navigation/NavMesh.h>
 #include <Meow2/Scripting/ScriptComponents.h>
 
 #include <algorithm>
@@ -85,6 +86,10 @@ QString assetKindOf(const std::string& path)
     if (extension == Ai::c_behaviorTreeExtension)
     {
         return u"behaviorTree"_s;
+    }
+    if (extension == Navigation::c_navMeshExtension)
+    {
+        return u"navigation"_s;
     }
     if (extension == Assets::c_materialExtension)
     {

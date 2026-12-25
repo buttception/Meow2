@@ -18,7 +18,7 @@ How Meow2 allocates memory. Everything is built on the C++ standard's allocator 
 
 ## Memory tags
 
-`Meow2::Memory::MemTag` (`<Meow2/Core/Memory/MemTag.h>`) names the subsystem an allocation is counted under: `General`, `Logging`, `Config`, `Jobs`, `Events`, `Platform`, `Renderer`, `Rhi`, `Physics`, `Assets`, `Editor`, `ImGui`, `Profiler`, `Scene`. `memTagName(tag)` returns the name as text, for statistics and reports. Every arena is created with a tag, and the tracking allocator keeps its counters (current bytes, peak, allocation counts) per tag, so a report can say "Physics: 40 MiB".
+`Meow2::Memory::MemTag` (`<Meow2/Core/Memory/MemTag.h>`) names the subsystem an allocation is counted under: `General`, `Logging`, `Config`, `Jobs`, `Events`, `Platform`, `Renderer`, `Rhi`, `Physics`, `Assets`, `Editor`, `ImGui`, `Profiler`, `Scene`, `Scripting`, `Audio`, `Navigation`. `memTagName(tag)` returns the name as text, for statistics and reports. Every arena is created with a tag, and the tracking allocator keeps its counters (current bytes, peak, allocation counts) per tag, so a report can say "Physics: 40 MiB".
 
 ### The current tag (`MemTagScope`)
 

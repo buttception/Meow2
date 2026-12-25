@@ -5,6 +5,7 @@
 
 #include "Commands/CommandSchema.h"
 #include "Editing/AssetCommands.h"
+#include "Editing/NavigationCommands.h"
 #include "Editing/PlayMode.h"
 #include "Editing/SceneEditor.h"
 #include "EditorTheme.h"
@@ -282,22 +283,22 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                                                                               .gameViewport = m_gameDock->viewport(),
                                                                               .log = deps.log,
                                                                               .headlessSize = deps.headlessSize,
-                                                                              .tilePainter = deps.tilePainter});
-    m_playMode = std::make_unique<PlayMode>(PlayModeDeps{.commands = deps.commands,
-                                                         .history = deps.commands.history(),
-                                                         .world = deps.world,
-                                                         .jobs = deps.world.jobs(),
-                                                         .physics = deps.physics,
-                                                         .log = deps.log,
-                                                         .input = &deps.input,
-                                                         .physics2D = deps.physics2D,
-                                                         .dotnet = deps.dotnet,
-                                                         .audio = deps.audio,
-                                                         .sounds = deps.sounds,
-                                                         .projectLanguage = [this]
-                                                         {
-                                                             return m_document.projectLanguage();
-                                                         }});
+                                                                              .tilePainter = deps.tilePainter,
+                                                                              .navigation = deps.navigation});
+    m_playMode =
+        std::make_unique<PlayMode>(PlayModeDeps{.commands = deps.commands,
+                                                .history = deps.commands.history(),
+                                                .world = deps.world,
+                                                .jobs = deps.world.jobs(),
+                                                .physics = deps.physics,
+                                                .log = deps.log,
+                                                .input = &deps.input,
+                                                .physics2D = deps.physics2D,
+                                                .dotnet = deps.dotnet,
+                                                .audio = deps.audio,
+                                                .sounds = deps.sounds,
+                                                .projectLanguage = [this] { return m_document.projectLanguage(); },
+                                                .navigation = deps.navigation});
     connect(
         &m_gameDock->renderScaleBox(), &QComboBox::activated, this, [this](int index)
         { run(u"viewport.setRenderScale"_s, {{u"percent"_s, m_gameDock->renderScaleBox().itemData(index).toInt()}}); });
@@ -311,7 +312,7 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                     {{u"quality"_s, m_gameDock->upscalingQualityBox().itemData(index).toString()}});
             });
     registerViewCommands();
-    createMenusAndToolbar();
+    createMenusAndToolbar(deps.navigation);
     refreshActions();
 }
 
@@ -683,7 +684,7 @@ void EditorMainWindow::run(const QString& command, const QJsonObject& parameters
     refreshActions(); // show the effect (labels, enabled state) at once, not a frame later
 }
 
-void EditorMainWindow::createMenusAndToolbar()
+void EditorMainWindow::createMenusAndToolbar(NavigationCommands* navigation)
 {
     // File actions that may ask first (unsaved changes, a file name) aren't plain command actions: they ask, then run
     // the SceneDocument's command.
@@ -1034,6 +1035,18 @@ void EditorMainWindow::createMenusAndToolbar()
     overlay->setShortcut(QKeySequence{Qt::Key_F3});
     addAction(overlay);
     view->addAction(overlay);
+    if (navigation != nullptr)
+    {
+        QMenu* navigationMenu = view->addMenu(u"Navigation"_s);
+        QAction* show = addCommandAction(u"Show navigation mesh"_s, u"navigation.show"_s);
+        show->setCheckable(true);
+        navigationMenu->addAction(show);
+        navigationMenu->addAction(addCommandAction(u"Bake navigation mesh"_s, u"navigation.bake"_s));
+        navigationMenu->addAction(addCommandAction(u"Clear baked mesh"_s, u"navigation.clear"_s));
+        // Commands change it from elsewhere too (agents), so it's looked up when the menu opens.
+        connect(navigationMenu, &QMenu::aboutToShow, show,
+                [show, navigation] { show->setChecked(navigation->shown()); });
+    }
     view->addSeparator();
     view->addAction(m_playAction);
     view->addAction(m_pauseAction);

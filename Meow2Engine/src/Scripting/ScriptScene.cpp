@@ -152,6 +152,7 @@ struct ScriptScene::Impl
         context.audio = deps.audio;
         context.animation = deps.animation;
         context.ai = deps.ai;
+        context.navigation = deps.navigation;
     }
 
     /// @brief Logs a problem and adds it to a report.

@@ -42,6 +42,7 @@ class AssetsDock;
 class DebugDock;
 class HierarchyDock;
 class InspectorDock;
+class NavigationCommands;
 class SceneSettingsDock;
 class SceneEditor;
 class ConsoleDock;
@@ -91,6 +92,8 @@ struct EditorMainWindowDeps
         nullptr; ///< Material and texture commands, for the asset windows; null: they never refresh.
     /// The Tile palette's painter: the Tile palette dock and painting in the editor viewport; null: neither.
     TilePainter* tilePainter = nullptr;
+    /// The navigation commands: the mesh drawn in the editor viewport, and the playing game's; null: neither.
+    NavigationCommands* navigation = nullptr;
 };
 
 /// @brief The editor's main window: the editor viewport in the middle, the game viewport and console docks, menus
@@ -304,7 +307,8 @@ private:
     void run(const QString& command, const QJsonObject& parameters);
 
     /// @brief Builds the menus and the toolbar from the command actions.
-    void createMenusAndToolbar();
+    /// @param navigation The navigation commands, for the View menu; null: no such menu.
+    void createMenusAndToolbar(NavigationCommands* navigation);
 
     /// @brief Registers `view.showPanel`, `view.panels` and `view.resetLayout`.
     void registerViewCommands();

@@ -120,8 +120,10 @@ struct ScriptSceneDeps
     ScriptAudio audio{};                        ///< What scripts' sound functions use; none: they do nothing.
     ScriptAnimation animation{};                ///< What scripts' animation functions use; none: they fail.
     Ai::AiScene* ai = nullptr;                  ///< What scripts' behaviour tree functions use; null: they fail.
-    ReadScriptFile readFile{};                  ///< Reads files scripts `require`; unset: require fails.
-    DotNetLibrary* dotnet = nullptr;            ///< Runs C# scripts (started at the first one); null: they fail.
+    /// @brief What scripts' navigation functions use; null: they fail.
+    Navigation::NavigationScene* navigation = nullptr;
+    ReadScriptFile readFile{};       ///< Reads files scripts `require`; unset: require fails.
+    DotNetLibrary* dotnet = nullptr; ///< Runs C# scripts (started at the first one); null: they fail.
     /// @brief The project's one script language (owner decision 2026-12-13): scripts in another are reported and make
     ///        no instances. Unset (a project that hasn't chosen yet): every language runs.
     std::optional<ScriptLanguage> projectLanguage = std::nullopt;

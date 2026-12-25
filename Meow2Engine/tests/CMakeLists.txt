@@ -303,6 +303,12 @@ meow2_add_test_suite(
     MODULE    Ai
     SOURCES   Ai/BehaviorRunnerTests.cpp Ai/BehaviorTreeTests.cpp)
 
+# Navigation: meshes, paths and agents; skipped in a build without a navigation library.
+meow2_add_test_suite(
+    TARGET    Meow2EngineNavigationTests
+    MODULE    Navigation
+    SOURCES   Navigation/NavGeometryTests.cpp Navigation/NavMeshTests.cpp Navigation/NavigationSceneTests.cpp)
+
 # Scripting: the shared core, and the contract every language must pass (Lua and C#).
 meow2_add_test_suite(
     TARGET    Meow2EngineScriptingTests

@@ -25,6 +25,8 @@
 
 namespace Meow2::Editor
 {
+class NavigationCommands;
+
 /// @brief What PlayMode works with. Plain data; everything must outlive it.
 struct PlayModeDeps
 {
@@ -46,6 +48,7 @@ struct PlayModeDeps
     /// @brief The open project's script language, asked at each Play (scripts in another are reported and skipped);
     ///        empty, or returning nothing: every language runs.
     std::function<std::optional<Scripting::ScriptLanguage>()> projectLanguage{};
+    NavigationCommands* navigation = nullptr; ///< Shows the playing game's navigation; null: nothing does.
 };
 
 /// @brief Play and Stop (owner decision 2026-11-27: Stop restores the scene, like Unity and Unreal).

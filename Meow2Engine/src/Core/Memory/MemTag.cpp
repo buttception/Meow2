@@ -41,6 +41,8 @@ std::string_view memTagName(MemTag tag)
             return "Scripting";
         case MemTag::Audio:
             return "Audio";
+        case MemTag::Navigation:
+            return "Navigation";
         case MemTag::Count:
             break;
     }

@@ -68,6 +68,7 @@ target_sources(Meow2Engine
         src/Game/GameWorld.cpp
         src/Game/AnimationAudience.cpp
         src/Game/MeshPoser.cpp
+        src/Game/SceneShapes.cpp
         src/GameUi/UiComponents.cpp
         src/GameUi/UiDraw.cpp
         src/GameUi/UiLayout.cpp
@@ -220,6 +221,7 @@ target_sources(Meow2Engine
             include/Meow2/Game/GameWorld.h
             include/Meow2/Game/AnimationAudience.h
             include/Meow2/Game/MeshPoser.h
+            include/Meow2/Game/SceneShapes.h
             include/Meow2/GameUi/UiComponents.h
             include/Meow2/GameUi/UiDraw.h
             include/Meow2/GameUi/UiLayout.h
@@ -281,6 +283,11 @@ target_sources(Meow2Engine
             include/Meow2/Math/Spline.h
             include/Meow2/Math/Transform.h
             include/Meow2/Math/Types.h
+            include/Meow2/Navigation/NavCrowd.h
+            include/Meow2/Navigation/NavGeometry.h
+            include/Meow2/Navigation/NavMesh.h
+            include/Meow2/Navigation/NavigationComponents.h
+            include/Meow2/Navigation/NavigationScene.h
             include/Meow2/Packaging/GameExporter.h
             include/Meow2/Packaging/GamePackage.h
             include/Meow2/Packaging/GamePackager.h
@@ -444,6 +451,22 @@ if(MEOW2_PHYSICS_BACKEND STREQUAL "Jolt")
     target_link_libraries(Meow2Engine PRIVATE Jolt)
 else()
     target_sources(Meow2Engine PRIVATE src/Physics/None/PhysicsNone.cpp)
+endif()
+
+# Navigation (techstack.md §3): the backend is chosen at build time, MEOW2_NAVIGATION_BACKEND
+# (cmake/Meow2External.cmake), behind Meow2/Navigation.
+target_sources(Meow2Engine PRIVATE
+    src/Navigation/NavGeometry.cpp
+    src/Navigation/NavigationComponents.cpp
+    src/Navigation/NavigationScene.cpp)
+if(MEOW2_NAVIGATION_BACKEND STREQUAL "Recast")
+    target_sources(Meow2Engine PRIVATE
+        src/Navigation/Recast/NavCrowdRecast.cpp
+        src/Navigation/Recast/NavMeshRecast.cpp
+        src/Navigation/Recast/NavMeshRecast.h)
+    target_link_libraries(Meow2Engine PRIVATE meow2_recast)
+else()
+    target_sources(Meow2Engine PRIVATE src/Navigation/None/NavigationNone.cpp)
 endif()
 
 # 2D physics (techstack.md §14): its own module and backend, MEOW2_PHYSICS2D_BACKEND (cmake/Meow2External.cmake),
