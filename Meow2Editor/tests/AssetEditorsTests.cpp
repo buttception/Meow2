@@ -605,6 +605,55 @@ TEST_F(AssetCommands, SoundCommands)
     EXPECT_DOUBLE_EQ(state.value(u"buses").toObject().value(u"music").toDouble(), 1.0);
 }
 
+// #325 T16: behaviorTree.create, .info and .set: what's written is read back, a tree that can't run is saved with its
+//           problems, bad input is refused, and undo and redo restore the file.
+TEST_F(AssetCommands, BehaviorTreeCommands)
+{
+    const QString path = u"Assets/Guard.m2tree"_s;
+    const QJsonObject made = ok(u"behaviorTree.create", {{u"path"_s, path}});
+    EXPECT_TRUE(std::filesystem::exists(m_project / "Assets" / "Guard.m2tree"));
+    EXPECT_EQ(made.value(u"problems").toArray().size(), 1) << "a selector without children can't run";
+    EXPECT_FALSE(m_commands.execute(u"behaviorTree.create", {{u"path"_s, path}})) << "it exists already";
+    EXPECT_FALSE(m_commands.execute(u"behaviorTree.create", {{u"path"_s, u"Assets/Guard.txt"_s}}));
+
+    const QJsonArray keys{
+        QJsonObject{{u"name"_s, u"home"_s}, {u"type"_s, u"vector"_s}, {u"value"_s, QJsonArray{1, 2.5, 3}}},
+        QJsonObject{{u"name"_s, u"enemy"_s}, {u"type"_s, u"entity"_s}}};
+    const QJsonArray nodes{QJsonObject{{u"id"_s, 1}, {u"kind"_s, u"selector"_s}, {u"children"_s, QJsonArray{2, 3}}},
+                           QJsonObject{{u"id"_s, 2},
+                                       {u"kind"_s, u"action"_s},
+                                       {u"function"_s, u"walk"_s},
+                                       {u"arguments"_s, QJsonObject{{u"to"_s, u"$home"_s}, {u"speed"_s, 2}}},
+                                       {u"comment"_s, u"say \"hi\"\nthen go"_s},
+                                       {u"position"_s, QJsonArray{10.5, -20}}},
+                           QJsonObject{{u"id"_s, 3}, {u"kind"_s, u"wait"_s}, {u"seconds"_s, 1.5}}};
+    const QJsonObject set =
+        ok(u"behaviorTree.set", {{u"behaviorTree"_s, path}, {u"keys"_s, keys}, {u"nodes"_s, nodes}});
+    EXPECT_TRUE(set.value(u"problems").toArray().isEmpty());
+    QJsonObject info = ok(u"behaviorTree.info", {{u"behaviorTree"_s, made.value(u"id").toString()}});
+    EXPECT_EQ(info.value(u"path").toString(), path);
+    EXPECT_EQ(info.value(u"root").toInt(), 1);
+    EXPECT_EQ(info.value(u"keys").toArray(), keys);
+    EXPECT_EQ(info.value(u"nodes").toArray(), nodes);
+
+    const auto refused = [&](const QJsonObject& node, std::string_view message)
+    {
+        const auto ran =
+            m_commands.execute(u"behaviorTree.set", {{u"behaviorTree"_s, path}, {u"nodes"_s, QJsonArray{node}}});
+        ASSERT_FALSE(ran);
+        EXPECT_NE(ran.error().message.find(message), std::string::npos) << ran.error().message;
+    };
+    refused({{u"id"_s, 1}, {u"kind"_s, u"dance"_s}}, "kind");
+    refused({{u"id"_s, 1}, {u"kind"_s, u"wait"_s}, {u"secnds"_s, 2}}, "secnds");
+    refused({{u"id"_s, 1}, {u"kind"_s, u"subtree"_s}, {u"tree"_s, u"Assets/None.m2tree"_s}}, "None.m2tree");
+    EXPECT_EQ(ok(u"behaviorTree.info", {{u"behaviorTree"_s, path}}).value(u"nodes").toArray(), nodes) << "unchanged";
+
+    ok(u"edit.undo");
+    EXPECT_EQ(ok(u"behaviorTree.info", {{u"behaviorTree"_s, path}}).value(u"nodes").toArray().size(), 1);
+    ok(u"edit.redo");
+    EXPECT_EQ(ok(u"behaviorTree.info", {{u"behaviorTree"_s, path}}).value(u"nodes").toArray(), nodes);
+}
+
 // #284 T14: soundGroup.create makes a group, soundGroup.set changes its sounds and pick mode (one undo step each),
 //           soundGroup.info reports it, sound.preview plays a pick, and its editor window shows and edits it.
 TEST_F(AssetCommands, SoundGroupCommands)

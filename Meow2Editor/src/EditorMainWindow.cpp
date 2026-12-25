@@ -1324,9 +1324,11 @@ void EditorMainWindow::activateAsset(const QString& nativePath)
     {
         tryRun(u"asset.importModel"_s, {{u"path"_s, path}});
     }
-    else if (path.endsWith(u".lua"_s, Qt::CaseInsensitive) || path.endsWith(u".cs"_s, Qt::CaseInsensitive))
+    else if (path.endsWith(u".lua"_s, Qt::CaseInsensitive) || path.endsWith(u".cs"_s, Qt::CaseInsensitive) ||
+             path.endsWith(u".m2tree"_s, Qt::CaseInsensitive))
     {
-        // Scripts are edited in the user's own text editor; Play reloads them when they're saved.
+        // Scripts (and behaviour trees, text too, until they have a window) are edited in the user's own text editor;
+        // Play reloads them when they're saved.
         QDesktopServices::openUrl(QUrl::fromLocalFile(nativePath));
     }
     else if (const QString suffix = QFileInfo{path}.suffix().toLower();
@@ -1449,6 +1451,7 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
     QAction* createScript = menu.addAction(u"Create Lua script"_s);
     QAction* createCSharpScript = menu.addAction(u"Create C# script"_s);
     QAction* createSoundGroup = menu.addAction(u"Create sound group"_s);
+    QAction* createTree = menu.addAction(u"Create behaviour tree"_s);
     QAction* createInstance = nullptr;
     if (path.endsWith(u".m2material"_s, Qt::CaseInsensitive))
     {
@@ -1478,6 +1481,15 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
             return;
         }
         activateAsset(QString::fromStdWString((m_document.projectFolder() / script.toStdWString()).wstring()));
+        return;
+    }
+    if (chosen == createTree)
+    {
+        const QString tree = freeName(u"NewBehaviorTree"_s, u".m2tree"_s);
+        if (const Result<QJsonValue> made = m_commands.execute(u"behaviorTree.create", {{u"path"_s, tree}}); !made)
+        {
+            MEOW2_LOG_WARN(m_log, "Create behaviour tree: {}", made.error());
+        }
         return;
     }
     if (chosen == createSoundGroup)

@@ -486,6 +486,7 @@ struct PhysicsWorld::Impl
         JPH::Ref<JPH::CharacterVirtual> character; ///< Jolt's virtual character: moved by us, not simulated.
         JPH::ObjectLayer layer = 0;                ///< What it collides with.
         float stepHeight = 0.0F;                   ///< CharacterDesc::stepHeight.
+        Math::Vec3 velocity{};                     ///< What it moved at in its last move, after collisions.
     };
     std::map<std::uint64_t, Character> characters; ///< By CharacterId::value.
     std::uint64_t nextCharacter = 1;               ///< The next CharacterId (never reused).
@@ -1188,6 +1189,7 @@ void PhysicsWorld::moveCharacter(CharacterId character, Math::Vec3 velocity, flo
     MEOW2_ASSERT(seconds > 0.0F, "a move needs a time above 0");
     Impl::Character& entry = characterOf(*m_impl, character);
     entry.character->SetLinearVelocity(toJolt(velocity));
+    const JPH::Vec3 before{entry.character->GetPosition()};
     // ExtendedUpdate: the move, then walking up steps (up to the step height) and sticking to the floor going down
     // slopes and stairs, so it doesn't bounce off every step on the way down.
     JPH::CharacterVirtual::ExtendedUpdateSettings update;
@@ -1196,6 +1198,8 @@ void PhysicsWorld::moveCharacter(CharacterId character, Math::Vec3 velocity, flo
     entry.character->ExtendedUpdate(seconds, m_impl->system.GetGravity(), update,
                                     m_impl->system.GetDefaultBroadPhaseLayerFilter(entry.layer),
                                     m_impl->system.GetDefaultLayerFilter(entry.layer), {}, {}, m_impl->temp);
+    // Jolt's GetLinearVelocity() stays what was asked for, also against a wall: what it really moved at is measured.
+    entry.velocity = fromJolt((JPH::Vec3{entry.character->GetPosition()} - before) / seconds);
 }
 
 Math::WorldPosition PhysicsWorld::characterPosition(CharacterId character) const
@@ -1210,7 +1214,7 @@ void PhysicsWorld::setCharacterPosition(CharacterId character, Math::WorldPositi
 
 Math::Vec3 PhysicsWorld::characterVelocity(CharacterId character) const
 {
-    return fromJolt(characterOf(*m_impl, character).character->GetLinearVelocity());
+    return characterOf(*m_impl, character).velocity;
 }
 
 GroundState PhysicsWorld::characterGround(CharacterId character) const

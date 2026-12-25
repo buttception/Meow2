@@ -43,7 +43,9 @@ struct Exports
                                  void* sink) = nullptr; ///< An instance; 0 with the error.
     std::int32_t (*call)(std::intptr_t session, std::uint32_t instance, const std::uint8_t* function,
                          std::int32_t functionLength, const std::uint8_t* arguments, std::int32_t argumentsLength,
-                         void* sink) = nullptr; ///< Calls a function by name; 0 with the error.
+                         std::int32_t wantsResult, void* sink) = nullptr; ///< Calls a function by name: 1 with the
+                                                                          ///< result (if wanted), 2: it has none, 0
+                                                                          ///< with the error.
     std::int32_t (*moduleValue)(std::intptr_t session, std::uint64_t high, std::uint64_t low, const std::uint8_t* name,
                                 std::int32_t nameLength, void* sink) = nullptr; ///< A property's default; 0: none.
     void (*setField)(std::intptr_t session, std::uint32_t instance, const std::uint8_t* name, std::int32_t nameLength,

@@ -120,6 +120,12 @@ function Pickup:onTriggerEnter(other) other:destroy() end  -- a sensor Collider
 - **Bodies:** `addForce(x, y, z)` (newtons, this step: call it every fixed step for a steady push), `addImpulse(x, y, z)`
   (newton-seconds, at once: a jump), `setVelocity(x, y, z)`, `velocity()`. 2D bodies use x and y. An entity without a
   body is an error.
+- **Characters:** `walk(x, z)` walks an entity's `CharacterController` at a velocity in m/s, until it's called again:
+  walls stop it, it climbs steps and falls. `walk(0, 0)` stops it. The script turns the entity itself. `jump()` jumps
+  from the ground, `isOnGround()` says whether it stands on something, and `velocity()` is what it really moved at, so
+  a character held by a wall reads as slow. `setPosition()` teleports it, through walls: walk with `walk()`. A
+  `CharacterController2D` walks along x (`walk(x)`). Leave `playerInput` off, or the keyboard steers it too. An entity
+  without a controller is an error.
 - **Queries:** `physics.raycast(origin, direction, distance[, ignore])` returns the first body hit as
   `{entity, point, normal, distance}`, or nil; `physics.overlapSphere(center, radius)` the entities around a point.
   `physics2d.raycast` and `physics2d.overlapCircle` are the 2D ones (`{x, y}`). Sensors aren't hit.
@@ -149,6 +155,12 @@ end
 Options are a **record**: a Lua table with names (`{ bus = "ui" }`), in C# `new Record { { "bus", "ui" } }`. An unknown
 option is an error, which `pcall` (Lua) or `catch (ScriptException)` (C#) can catch.
 
+## Behaviour trees
+
+An entity with a `BehaviorTree` component has its script functions called by the tree: actions every fixed step, conditions
+when they're checked ([Behaviour trees](BehaviorTrees.md)). `entity:blackboard(key)`, `entity:setBlackboard(key, value)`
+and `entity:restartBehavior()` reach the tree from any script.
+
 ## The API
 
 Every language binds the same table, `Scripting::scriptApi()`: a module, a name, a description, typed parameters and a
@@ -156,7 +168,7 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 
 | Module | Functions |
 |---|---|
-| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `playAnimation(name[, options])`, `stopAnimation([fade])`, `isPlayingAnimation([name])`, `animationLength(name)`, `setAnimationBlend(value)`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)`, `options()`, `setOptions(list)` ([GameUi](GameUi.md)). `get` and `set` reach every component's fields, e.g. `set("Light", "intensity", 4)` ([Lights](Lights.md)) |
+| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `blackboard(key)`, `setBlackboard(key, value)`, `restartBehavior()`, `playAnimation(name[, options])`, `stopAnimation([fade])`, `isPlayingAnimation([name])`, `animationLength(name)`, `setAnimationBlend(value)`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `walk(x[, z])`, `jump()`, `isOnGround()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)`, `options()`, `setOptions(list)` ([GameUi](GameUi.md)). `get` and `set` reach every component's fields, e.g. `set("Light", "intensity", 4)` ([Lights](Lights.md)) |
 | `regex` | `test(pattern, text[, flags])`, `match(pattern, text[, flags])` (the whole match and its groups, empty when none), `findAll(pattern, text[, flags])`, `replace(pattern, text, replacement[, flags])` (`$1`, `${name}`, ``text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)` ([GameUi](GameUi.md)) |`, `$`), `split(pattern, text[, flags])`; flags `i`, `m`, `s`. The engine's linear-time [regex](Regex.md), the same in every language; a bad pattern is an error naming where |
 | `scene` | `find(name)`, `findById(id)`, `create(name)` |
 | `input` | `isDown(key)`, `wasPressed(key)`, `wasReleased(key)` |
@@ -306,7 +318,7 @@ classes; a debugger attached to C# scripts; sandboxing C# (if a game takes scrip
 the language contract every language passes (lifecycle order, moving and making entities, input, syntax and runtime
 errors with file and line, hot reload keeping state, the sandbox, unknown languages, memory tags, properties, `require`
 and its hot reload, describing a script), skipped in a build without the language; `LuaPhysicsTest` adds forces,
-queries and contact and sensor events in 3D and 2D (skipped without physics), and an entity destroyed in one callback
+queries, contact and sensor events in 3D and 2D and walking characters (skipped without physics), and an entity destroyed in one callback
 reaching the next as nil; `LuaAudioTest` and `CSharpAudioTest` play sounds from scripts (skipped without sound). `CSharpScriptTest` and
 `CSharpPhysicsTest` run the same contract on C# (skipped without `MEOW2_SCRIPTING_DOTNET`), plus every API function
 bound in C#, C# and Lua side by side, and a C# script without a `DotNetLibrary`. The editor's `PlayModeTest.RunsScripts`,

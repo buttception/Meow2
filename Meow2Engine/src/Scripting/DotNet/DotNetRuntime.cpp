@@ -112,11 +112,40 @@ Result<void> DotNetRuntime::call(std::uint32_t instance, std::string_view functi
     std::string error;
     if (m_impl->library.exports.call(m_impl->session, instance, DotNet::bytes(function),
                                      DotNet::length(function.size()), DotNet::bytes(encoded),
-                                     DotNet::length(encoded.size()), &error) == 0)
+                                     DotNet::length(encoded.size()), 0, &error) == 0)
     {
         return Unexpected<Error>{managedError(std::move(error), std::format("{} failed", function))};
     }
     return {};
+}
+
+Result<std::optional<ScriptValue>> DotNetRuntime::callForValue(std::uint32_t instance, std::string_view function,
+                                                               std::span<const ScriptValue> arguments)
+{
+    std::string encoded;
+    for (const ScriptValue& argument : arguments)
+    {
+        DotNet::encode(encoded, argument);
+    }
+    std::string out;
+    const std::int32_t called = m_impl->library.exports.call(m_impl->session, instance, DotNet::bytes(function),
+                                                             DotNet::length(function.size()), DotNet::bytes(encoded),
+                                                             DotNet::length(encoded.size()), 1, &out);
+    if (called == 0)
+    {
+        return Unexpected<Error>{managedError(std::move(out), std::format("{} failed", function))};
+    }
+    if (called == 2)
+    {
+        return std::optional<ScriptValue>{};
+    }
+    std::size_t at = 0;
+    Result<ScriptValue> value = DotNet::decode(out, at);
+    if (!value)
+    {
+        return Unexpected<Error>{value.error()};
+    }
+    return std::optional<ScriptValue>{std::move(*value)};
 }
 
 std::optional<ScriptValue> DotNetRuntime::moduleValue(AssetId script, std::string_view name) const

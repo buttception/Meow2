@@ -1,0 +1,18 @@
+# Meow2 behaviour tree: how a character decides what to do.
+format = "meow2.behaviortree"
+version = 1
+root = 1
+
+[[key]]
+name = "steps"
+type = "number"
+
+[[node]]
+id = 1
+kind = "sequence"
+children = [2]
+
+[[node]]
+id = 2
+kind = "action"
+function = "count"

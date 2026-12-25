@@ -18,6 +18,10 @@ namespace Meow2
     /// <c>OnCollisionEnter(Entity other, double[] point, double[] normal)</c>, <c>OnCollisionExit(Entity other)</c>,
     /// <c>OnTriggerEnter(Entity other)</c>, <c>OnTriggerExit(Entity other)</c>, <c>OnAnimationEvent(string name)</c>,
     /// <c>OnAnimationEnd(string name)</c>. Parameters may be left off the end.
+    /// A behaviour tree calls the methods its actions and conditions name: an action <c>object Patrol(float dt, Record
+    /// args)</c> (or returning string or bool) every step until it returns <c>"success"</c> or <c>"failure"</c> instead
+    /// of <c>"running"</c>, with <c>PatrolStart(Record args)</c> and <c>PatrolStop(string result)</c> around it if they
+    /// exist; a condition <c>bool CanSee(Record args)</c>.
     /// </remarks>
     public abstract class Script
     {

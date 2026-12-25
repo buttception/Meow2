@@ -3,6 +3,7 @@ format = "meow2.scene"
 version = 1
 
 [components]
+BehaviorTree = 1
 Camera = 1
 Collider = 2
 Environment = 2
@@ -44,6 +45,11 @@ mobility = "auto"
 [[entity]]
 id = "01a274d2-f219-8000-8063-879b5a4467a8"
 name = "Ball"
+
+[entity.BehaviorTree]
+tree = "01a274d2-cb6c-8000-80a4-879b5a4467a8"
+enabled = true
+values = []
 
 [entity.Collider]
 shape = "sphere"

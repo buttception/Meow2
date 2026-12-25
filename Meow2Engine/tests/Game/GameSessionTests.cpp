@@ -4,6 +4,8 @@
 
 #include "Assets/SkinnedBar.h"
 
+#include <Meow2/Ai/AiComponents.h>
+#include <Meow2/Ai/BehaviorRunner.h>
 #include <Meow2/Animation/AnimationComponents.h>
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
@@ -18,6 +20,7 @@
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
+#include <Meow2/Scripting/DotNetLibrary.h>
 #include <Meow2/Scripting/ScriptComponents.h>
 #include <Meow2/Scripting/ScriptScene.h>
 
@@ -59,6 +62,7 @@ return Counter
         Meow2::Scene::registerSceneComponents(m_components);
         Meow2::Physics::registerPhysicsComponents(m_components);
         Meow2::Scripting::registerScriptComponents(m_components);
+        Meow2::Ai::registerAiComponents(m_components);
         Meow2::Animation::registerAnimationComponents(m_components);
     }
 
@@ -206,5 +210,271 @@ TEST_F(GameSessionTest, PlaysAnimations)
     const Meow2::Animation::Animator ended = run(5.0F);
     EXPECT_FLOAT_EQ(ended.time, 1.0F);
     EXPECT_FALSE(ended.playing);
+}
+
+/// @brief GameSession with a behaviour tree: a guard that patrols until its script sees something, then chases.
+class GameBehaviorTest : public GameSessionTest
+{
+protected:
+    /// @brief Skips without the language, writes the script and the tree, and starts a session with one guard.
+    void play(Meow2::Scripting::ScriptLanguage language, const std::string& script, bool reload)
+    {
+        if (!Meow2::Scripting::scriptLanguageAvailable(language))
+        {
+            GTEST_SKIP() << "built without the language";
+        }
+        const bool lua = language == Meow2::Scripting::ScriptLanguage::Lua;
+        const std::string name = lua ? "Guard.lua" : "Guard.cs";
+        const AssetId scriptId = m_ids.next<Meow2::IdKind::Asset>();
+        const AssetId treeId = m_ids.next<Meow2::IdKind::Asset>();
+        write(m_root / "Assets/Scripts" / name, script);
+        write(m_root / "Assets/Scripts" / (name + ".meta"), std::format("id = \"{}\"\n", scriptId.uuid()));
+        write(m_root / "Assets/Guard.m2tree", tree(3));
+        write(m_root / "Assets/Guard.m2tree.meta", std::format("id = \"{}\"\n", treeId.uuid()));
+        ASSERT_TRUE(m_assets.scan("game").has_value());
+        if (!lua)
+        {
+            m_dotnet = std::make_unique<Meow2::Scripting::DotNetLibrary>(
+                m_log, Meow2::Scripting::DotNetLibrary::defaultFolder());
+        }
+        m_world.newScene();
+        m_guard = m_world.scene().create("Guard");
+        m_world.hierarchy().add(m_guard, {});
+        auto& registry = m_world.scene().registry();
+        registry.emplace<Meow2::Scripting::Script>(m_guard, Meow2::Scripting::Script{.scripts = {scriptId}});
+        registry.emplace<Meow2::Ai::BehaviorTreeComponent>(
+            m_guard, Meow2::Ai::BehaviorTreeComponent{.tree = treeId, .values = {"speed=2"}});
+        auto started = Meow2::Game::GameSession::start({.world = m_world,
+                                                        .jobs = m_jobs,
+                                                        .log = m_log,
+                                                        .physics = &m_physics,
+                                                        .physics2D = &m_physics2D,
+                                                        .dotnet = m_dotnet.get(),
+                                                        .projectLanguage = language,
+                                                        .reloadScripts = reload});
+        ASSERT_TRUE(started.has_value()) << started.error().message;
+        m_session = std::move(*started);
+        ASSERT_EQ(m_session->behaviorTrees(), 1U);
+    }
+
+    /// @brief The tree's file; node 5 waits `seconds` after chasing.
+    static std::string tree(int seconds)
+    {
+        return std::format(R"(format = "meow2.behaviortree"
+version = 1
+root = 1
+
+[[key]]
+name = "alert"
+type = "bool"
+
+[[key]]
+name = "speed"
+type = "number"
+value = 1
+
+[[node]]
+id = 1
+kind = "selector"
+children = [2, 6]
+
+[[node]]
+id = 2
+kind = "sequence"
+children = [3, 4, 5]
+
+[[node]]
+id = 3
+kind = "condition"
+function = "alerted"
+
+[[node]]
+id = 4
+kind = "action"
+function = "chase"
+
+[[node]]
+id = 5
+kind = "wait"
+seconds = {}
+
+[[node]]
+id = 6
+kind = "action"
+function = "patrol"
+arguments = {{ speed = "$speed" }}
+)",
+                           seconds);
+    }
+
+    void steps(int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            m_session->fixedUpdate(1.0F / 60.0F);
+        }
+    }
+
+    /// @brief The guard's X: patrol() moves it.
+    float x()
+    {
+        return m_world.scene().registry().get<Meow2::Scene::LocalTransform>(m_guard).value.position.x;
+    }
+
+    /// @brief How the first node of a file's node ID stands.
+    Meow2::Ai::NodeStatus status(int node)
+    {
+        const Meow2::Ai::BehaviorRunner* runner = m_session->behaviorOf(m_guard);
+        for (std::size_t i = 0; runner != nullptr && i < runner->tree()->nodes.size(); ++i)
+        {
+            if (runner->tree()->nodes[i].node.id == node)
+            {
+                return runner->trace()[i].status;
+            }
+        }
+        return Meow2::Ai::NodeStatus::Inactive;
+    }
+
+    /// @brief What both languages' guards must do.
+    void checkPatrolThenChase()
+    {
+        using Meow2::Ai::NodeStatus;
+        steps(5);
+        EXPECT_NEAR(x(), 5 * 2.0F / 60.0F, 1e-4F) << "patrols at the entity's own speed, not the tree's";
+        EXPECT_EQ(status(6), NodeStatus::Running);
+        ASSERT_TRUE(m_session->scriptErrors().empty()) << m_session->scriptErrors().front();
+        steps(10); // the script raises the alarm in its 10th fixed step
+        EXPECT_EQ(status(6), NodeStatus::Interrupted);
+        EXPECT_EQ(status(4), NodeStatus::Success);
+        EXPECT_EQ(status(5), NodeStatus::Running);
+        EXPECT_EQ(m_world.scene().registry().get<Meow2::Scene::NameComponent>(m_guard).name,
+                  "start stop:interrupted chase");
+        EXPECT_TRUE(m_session->scriptErrors().empty());
+    }
+
+    std::unique_ptr<Meow2::Scripting::DotNetLibrary> m_dotnet;
+    Meow2::Game::GameWorld m_world{
+        {.ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = m_assets, .log = m_log, .uiFont = {}}};
+    entt::entity m_guard = entt::null;
+    std::unique_ptr<Meow2::Game::GameSession> m_session;
+};
+
+/// @brief The guard in Lua.
+constexpr const char* c_luaGuard = R"(
+local Guard = {}
+function Guard:onStart() self.steps = 0; self.said = "" end
+function Guard:say(word)
+    self.said = self.said == "" and word or self.said .. " " .. word
+    self.entity:setName(self.said)
+end
+function Guard:onFixedUpdate(dt)
+    self.steps = self.steps + 1
+    if self.steps == 10 then self.entity:setBlackboard("alert", true) end
+end
+function Guard:alerted() return self.entity:blackboard("alert") end
+function Guard:patrolStart(args) self:say("start") end
+function Guard:patrol(dt, args)
+    local p = self.entity:position()
+    self.entity:setPosition(p[1] + args.speed * dt, p[2], p[3])
+    return "running"
+end
+function Guard:patrolStop(result) self:say("stop:" .. result) end
+function Guard:chase(dt) self:say("chase") end
+return Guard
+)";
+
+// #325 T13: a tree runs on the entity's Lua script: actions, a condition, arguments from the blackboard, a value of the
+// entity's own, and an interruption the script is told about.
+TEST_F(GameBehaviorTest, RunsBehaviorTreesLua)
+{
+    play(Meow2::Scripting::ScriptLanguage::Lua, c_luaGuard, false);
+    if (m_session != nullptr)
+    {
+        checkPatrolThenChase();
+    }
+}
+
+// #325 T13, in C#.
+TEST_F(GameBehaviorTest, RunsBehaviorTreesCSharp)
+{
+    play(Meow2::Scripting::ScriptLanguage::CSharp, R"(
+public class Guard : Script
+{
+    int steps;
+    string said = "";
+    void Say(string word)
+    {
+        said = said == "" ? word : said + " " + word;
+        Entity.SetName(said);
+    }
+    public void OnFixedUpdate(float dt)
+    {
+        if (++steps == 10) Entity.SetBlackboard("alert", true);
+    }
+    public bool Alerted() => (bool)Entity.Blackboard("alert")!;
+    public void PatrolStart(Record args) => Say("start");
+    public string Patrol(float dt, Record args)
+    {
+        var p = Entity.Position();
+        Entity.SetPosition(p[0] + Convert.ToDouble(args["speed"]) * dt, p[1], p[2]);
+        return "running";
+    }
+    public void PatrolStop(string result) => Say("stop:" + result);
+    public void Chase(float dt) => Say("chase");
+}
+)",
+         false);
+    if (m_session != nullptr)
+    {
+        checkPatrolThenChase();
+    }
+}
+
+// #325: an entity that loses its component stops deciding, and its running action hears so.
+TEST_F(GameBehaviorTest, RemovedComponentStopsTheTree)
+{
+    play(Meow2::Scripting::ScriptLanguage::Lua, c_luaGuard, false);
+    if (m_session == nullptr)
+    {
+        return;
+    }
+    steps(3);
+    m_world.scene().registry().remove<Meow2::Ai::BehaviorTreeComponent>(m_guard);
+    steps(3);
+    EXPECT_EQ(m_session->behaviorTrees(), 0U);
+    EXPECT_EQ(m_session->behaviorOf(m_guard), nullptr);
+    EXPECT_EQ(m_world.scene().registry().get<Meow2::Scene::NameComponent>(m_guard).name, "start stop:interrupted");
+    EXPECT_NEAR(x(), 3 * 2.0F / 60.0F, 1e-4F) << "and nothing moves it any more";
+}
+
+// #325 T14: a tree changed while the game runs is used at once and keeps the blackboard; a broken one is reported and
+// the old one runs on.
+TEST_F(GameBehaviorTest, ReloadsBehaviorTrees)
+{
+    play(Meow2::Scripting::ScriptLanguage::Lua, c_luaGuard, true);
+    if (m_session == nullptr)
+    {
+        return;
+    }
+    checkPatrolThenChase();
+    const auto before = m_session->behaviorOf(m_guard)->tree();
+    write(m_root / "Assets/Guard.m2tree", tree(7));
+    m_session->update(1.0F); // looks for changes every half second
+    m_session->fixedUpdate(1.0F / 60.0F);
+    const Meow2::Ai::BehaviorRunner* runner = m_session->behaviorOf(m_guard);
+    ASSERT_NE(runner, nullptr);
+    EXPECT_NE(runner->tree(), before);
+    const auto alert = runner->blackboard().get("alert");
+    ASSERT_TRUE(alert.has_value());
+    EXPECT_EQ(*alert, Meow2::Ai::Value{true});
+
+    const auto working = runner->tree();
+    write(m_root / "Assets/Guard.m2tree", "format = \"meow2.behaviortree\"\nversion = 1\nroot = 9\n");
+    m_session->update(1.0F);
+    m_session->fixedUpdate(1.0F / 60.0F);
+    EXPECT_EQ(m_session->behaviorOf(m_guard)->tree(), working);
+    ASSERT_FALSE(m_session->scriptErrors().empty());
+    EXPECT_NE(m_session->scriptErrors().back().find("Guard.m2tree"), std::string::npos)
+        << m_session->scriptErrors().back();
 }
 } // namespace

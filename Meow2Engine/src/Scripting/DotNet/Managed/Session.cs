@@ -202,9 +202,13 @@ namespace Meow2.Scripting.Hosting
         /// <param name="handle">The instance.</param>
         /// <param name="function">The function's engine name.</param>
         /// <param name="arguments">Decoded arguments.</param>
+        /// <param name="result">What it returned; null for a void method.</param>
+        /// <param name="found">Whether the class has the function.</param>
         /// <returns>Null, or the error (with path and line).</returns>
-        public string? Call(uint handle, string function, object?[] arguments)
+        public string? Call(uint handle, string function, object?[] arguments, out object? result, out bool found)
         {
+            result = null;
+            found = false;
             if (!m_instances.TryGetValue(handle, out Instance? instance) ||
                 !m_scripts.TryGetValue(instance.Script, out LoadedScript? script))
             {
@@ -225,6 +229,7 @@ namespace Meow2.Scripting.Hosting
             {
                 return null;
             }
+            found = true;
             ParameterInfo[] parameters = method.GetParameters();
             var values = new object?[parameters.Length];
             for (int i = 0; i < parameters.Length; ++i)
@@ -239,7 +244,7 @@ namespace Meow2.Scripting.Hosting
             {
                 using (Native.Enter(this))
                 {
-                    method.Invoke(target, values);
+                    result = method.Invoke(target, values);
                 }
                 return null;
             }

@@ -8,6 +8,7 @@
 #include "Panels/FittingScrollArea.h"
 #include "Panels/NumberScrub.h"
 
+#include <Meow2/Ai/BehaviorTree.h>
 #include <Meow2/Assets/Font/Font.h>
 #include <Meow2/Assets/Material/MaterialFile.h>
 #include <Meow2/Assets/Sound/SoundGroup.h>
@@ -80,6 +81,10 @@ QString assetKindOf(const std::string& path)
     if (extension == ".lua" || extension == ".cs")
     {
         return u"script"_s;
+    }
+    if (extension == Ai::c_behaviorTreeExtension)
+    {
+        return u"behaviorTree"_s;
     }
     if (extension == Assets::c_materialExtension)
     {

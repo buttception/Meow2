@@ -31,6 +31,7 @@ void GpuPassLog::resolve(std::span<const std::uint64_t> ticks, double millisPerT
     timings.passes.clear();
     timings.gpuMilliseconds = 0.0F;
     // Lists are recorded side by side, so passes were numbered in any order: sort by when the GPU started them.
+    // Started on the same tick (an empty pass), the one opened first goes first, so a nested pass follows its parent.
     std::vector<std::uint32_t> order;
     for (std::uint32_t pass = 0; pass < ticks.size() / 2; ++pass)
     {
@@ -44,7 +45,7 @@ void GpuPassLog::resolve(std::span<const std::uint64_t> ticks, double millisPerT
                       {
                           const std::uint64_t startA = ticks[std::size_t{a} * 2];
                           const std::uint64_t startB = ticks[std::size_t{b} * 2];
-                          return startA != startB ? startA < startB : m_passes[a].depth < m_passes[b].depth;
+                          return startA != startB ? startA < startB : a < b;
                       });
     std::uint64_t busy = 0;
     std::uint64_t until = 0; // where the passes counted so far end

@@ -338,6 +338,11 @@ struct LuaRuntime::Impl
     /// @return Nothing, or the syntax or runtime error (nothing pushed then).
     Result<void> run(std::string_view path, std::string_view text);
 
+    /// @brief Calls a function of an instance and leaves `results` values on the stack.
+    /// @return Whether it has the function (false: nothing is pushed), or the error it raised (nothing pushed).
+    Result<bool> invoke(std::uint32_t instance, std::string_view function, std::span<const ScriptValue> arguments,
+                        int results);
+
     ApiContext* context; ///< Null in describe(): no API, `print` says nothing.
     ReadScriptFile readFile;
     sol::state lua;
@@ -779,27 +784,60 @@ Result<void> LuaRuntime::call(std::uint32_t instance, ScriptPhase phase)
 
 Result<void> LuaRuntime::call(std::uint32_t instance, std::string_view function, std::span<const ScriptValue> arguments)
 {
-    const auto found = m_impl->instances.find(instance);
-    if (found == m_impl->instances.end())
+    const Result<bool> called = m_impl->invoke(instance, function, arguments, 0);
+    return called ? Result<void>{} : Result<void>{Unexpected<Error>{called.error()}};
+}
+
+Result<std::optional<ScriptValue>> LuaRuntime::callForValue(std::uint32_t instance, std::string_view function,
+                                                            std::span<const ScriptValue> arguments)
+{
+    const Result<bool> called = m_impl->invoke(instance, function, arguments, 1);
+    if (!called)
+    {
+        return Unexpected<Error>{called.error()};
+    }
+    if (!*called)
+    {
+        return std::optional<ScriptValue>{};
+    }
+    lua_State* state = m_impl->lua.lua_state();
+    Result<ScriptValue> value = toValue(state, -1);
+    lua_pop(state, 1);
+    if (!value)
+    {
+        const auto module = m_impl->modules.find(m_impl->instances.at(instance).script);
+        return fail(value.error().code,
+                    std::format("{}: what {} returned: {}",
+                                module != m_impl->modules.end() ? module->second.path : std::string{}, function,
+                                value.error().message));
+    }
+    return std::optional<ScriptValue>{std::move(*value)};
+}
+
+Result<bool> LuaRuntime::Impl::invoke(std::uint32_t instance, std::string_view function,
+                                      std::span<const ScriptValue> arguments, int results)
+{
+    const auto found = instances.find(instance);
+    if (found == instances.end())
     {
         return fail(ErrorCode::NotFound, "no such instance");
     }
-    lua_State* state = m_impl->lua.lua_state();
+    lua_State* state = lua.lua_state();
     const std::string name{function};
     found->second.self.push();                              // [self]
     const int type = lua_getfield(state, -1, name.c_str()); // [self, fn] (through the module)
     if (type == LUA_TNIL)
     {
         lua_pop(state, 2);
-        return {};
+        return false;
     }
     if (type != LUA_TFUNCTION)
     {
         lua_pop(state, 2);
-        const auto module = m_impl->modules.find(found->second.script);
+        const auto module = modules.find(found->second.script);
         return fail(ErrorCode::InvalidArgument,
                     std::format("{}: {} is a {}, not a function",
-                                module != m_impl->modules.end() ? module->second.path : std::string{}, name,
+                                module != modules.end() ? module->second.path : std::string{}, name,
                                 lua_typename(state, type)));
     }
     lua_pushvalue(state, -2); // self
@@ -807,14 +845,14 @@ Result<void> LuaRuntime::call(std::uint32_t instance, std::string_view function,
     {
         pushValue(state, argument);
     }
-    if (lua_pcall(state, static_cast<int>(arguments.size()) + 1, 0, 0) != LUA_OK)
+    if (lua_pcall(state, static_cast<int>(arguments.size()) + 1, results, 0) != LUA_OK)
     {
         std::string message = errorText(state, -1);
         lua_pop(state, 2); // the error, self
         return fail(ErrorCode::Unknown, std::move(message));
     }
-    lua_pop(state, 1); // self
-    return {};
+    lua_remove(state, -1 - results); // self, under the results
+    return true;
 }
 
 std::optional<ScriptValue> LuaRuntime::moduleValue(AssetId script, std::string_view name) const

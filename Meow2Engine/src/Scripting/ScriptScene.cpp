@@ -151,6 +151,7 @@ struct ScriptScene::Impl
         context.physics = deps.physics;
         context.audio = deps.audio;
         context.animation = deps.animation;
+        context.ai = deps.ai;
     }
 
     /// @brief Logs a problem and adds it to a report.
@@ -417,15 +418,49 @@ struct ScriptScene::Impl
         }
     }
 
-    /// @brief The instances of each entity (indices into `instances`), for events.
-    [[nodiscard]] std::unordered_map<entt::entity, std::vector<std::size_t>> instancesByEntity() const
+    /// @brief The instances of each entity (indices into `instances`), for events and behaviour trees. Kept until the
+    ///        instances change: trees ask many times a step.
+    [[nodiscard]] const std::unordered_map<entt::entity, std::vector<std::size_t>>& instancesByEntity()
     {
-        std::unordered_map<entt::entity, std::vector<std::size_t>> byEntity;
-        for (std::size_t i = 0; i < instances.size(); ++i)
+        if (!indexed)
         {
-            byEntity[instances[i].entity].push_back(i);
+            byEntityIndex.clear();
+            for (std::size_t i = 0; i < instances.size(); ++i)
+            {
+                byEntityIndex[instances[i].entity].push_back(i);
+            }
+            indexed = true;
         }
-        return byEntity;
+        return byEntityIndex;
+    }
+
+    /// @brief Calls a function that answers on one instance; on an error, stops it and logs it.
+    Result<std::optional<ScriptValue>> callForValue(Instance& instance, std::string_view function,
+                                                    std::span<const ScriptValue> arguments)
+    {
+        context.script = instance.record->path;
+        context.phase = ScriptPhase::FixedUpdate;
+        Result<std::optional<ScriptValue>> result = fail(ErrorCode::Unsupported);
+        switch (*instance.record->language)
+        {
+            case ScriptLanguage::Lua:
+#if MEOW2_SCRIPTING_LUA
+                result = lua->callForValue(instance.handle, function, arguments);
+#endif
+                break;
+            case ScriptLanguage::CSharp:
+                result = dotnet->callForValue(instance.handle, function, arguments);
+                break;
+        }
+        if (!result)
+        {
+            instance.stopped = true;
+            std::string line = std::format("{} (in {}; this instance stops until the script is reloaded)",
+                                           result.error().message, function);
+            MEOW2_LOG_ERROR(deps.log, "{}", line);
+            remember(std::move(line));
+        }
+        return result;
     }
 
     /// @brief Calls a callback on every running instance of an entity.
@@ -527,7 +562,10 @@ struct ScriptScene::Impl
                 static_cast<void>(call(instance, phase));
             }
         }
-        std::erase_if(instances, [](const Instance& instance) { return instance.gone; });
+        if (std::erase_if(instances, [](const Instance& instance) { return instance.gone; }) != 0)
+        {
+            indexed = false;
+        }
     }
 
     ScriptSceneDeps deps;
@@ -540,6 +578,8 @@ struct ScriptScene::Impl
     std::vector<Instance> instances;       ///< In EntityId order, then list order.
     double seconds = 0.0;                  ///< Played since build().
     std::vector<std::string> errors;       ///< The latest errors, oldest first (errors()).
+    std::unordered_map<entt::entity, std::vector<std::size_t>> byEntityIndex; ///< instancesByEntity().
+    bool indexed = false; ///< Whether `byEntityIndex` matches `instances`.
 };
 
 ScriptScene::ScriptScene(ScriptSceneDeps deps)
@@ -624,6 +664,7 @@ std::vector<std::string> ScriptScene::build()
             impl.instances.push_back(Instance{.entity = entity, .script = id, .record = &record});
         }
     }
+    impl.indexed = false;
     for (Instance& instance : impl.instances)
     {
         if (impl.make(instance))
@@ -663,7 +704,7 @@ void ScriptScene::dispatchUiEvents(std::span<const GameUi::UiEvent> events)
     {
         return;
     }
-    const auto byEntity = impl.instancesByEntity();
+    const auto& byEntity = impl.instancesByEntity();
     impl.context.seconds = impl.seconds;
     for (const GameUi::UiEvent& event : events)
     {
@@ -699,7 +740,7 @@ void ScriptScene::dispatchAnimationEvents(std::span<const Animation::AnimationEv
     {
         return;
     }
-    const auto byEntity = impl.instancesByEntity();
+    const auto& byEntity = impl.instancesByEntity();
     impl.context.seconds = impl.seconds;
     // A copy: a callback may play another animation, and what it's told of must not depend on that.
     const std::vector<Animation::AnimationEvent> happened{events.begin(), events.end()};
@@ -719,7 +760,7 @@ void ScriptScene::dispatchPhysicsEvents()
     {
         return;
     }
-    const auto byEntity = impl.instancesByEntity();
+    const auto& byEntity = impl.instancesByEntity();
     // A body whose entity is gone reaches the script as nil (notify() checks again before each call).
     const auto entityValue = [](entt::entity entity)
     {
@@ -823,6 +864,44 @@ Result<std::vector<ScriptProperty>> describeScript(const ScriptSource& source, c
     return fail(ErrorCode::Unsupported, std::format("{}: this build has no {}", source.path, languageName(*language)));
 }
 
+Result<std::optional<ScriptValue>> ScriptScene::callFunction(entt::entity entity, std::string_view function,
+                                                             std::span<const ScriptValue> arguments, float seconds)
+{
+    Impl& impl = *m_impl;
+    if (!impl.deps.scene.contains(entity))
+    {
+        return fail(ErrorCode::Cancelled, "the entity was destroyed");
+    }
+    const auto& byEntity = impl.instancesByEntity();
+    const auto found = byEntity.find(entity);
+    if (found == byEntity.end())
+    {
+        return std::optional<ScriptValue>{};
+    }
+    impl.context.delta = seconds;
+    impl.context.seconds = impl.seconds;
+    bool unknown = false;
+    for (const std::size_t i : found->second)
+    {
+        Instance& instance = impl.instances[i];
+        if (instance.handle == 0 || instance.stopped || instance.gone)
+        {
+            unknown = true;
+            continue;
+        }
+        Result<std::optional<ScriptValue>> result = impl.callForValue(instance, function, arguments);
+        if (!result || result->has_value())
+        {
+            return result;
+        }
+    }
+    if (unknown)
+    {
+        return fail(ErrorCode::Cancelled, "a script of the entity isn't running");
+    }
+    return std::optional<ScriptValue>{};
+}
+
 void ScriptScene::update(float seconds)
 {
     m_impl->runPhase(ScriptPhase::Update, seconds);
@@ -906,6 +985,7 @@ void ScriptScene::shutdown()
         impl.release(instance);
     }
     impl.instances.clear();
+    impl.indexed = false;
 }
 
 std::size_t ScriptScene::instanceCount() const

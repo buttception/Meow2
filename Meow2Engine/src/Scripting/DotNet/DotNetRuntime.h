@@ -81,6 +81,15 @@ public:
     /// @return Nothing, or the error it raised (with path and line).
     Result<void> call(std::uint32_t instance, std::string_view function, std::span<const ScriptValue> arguments);
 
+    /// @brief As call(), for a function that answers.
+    /// @param instance  The instance.
+    /// @param function  The function's engine name (e.g. `patrol` calls `Patrol`).
+    /// @param arguments What it gets.
+    /// @return What it returned (nil for a void method), nothing when it has no such function, or the error it raised;
+    ///         also an error when it returned something the engine can't take.
+    Result<std::optional<ScriptValue>> callForValue(std::uint32_t instance, std::string_view function,
+                                                    std::span<const ScriptValue> arguments);
+
     /// @brief A property's default (its value in a fresh object of the script's class).
     /// @param script The script.
     /// @param name   The property's name.

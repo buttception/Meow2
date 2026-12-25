@@ -12,6 +12,7 @@
 #include "SceneView.h"
 #include "SettingsWindow.h"
 
+#include <Meow2/Ai/AiComponents.h>
 #include <Meow2/Animation/AnimationComponents.h>
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Assets/Texture/TextureCache.h>
@@ -240,6 +241,7 @@ int main(int argc, char** argv)
     Meow2::Scene::ComponentRegistry components;
     Meow2::Scene::registerSceneComponents(components);
     Meow2::Renderer::registerRenderComponents(components);
+    Meow2::Ai::registerAiComponents(components);
     Meow2::Animation::registerAnimationComponents(components);
     Meow2::GameUi::registerUiComponents(components);
     const std::filesystem::path appFolder = Meow2::executablePath().parent_path();

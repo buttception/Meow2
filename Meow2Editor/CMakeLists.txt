@@ -70,6 +70,8 @@ add_library(Meow2EditorCore STATIC
     src/Editing/RectTool.h
     src/Editing/SceneEditor.cpp
     src/Editing/SceneEditor.h
+    src/Editing/BehaviorCommands.cpp
+    src/Editing/BehaviorJson.h
     src/Editing/SoundCommands.cpp
     src/Editing/TextureChannels.cpp
     src/Editing/TextureChannels.h

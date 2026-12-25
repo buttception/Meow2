@@ -1057,3 +1057,77 @@ return Form
     EXPECT_EQ(m_world.scene().registry().get<Meow2::GameUi::UiInputField>(entityOf(m_world, field)).text, "")
         << "Stop puts the scene back";
 }
+
+// #325 T17: behaviorTree.state shows a playing character's blackboard and which nodes ran; not without playing, and not
+//           for an entity without a tree.
+TEST_F(PlayModeTest, BehaviorTreeState)
+{
+    std::filesystem::create_directories(m_project / "Assets");
+    std::ofstream(m_project / "Assets" / "Idle.m2tree", std::ios::binary) << R"(format = "meow2.behaviortree"
+version = 1
+root = 1
+
+[[key]]
+name = "tired"
+type = "bool"
+
+[[key]]
+name = "friend"
+type = "entity"
+
+[[node]]
+id = 1
+kind = "selector"
+children = [2, 3]
+
+[[node]]
+id = 2
+kind = "condition"
+key = "tired"
+compare = "isSet"
+
+[[node]]
+id = 3
+kind = "wait"
+seconds = 100
+)";
+    const Meow2::Result<std::string> source = m_document->virtualPath(u"Assets/Idle.m2tree"_s, {".m2tree"});
+    ASSERT_TRUE(source) << source.error().message;
+    const Meow2::Result<Meow2::AssetId> tree = m_assets.importSource(*source);
+    ASSERT_TRUE(tree) << tree.error().message;
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Editor::PlayMode play{{.commands = m_commands,
+                                  .history = m_history,
+                                  .world = m_world,
+                                  .jobs = m_jobs,
+                                  .physics = &physics,
+                                  .log = m_log}};
+    const QString guard = ok(m_commands, u"entity.create", {{u"name"_s, u"Guard"_s}}).value(u"id").toString();
+    const QString plain = ok(m_commands, u"entity.create", {{u"name"_s, u"Plain"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, guard}, {u"component"_s, u"BehaviorTree"_s}});
+    setField(m_commands, guard, u"BehaviorTree"_s, u"tree"_s, QString::fromStdString(tree->uuid().toString()));
+    EXPECT_FALSE(m_commands.execute(u"behaviorTree.state", {{u"id"_s, guard}})) << "not playing";
+
+    const Meow2::Result<void> started = play.start();
+    if (!started && started.error().code == Meow2::ErrorCode::Unsupported)
+    {
+        GTEST_SKIP() << "built without physics (MEOW2_PHYSICS_BACKEND=None)";
+    }
+    ASSERT_TRUE(started) << started.error().message;
+    play.fixedUpdate(0.5F);
+    EXPECT_EQ(ok(m_commands, u"play.state").value(u"behaviorTrees").toInt(), 1);
+    const QJsonObject state = ok(m_commands, u"behaviorTree.state", {{u"id"_s, guard}});
+    EXPECT_DOUBLE_EQ(state.value(u"seconds").toDouble(), 0.5);
+    EXPECT_EQ(state.value(u"blackboard").toObject().value(u"tired"), QJsonValue{false});
+    EXPECT_TRUE(state.value(u"blackboard").toObject().value(u"friend").isNull());
+    const QJsonArray nodes = state.value(u"nodes").toArray();
+    ASSERT_EQ(nodes.size(), 3);
+    EXPECT_EQ(nodes[0].toObject().value(u"children").toArray(), (QJsonArray{1, 2}));
+    EXPECT_EQ(nodes[0].toObject().value(u"status").toString(), u"running"_s);
+    EXPECT_EQ(nodes[1].toObject().value(u"status").toString(), u"failure"_s);
+    EXPECT_EQ(nodes[2].toObject().value(u"status").toString(), u"running"_s);
+    EXPECT_EQ(nodes[2].toObject().value(u"node").toInt(), 3);
+    EXPECT_FALSE(state.value(u"events").toArray().isEmpty());
+    EXPECT_FALSE(m_commands.execute(u"behaviorTree.state", {{u"id"_s, plain}})) << "it has no tree";
+    ok(m_commands, u"play.stop");
+}

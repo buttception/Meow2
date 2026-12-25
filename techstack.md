@@ -80,6 +80,7 @@ Engine code is grouped by **subsystem**, then **module**, then (in `src/` only) 
 | `Graphics` | `Rhi`, `Shader`, `Renderer` | `Vulkan`, `D3D12` (Rhi), `Dxc` (Shader) |
 | `Assets` | files directly in `Assets/` (asset core), `Shader`, `Texture`, `Material`, `Font`, `Gltf` | — |
 | `Animation` | files directly in `Animation/` (the components, `AnimationLibrary`, `AnimationSystem`) | — |
+| `Ai` | files directly in `Ai/` (`BehaviorTree`, `BehaviorRunner`, `AiScene`, the component) | — |
 | `Physics` | files directly in `Physics/` | one per library (`Box3D`, `Jolt`, `PhysX`; §14) |
 | `Physics2D` | files directly in `Physics2D/` | one per library (`Box2D`; §14) |
 | `Scripting` | files directly in `Scripting/` (the Script component, `ScriptScene`, the API) | one per language (`Lua`, `DotNet`) |
@@ -161,6 +162,7 @@ ctest --preset windows-msvc-debug -L unit
 | Renderer | `Renderer`, render graph | on RHI only | |
 | Assets | `AssetManager`, `importGltf`, `decodeImage` | asset core and shader assets (M4, §13a); glTF **2.0** importer, `.gltf` and `.glb`, through **cgltf**; PNG/JPEG through **stb_image**; textures cooked to BC7/BC5 `.m2texture` through **DirectXTex** | §13, §13a |
 | Animation | `Animator`, `AnimationBlend`, `SkinnedMesh`, `AnimationLibrary`, `AnimationSystem` | in-house (M14) | clips bind to entities by node name; joints are entities; knows no renderer (`Game::MeshPoser` hands the joints to the `GpuScene`) |
+| Ai | `BehaviorTree`, `BehaviorRunner`, `AiScene`, `BehaviorTreeComponent` | in-house (M15) | behaviour trees as `.m2tree` files (TOML), stepped on the fixed step between scripts and physics; actions and conditions are functions of the entity's scripts; the runner knows no scripts, a callback answers |
 | Physics | `PhysicsLibrary`, `PhysicsWorld` (bodies, shapes, layers, queries, contact and sensor events) | **Jolt** (M8); Box3D possible later | selected at build time, or `None` (§14); 2D through Box2D in its own module (M9) |
 | Physics2D | `PhysicsLibrary2D`, `PhysicsWorld2D` (bodies, shapes incl. chains, layers, one-way platforms, queries, contact and sensor events) | **Box2D** v3.2 (M9) | selected at build time, or `None` (§14) |
 | Scripting | `Script` component, `ScriptScene`, `scriptApi()` (one API description every language binds) | **Lua 5.4** through **sol2** (M10); **C#** on **.NET 10**, hosted through `hostfxr`, compiled in-process by **Roslyn** into collectible load contexts (M10) | languages chosen at build time (`MEOW2_SCRIPTING_<LANG>`), several side by side, picked per script by file extension (owner decision 2026-12-05); Lua sandboxed under `MemTag::Scripting`; C# trusted like game code (not sandboxed), its GC heap untagged |
@@ -211,7 +213,7 @@ Upgrading one is its own `chore/` PR. **Adding any submodule requires owner perm
 | GoogleTest v1.17.0 | unit tests (gmock off) | BSD-3 | submodule |
 | tl::expected v1.3.1 | `Result<T>` until C++23 `std::expected` (only the `std::expected`-compatible API is used) | CC0 | submodule; header-only, own INTERFACE target (its CMakeLists pulls in CTest/Catch2). **Public-header exception:** included by `Meow2/Core/Result.h` |
 | EnTT v3.16.0 | ECS for `Scene` (§25) | MIT | submodule; header-only, own INTERFACE target (`EnTT::EnTT`, linked PUBLIC). **Public-header exception:** `Meow2/Scene/Scene.h` exposes the registry and views. The registry allocates through `Memory::ResourceAllocator` (EnTT doesn't build with `std::pmr::polymorphic_allocator`) |
-| toml++ v3.4.0 | config files | MIT | submodule; header-only, own INTERFACE target, `TOML_EXCEPTIONS=0`; only included by `src/Core/Config/Config.cpp`, `src/Assets/` and `src/Packaging/` |
+| toml++ v3.4.0 | config files | MIT | submodule; header-only, own INTERFACE target, `TOML_EXCEPTIONS=0`; only included by `src/Core/Config/Config.cpp`, `src/Ai/`, `src/Assets/` and `src/Packaging/` |
 | enkiTS v1.12 | job system | zlib | submodule; static, C interface/examples off; only included by `src/Core/Jobs/Enkits/` |
 | Tracy v0.14.1 (client only) | CPU/GPU/memory profiler | BSD-3 | submodule; static, on demand, localhost only, no broadcast, its crash handler off; `TRACY_ENABLE` per configuration (Debug/RWDI). The **viewer is not in the repo**: download it from Tracy's GitHub releases, same version as the submodule |
 | **Not submodules** | | | |
@@ -850,3 +852,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-12-25 — §11: two-phase occlusion culling against a depth pyramid, per instance and meshlet (M14).
 - 2026-12-25 — §11: levels of detail for meshes (by projected error, on the GPU) and for animation (M14).
 - 2026-12-25 — §2/§4/§11: upscaling through AMD's FSR SDK 2.4.0 (owner-approved, downloaded at configure time) and our own temporal anti-aliasing (M14); `MEOW2_FSR`.
+- 2026-12-25 — §2/§3: an `Ai` subsystem with behaviour trees (M15 PR 1, owner request); toml++ also in `src/Ai/`.

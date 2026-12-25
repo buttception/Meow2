@@ -56,6 +56,12 @@ float largest(const Math::Vec3& value)
     return std::max({std::abs(value.x), std::abs(value.y), std::abs(value.z)});
 }
 
+/// @brief Whether two positions are the very same: a value written and read back, not one computed twice.
+bool samePosition(const Math::Vec3& a, const Math::Vec3& b)
+{
+    return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
 /// @brief An entity's world position, rotation and scale (its WorldTransform split up); nothing if it has none or
 ///        the matrix can't be split (a zero scale).
 std::optional<Math::Transform> worldOf(const Scene::Scene& scene, entt::entity entity)
@@ -685,7 +691,9 @@ void PhysicsScene::buildCharacters(std::vector<std::string>& warnings)
                 "{}: no character: {}", name != nullptr ? name->name : std::string{"an entity"}, made.error().message));
             continue;
         }
-        m_characters.push_back(Character{.entity = entity, .id = *made});
+        const auto* local = registry.try_get<Scene::LocalTransform>(entity);
+        m_characters.push_back(Character{
+            .entity = entity, .id = *made, .placed = local != nullptr ? local->value.position : Math::Vec3{}});
     }
 }
 
@@ -700,12 +708,26 @@ void PhysicsScene::stepCharacters(float seconds)
             continue;
         }
         const CharacterController& controller = registry.get<CharacterController>(character.entity);
+        // Someone else moved the entity since the last step (a script's setPosition, the Inspector): a teleport. The
+        // local position is compared, so a character under a moving parent isn't dragged along through walls.
+        const auto* local = registry.try_get<Scene::LocalTransform>(character.entity);
+        if (local != nullptr && !samePosition(local->value.position, character.placed))
+        {
+            if (const std::optional<Math::Transform> world = worldOf(m_deps.scene, character.entity))
+            {
+                m_deps.world.setCharacterPosition(character.id, world->position);
+                character.fallSpeed = 0.0F;
+            }
+        }
         const GroundState ground = m_deps.world.characterGround(character.id);
-        // Walking: the input's direction on the ground, at most the move speed.
+        // Walking: the velocity asked for, or the input's direction on the ground at no more than the move speed.
         Math::Vec3 move{character.move.x, 0.0F, character.move.z};
         const float length = std::sqrt(move.x * move.x + move.z * move.z);
-        const float speed = controller.moveSpeed * std::min(length, 1.0F) / std::max(length, 1e-6F);
-        move = {move.x * speed, 0.0F, move.z * speed};
+        if (!character.steered)
+        {
+            const float speed = controller.moveSpeed * std::min(length, 1.0F) / std::max(length, 1e-6F);
+            move = {move.x * speed, 0.0F, move.z * speed};
+        }
         // Falling and jumping: gravity is ours to add (characters aren't simulated). On the ground it stops falling,
         // and rides along with what it stands on.
         if (ground == GroundState::OnGround)
@@ -720,14 +742,19 @@ void PhysicsScene::stepCharacters(float seconds)
         }
         character.jump = false;
         m_deps.world.moveCharacter(character.id, Math::Vec3{move.x, character.fallSpeed, move.z}, seconds);
-        // Facing where it walks (turning about Y only), as players expect; standing still keeps its facing.
+        // Facing where it walks (turning about Y only), as players expect; standing still keeps its facing, and
+        // code that steers it turns it itself.
         Math::Quat facing = worldOf(m_deps.scene, character.entity).value_or(Math::Transform{}).rotation;
-        if (length > 1e-3F)
+        if (!character.steered && length > 1e-3F)
         {
             const float yaw = std::atan2(character.move.x, character.move.z);
             facing = storeQuat(DirectX::XMQuaternionRotationRollPitchYaw(0.0F, yaw, 0.0F));
         }
         writeBack(character.entity, m_deps.world.characterPosition(character.id), facing);
+        if (local != nullptr)
+        {
+            character.placed = registry.get<Scene::LocalTransform>(character.entity).value.position;
+        }
     }
 }
 
@@ -745,8 +772,26 @@ void PhysicsScene::setCharacterInput(entt::entity entity, Math::Vec3 move, bool 
         if (character.entity == entity)
         {
             character.move = move;
+            character.steered = false;
             character.jump = character.jump || jump; // a press waits for the next step
         }
+    }
+}
+
+void PhysicsScene::setCharacterVelocity(entt::entity entity, Math::Vec3 velocity)
+{
+    if (const auto found = std::ranges::find(m_characters, entity, &Character::entity); found != m_characters.end())
+    {
+        found->move = velocity;
+        found->steered = true;
+    }
+}
+
+void PhysicsScene::jumpCharacter(entt::entity entity)
+{
+    if (const auto found = std::ranges::find(m_characters, entity, &Character::entity); found != m_characters.end())
+    {
+        found->jump = true;
     }
 }
 

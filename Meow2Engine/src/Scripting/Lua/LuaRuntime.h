@@ -79,6 +79,15 @@ public:
     /// @return Nothing, or the error it raised (with path and line).
     Result<void> call(std::uint32_t instance, std::string_view function, std::span<const ScriptValue> arguments);
 
+    /// @brief As call(), for a function that answers.
+    /// @param instance  The instance.
+    /// @param function  The function's name.
+    /// @param arguments What it gets after `self`.
+    /// @return What it returned (its first value; nil for none), nothing when it has no such function, or the error it
+    ///         raised; also an error when it returned something the engine can't take (a function).
+    Result<std::optional<ScriptValue>> callForValue(std::uint32_t instance, std::string_view function,
+                                                    std::span<const ScriptValue> arguments);
+
     /// @brief A value of a loaded script's module (its default for instances), read without metamethods.
     /// @param script The script.
     /// @param name   The value's name.

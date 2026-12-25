@@ -37,6 +37,11 @@ class PhysicsScene2D;
 class PhysicsWorld2D;
 } // namespace Meow2::Physics2D
 
+namespace Meow2::Ai
+{
+class AiScene;
+} // namespace Meow2::Ai
+
 namespace Meow2::Animation
 {
 class AnimationLibrary;
@@ -178,6 +183,7 @@ struct ApiContext
     ScriptPhysics physics{};                    ///< What `physics.*` and the body functions use.
     ScriptAudio audio{};                        ///< What `audio.*` and the sound functions use.
     ScriptAnimation animation{};                ///< What the animation functions use.
+    Ai::AiScene* ai = nullptr;                  ///< What the behaviour tree functions use; null: they fail.
 };
 
 /// @brief One parameter of an API function. Plain data.
