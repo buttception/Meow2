@@ -10,6 +10,7 @@
 
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Time/FrameTimes.h>
+#include <Meow2/Graphics/Renderer/PerformanceOverlay.h>
 #include <Meow2/Graphics/Renderer/RenderDebug.h>
 
 #include <QJsonObject>
@@ -36,6 +37,7 @@ struct DebugToolsDeps
 /// - `debug.setCulling` {freeze?, showFrustum?, occlusion?, levels?}: keep culling with the camera of the moment, and
 /// draw that frustum;
 /// - `debug.setGrid` {on}: the ground grid;
+/// - `debug.setOverlay` {mode?}: the performance overlay over the viewports; the next mode without one (F3);
 /// - `debug.state` (query): all of the above, and whether a debug pipeline failed;
 /// - `stats.frame` (query): frame times, the GPU and its memory, the scene's counts, memory per tag.
 ///
@@ -87,6 +89,13 @@ public:
         return m_state.levels;
     }
 
+    /// @brief The performance overlay, for the viewports to feed and draw.
+    /// @return It; off by default.
+    [[nodiscard]] Renderer::PerformanceOverlay& overlay()
+    {
+        return m_overlay;
+    }
+
     /// @brief The frame times kept for the Stats dock.
     /// @return Them.
     [[nodiscard]] const Time::FrameTimes& frameTimes() const
@@ -111,6 +120,7 @@ private:
     Renderer::RenderDebugState m_state;
     bool m_grid = false;
     Time::FrameTimes m_frames;
+    Renderer::PerformanceOverlay m_overlay;
 };
 
 /// @brief `editor.debug.view`: the debug view's key (DebugViewEntry::key).
@@ -125,4 +135,6 @@ inline constexpr const char* c_debugLevelsKey = "editor.debug.levelsOfDetail";
 inline constexpr const char* c_debugOcclusionKey = "editor.debug.occlusionCulling";
 /// @brief `editor.debug.grid`: the ground grid (on by default).
 inline constexpr const char* c_debugGridKey = "editor.debug.grid";
+/// @brief `editor.debug.overlay`: the performance overlay: `off`, `counter` or `full`.
+inline constexpr const char* c_debugOverlayKey = "editor.debug.overlay";
 } // namespace Meow2::Editor

@@ -198,6 +198,10 @@ void GpuScene::addCullPasses(View& view, RenderGraph& graph, std::uint32_t frame
                    .record =
                        [this, push, slotCount](Rhi::IRhiCommandList& list)
                    {
+                       if (slotCount == 0)
+                       {
+                           return; // an empty scene, or one of UI and sprites only: D3D12 warns about no groups
+                       }
                        list.setPipeline(m_pipelines.get(*m_cullPipeline));
                        list.setPushConstants(push);
                        list.dispatch((slotCount + c_cullGroupSize - 1) / c_cullGroupSize);

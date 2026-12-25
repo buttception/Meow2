@@ -34,6 +34,7 @@
 #include <Meow2/Game/GameSession.h>
 #include <Meow2/Game/GameWorld.h>
 #include <Meow2/GameUi/UiComponents.h>
+#include <Meow2/Graphics/Renderer/PerformanceOverlay.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Packaging/GamePackage.h>
 #include <Meow2/Packaging/PlayerBuild.h>
@@ -42,6 +43,7 @@
 #include <Meow2/Physics2D/PhysicsComponents2D.h>
 #include <Meow2/Physics2D/PhysicsLibrary2D.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
+#include <Meow2/Platform/Input/InputEvents.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Platform/Input/SdlGamepadSource.h>
 #include <Meow2/Platform/Input/SdlInputSource.h>
@@ -338,6 +340,23 @@ int main(int argc, char** argv)
             }
         });
 
+    // The performance overlay (F3: a counter, everything, off). In Release, what games are exported with, F3 is the
+    // game's own unless overlay.key says otherwise.
+    Meow2::Renderer::PerformanceOverlay overlay;
+    overlay.setMode(
+        Meow2::Renderer::overlayModeFromName(config.getString("overlay.mode", "off")).value_or(overlay.mode()));
+    const bool overlayKey = config.getBool("overlay.key", MEOW2_CONFIG_RELEASE == 0);
+    float workMilliseconds = 0.0F; // the loop's last turn
+    const Meow2::Events::Subscription onOverlayKey = events.subscribe<Meow2::Input::KeyPressed>(
+        [&overlay, &config, overlayKey](const Meow2::Input::KeyPressed& e)
+        {
+            if (overlayKey && e.key == Meow2::Input::Key::F3 && !e.repeat)
+            {
+                overlay.setMode(Meow2::Renderer::nextOverlayMode(overlay.mode()));
+                config.setString("overlay.mode", Meow2::Renderer::overlayModeName(overlay.mode())); // saved at exit
+            }
+        });
+
     // The game loop (techstack.md §23): events, fixedUpdate × n (physics, scripts), update (scripts, UI, sound),
     // render. app.quitAfterFrames ends a smoke run.
     const std::int64_t quitAfterFrames = config.getInt("app.quitAfterFrames", 0);
@@ -346,12 +365,14 @@ int main(int argc, char** argv)
         clock,
         events,
         Meow2::Time::gameLoopDescFromConfig(config, engineLog),
-        {// Sleeps up to 16 ms while idle instead of spinning a core, until the swapchain's vsync paces frames (M5).
-         // Input is applied right after the pump, so its events are in the loop's first dispatch.
+        {// Sleeps up to 16 ms while nothing is being drawn, instead of spinning a core. A game that's drawn is paced
+         // by the display (vsync): sleeping on top of that would cost it frames. Input is applied right after the
+         // pump, so its events are in the loop's first dispatch.
          .pumpEvents =
-             [&platform, &input]
+             [&platform, &input, &window, &renderer]
          {
-             platform->pumpEvents(std::chrono::milliseconds{16});
+             const bool drawing = renderer != nullptr && !window->minimized();
+             platform->pumpEvents(std::chrono::milliseconds{drawing ? 0 : 16});
              input.beginFrame();
          },
          // Gameplay's fixed step goes before endFixedStep(), which ends this step's latched presses.
@@ -392,6 +413,12 @@ int main(int argc, char** argv)
                  renderer->setSpriteLighting(world.spriteLighting());
                  renderer->resize(*viewport, width, height);
                  renderer->setVisible(*viewport, !window->minimized());
+                 renderer->updateOverlay(overlay, *viewport, clock.deltaSecondsFloat() * 1000.0F, workMilliseconds);
+                 if (const std::optional<Meow2::GameUi::UiFont> font = world.defaultUiFont())
+                 {
+                     overlay.build(*font, width, height, window->displayScale(), Meow2::Renderer::OverlayCorner::Left,
+                                   ui);
+                 }
                  renderer->setUi(*viewport, std::move(ui));
                  std::array<std::optional<Meow2::Game::ViewportCamera>, 1> cameras{};
                  Meow2::Scene::Scene& scene = world.scene();
@@ -413,7 +440,9 @@ int main(int argc, char** argv)
          }}};
     while (running && (quitAfterFrames <= 0 || static_cast<std::int64_t>(clock.frameCount()) < quitAfterFrames))
     {
+        const auto start = std::chrono::steady_clock::now();
         loop.tick();
+        workMilliseconds = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
     // Printed too, not only logged: the smoke tests read stdout, and Release logs to the file only.
     std::printf("Ran %llu frames\n", static_cast<unsigned long long>(clock.frameCount()));

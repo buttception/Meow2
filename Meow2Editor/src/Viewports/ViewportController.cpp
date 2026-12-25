@@ -969,10 +969,29 @@ void ViewportController::tick(float deltaSeconds)
     {
         cameras.at(*m_editorViewport) = ViewportCamera{.transform = m_camera.transform(), .lens = m_camera.lens()};
     }
-    if (m_editorViewport && m_uiView)
+    // The performance overlay goes over both viewports; its numbers are of the frame, which draws both.
+    Renderer::PerformanceOverlay& overlay = m_debugTools.overlay();
+    if (const std::optional<ViewportId> measured = shown(m_deps.gameViewport) ? m_gameViewport : m_editorViewport)
+    {
+        renderer->updateOverlay(overlay, *measured, deltaSeconds * 1000.0F, m_workMilliseconds);
+    }
+    const std::optional<GameUi::UiFont> overlayFont =
+        overlay.mode() != Renderer::OverlayMode::Off ? m_deps.world.defaultUiFont() : std::nullopt;
+    const auto addOverlay = [&](const QWidget& widget, std::vector<GameUi::UiQuad>& quads)
+    {
+        if (overlayFont)
+        {
+            const auto [width, height] = sizeOf(widget);
+            overlay.build(*overlayFont, width, height, static_cast<float>(widget.devicePixelRatioF()),
+                          Renderer::OverlayCorner::Left, quads);
+        }
+    };
+    if (m_editorViewport)
     {
         const auto [width, height] = sizeOf(m_deps.editorViewport);
-        renderer->setUi(*m_editorViewport, uiViewQuads(width, height));
+        std::vector<GameUi::UiQuad> quads = m_uiView ? uiViewQuads(width, height) : std::vector<GameUi::UiQuad>{};
+        addOverlay(m_deps.editorViewport, quads);
+        renderer->setUi(*m_editorViewport, std::move(quads));
     }
     if (prepare(m_gameViewport, m_deps.gameViewport))
     {
@@ -993,9 +1012,10 @@ void ViewportController::tick(float deltaSeconds)
             // On the layout the last frame drew, so what's clicked is what was seen.
             m_deps.world.interactUi(gameUiPointer(width, height), gameUiNavigation(), deltaSeconds);
         }
-        renderer->setUi(
-            *m_gameViewport,
-            m_deps.world.buildUi(width, height, m_deps.world.playing() ? std::span<const EntityId>{} : selection));
+        std::vector<GameUi::UiQuad> quads =
+            m_deps.world.buildUi(width, height, m_deps.world.playing() ? std::span<const EntityId>{} : selection);
+        addOverlay(m_deps.gameViewport, quads);
+        renderer->setUi(*m_gameViewport, std::move(quads));
     }
     m_debugTools.apply(); // the Debug dock's choices, set through debug.* commands
     if (Result<void> drawn = renderer->renderFrame(cameras); !drawn)

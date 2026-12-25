@@ -419,6 +419,7 @@ Result<void> RhiDeviceD3D12::createQueue(const RhiDeviceDesc& desc)
         frame.threads = std::vector<ThreadCommands>(desc.recordingThreads);
     }
     m_gpuProfiler.connect(m_device.Get(), m_queue.Get());
+    m_gpuTimer.connect(m_device.Get(), m_queue.Get());
     return {};
 }
 
@@ -515,7 +516,13 @@ Result<IRhiCommandList*> RhiDeviceD3D12::beginFrame()
         return Unexpected<Error>{reportDeviceLoss()};
     }
     Frame& frame = m_frames[m_frameIndex];
-    if (Result<void> waited = waitForFence(frame.submittedValue); !waited)
+    m_waited = 0.0F;
+    const Result<void> waited = [&]
+    {
+        const ScopedWait timed{m_waited};
+        return waitForFence(frame.submittedValue);
+    }();
+    if (!waited)
     {
         return Unexpected<Error>{waited.error()};
     }
@@ -541,6 +548,7 @@ Result<IRhiCommandList*> RhiDeviceD3D12::beginFrame()
         }
     }
     m_gpuProfiler.collect();
+    m_gpuTimer.beginFrame(m_frameIndex, m_timings);
     m_commandList.setList(frame.first.list.Get());
     m_inFrame = true;
     return &m_commandList;
@@ -604,7 +612,12 @@ bool RhiDeviceD3D12::acquire(IRhiSwapchain& swapchain)
 {
     MEOW2_ASSERT(m_inFrame, "acquire() outside a frame");
     auto& target = static_cast<RhiSwapchainD3D12&>(swapchain);
-    if (!target.acquire())
+    const bool acquired = [&]
+    {
+        const ScopedWait timed{m_waited};
+        return target.acquire();
+    }();
+    if (!acquired)
     {
         return false;
     }
@@ -623,6 +636,7 @@ Result<void> RhiDeviceD3D12::endFrame(std::span<IRhiCommandList* const> lists)
         recordSwapchainBarrier(frame.last.list.Get(), *swapchain, true);
     }
     MEOW2_ASSERT(!m_commandList.isOpen(), "The frame's list has rendering or a marker still open");
+    m_gpuTimer.endFrame(frame.last.list.Get());
     std::vector<ID3D12CommandList*> submitted{frame.first.list.Get()};
     for (IRhiCommandList* list : lists)
     {
@@ -663,7 +677,11 @@ Result<void> RhiDeviceD3D12::endFrame(std::span<IRhiCommandList* const> lists)
     Result<void> outcome;
     for (RhiSwapchainD3D12* swapchain : m_acquired)
     {
-        const HRESULT presented = swapchain->present();
+        const HRESULT presented = [&]
+        {
+            const ScopedWait timed{m_waited}; // with vsync, DXGI waits for the display here
+            return swapchain->present();
+        }();
         if (presented == DXGI_ERROR_DEVICE_REMOVED || presented == DXGI_ERROR_DEVICE_RESET)
         {
             outcome = Unexpected<Error>{reportDeviceLoss()};
@@ -674,6 +692,7 @@ Result<void> RhiDeviceD3D12::endFrame(std::span<IRhiCommandList* const> lists)
         }
     }
     releaseSwapchains();
+    m_timings.waitMilliseconds = m_waited;
     return outcome;
 }
 

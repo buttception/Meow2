@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -603,6 +604,63 @@ TEST_F(RhiDrawTest, MarkersAndMemoryStats)
     m_device->destroy(buffer);
     m_device->waitIdle();
     EXPECT_EQ(m_device->memoryStats().bytesByTag[tag], before.bytesByTag[tag]);
+    EXPECT_EQ(m_device->validationErrorCount(), 0U);
+}
+
+// #320 T3: passes are timed by their markers while that's on, and not otherwise.
+TEST_F(RhiDrawTest, TimesPasses)
+{
+    const TextureHandle target = makeTarget();
+    const auto frame = [&]
+    {
+        runFrame(
+            [&](IRhiCommandList& list)
+            {
+                {
+                    const ScopedMarker first{list, "First"};
+                    const ScopedMarker part{list, "Part"};
+                    list.barrier(target, ResourceState::Undefined, ResourceState::ColorTarget);
+                    list.beginRendering(RenderTargets{.color = target, .clearColor = Math::Color{.a = 1.0F}});
+                    list.endRendering();
+                }
+                const ScopedMarker second{list, "Second"};
+                list.barrier(target, ResourceState::ColorTarget, ResourceState::CopySource);
+            });
+    };
+    const auto frames = [&]
+    {
+        for (std::uint32_t i = 0; i <= c_maxFramesInFlight; ++i) // until the first one's slot comes round again
+        {
+            frame();
+        }
+    };
+    frames();
+    EXPECT_TRUE(m_device->frameTimings().passes.empty()) << "off at first";
+    EXPECT_FLOAT_EQ(m_device->frameTimings().gpuMilliseconds, 0.0F);
+
+    m_device->setGpuTiming(true);
+    const auto start = std::chrono::steady_clock::now();
+    frames();
+    const float elapsed = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
+    const FrameTimings timings = m_device->frameTimings();
+    ASSERT_EQ(timings.passes.size(), 3U);
+    EXPECT_EQ(timings.passes[0].name, "First");
+    EXPECT_EQ(timings.passes[0].depth, 0U);
+    EXPECT_EQ(timings.passes[1].name, "Part");
+    EXPECT_EQ(timings.passes[1].depth, 1U);
+    EXPECT_EQ(timings.passes[2].name, "Second");
+    EXPECT_EQ(timings.passes[2].depth, 0U);
+    EXPECT_GT(timings.gpuMilliseconds, 0.0F);
+    EXPECT_LT(timings.gpuMilliseconds, elapsed) << "in milliseconds";
+    EXPECT_LE(timings.gpuMilliseconds, timings.passes[0].milliseconds + timings.passes[2].milliseconds + 0.0001F)
+        << "parts aren't counted again";
+    EXPECT_GE(timings.waitMilliseconds, 0.0F);
+    EXPECT_LT(timings.waitMilliseconds, elapsed);
+
+    m_device->setGpuTiming(false);
+    frames();
+    EXPECT_TRUE(m_device->frameTimings().passes.empty());
+    m_device->destroy(target);
     EXPECT_EQ(m_device->validationErrorCount(), 0U);
 }
 

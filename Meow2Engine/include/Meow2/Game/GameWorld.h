@@ -206,6 +206,11 @@ public:
     [[nodiscard]] std::vector<GameUi::UiQuad> buildUi(std::uint32_t width, std::uint32_t height,
                                                       std::span<const EntityId> selected = {});
 
+    /// @brief The game UI's default font on this GPU, for text the app itself draws with UiPass (the performance
+    ///        overlay).
+    /// @return The font, for this frame; empty before an update() with a GPU scene, or without a font.
+    [[nodiscard]] std::optional<GameUi::UiFont> defaultUiFont();
+
     /// @brief The UI as the last buildUi() laid it out, in its screen's pixels.
     /// @return The elements; empty before a buildUi().
     [[nodiscard]] std::span<const GameUi::UiElement> uiElements() const
@@ -480,6 +485,10 @@ public:
     }
 
 private:
+    /// @brief The fonts, made the first time.
+    /// @pre There's a GPU scene to put them in.
+    [[nodiscard]] Renderer::FontLibrary& fonts();
+
     /// @brief A scene with the registry's components and a hierarchy, ready to fill.
     struct Fresh
     {

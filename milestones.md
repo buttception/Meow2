@@ -389,6 +389,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
   - ✅ **2D lighting and bloom** (owner request 2026-12-20, ahead of DDGI) — #306 / PR #307: lit sprites and tilemaps, point, spot and global 2D lights, soft shadows from colliders, normal maps, emission; bloom for 2D and 3D scenes
   - ✅ **2D bounced light** — #308 / PR #309: global illumination for 2D scenes by radiance cascades; glowing sprites and lit walls light their surroundings, colliders block it; off by default
   - ✅ **PR 4 DDGI** — #310 / PR #311: our own probe-based indirect light for 3D scenes: probes on four grids around the camera, traced with ray queries or, on other GPUs, through voxels (owner request); off by default
+  - ✅ Performance overlay in the editor, Meow2Renderer and the player (F3), with GPU time per pass (owner request, #320 / PR #321)
   - Later: FSR and DLSS behind one upscaler step (approval needed)
 - **More shadows** (cascaded sun shadows with a static cache are in M6, #203): shadow casters through the meshlet path, hardware comparison samplers, virtual shadow maps if needed
 - **Inferred mobility**: static or movable from the components (rigid bodies, animation, scripts that write transforms, a movable parent), a runtime demotion when a "static" object moves anyway (logged in Debug), an optional override; used by every cache (shadows, ray-tracing BVH, baked data)
@@ -498,3 +499,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-25 — M14: animation blending, events and the Animation window (#314 / PR #315).
 - 2026-12-25 — M14: occlusion culling, and crowds of animated characters measured (#316 / PR #317).
 - 2026-12-25 — M14: levels of detail for meshes and animation, ahead of FSR and DLSS (owner request, #318 / PR #319).
+- 2026-12-25 — M14: the performance overlay, ahead of FSR and DLSS (owner request, #320 / PR #321).

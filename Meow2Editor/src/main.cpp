@@ -58,6 +58,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -456,8 +457,12 @@ int main(int argc, char** argv)
     QObject::connect(&frameTimer, &QTimer::timeout,
                      [&]
                      {
+                         const auto start = std::chrono::steady_clock::now();
                          loop.tick();
                          window.tick(clock.deltaSecondsFloat()); // console, viewports, toolbar state
+                         window.viewports().setWorkMilliseconds(
+                             std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start)
+                                 .count()); // for the performance overlay
                          // Headless frames draw offscreen, which waits for no display, so 16 ms paces them too.
                          frameTimer.setInterval(window.viewports().drewLastFrame() && !arguments->headless ? 0 : 16);
                          if (quitAfterFrames > 0 && static_cast<std::int64_t>(clock.frameCount()) >= quitAfterFrames)

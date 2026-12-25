@@ -1014,6 +1014,11 @@ void EditorMainWindow::createMenusAndToolbar()
     captureFrame->setShortcut(QKeySequence{Qt::Key_F9});
     addAction(captureFrame);
     view->addAction(captureFrame);
+    // F3 as in Meow2Renderer and the player: the next of off, counter and full.
+    QAction* overlay = addCommandAction(u"Performance overlay"_s, u"debug.setOverlay"_s);
+    overlay->setShortcut(QKeySequence{Qt::Key_F3});
+    addAction(overlay);
+    view->addAction(overlay);
     view->addSeparator();
     view->addAction(m_playAction);
     view->addAction(m_pauseAction);

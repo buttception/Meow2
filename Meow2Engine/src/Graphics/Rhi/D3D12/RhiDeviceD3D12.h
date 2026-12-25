@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Graphics/Rhi/D3D12/RhiGpuProfilerD3D12.h"
+#include "Graphics/Rhi/D3D12/RhiGpuTimerD3D12.h"
 #include "Meow2/Graphics/Rhi/IRhiDevice.h"
 #include "Meow2/Graphics/Rhi/RhiHandle.h"
 
@@ -251,6 +252,7 @@ private:
     bool m_rendering = false;
     std::uint32_t m_openMarkers = 0;
     GpuZoneStackD3D12 m_gpuZones;
+    std::vector<std::uint32_t> m_timedPasses; ///< GpuTimerD3D12's number for each open marker.
 };
 
 /// @brief A factory, an adapter, a device with one direct queue, the frame loop, and the resources.
@@ -343,6 +345,14 @@ public:
     void destroy(PipelineHandle pipeline) override;
     [[nodiscard]] std::vector<std::byte> pipelineCacheData() override;
     [[nodiscard]] GpuMemoryStats memoryStats() override;
+    void setGpuTiming(bool on) override
+    {
+        m_gpuTimer.setWanted(on);
+    }
+    [[nodiscard]] FrameTimings frameTimings() const override
+    {
+        return m_timings;
+    }
 
     /// @brief The device.
     /// @return The pointer, owned by the device.
@@ -471,6 +481,13 @@ public:
     [[nodiscard]] GpuProfilerD3D12& gpuProfiler()
     {
         return m_gpuProfiler;
+    }
+
+    /// @brief What times passes.
+    /// @return The timer.
+    [[nodiscard]] GpuTimerD3D12& gpuTimer()
+    {
+        return m_gpuTimer;
     }
 
 private:
@@ -626,6 +643,9 @@ private:
     std::array<std::atomic<std::uint64_t>, Memory::c_memTagCount> m_bytesByTag{};
     std::uint32_t m_recordingThreads = 1;
     GpuProfilerD3D12 m_gpuProfiler;
+    GpuTimerD3D12 m_gpuTimer;
+    FrameTimings m_timings; ///< frameTimings().
+    float m_waited = 0.0F;  ///< This frame's waiting so far, milliseconds.
 
     std::shared_mutex m_resourceMutex; ///< Guards everything below. Shared for lookups: recording jobs only read.
     HandlePool<BufferD3D12, BufferTag> m_buffers;

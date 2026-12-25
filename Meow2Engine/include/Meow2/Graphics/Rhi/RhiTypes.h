@@ -348,6 +348,22 @@ struct GpuMemoryStats
     std::array<std::uint64_t, Memory::c_memTagCount> bytesByTag{}; ///< Bytes of live buffers and textures, per MemTag.
 };
 
+/// @brief How long the GPU spent in one pass. Plain data.
+struct GpuPassTime
+{
+    std::string name;          ///< Its marker's name.
+    float milliseconds = 0.0F; ///< From when everything before it had finished until it had.
+    std::uint32_t depth = 0;   ///< Markers open around it: 0 for a pass, 1 for a part of one, …
+};
+
+/// @brief Where a frame's time went, as IRhiDevice::frameTimings() reports it. Plain data.
+struct FrameTimings
+{
+    float waitMilliseconds = 0.0F;     ///< How long the CPU stood still for the GPU or the display.
+    float gpuMilliseconds = 0.0F;      ///< The time the GPU spent in passes; 0 when they aren't timed.
+    std::vector<GpuPassTime> passes{}; ///< The timed passes, in the order the GPU started them.
+};
+
 /// @brief The GPU a device runs on. Plain data.
 struct RhiAdapterInfo
 {

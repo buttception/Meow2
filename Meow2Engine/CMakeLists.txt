@@ -91,6 +91,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/InfiniteGrid.cpp
         src/Graphics/Renderer/MaterialLibrary.cpp
         src/Graphics/Renderer/MeshProcessing.cpp
+        src/Graphics/Renderer/PerformanceOverlay.cpp
         src/Graphics/Renderer/PipelineLibrary.cpp
         src/Graphics/Renderer/RenderDebug.cpp
         src/Graphics/Renderer/RenderDevice.cpp
@@ -105,6 +106,8 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/Sprites.cpp
         src/Graphics/Renderer/ToneMapPass.cpp
         src/Graphics/Renderer/UiPass.cpp
+        src/Graphics/Rhi/GpuPassLog.cpp
+        src/Graphics/Rhi/GpuPassLog.h
         src/Graphics/Rhi/RenderDocCapture.cpp
         src/Graphics/Rhi/RhiDevice.cpp
         src/Math/CameraRig.cpp
@@ -227,6 +230,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/InfiniteGrid.h
             include/Meow2/Graphics/Renderer/MaterialLibrary.h
             include/Meow2/Graphics/Renderer/MeshProcessing.h
+            include/Meow2/Graphics/Renderer/PerformanceOverlay.h
             include/Meow2/Graphics/Renderer/PipelineLibrary.h
             include/Meow2/Graphics/Renderer/RenderDebug.h
             include/Meow2/Graphics/Renderer/RenderDevice.h
@@ -336,6 +340,8 @@ if(MEOW2_RHI_VULKAN)
         src/Graphics/Rhi/Vulkan/RhiDeviceVulkan.h
         src/Graphics/Rhi/Vulkan/RhiGpuProfilerVulkan.cpp
         src/Graphics/Rhi/Vulkan/RhiGpuProfilerVulkan.h
+        src/Graphics/Rhi/Vulkan/RhiGpuTimerVulkan.cpp
+        src/Graphics/Rhi/Vulkan/RhiGpuTimerVulkan.h
         src/Graphics/Rhi/Vulkan/RhiResourcesVulkan.cpp
         src/Graphics/Rhi/Vulkan/RhiSwapchainVulkan.cpp
         src/Graphics/Rhi/Vulkan/RhiSwapchainVulkan.h
@@ -352,6 +358,7 @@ if(MEOW2_RHI_VULKAN)
             src/Graphics/Rhi/Vulkan/RhiCommandListVulkan.cpp
             src/Graphics/Rhi/Vulkan/RhiDeviceVulkan.cpp
             src/Graphics/Rhi/Vulkan/RhiGpuProfilerVulkan.cpp
+            src/Graphics/Rhi/Vulkan/RhiGpuTimerVulkan.cpp
             src/Graphics/Rhi/Vulkan/RhiResourcesVulkan.cpp
             src/Graphics/Rhi/Vulkan/RhiSwapchainVulkan.cpp
             src/Graphics/Rhi/Vulkan/VulkanDeviceFault.cpp
@@ -371,6 +378,8 @@ if(MEOW2_RHI_D3D12)
         src/Graphics/Rhi/D3D12/RhiDeviceD3D12.h
         src/Graphics/Rhi/D3D12/RhiGpuProfilerD3D12.cpp
         src/Graphics/Rhi/D3D12/RhiGpuProfilerD3D12.h
+        src/Graphics/Rhi/D3D12/RhiGpuTimerD3D12.cpp
+        src/Graphics/Rhi/D3D12/RhiGpuTimerD3D12.h
         src/Graphics/Rhi/D3D12/RhiResourcesD3D12.cpp
         src/Graphics/Rhi/D3D12/RhiSwapchainD3D12.cpp
         src/Graphics/Rhi/D3D12/RhiSwapchainD3D12.h)

@@ -41,6 +41,7 @@
 #include <Meow2/Graphics/Renderer/FontLibrary.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/InfiniteGrid.h>
+#include <Meow2/Graphics/Renderer/PerformanceOverlay.h>
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
 #include <Meow2/Graphics/Renderer/RenderDevice.h>
 #include <Meow2/Graphics/Renderer/RenderGraph.h>
@@ -623,6 +624,20 @@ int main(int argc, char** argv)
                 showUi = !showUi;
             }
         });
+    // The performance overlay (F3: a counter, everything, off), drawn over the scene.
+    Meow2::Renderer::PerformanceOverlay overlay;
+    overlay.setMode(
+        Meow2::Renderer::overlayModeFromName(config.getString("overlay.mode", "off")).value_or(overlay.mode()));
+    float workMilliseconds = 0.0F; // the loop's last turn
+    const Meow2::Events::Subscription onOverlayKey = events.subscribe<Meow2::Input::KeyPressed>(
+        [&overlay, &config](const Meow2::Input::KeyPressed& e)
+        {
+            if (e.key == Meow2::Input::Key::F3 && !e.repeat)
+            {
+                overlay.setMode(Meow2::Renderer::nextOverlayMode(overlay.mode()));
+                config.setString("overlay.mode", Meow2::Renderer::overlayModeName(overlay.mode())); // saved at exit
+            }
+        });
 
     // One frame of drawing. Returns false if the GPU stopped working.
     // The scene's targets, depth and HDR colour, at the window's size.
@@ -662,15 +677,16 @@ int main(int argc, char** argv)
         depthTexture = *depth;
         return true;
     };
-    const auto renderFrame =
-        [&renderDevice, &swapchain, &window, &appLog, &view, &viewDeps, &ui, &sky, &sun, &jobs, &depthTexture,
-         &sceneColor, &toneMap, &renderDebug, &inspector, &grid, &debugLines, &autoExposure, &bloom, &bounce,
-         &spritePass, &uiPass, &positionView, &screenshot, &logDirectory, &makeDepth, &renderDoc, &clock, &pendingSwap,
-         &pendingScene, &sceneError, &sceneStatus, &scenesWindow, &consoleWindow, &settingsWindow, &config, &orbit,
-         &fly, &cameraState, &startCamera, &cameraScene, &posedAnimation, &input, &frameTimes, &showUi, &sampleRoot,
-         &switchScene, captureFrame, captureAtFrame, swapAtFrame, switchSceneAtFrame, screenshotAtFrame, screenshotPath,
-         cubeCount = static_cast<std::uint32_t>(
-             std::clamp<std::int64_t>(config.getInt("renderer.instances", 100'000), 1, 1'000'000))]
+    const auto renderFrame = [&renderDevice, &swapchain, &window, &appLog, &view, &viewDeps, &ui, &sky, &sun, &jobs,
+                              &depthTexture, &sceneColor, &toneMap, &renderDebug, &inspector, &grid, &debugLines,
+                              &autoExposure, &bloom, &bounce, &spritePass, &uiPass, &positionView, &screenshot,
+                              &logDirectory, &makeDepth, &renderDoc, &clock, &pendingSwap, &pendingScene, &sceneError,
+                              &sceneStatus, &scenesWindow, &consoleWindow, &settingsWindow, &config, &orbit, &fly,
+                              &cameraState, &startCamera, &cameraScene, &posedAnimation, &input, &frameTimes, &overlay,
+                              &workMilliseconds, &showUi, &sampleRoot, &switchScene, captureFrame, captureAtFrame,
+                              swapAtFrame, switchSceneAtFrame, screenshotAtFrame, screenshotPath,
+                              cubeCount = static_cast<std::uint32_t>(
+                                  std::clamp<std::int64_t>(config.getInt("renderer.instances", 100'000), 1, 1'000'000))]
     {
         if (captureAtFrame > 0 && inspector && static_cast<std::int64_t>(clock.frameCount()) == captureAtFrame)
         {
@@ -1171,8 +1187,18 @@ int main(int argc, char** argv)
                 if (uiPass)
                 {
                     uiPass->beginFrame(device.frameSlot());
-                    const std::vector<Meow2::GameUi::UiQuad> quads =
-                        view->gatherUi(swapchain->width(), swapchain->height());
+                    std::vector<Meow2::GameUi::UiQuad> quads = view->gatherUi(swapchain->width(), swapchain->height());
+                    overlay.update(device, clock.deltaSecondsFloat() * 1000.0F, workMilliseconds,
+                                   {.width = swapchain->width(),
+                                    .height = swapchain->height(),
+                                    .objects = view->gpu().instanceCount(),
+                                    .lights = view->gpu().lightCount(),
+                                    .textures = view->gpu().textureCount()});
+                    if (const std::optional<Meow2::GameUi::UiFont> font = view->defaultUiFont())
+                    {
+                        overlay.build(*font, swapchain->width(), swapchain->height(), window->displayScale(),
+                                      Meow2::Renderer::OverlayCorner::Right, quads);
+                    }
                     uiPass->addPass(graph, device.frameSlot(), quads, *swapchain);
                 }
             }
@@ -1289,7 +1315,9 @@ int main(int argc, char** argv)
          }}};
     while (running && (quitAfterFrames <= 0 || static_cast<std::int64_t>(clock.frameCount()) < quitAfterFrames))
     {
+        const auto start = std::chrono::steady_clock::now();
         loop.tick();
+        workMilliseconds = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
     // Printed too, not only logged: the smoke tests read stdout, and Release logs to the file only.
     std::printf("Ran %llu frames\n", static_cast<unsigned long long>(clock.frameCount()));

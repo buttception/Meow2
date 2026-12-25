@@ -14,6 +14,7 @@ build\windows-msvc-debug\bin\Meow2Renderer.exe
 |---|---|
 | F1 | Shows or hides the UI |
 | F10 | Switches between Vulkan and D3D12 ([Rhi](Rhi.md#switching-backends-while-running)) |
+| F3 | The [performance overlay](PerformanceOverlay.md): a counter, everything, off |
 | F9 | Captures a frame in the engine's own frame capture, in memory (the Frame capture window) |
 | F11 | Captures a frame in RenderDoc (`rhi.renderDoc = true`, or launched from RenderDoc) |
 

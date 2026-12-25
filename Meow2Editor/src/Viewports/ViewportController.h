@@ -151,6 +151,13 @@ public:
         return m_view2D;
     }
 
+    /// @brief What the main loop's last turn took, for the performance overlay's CPU time.
+    /// @param milliseconds Its length, waiting for the display included.
+    void setWorkMilliseconds(float milliseconds)
+    {
+        m_workMilliseconds = milliseconds;
+    }
+
     /// @brief Whether the editor viewport shows the UI view (`viewport.setUiView`).
     /// @return True in the UI view.
     [[nodiscard]] bool uiView() const
@@ -292,6 +299,7 @@ private:
     Math::Transform m_dragFrom{};                  ///< Its local transform when the drag began.
     std::optional<Math::Transform> m_dragLast;     ///< The last local transform the drag previewed.
     bool m_uiView = false;                         ///< `viewport.setUiView`.
+    float m_workMilliseconds = 0.0F;               ///< setWorkMilliseconds().
     bool m_frameUi = false;                        ///< Frame the page at the next tick (entered, or its size changed).
     UiPageView m_page;                             ///< How the UI view shows the page.
     std::vector<GameUi::UiElement> m_pageElements; ///< The UI laid out on the page this frame.

@@ -51,7 +51,8 @@ if(MEOW2_GPU_TESTS AND MEOW2_SHADER_TOOLS)
         LABELS    gpu
         SOURCES   EditorRendererTests.cpp
         LIBRARIES Meow2EditorCore)
-    target_compile_definitions(Meow2EditorGpuTests PRIVATE MEOW2_COOKED_DIR="${MEOW2_COOKED_DIR}")
+    target_compile_definitions(Meow2EditorGpuTests PRIVATE MEOW2_COOKED_DIR="${MEOW2_COOKED_DIR}"
+        MEOW2_TEST_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/BarlowSemiCondensed/BarlowSemiCondensed-Regular.ttf")
     # It uses no Qt itself (windeployqt refuses such an exe); Qt's DLLs, if any part needs them, are already in bin/
     # from the editor's deploy.
     add_dependencies(Meow2EditorGpuTests Meow2Editor Meow2Shaders)

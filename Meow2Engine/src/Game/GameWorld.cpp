@@ -480,6 +480,29 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
     gatherSpriteLighting(*m_scene, m_lightOccluders, m_spriteLighting);
 }
 
+Renderer::FontLibrary& GameWorld::fonts()
+{
+    if (m_fonts == nullptr)
+    {
+        m_fonts = std::make_unique<Renderer::FontLibrary>(
+            Renderer::FontLibraryDeps{.gpu = *m_materialGpu, .assets = m_deps.assets, .log = m_deps.log});
+        if (!m_deps.uiFont.empty())
+        {
+            if (Result<void> set = m_fonts->setDefaultFont(m_deps.uiFont, "Barlow Semi Condensed"); !set)
+            {
+                MEOW2_LOG_WARN(m_deps.log, "UI default font: {}", set.error());
+            }
+        }
+    }
+    return *m_fonts;
+}
+
+std::optional<GameUi::UiFont> GameWorld::defaultUiFont()
+{
+    // As in buildUi(): there's nowhere to put a font before update() had a GPU scene.
+    return m_materialLibrary != nullptr && m_materialGpu != nullptr ? fonts().font({}) : std::nullopt;
+}
+
 std::vector<GameUi::UiQuad> GameWorld::buildUi(std::uint32_t width, std::uint32_t height,
                                                std::span<const EntityId> selected)
 {
@@ -496,18 +519,7 @@ std::vector<GameUi::UiQuad> GameWorld::buildUi(std::uint32_t width, std::uint32_
         return quads; // the library is made by update() with a GPU scene
     }
     Renderer::GpuScene* const gpu = m_materialGpu;
-    if (m_fonts == nullptr)
-    {
-        m_fonts = std::make_unique<Renderer::FontLibrary>(
-            Renderer::FontLibraryDeps{.gpu = *gpu, .assets = m_deps.assets, .log = m_deps.log});
-        if (!m_deps.uiFont.empty())
-        {
-            if (Result<void> set = m_fonts->setDefaultFont(m_deps.uiFont, "Barlow Semi Condensed"); !set)
-            {
-                MEOW2_LOG_WARN(m_deps.log, "UI default font: {}", set.error());
-            }
-        }
-    }
+    Renderer::FontLibrary& uiFonts = fonts();
     // Images through the same library as sprites: each texture uploaded once, with its import settings.
     const auto textures = [this, gpu](AssetId texture) -> std::optional<GameUi::UiTexture>
     {
@@ -525,7 +537,7 @@ std::vector<GameUi::UiQuad> GameWorld::buildUi(std::uint32_t width, std::uint32_
         const std::array<std::uint32_t, 2> size = gpu->textureSize(*index);
         return GameUi::UiTexture{.heapIndex = gpu->textureHeapIndex(*index), .width = size[0], .height = size[1]};
     };
-    GameUi::buildUiQuads(*m_scene, m_uiElements, textures, m_fonts->lookup(), quads, &m_uiInteraction.states());
+    GameUi::buildUiQuads(*m_scene, m_uiElements, textures, uiFonts.lookup(), quads, &m_uiInteraction.states());
 
     // The selection: an orange frame around each selected element's rectangle, over everything, so an element with
     // nothing to draw (a layout group) can still be found. Drawn as four thin solid quads by the same pass.

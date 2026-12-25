@@ -65,6 +65,7 @@ private:
     };
     std::vector<ViewButton> m_views;                            ///< In menu order.
     std::vector<std::pair<QString, QRadioButton*>> m_wireframe; ///< By mode name.
+    std::vector<std::pair<QString, QRadioButton*>> m_overlay;   ///< The same for the performance overlay.
     QCheckBox* m_freeze = nullptr;
     QCheckBox* m_showFrustum = nullptr;
     QCheckBox* m_occlusion = nullptr;

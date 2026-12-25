@@ -579,6 +579,7 @@ Result<void> RhiDeviceVulkan::createDevice(const RhiDeviceDesc& desc)
         }
     }
     m_gpuProfiler.connect(m_physicalDevice, m_device, m_queue, m_queueFamily);
+    m_gpuTimer.connect(m_physicalDevice, m_device, m_queueFamily);
     return {};
 }
 
@@ -598,6 +599,7 @@ RhiDeviceVulkan::~RhiDeviceVulkan()
         vkDestroyDescriptorPool(m_device, m_heapPool, nullptr);
         vkDestroyDescriptorSetLayout(m_device, m_heapLayout, nullptr);
         m_gpuProfiler.disconnect();
+        m_gpuTimer.disconnect();
         for (const Frame& frame : m_frames)
         {
             if (frame.pool != VK_NULL_HANDLE)
@@ -649,7 +651,13 @@ Result<IRhiCommandList*> RhiDeviceVulkan::beginFrame()
     {
         return Unexpected<Error>{reportDeviceLoss()};
     }
-    if (const VkResult result = vkWaitSemaphores(m_device, &wait, c_frameWaitNanoseconds); result != VK_SUCCESS)
+    m_waited = 0.0F;
+    const VkResult result = [&]
+    {
+        const ScopedWait timed{m_waited};
+        return vkWaitSemaphores(m_device, &wait, c_frameWaitNanoseconds);
+    }();
+    if (result != VK_SUCCESS)
     {
         if (result == VK_ERROR_DEVICE_LOST)
         {
@@ -674,6 +682,7 @@ Result<IRhiCommandList*> RhiDeviceVulkan::beginFrame()
         return Unexpected<Error>{begun.error()};
     }
     m_gpuProfiler.collect(frame.commands);
+    m_gpuTimer.beginFrame(m_frameIndex, frame.commands, m_timings);
     m_commandList.setCommandBuffer(frame.commands);
     m_inFrame = true;
     return &m_commandList;
@@ -760,7 +769,12 @@ bool RhiDeviceVulkan::acquire(IRhiSwapchain& swapchain)
 {
     MEOW2_ASSERT(m_inFrame, "acquire() outside a frame");
     auto& target = static_cast<RhiSwapchainVulkan&>(swapchain);
-    if (!target.acquire(m_frameIndex))
+    const bool acquired = [&]
+    {
+        const ScopedWait timed{m_waited};
+        return target.acquire(m_frameIndex);
+    }();
+    if (!acquired)
     {
         return false;
     }
@@ -858,7 +872,11 @@ Result<void> RhiDeviceVulkan::endFrame(std::span<IRhiCommandList* const> lists)
                                        .pSwapchains = swapchains.data(),
                                        .pImageIndices = imageIndices.data(),
                                        .pResults = results.data()};
-        const VkResult presented = vkQueuePresentKHR(m_queue, &present);
+        const VkResult presented = [&]
+        {
+            const ScopedWait timed{m_waited}; // with vsync, some drivers wait for the display here
+            return vkQueuePresentKHR(m_queue, &present);
+        }();
         for (std::size_t i = 0; i < results.size(); ++i)
         {
             if (results[i] == VK_SUBOPTIMAL_KHR || results[i] == VK_ERROR_OUT_OF_DATE_KHR)
@@ -876,6 +894,7 @@ Result<void> RhiDeviceVulkan::endFrame(std::span<IRhiCommandList* const> lists)
         swapchain->released();
     }
     m_acquired.clear();
+    m_timings.waitMilliseconds = m_waited;
     return outcome;
 }
 

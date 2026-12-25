@@ -133,6 +133,15 @@ The setting is off by default, because RenderDoc hooks the graphics API. Without
 
 `memoryStats()` gives the driver's totals and the bytes of live buffers and textures per `MemTag`, set with `BufferDesc::tag` and `TextureDesc::tag`.
 
+### Timing passes
+
+`setGpuTiming(true)` times every marked region from the next frame on, and `frameTimings()` returns them: name, milliseconds and nesting depth, in the order the GPU started them, with the time the CPU stood waiting. Up to 256 regions a frame, on any list and thread.
+
+- A region writes one timestamp as it opens and one as it closes, each once everything before it has finished. So a region isn't charged for the work it waits for, and D3D12 and Vulkan mean the same thing.
+- The results of a frame are read when its slot comes round again, when `beginFrame()` has waited for it anyway: a few frames late, and never a stall.
+- `gpuMilliseconds` counts outermost regions, and overlaps once.
+- Queues without timestamps report no passes.
+
 ### Frame resources
 
 These live in `Meow2/Graphics/Renderer/FrameResources.h`. Call each one's `beginFrame(device->frameSlot())` right after `IRhiDevice::beginFrame()`.

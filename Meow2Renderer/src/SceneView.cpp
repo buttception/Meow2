@@ -218,6 +218,28 @@ const Renderer::SpriteLighting* SceneView::gatherSpriteLighting()
     return &m_spriteLighting;
 }
 
+Renderer::FontLibrary& SceneView::fonts()
+{
+    if (m_fonts == nullptr)
+    {
+        m_fonts = std::make_unique<Renderer::FontLibrary>(
+            Renderer::FontLibraryDeps{.gpu = *m_gpu, .assets = m_deps.assets, .log = m_deps.log});
+        if (!m_deps.uiFont.empty())
+        {
+            if (Result<void> set = m_fonts->setDefaultFont(m_deps.uiFont, "Barlow Semi Condensed"); !set)
+            {
+                MEOW2_LOG_WARN(m_deps.log, "UI default font: {}", set.error());
+            }
+        }
+    }
+    return *m_fonts;
+}
+
+std::optional<GameUi::UiFont> SceneView::defaultUiFont()
+{
+    return m_gpu != nullptr ? fonts().font({}) : std::nullopt;
+}
+
 std::vector<GameUi::UiQuad> SceneView::gatherUi(std::uint32_t width, std::uint32_t height)
 {
     std::vector<GameUi::UiQuad> quads;
@@ -231,18 +253,7 @@ std::vector<GameUi::UiQuad> SceneView::gatherUi(std::uint32_t width, std::uint32
     {
         return quads;
     }
-    if (m_fonts == nullptr)
-    {
-        m_fonts = std::make_unique<Renderer::FontLibrary>(
-            Renderer::FontLibraryDeps{.gpu = *m_gpu, .assets = m_deps.assets, .log = m_deps.log});
-        if (!m_deps.uiFont.empty())
-        {
-            if (Result<void> set = m_fonts->setDefaultFont(m_deps.uiFont, "Barlow Semi Condensed"); !set)
-            {
-                MEOW2_LOG_WARN(m_deps.log, "UI default font: {}", set.error());
-            }
-        }
-    }
+    Renderer::FontLibrary& uiFonts = fonts();
     const auto textures = [this](AssetId texture) -> std::optional<GameUi::UiTexture>
     {
         if (m_failedSpriteTextures.contains(texture))
@@ -259,7 +270,7 @@ std::vector<GameUi::UiQuad> SceneView::gatherUi(std::uint32_t width, std::uint32
         const std::array<std::uint32_t, 2> size = m_gpu->textureSize(*index);
         return GameUi::UiTexture{.heapIndex = m_gpu->textureHeapIndex(*index), .width = size[0], .height = size[1]};
     };
-    GameUi::buildUiQuads(*m_world, m_uiElements, textures, m_fonts->lookup(), quads);
+    GameUi::buildUiQuads(*m_world, m_uiElements, textures, uiFonts.lookup(), quads);
     return quads;
 }
 

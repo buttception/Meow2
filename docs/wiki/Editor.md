@@ -378,6 +378,7 @@ The **Stats** dock (a tab beside the console) shows frame time and FPS with a gr
 | `debug.setWireframe` | action | `mode` (`off`, `overlay`, `only`) | Saved as `editor.debug.wireframe`. |
 | `debug.setCulling` | action | `freeze`, `showFrustum`, `occlusion`, `levels` (each optional) | Freezing isn't saved (it only means something while the editor runs); `showFrustum` and `occlusion` are (`editor.debug.showFrustum`, `editor.debug.occlusionCulling`). |
 | `debug.setGrid` | action | `on` | Saved as `editor.debug.grid` (on by default). |
+| `debug.setOverlay` | action | `mode` (`off`, `counter`, `full`; optional) | The [performance overlay](PerformanceOverlay.md) (F3). Without a mode, the next one. Saved as `editor.debug.overlay`. |
 | `debug.state` | query | — | All of the above, and `failed` if a debug pipeline couldn't be built. |
 | `stats.frame` | query | — | `frameMs`, `fps`, `worstMs`, `frames` (oldest first), `entities`; with a GPU `backend`, `gpu`, `gpuMemoryUsed`, `gpuMemoryBudget`, `validationErrors`, `instances`, `meshes`, `materials`, `textures`, `drawPath`; `memory` (`tag`, `cpuBytes`, `gpuBytes`, tags in use only). |
 

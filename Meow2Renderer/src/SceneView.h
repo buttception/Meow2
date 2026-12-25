@@ -173,6 +173,11 @@ public:
     /// @return The quads, in drawing order.
     [[nodiscard]] std::vector<GameUi::UiQuad> gatherUi(std::uint32_t width, std::uint32_t height);
 
+    /// @brief The game UI's default font on this GPU, for text the app itself draws with UiPass (the performance
+    ///        overlay).
+    /// @return The font, for this frame; empty without a font.
+    [[nodiscard]] std::optional<GameUi::UiFont> defaultUiFont();
+
     /// @brief What the scene is called: the model's file name, or "Cube grid".
     /// @return The name.
     [[nodiscard]] const std::string& name() const
@@ -245,6 +250,10 @@ public:
     [[nodiscard]] Result<std::filesystem::path> saveScene(const Scene::Environment& environment);
 
 private:
+    /// @brief The fonts, made the first time.
+    /// @pre There's a GPU scene to put them in.
+    [[nodiscard]] Renderer::FontLibrary& fonts();
+
     /// @brief Mounts a native folder read-write under folderMountName() (once), for models, `.meta` files and scenes.
     /// @param deps   What it uses.
     /// @param folder The folder.

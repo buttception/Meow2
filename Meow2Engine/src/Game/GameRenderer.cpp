@@ -311,6 +311,18 @@ bool GameRenderer::debugFailed() const
     return m_debug->failed();
 }
 
+void GameRenderer::updateOverlay(Renderer::PerformanceOverlay& overlay, ViewportId viewport, float frameMilliseconds,
+                                 float workMilliseconds) const
+{
+    const Viewport& shown = m_viewports.at(viewport);
+    overlay.update(m_device->device(), frameMilliseconds, workMilliseconds,
+                   {.width = shown.width,
+                    .height = shown.height,
+                    .objects = m_scene->instanceCount(),
+                    .lights = m_scene->lightCount(),
+                    .textures = m_scene->textureCount()});
+}
+
 RenderStats GameRenderer::stats() const
 {
     Rhi::IRhiDevice& device = m_device->device(); // memoryStats() asks the driver: not const
