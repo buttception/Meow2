@@ -83,6 +83,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/GpuScene.cpp
         src/Graphics/Renderer/GpuSceneDeform.cpp
         src/Graphics/Renderer/GpuSceneLightShadows.cpp
+        src/Graphics/Renderer/GpuSceneOcclusion.cpp
         src/Graphics/Renderer/GpuSceneProbes.cpp
         src/Graphics/Renderer/GpuSceneRayShadows.cpp
         src/Graphics/Renderer/GpuSceneShadows.cpp

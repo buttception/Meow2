@@ -113,6 +113,19 @@ A model's animations are parts of it, as its meshes are: each has an `AssetId`, 
 
 `AnimationSystem::update()` runs after the scripts, so a script's change shows in the same frame. It advances every Animator, samples each of its channels (step, linear or cubic keys) and writes the joints' local transforms. The first update of an animation shows its start time without advancing. An Animator that stands still writes nothing, so it doesn't fight whoever else moves the joints.
 
+**Crowds** (#316). The work is in three steps: each Animator's time, events and layers in turn; then every pose on the job system, each job writing only its own results; then those results into the scene, in turn again. So two characters that share an entity can't race, and the outcome never depends on the threads.
+
+Which entity is which joint is looked up by name once per character and kept. It's checked again only when something in the scene got or lost a transform or a parent (`TransformHierarchy::structureVersion()`), and the search uses one list of everybody's children, made once per change rather than once per character.
+
+500 characters of 40 joints, half of them blending, on a Ryzen 9 9950X3D (RelWithDebInfo):
+
+| | Before | Now |
+|---|---|---|
+| The first update, which finds the joints | 1404 ms | 2.4 ms |
+| Each frame, 2 threads | 3.5 ms | 1.8 ms |
+| Each frame, 16 threads | 3.5 ms | 0.7 ms |
+| Each frame, with one model that misses a joint while other things spawn | 6.7 ms | 0.8 ms |
+
 ### Mixing
 
 Each Animator has a stack of **layers**, the oldest at the bottom. A new animation starts a layer on top, whose *coverage* grows from 0 to 1 over the fade (smoothstep, so it starts and ends gently). The ones below keep playing and share what's left: with the top at 30 %, everything under it has 70 %. That's why a fade can be interrupted at any time: the pose just before and just after the new layer appears is the same. A layer that's fully covered is dropped.
@@ -158,6 +171,7 @@ The inverse bind matrix takes the vertex from where it was modelled into the joi
 ## Tests
 
 - `Animation.AnimationSystemTest.*`: fades, interrupted fades, blends by value, one-shots, events and the preview; `Scripting.{Lua,CSharp}AnimationTest.PlaysAnimations`: the same contract in both languages; `Editor.AnimationDockTest.*`: the window's preview, events and undo; `Assets.AssetManagerTest.KeepsAnimationEvents`.
+- `Animation.AnimationSystemTest.CrowdsPoseLikeOneAlone`: a hundred characters at different times, some blending, each pose as if it were alone; `FindsJointsThatComeAndGo`: a joint added later is moved, one moved elsewhere isn't.
 - `Animation.*`: sampling, binding by name, looping, speed, joint matrices, no overwriting while standing still.
 - `Assets.GltfImporterTest.*` and `Assets.AssetManagerTest.*`: skins, morph targets and weights read and mirrored; animation IDs that survive a new export.
 - `Renderer.MeshProcessing.OptimizeKeepsInfluencesAndMorphsWithTheirVertices`.

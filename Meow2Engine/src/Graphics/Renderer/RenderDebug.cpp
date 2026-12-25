@@ -267,6 +267,15 @@ Math::Frustum RenderDebug::cullingFrustum(const Math::Frustum& current, const Sh
     return *m_frozen;
 }
 
+OcclusionCulling RenderDebug::occlusionCulling() const
+{
+    if (!m_state.occlusion)
+    {
+        return OcclusionCulling::Off;
+    }
+    return m_state.freezeCulling ? OcclusionCulling::Frozen : OcclusionCulling::On;
+}
+
 std::optional<Shader::FrameConstants> RenderDebug::frozenCamera() const
 {
     return m_state.showFrustum ? m_frozenCamera : std::nullopt;

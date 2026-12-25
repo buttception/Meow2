@@ -67,7 +67,7 @@ static_assert(sizeof(DebugDisplay) == 32);
 static_assert(sizeof(MeshDraw) == 80);
 static_assert(sizeof(Meshlet) == 48);
 static_assert(sizeof(TaskItem) == 16);
-static_assert(sizeof(CullConstants) == 176);
+static_assert(sizeof(CullConstants) == 288);
 static_assert(sizeof(SkyConstants) == 160);
 static_assert(offsetof(FrameConstants, cameraPosition) == 192);
 static_assert(offsetof(InstanceData, material) == 64);

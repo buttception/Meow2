@@ -98,6 +98,7 @@ struct RenderDebugState
     WireframeMode wireframe = WireframeMode::Off; ///< Edges.
     bool freezeCulling = false;                   ///< Keep culling with the frustum from when this was turned on.
     bool showFrustum = true;                      ///< While frozen, draw the frozen camera's frustum.
+    bool occlusion = true;                        ///< Skip what's hidden behind other things.
 };
 
 /// @brief The debug views' pipelines and the state that picks them, applied to a GpuScene each frame.
@@ -159,6 +160,10 @@ public:
     /// @param frame   The camera's frame constants, kept with the frustum when culling freezes (frozenCamera()).
     /// @return The frustum to pass to GpuScene::setView().
     [[nodiscard]] Math::Frustum cullingFrustum(const Math::Frustum& current, const Shader::FrameConstants& frame);
+
+    /// @brief How the view the tools are for culls by occlusion: off, on, or frozen along with the frustum.
+    /// @return The mode, for GpuScene::setOcclusionCulling().
+    [[nodiscard]] OcclusionCulling occlusionCulling() const;
 
     /// @brief The camera culling was frozen with, while it is and its frustum is to be drawn.
     /// @return Its frame constants, or nothing (not frozen, or showFrustum off).

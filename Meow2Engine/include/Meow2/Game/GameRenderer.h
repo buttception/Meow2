@@ -58,6 +58,7 @@ struct RenderStats
     std::uint32_t textures = 0;                ///< Textures.
     std::uint32_t lights = 0;                  ///< Point and spot lights that are on (before culling).
     Renderer::LightShadowStats lightShadows{}; ///< The point and spot lights' shadows, of every viewport together.
+    Renderer::OcclusionStats occlusion{};      ///< What occlusion culling skipped, of every viewport together.
     bool meshlets = false; ///< Drawn through the meshlet path (mesh shaders), else the indirect one.
 };
 

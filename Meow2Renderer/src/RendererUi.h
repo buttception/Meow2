@@ -69,6 +69,7 @@ struct StatsInfo
     std::uint32_t textures = 0;               ///< Textures.
     std::string_view drawPath{};              ///< "meshlets" or "indirect": how the scene is drawn.
     Renderer::MeshletStats meshlets{};        ///< What the meshlet path drew, when it's the path.
+    Renderer::OcclusionStats occlusion{};     ///< What occlusion culling skipped, when it's on.
     std::uint32_t shadowCascades = 0;         ///< The sun's cascades this frame; 0 without shadows.
     std::uint32_t staticShadowRedraws =
         0;                              ///< Cached static shadow maps drawn so far (GpuScene::staticShadowRedraws()).

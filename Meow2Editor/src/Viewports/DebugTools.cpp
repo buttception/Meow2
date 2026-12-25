@@ -41,6 +41,7 @@ DebugTools::DebugTools(const DebugToolsDeps& deps)
     m_state.wireframe = Renderer::wireframeModeFromName(config.getString(c_debugWireframeKey, "off"))
                             .value_or(Renderer::WireframeMode::Off);
     m_state.showFrustum = config.getBool(c_debugShowFrustumKey, true);
+    m_state.occlusion = config.getBool(c_debugOcclusionKey, true);
     m_grid = config.getBool(c_debugGridKey, true); // on until turned off (owner request)
     registerCommands();
 }
@@ -77,6 +78,7 @@ void DebugTools::save()
     config.setString(c_debugViewKey, entry != nullptr ? entry->key : std::string_view{"shaded"});
     config.setString(c_debugWireframeKey, Renderer::wireframeModeName(m_state.wireframe));
     config.setBool(c_debugShowFrustumKey, m_state.showFrustum);
+    config.setBool(c_debugOcclusionKey, m_state.occlusion);
     config.setBool(c_debugGridKey, m_grid);
     if (Result<void> saved = config.save(); !saved)
     {
@@ -95,6 +97,7 @@ QJsonObject DebugTools::stateJson() const
         {u"wireframe"_s, toQString(Renderer::wireframeModeName(m_state.wireframe))},
         {u"freezeCulling"_s, m_state.freezeCulling},
         {u"showFrustum"_s, m_state.showFrustum},
+        {u"occlusion"_s, m_state.occlusion},
         {u"grid"_s, m_grid},
         {u"failed"_s, m_deps.renderer != nullptr && m_deps.renderer->debugFailed()},
     };
@@ -141,6 +144,12 @@ QJsonObject DebugTools::statsJson() const
         stats.insert(u"lightsWithoutRoomForShadows", number(render.lightShadows.dropped));
         stats.insert(u"lightShadowMaps", number(render.lightShadows.maps));
         stats.insert(u"lightShadowMapsDrawn", number(render.lightShadows.mapsDrawn));
+        if (render.occlusion.valid)
+        {
+            stats.insert(u"instancesInView", number(render.occlusion.instances));
+            stats.insert(u"instancesHidden", number(render.occlusion.instancesHidden));
+            stats.insert(u"meshletsHidden", number(render.occlusion.meshletsHidden));
+        }
         stats.insert(u"drawPath", render.meshlets ? u"meshlets"_s : u"indirect"_s);
     }
     QJsonArray memory;
@@ -213,13 +222,18 @@ void DebugTools::registerCommands()
 
     [[maybe_unused]] const Result<void> setCulling = commands.add(
         {.name = u"debug.setCulling"_s,
-         .description = u"Freeze culling at the editor camera's view of the moment (fly away and see what was culled), "
-                        u"and whether to draw that frozen view. Not undoable."_s,
+         .description =
+             u"Freeze culling at the editor camera's view of the moment (fly away and see what was culled), "
+             u"whether to draw that frozen view, and whether to skip what's hidden behind other things (occlusion "
+             u"culling). Not undoable."_s,
          .parameters = objectSchema(
              {{.name = u"freeze"_s,
                .schema = propertySchema(u"boolean"_s, u"Keep culling with the camera of the moment."_s)},
               {.name = u"showFrustum"_s,
-               .schema = propertySchema(u"boolean"_s, u"While frozen, draw the frozen view volume (saved)."_s)}})},
+               .schema = propertySchema(u"boolean"_s, u"While frozen, draw the frozen view volume (saved)."_s)},
+              {.name = u"occlusion"_s,
+               .schema = propertySchema(u"boolean"_s, u"Skip what other things hide, in the editor viewport "
+                                                      u"(saved). The image is the same either way."_s)}})},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
             if (parameters.contains(u"freeze"))
@@ -229,6 +243,11 @@ void DebugTools::registerCommands()
             if (parameters.contains(u"showFrustum"))
             {
                 m_state.showFrustum = parameters.value(u"showFrustum").toBool();
+                save();
+            }
+            if (parameters.contains(u"occlusion"))
+            {
+                m_state.occlusion = parameters.value(u"occlusion").toBool();
                 save();
             }
             return CommandOutcome{.result = stateJson()};

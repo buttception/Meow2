@@ -129,6 +129,7 @@ Result<std::unique_ptr<SceneView>> SceneView::openScene(const SceneViewDeps& dep
                                     .shadowShader = deps.shadowShader,
                                     .rayShadowShader = deps.rayShadowShader,
                                     .probeShader = deps.probeShader,
+                                    .occlusionShader = deps.occlusionShader,
                                     .instanceCapacity = std::max(instances, 1U),
                                     .colorFormat = deps.colorFormat});
     if (!gpu)
@@ -169,7 +170,8 @@ std::optional<Math::Aabb> SceneView::gather(std::vector<Renderer::InstanceDesc>&
     if (m_poser == nullptr)
     {
         m_poser = std::make_unique<Game::MeshPoser>(*m_gpu, m_deps.log);
-        m_skeletons = std::make_unique<Animation::AnimationSystem>(*m_world, *m_hierarchy, m_animationLibrary);
+        m_skeletons =
+            std::make_unique<Animation::AnimationSystem>(*m_world, *m_hierarchy, m_animationLibrary, m_deps.jobs);
     }
     m_poser->update(*m_world, *m_skeletons, m_animationLibrary, m_meshes);
     return Renderer::gatherInstances(*m_world, m_meshes, out, nullptr, m_materials->lookup(), m_poser->lookup());
@@ -373,6 +375,7 @@ Result<std::unique_ptr<SceneView>> SceneView::openModel(const SceneViewDeps& dep
                                     .shadowShader = deps.shadowShader,
                                     .rayShadowShader = deps.rayShadowShader,
                                     .probeShader = deps.probeShader,
+                                    .occlusionShader = deps.occlusionShader,
                                     .instanceCapacity = std::max(parts, 1U),
                                     .colorFormat = deps.colorFormat});
     if (!gpu)
@@ -504,6 +507,7 @@ Result<std::unique_ptr<SceneView>> SceneView::cubeGrid(const SceneViewDeps& deps
                                     .shadowShader = deps.shadowShader,
                                     .rayShadowShader = deps.rayShadowShader,
                                     .probeShader = deps.probeShader,
+                                    .occlusionShader = deps.occlusionShader,
                                     .instanceCapacity = count,
                                     .colorFormat = deps.colorFormat});
     if (!gpu)

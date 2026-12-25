@@ -323,7 +323,7 @@ The sun casts **cascaded shadow maps** (`GpuScene::setShadows()`, `shaders/Shado
 - Rotated texture transforms don't rotate the tangent frame, so a rotated normal map is lit slightly wrong (rare in practice).
 - Exact MikkTSpace tangents (needs a library, with approval).
 - Contact shadows; virtual shadow maps; meshlets for shadow casters. (Point and spot lights' shadows: [Lights](Lights.md#shadows).)
-- Occlusion culling of meshlets against a depth pyramid (HZB, M14); levels of detail; meshlets cooked into files with the mesh at import (M7) rather than built on load.
+- Levels of detail; meshlets cooked into files with the mesh at import (M7) rather than built on load.
 
 ## Tests
 

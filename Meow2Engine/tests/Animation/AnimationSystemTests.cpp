@@ -36,7 +36,7 @@ protected:
         , m_jobs({.threadCount = 2}, m_log)
         , m_scene(m_ids, *std::pmr::new_delete_resource())
         , m_hierarchy(m_scene, m_jobs)
-        , m_system(m_scene, m_hierarchy, m_library)
+        , m_system(m_scene, m_hierarchy, m_library, m_jobs)
     {
     }
 
@@ -429,5 +429,80 @@ TEST_F(AnimationSystemTest, FindsClipsByName)
     EXPECT_EQ(*m_library.findClip("Grow", rig.get()), m_grow);
     EXPECT_EQ(*m_library.findClip("Grow", m_library.rigOfMesh(mesh).get()), clips[1]);
     EXPECT_FALSE(m_library.findClip("Grow", nullptr).has_value());
+}
+
+// given many characters, some playing and some blending, each at its own time, when they're updated together (on jobs),
+// then each has the pose it would have alone
+TEST_F(AnimationSystemTest, CrowdsPoseLikeOneAlone)
+{
+    constexpr int c_count = 100;
+    Scene::Scene::Registry& registry = m_scene.registry();
+    std::vector<std::vector<entt::entity>> crowd;
+    std::vector<entt::entity> roots;
+    for (int i = 0; i < c_count; ++i)
+    {
+        roots.push_back(m_scene.create("Model"));
+        m_hierarchy.add(roots.back());
+        std::vector<entt::entity>& nodes = crowd.emplace_back();
+        for (const Assets::ImportedNode& node : m_model.nodes)
+        {
+            nodes.push_back(m_scene.create(node.name));
+            m_hierarchy.add(nodes.back(), node.local,
+                            node.parent < 0 ? roots.back() : nodes[static_cast<std::size_t>(node.parent)]);
+        }
+        registry.emplace<SkinnedMesh>(nodes[0], SkinnedMesh{.root = roots.back(), .skin = 0, .weights = {0.0F}});
+        const bool blends = i % 3 == 0;
+        registry.emplace<Animator>(roots.back(), Animator{.animation = blends ? AssetId{} : m_bend,
+                                                          .time = blends ? 0.0F : static_cast<float>(i) * 0.005F});
+        if (blends)
+        {
+            registry.emplace<AnimationBlend>(
+                roots.back(), AnimationBlend{.animations = {m_bend, m_grow}, .positions = {0.0F, 1.0F}, .value = 0.5F});
+        }
+    }
+    // The one alone blends too; the others are checked against the file.
+    animate({});
+    registry.emplace<AnimationBlend>(
+        m_root, AnimationBlend{.animations = {m_bend, m_grow}, .positions = {0.0F, 1.0F}, .value = 0.5F});
+    m_system.update(0.0F);
+    m_system.update(0.1F);
+    EXPECT_GT(turned(), 0.0F);
+    EXPECT_GT(weight(), 0.0F);
+    for (int i = 0; i < c_count; ++i)
+    {
+        SCOPED_TRACE(i);
+        const std::vector<entt::entity>& nodes = crowd[static_cast<std::size_t>(i)];
+        const Math::Quat& turn = registry.get<Scene::LocalTransform>(nodes[2]).value.rotation;
+        const bool blends = i % 3 == 0;
+        const Math::Quat expected = blends ? registry.get<Scene::LocalTransform>(m_nodes[2]).value.rotation
+                                           : Assets::animatedTransform(m_model.animations[0], 2, m_model.nodes[2].local,
+                                                                       static_cast<float>(i) * 0.005F + 0.1F)
+                                                 .rotation;
+        EXPECT_NEAR(turn.x, expected.x, 1e-5F);
+        EXPECT_NEAR(turn.y, expected.y, 1e-5F);
+        EXPECT_NEAR(turn.z, expected.z, 1e-5F);
+        EXPECT_NEAR(turn.w, expected.w, 1e-5F);
+        EXPECT_FLOAT_EQ(registry.get<SkinnedMesh>(nodes[0]).weights.at(0), blends ? weight() : 0.0F);
+    }
+}
+
+// given a model whose joint is missing, when one with its name is added below the right parent, then it's moved from
+// then on; and no longer once it belongs to another parent
+TEST_F(AnimationSystemTest, FindsJointsThatComeAndGo)
+{
+    m_scene.destroy(m_nodes[2]);
+    animate(m_bend);
+    m_system.update(0.0F);
+    m_system.update(0.25F);
+
+    m_nodes[2] = m_scene.create("Top");
+    m_hierarchy.add(m_nodes[2], m_model.nodes[2].local, m_nodes[1]);
+    m_system.update(0.25F);
+    const float found = turned();
+    EXPECT_GT(found, 0.0F);
+
+    m_hierarchy.setParent(m_nodes[2], entt::null);
+    m_system.update(0.25F);
+    EXPECT_FLOAT_EQ(turned(), found);
 }
 } // namespace Meow2::Animation

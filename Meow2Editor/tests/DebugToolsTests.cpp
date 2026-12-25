@@ -39,6 +39,9 @@ TEST_F(DebugCommandsTest, SettingsRoundTripAndSave)
         ASSERT_TRUE(m_commands.execute(u"debug.setView", {{u"view"_s, u"baseColor"_s}}));
         ASSERT_TRUE(m_commands.execute(u"debug.setWireframe", {{u"mode"_s, u"overlay"_s}}));
         ASSERT_TRUE(m_commands.execute(u"debug.setCulling", {{u"freeze"_s, true}, {u"showFrustum"_s, false}}));
+        EXPECT_TRUE(debugState(m_commands).value(u"occlusion").toBool()) << "on by default";
+        ASSERT_TRUE(m_commands.execute(u"debug.setCulling", {{u"occlusion"_s, false}}));
+        EXPECT_TRUE(debugState(m_commands).value(u"freezeCulling").toBool()) << "the others stay";
         ASSERT_TRUE(m_commands.execute(u"debug.setGrid", {{u"on"_s, false}}));
 
         const QJsonObject state = debugState(m_commands);
@@ -52,6 +55,7 @@ TEST_F(DebugCommandsTest, SettingsRoundTripAndSave)
         EXPECT_EQ(m_config.getString(Meow2::Editor::c_debugViewKey, ""), "baseColor");
         EXPECT_EQ(m_config.getString(Meow2::Editor::c_debugWireframeKey, ""), "overlay");
         EXPECT_FALSE(m_config.getBool(Meow2::Editor::c_debugShowFrustumKey, true));
+        EXPECT_FALSE(m_config.getBool(Meow2::Editor::c_debugOcclusionKey, true));
         EXPECT_FALSE(m_config.getBool(Meow2::Editor::c_debugGridKey, true));
     }
     // The next run starts from the saved choices, culling not frozen.

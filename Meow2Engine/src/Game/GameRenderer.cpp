@@ -315,8 +315,14 @@ RenderStats GameRenderer::stats() const
 {
     Rhi::IRhiDevice& device = m_device->device(); // memoryStats() asks the driver: not const
     Renderer::LightShadowStats shadows{};
+    Renderer::OcclusionStats occlusion{};
     for (const Viewport& viewport : m_viewports)
     {
+        const Renderer::OcclusionStats hidden = m_scene->occlusionStats(viewport.view);
+        occlusion.instances += hidden.instances;
+        occlusion.instancesHidden += hidden.instancesHidden;
+        occlusion.meshletsHidden += hidden.meshletsHidden;
+        occlusion.valid = occlusion.valid || hidden.valid;
         const Renderer::LightShadowStats view = m_scene->lightShadowStats(viewport.view);
         shadows.lights += view.lights;
         shadows.dropped += view.dropped;
@@ -334,6 +340,7 @@ RenderStats GameRenderer::stats() const
                        .textures = m_scene->textureCount(),
                        .lights = m_scene->lightCount(),
                        .lightShadows = shadows,
+                       .occlusion = occlusion,
                        .meshlets = m_scene->usesMeshlets()};
 }
 
@@ -481,6 +488,7 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
                                     .shadowShader = shaderId("01a1b5e2-3c1e-8000-80a4-7b19d2e6c05f"),
                                     .rayShadowShader = shaderId("01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
                                     .probeShader = shaderId("01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
+                                    .occlusionShader = shaderId("01a1b5e2-3c27-8000-80a4-7b19d2e6c068"),
                                     .instanceCapacity = m_desc.instanceCapacity,
                                     .colorFormat = c_sceneFormat});
     if (!scene)
@@ -930,6 +938,10 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                 clear = Math::Color{m_background.r, m_background.g, m_background.b, 1.0F};
             }
         }
+        // A 2D scene has nothing solid to hide behind.
+        const Renderer::OcclusionCulling occlusion =
+            debugging ? m_debug->occlusionCulling() : Renderer::OcclusionCulling::On;
+        m_scene->setOcclusionCulling(m_twoD ? Renderer::OcclusionCulling::Off : occlusion, viewport.view);
         m_scene->setExposure(viewport.exposure);
         m_scene->setView(slot, frame, frustum, viewport.view);
         if (const std::uint32_t dropped = m_scene->lightsDropped(viewport.view); dropped > 0 && !m_warnedLights)

@@ -437,14 +437,18 @@ struct TaskItem
     uint instance;     ///< Index in the InstanceData array.
     uint firstMeshlet; ///< Its first meshlet.
     uint meshletCount; ///< How many from there; at most MEOW2_TASK_MESHLETS.
-    uint padding0;     ///< Pads to 16 bytes.
+    uint mask;         ///< A bit per meshlet to look at. In the second phase of occlusion culling, the ones the first
+                       ///< phase found hidden; else all.
 };
 
 /// The meshlet path's counters (FrameConstants::taskCounts), cleared every frame. Indices in uints.
-#define MEOW2_TASK_COUNT_ITEMS 0u      ///< First of MEOW2_DRAW_LIST_COUNT: TaskItems written per list.
-#define MEOW2_TASK_COUNT_MESHLETS 3u   ///< Meshlets drawn (left after cluster culling).
-#define MEOW2_TASK_COUNT_TRIANGLES 4u  ///< Their triangles.
-#define MEOW2_TASK_COUNT_SIZE 8u       ///< uints in the buffer.
+#define MEOW2_TASK_COUNT_ITEMS 0u      ///< First of MEOW2_DRAW_LIST_COUNT × MEOW2_DRAW_PHASES: TaskItems per list.
+#define MEOW2_TASK_COUNT_MESHLETS 6u   ///< Meshlets drawn (left after cluster culling).
+#define MEOW2_TASK_COUNT_TRIANGLES 7u  ///< Their triangles.
+#define MEOW2_TASK_COUNT_INSTANCES 8u  ///< With occlusion culling, on both paths: opaque instances in the frustum.
+#define MEOW2_TASK_COUNT_HIDDEN 9u     ///< Of those, how many were hidden behind others.
+#define MEOW2_TASK_COUNT_MESHLETS_HIDDEN 10u ///< Meshlets of the others that were hidden.
+#define MEOW2_TASK_COUNT_SIZE 12u      ///< uints in the buffer.
 
 /// What deferred lighting (Deferred.hlsl's psLighting) reads: the G-buffer and depth, as heap indices. Written by GpuScene
 /// once per frame.
@@ -681,8 +685,31 @@ struct CullConstants
     uint taskArguments;  ///< Writable heap index of the mesh dispatches' group counts: x, y, z and a pad per list.
     uint mobility;       ///< Which instances: 0 all, 1 only static ones, 2 only movable ones (MEOW2_INSTANCE_MOVABLE).
     uint instanceInfoBuffer; ///< Heap index of the InstanceInfo array (instanceBuffer holds the InstanceTransforms).
-    uint padding2;       ///< Pads to 16 bytes.
+    uint flags;          ///< MEOW2_CULL_* bits.
+    MEOW2_MATRIX(occlusionViewProjection); ///< The camera the depth pyramid shows: (world - occlusionCamera) → clip.
+    float4 occlusionCamera; ///< xyz: where it was; w: unused.
+    uint pyramidBuffer;  ///< Heap index of the depth pyramid (Occlusion.hlsli).
+    uint pyramidWidth;   ///< Its level 0, a power of two.
+    uint pyramidHeight;  ///< Ditto.
+    uint pyramidLevels;  ///< Its levels.
+    uint hiddenBuffer;   ///< Writable heap index of a uint per instance: 1 if the first phase found it hidden.
+    uint listBase;       ///< The first list to fill: 0, or MEOW2_DRAW_LIST_COUNT for the second phase.
+    uint padding0;       ///< Pads to 16 bytes.
+    uint padding1;       ///< Pads to 16 bytes.
 };
+
+/// CullConstants::flags. A view's camera has three records: the first phase, the second, and one that ignores occlusion
+/// (MEOW2_CULL_RECORD_*).
+#define MEOW2_CULL_TEST_DEPTH 1u ///< Skip what the depth pyramid hides.
+#define MEOW2_CULL_REMEMBER 2u   ///< First phase: note what was skipped, for the second to look at again.
+#define MEOW2_CULL_RETRY 4u      ///< Second phase: only what the first one skipped.
+#define MEOW2_CULL_COUNT 8u      ///< Count instances for the statistics.
+
+/// Which of the camera's CullConstants. Task shaders get it in g_push.instance, from bit 8.
+#define MEOW2_CULL_RECORD_FIRST 0u  ///< Everything in the frustum that last frame's depth doesn't hide.
+#define MEOW2_CULL_RECORD_SECOND 1u ///< What that skipped and this frame's depth doesn't hide.
+#define MEOW2_CULL_RECORD_ALL 2u    ///< Everything in the frustum, for overlays (picking sees hidden things too).
+#define MEOW2_CULL_RECORD_COUNT 3u  ///< How many.
 
 /// The most cascades a sun shadow has (Renderer::c_maxShadowCascades).
 #define MEOW2_MAX_SHADOW_CASCADES 4
@@ -716,5 +743,6 @@ struct ShadowConstants
 #define MEOW2_DRAW_LIST_MIRRORED 1u     ///< Mirrored instances: their winding is reversed, so the other side is culled.
 #define MEOW2_DRAW_LIST_DOUBLE_SIDED 2u ///< Double-sided materials: nothing culled.
 #define MEOW2_DRAW_LIST_COUNT 3u        ///< How many lists.
+#define MEOW2_DRAW_PHASES 2u            ///< Occlusion culling draws twice, from its own set of lists each time.
 
 #endif

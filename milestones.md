@@ -400,7 +400,8 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - Compression: Draco and meshopt meshes, Basis Universal textures
 - `KHR_materials_*` extensions (clearcoat, transmission, sheen, …)
 - **Virtual texturing** (megatexture-style), only if a game needs it (owner question 2026-11-29): huge unique textures split into tiles and streamed in at the detail the camera needs, through a feedback pass, a page table and a tile cache; for 3D terrain and large hand-painted 2D worlds. 2D level streaming (M9) comes first
-- HZB occlusion culling, HDR output, async compute, ray tracing (PIX and Nsight for the ray-tracing pipeline)
+- ✅ Occlusion culling (two phases against a depth pyramid, per object and per meshlet), and crowds of animated characters measured and made faster: #316
+- HDR output, async compute, ray tracing (PIX and Nsight for the ray-tracing pipeline)
 
 ## M15 — Game AI ⬜
 **Goal:** characters that find their way and decide what to do, and an editor that shows why they did it (owner request 2026-12-25).
@@ -494,3 +495,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-24 — M14: 3D animation planned as two PRs (owner request); PR 1 skinned models (#312 / PR #313).
 - 2026-12-25 — Owner request: M15 is Game AI (navigation meshes, behaviour trees with an editor that lights up the branches taken); Platforms is M16. M14: the animation state machine graph comes after PR 2 of 3D animation.
 - 2026-12-25 — M14: animation blending, events and the Animation window (#314 / PR #315).
+- 2026-12-25 — M14: occlusion culling, and crowds of animated characters measured (#316 / PR #317).

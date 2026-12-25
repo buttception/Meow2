@@ -58,6 +58,7 @@ struct SceneViewDeps
     AssetId shadowShader;                         ///< `shaders/Shadows.hlsl`: the sun's shadow (SHADOWS setting).
     AssetId rayShadowShader;                      ///< `shaders/RayShadows.hlsl`: ray-traced shadows.
     AssetId probeShader;                          ///< `shaders/Probes.hlsl`: bounced light.
+    AssetId occlusionShader;                      ///< `shaders/DepthPyramid.hlsl`: occlusion culling.
     Rhi::RhiFormat colorFormat;                   ///< The swapchain's format.
     const Renderer::SkyAtmosphere* sky = nullptr; ///< Lights every view and is drawn behind it; null for none.
     Renderer::TextureCooking textures{};          ///< How models' textures are cooked (BC7/BC5, the cache).
