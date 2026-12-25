@@ -499,6 +499,7 @@ int main(int argc, char** argv)
                                               .shadowShader = assetId("01a1b5e2-3c1e-8000-80a4-7b19d2e6c05f"),
                                               .rayShadowShader = assetId("01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
                                               .probeShader = assetId("01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
+                                              .occlusionShader = assetId("01a1b5e2-3c27-8000-80a4-7b19d2e6c068"),
                                               .colorFormat = c_sceneFormat,
                                               .sky = sky.get(),
                                               .textures = {.compress = compressTextures,
@@ -815,6 +816,7 @@ int main(int argc, char** argv)
                     {
                         stats.meshlets = view->gpu().meshletStats();
                     }
+                    stats.occlusion = view->gpu().occlusionStats();
                     stats.shadowCascades = static_cast<std::uint32_t>(view->gpu().shadowCascades().size());
                     stats.staticShadowRedraws = view->gpu().staticShadowRedraws();
                     stats.importMilliseconds = view->importMilliseconds();
@@ -1037,6 +1039,9 @@ int main(int argc, char** argv)
                         renderDebug->state().view, sun.mode == Meow2::Scene::SceneMode::TwoD);
                     renderDebug->apply(view->gpu(), frame); // the view mode, its pipelines, the sky pass
                     frustum = renderDebug->cullingFrustum(frustum, frame);
+                    renderDebug->state().occlusion =
+                        Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_occlusionSetting);
+                    view->gpu().setOcclusionCulling(renderDebug->occlusionCulling());
                     clear = renderDebug->clearColor(c_clear);
                 }
                 if (sun.mode == Meow2::Scene::SceneMode::TwoD)
@@ -1293,6 +1298,12 @@ int main(int argc, char** argv)
         const Meow2::Renderer::MeshletStats meshlets = view->gpu().meshletStats();
         MEOW2_LOG_INFO(appLog, "Meshlets drawn: {} of {}, triangles {} of {}", meshlets.meshletsDrawn,
                        meshlets.meshlets, meshlets.trianglesDrawn, meshlets.triangles);
+    }
+    if (view && view->gpu().occlusionStats().valid)
+    {
+        const Meow2::Renderer::OcclusionStats hidden = view->gpu().occlusionStats();
+        MEOW2_LOG_INFO(appLog, "Instances in view: {}, hidden {}; meshlets hidden {}", hidden.instances,
+                       hidden.instancesHidden, hidden.meshletsHidden);
     }
 
     if (ui)

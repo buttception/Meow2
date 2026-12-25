@@ -165,6 +165,13 @@ public:
     /// @return The level count.
     [[nodiscard]] std::size_t levelCount() const;
 
+    /// @brief Changes whenever an entity gets or loses a transform or a parent, for caches of who is below whom.
+    /// @return A number that only grows.
+    [[nodiscard]] std::uint64_t structureVersion() const
+    {
+        return m_structureVersion;
+    }
+
 private:
     /// @brief Regroups all transform entities by depth (and orphans children of destroyed parents).
     void rebuildLevels();
@@ -175,5 +182,6 @@ private:
     Jobs::JobSystem& m_jobs;
     std::vector<std::vector<entt::entity>> m_levels; ///< Entities by depth; rebuilt when m_structureChanged.
     bool m_structureChanged = true;
+    std::uint64_t m_structureVersion = 1; ///< structureVersion().
 };
 } // namespace Meow2::Scene

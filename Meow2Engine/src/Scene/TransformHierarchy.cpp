@@ -47,6 +47,7 @@ TransformHierarchy::~TransformHierarchy()
 void TransformHierarchy::onStructureChanged(Scene::Registry& /*registry*/, entt::entity /*entity*/)
 {
     m_structureChanged = true;
+    ++m_structureVersion;
 }
 
 void TransformHierarchy::add(entt::entity entity, const Math::Transform& local, entt::entity parent)
@@ -76,6 +77,7 @@ void TransformHierarchy::attach(entt::entity entity)
     registry.emplace_or_replace<PreviousWorldTransform>(entity, matrix);
     registry.emplace_or_replace<TransformState>(entity);
     m_structureChanged = true;
+    ++m_structureVersion; // its Parent may have been written without a signal
 }
 
 void TransformHierarchy::setLocal(entt::entity entity, const Math::Transform& local)

@@ -2449,7 +2449,7 @@ protected:
     }
 
     Animation::AnimationLibrary m_library;
-    Animation::AnimationSystem m_animations{m_scene, m_transforms, m_library};
+    Animation::AnimationSystem m_animations{m_scene, m_transforms, m_library, m_jobs};
     AssetId m_walk;
     AssetId m_jump;
 };

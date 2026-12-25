@@ -3,6 +3,7 @@
 
 #include <Meow2/Animation/AnimationSystem.h>
 #include <Meow2/Core/Assert.h>
+#include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Profiling/Profile.h>
 
 #include <DirectXMath.h>
@@ -102,13 +103,18 @@ constexpr std::size_t c_maxLayers = 8;
 
 /// @brief The most rounds of a looping animation whose events one update reports, after a very long frame.
 constexpr int c_maxRounds = 8;
+
+/// @brief The fewest Animators worth a job of their own: a pose takes some microseconds.
+constexpr std::uint32_t c_animatorsPerJob = 8;
 } // namespace
 
 AnimationSystem::AnimationSystem(Scene::Scene& scene, Scene::TransformHierarchy& hierarchy,
-                                 const AnimationLibrary& library)
+                                 const AnimationLibrary& library, Jobs::JobSystem& jobs)
     : m_scene(scene)
     , m_hierarchy(hierarchy)
     , m_library(library)
+    , m_jobs(jobs)
+    , m_scratch(jobs.threadCount())
 {
     scene.registerComponent<Animator>();
     scene.registerComponent<AnimationBlend>();
@@ -121,6 +127,8 @@ void AnimationSystem::update(float seconds)
     m_events.clear();
     const Scene::Scene::Registry& registry = m_scene.registry();
     bool added = false;
+    // In turn: time, events and what each one mixes. Then the poses on jobs, and in turn again, writing them.
+    std::size_t count = 0;
     for (const auto [entity, animator] : m_scene.registry().view<Animator>().each())
     {
         const auto* blend = registry.try_get<AnimationBlend>(entity);
@@ -136,14 +144,19 @@ void AnimationSystem::update(float seconds)
         advance(entity, animator, blend, state, seconds, started);
 
         // What each layer adds: it covers what's below, so the older ones get what the newer leave.
-        m_sources.clear();
+        if (count == m_work.size())
+        {
+            m_work.emplace_back();
+        }
+        Work& work = m_work[count];
+        work.sources.clear();
         float left = 1.0F;
         std::size_t covered = 0; // layers below this one are hidden
         for (std::size_t i = state.layers.size(); i-- > 0;)
         {
             const Layer& layer = state.layers[i];
             const float cover = i == 0 ? 1.0F : coverage(layer.faded, layer.fade);
-            addSources(layer, blend, state, left * cover);
+            addSources(layer, blend, state, left * cover, work.sources);
             left *= 1.0F - cover;
             covered = cover >= 1.0F && covered == 0 ? i : covered;
         }
@@ -156,14 +169,11 @@ void AnimationSystem::update(float seconds)
                                 : state.layers.back().time * (blend != nullptr ? blendLength(*blend, value) : 0.0F);
         if (!still || shown != state.writtenTime)
         {
-            if (m_sources.size() == 1)
+            for (Source& source : work.sources)
             {
-                pose(*m_sources.front().clip, m_sources.front().time, bind(m_sources.front().clip->rig, entity));
+                source.entities = bind(source.clip->rig, entity).entities;
             }
-            else if (!m_sources.empty())
-            {
-                poseMixed(entity);
-            }
+            count += work.sources.empty() ? 0U : 1U;
             state.posed = true;
             state.posedValue = value;
         }
@@ -171,6 +181,28 @@ void AnimationSystem::update(float seconds)
         state.layers.erase(state.layers.begin(), state.layers.begin() + static_cast<std::ptrdiff_t>(covered));
         animator.time = shown;
         state.writtenTime = shown;
+    }
+    const auto workOutRange = [this](std::uint32_t begin, std::uint32_t end, std::uint32_t threadIndex)
+    {
+        for (std::uint32_t i = begin; i < end; ++i)
+        {
+            workOut(m_work[i], m_scratch[threadIndex]);
+        }
+    };
+    const auto poses = static_cast<std::uint32_t>(count);
+    if (poses <= c_animatorsPerJob)
+    {
+        workOutRange(0, poses, m_jobs.threadIndex());
+    }
+    else
+    {
+        Jobs::Job job = m_jobs.parallelFor(poses, c_animatorsPerJob, workOutRange);
+        m_jobs.wait(job);
+    }
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        apply(m_work[i].posed);
+        m_work[i].sources.clear(); // lets go of the clips
     }
     if (added)
     {
@@ -380,11 +412,12 @@ void AnimationSystem::passMarks(entt::entity entity, AssetId animation, const Cl
     }
 }
 
-void AnimationSystem::addSources(const Layer& layer, const AnimationBlend* blend, const State& state, float weight)
+void AnimationSystem::addSources(const Layer& layer, const AnimationBlend* blend, const State& state, float weight,
+                                 std::vector<Source>& sources) const
 {
     if (layer.clip != nullptr)
     {
-        m_sources.push_back({.clip = layer.clip, .time = layer.time, .weight = weight});
+        sources.push_back({.clip = layer.clip, .time = layer.time, .weight = weight, .entities = {}});
         return;
     }
     const auto usable = [this](AssetId id)
@@ -406,58 +439,114 @@ void AnimationSystem::addSources(const Layer& layer, const AnimationBlend* blend
         // The others too, at no weight: what only they move goes back to rest when the value leaves them.
         const float share = (i == around->low ? 1.0F - around->t : 0.0F) + (i == around->high ? around->t : 0.0F);
         const float time = layer.time * clip->duration;
-        m_sources.push_back({.clip = std::move(clip), .time = time, .weight = weight * share});
+        sources.push_back({.clip = std::move(clip), .time = time, .weight = weight * share, .entities = {}});
     }
 }
 
-AnimationSystem::Mixed& AnimationSystem::mixedOf(entt::entity entity)
+void AnimationSystem::workOut(Work& work, Scratch& scratch)
 {
-    const auto [found, added] = m_mixedOf.try_emplace(entity, m_mixed.size());
-    if (added)
+    work.posed.clear();
+    if (work.sources.size() == 1)
     {
-        m_mixed.push_back({.entity = entity});
+        workOutSingle(work.sources.front(), work.posed, scratch);
     }
-    return m_mixed[found->second];
+    else
+    {
+        workOutMixed(work.sources, work.posed, scratch);
+    }
 }
 
-void AnimationSystem::poseMixed(entt::entity root)
+void AnimationSystem::workOutSingle(const Source& source, std::vector<Posed>& out, Scratch& scratch)
 {
-    m_mixed.clear();
-    m_mixedOf.clear();
-    for (const Source& source : m_sources)
+    const std::size_t nodes = source.clip->rig->nodes.size();
+    scratch.locals.assign(nodes, {});
+    scratch.moved.assign(nodes, {});
+    for (const Assets::ImportedChannel& channel : source.clip->channels)
+    {
+        const auto node = static_cast<std::size_t>(channel.node);
+        const entt::entity entity = source.entities[node];
+        if (entity == entt::null)
+        {
+            continue;
+        }
+        if (channel.path == Assets::AnimationPath::Weights)
+        {
+            Posed& posed = out.emplace_back();
+            posed.entity = entity;
+            posed.moved[static_cast<std::size_t>(channel.path)] = true;
+            Assets::sampleWeights(channel, source.time, posed.morphs);
+            continue;
+        }
+        scratch.moved[node][static_cast<std::size_t>(channel.path)] = true;
+        Assets::applyChannel(channel, source.time, scratch.locals[node]);
+    }
+    for (std::size_t node = 0; node < nodes; ++node)
+    {
+        if (std::ranges::find(scratch.moved[node], true) != scratch.moved[node].end())
+        {
+            out.push_back({.entity = source.entities[node],
+                           .local = scratch.locals[node],
+                           .morphs = {},
+                           .moved = scratch.moved[node]});
+        }
+    }
+}
+
+void AnimationSystem::workOutMixed(std::span<const Source> sources, std::vector<Posed>& out, Scratch& scratch)
+{
+    scratch.mixed.clear();
+    scratch.mixedOf.clear();
+    // Nearly always every source is of one model, and an entity's place is its node.
+    const bool oneRig = std::ranges::all_of(sources, [&sources](const Source& source)
+                                            { return source.clip->rig == sources.front().clip->rig; });
+    if (oneRig)
+    {
+        scratch.mixed.resize(sources.front().clip->rig->nodes.size());
+    }
+    const auto mixedOf = [&scratch, oneRig](std::size_t node, entt::entity entity) -> Mixed&
+    {
+        std::size_t place = node;
+        if (!oneRig)
+        {
+            place = scratch.mixedOf.try_emplace(entity, scratch.mixed.size()).first->second;
+            scratch.mixed.resize(std::max(scratch.mixed.size(), place + 1));
+        }
+        scratch.mixed[place].entity = entity;
+        return scratch.mixed[place];
+    };
+    for (const Source& source : sources)
     {
         const Rig& rig = *source.clip->rig;
-        const Binding& binding = bind(source.clip->rig, root);
         // The source's whole pose: rest, and over it what the animation moves.
-        m_locals.resize(rig.nodes.size());
-        m_moved.assign(rig.nodes.size(), {});
+        scratch.locals.resize(rig.nodes.size());
+        scratch.moved.assign(rig.nodes.size(), {});
         for (std::size_t node = 0; node < rig.nodes.size(); ++node)
         {
-            m_locals[node] = rig.nodes[node].rest;
+            scratch.locals[node] = rig.nodes[node].rest;
         }
         for (const Assets::ImportedChannel& channel : source.clip->channels)
         {
             const auto node = static_cast<std::size_t>(channel.node);
-            m_moved[node][static_cast<std::size_t>(channel.path)] = true;
+            scratch.moved[node][static_cast<std::size_t>(channel.path)] = true;
             if (channel.path != Assets::AnimationPath::Weights && source.weight > 0.0F)
             {
-                Assets::applyChannel(channel, source.time, m_locals[node]);
+                Assets::applyChannel(channel, source.time, scratch.locals[node]);
             }
         }
         for (std::size_t node = 0; node < rig.nodes.size(); ++node)
         {
-            if (binding.entities[node] == entt::null)
+            if (source.entities[node] == entt::null)
             {
                 continue;
             }
-            Mixed& mixed = mixedOf(binding.entities[node]);
+            Mixed& mixed = mixedOf(node, source.entities[node]);
             for (std::size_t path = 0; path < mixed.moved.size(); ++path)
             {
-                mixed.moved[path] = mixed.moved[path] || m_moved[node][path];
+                mixed.moved[path] = mixed.moved[path] || scratch.moved[node][path];
             }
             // At least a trace of each, so an entity only weightless sources know still has a pose: its rest.
             const float weight = std::max(source.weight, 1e-6F);
-            const Math::Transform& local = m_locals[node];
+            const Math::Transform& local = scratch.locals[node];
             const Math::Quat& q = local.rotation;
             // q and -q are the same rotation; summed, they'd cancel out.
             const float side =
@@ -472,7 +561,7 @@ void AnimationSystem::poseMixed(entt::entity root)
             mixed.scale = {mixed.scale.x + weight * local.scale.x, mixed.scale.y + weight * local.scale.y,
                            mixed.scale.z + weight * local.scale.z};
             std::vector<float> morphs = rig.nodes[node].weights;
-            if (m_moved[node][static_cast<std::size_t>(Assets::AnimationPath::Weights)] && source.weight > 0.0F)
+            if (scratch.moved[node][static_cast<std::size_t>(Assets::AnimationPath::Weights)] && source.weight > 0.0F)
             {
                 for (const Assets::ImportedChannel& channel : source.clip->channels)
                 {
@@ -490,46 +579,58 @@ void AnimationSystem::poseMixed(entt::entity root)
             }
         }
     }
-    Scene::Scene::Registry& registry = m_scene.registry();
-    for (Mixed& mixed : m_mixed)
+    for (Mixed& mixed : scratch.mixed)
     {
-        const float scale = 1.0F / mixed.weight;
-        const auto moved = [&mixed](Assets::AnimationPath path)
-        {
-            return mixed.moved[static_cast<std::size_t>(path)];
-        };
-        if (moved(Assets::AnimationPath::Weights))
-        {
-            if (auto* skinned = registry.try_get<SkinnedMesh>(mixed.entity))
-            {
-                for (float& morph : mixed.morphs)
-                {
-                    morph *= scale;
-                }
-                skinned->weights = std::move(mixed.morphs);
-            }
-        }
-        const auto* placed = registry.try_get<Scene::LocalTransform>(mixed.entity);
-        if (placed == nullptr || !(moved(Assets::AnimationPath::Translation) ||
-                                   moved(Assets::AnimationPath::Rotation) || moved(Assets::AnimationPath::Scale)))
+        if (mixed.entity == entt::null || std::ranges::find(mixed.moved, true) == mixed.moved.end())
         {
             continue;
         }
-        Math::Transform local = placed->value;
-        if (moved(Assets::AnimationPath::Translation))
+        const float scale = 1.0F / mixed.weight;
+        for (float& morph : mixed.morphs)
         {
-            local.position = {mixed.position.x * scale, mixed.position.y * scale, mixed.position.z * scale};
+            morph *= scale;
         }
-        if (moved(Assets::AnimationPath::Rotation))
+        out.push_back(
+            {.entity = mixed.entity,
+             .local = {.position = {mixed.position.x * scale, mixed.position.y * scale, mixed.position.z * scale},
+                       .rotation = Math::normalize(
+                           Math::Quat{mixed.rotation.x, mixed.rotation.y, mixed.rotation.z, mixed.rotation.w}),
+                       .scale = {mixed.scale.x * scale, mixed.scale.y * scale, mixed.scale.z * scale}},
+             .morphs = std::move(mixed.morphs),
+             .moved = mixed.moved});
+    }
+}
+
+void AnimationSystem::apply(std::vector<Posed>& posed)
+{
+    Scene::Scene::Registry& registry = m_scene.registry();
+    for (Posed& pose : posed)
+    {
+        const auto moved = [&pose](Assets::AnimationPath path)
         {
-            local.rotation =
-                Math::normalize(Math::Quat{mixed.rotation.x, mixed.rotation.y, mixed.rotation.z, mixed.rotation.w});
-        }
-        if (moved(Assets::AnimationPath::Scale))
+            return pose.moved[static_cast<std::size_t>(path)];
+        };
+        if (moved(Assets::AnimationPath::Weights))
         {
-            local.scale = {mixed.scale.x * scale, mixed.scale.y * scale, mixed.scale.z * scale};
+            if (auto* skinned = registry.try_get<SkinnedMesh>(pose.entity))
+            {
+                skinned->weights = std::move(pose.morphs);
+            }
         }
-        m_hierarchy.setLocal(mixed.entity, local);
+        if (!(moved(Assets::AnimationPath::Translation) || moved(Assets::AnimationPath::Rotation) ||
+              moved(Assets::AnimationPath::Scale)))
+        {
+            continue;
+        }
+        // A script or the Inspector may have taken the joint's transform away.
+        if (const auto* placed = registry.try_get<Scene::LocalTransform>(pose.entity))
+        {
+            Math::Transform local = placed->value;
+            local.position = moved(Assets::AnimationPath::Translation) ? pose.local.position : local.position;
+            local.rotation = moved(Assets::AnimationPath::Rotation) ? pose.local.rotation : local.rotation;
+            local.scale = moved(Assets::AnimationPath::Scale) ? pose.local.scale : local.scale;
+            m_hierarchy.setLocal(pose.entity, local);
+        }
     }
 }
 
@@ -650,23 +751,20 @@ void AnimationSystem::applyPreview()
         }
     }
     // Everything below the root, not only the model's nodes: a sword in its hand moves too.
-    std::unordered_map<entt::entity, std::vector<entt::entity>> children;
-    for (const auto [entity, local] : registry.view<Scene::LocalTransform>().each())
-    {
-        if (const entt::entity parent = parentOf(registry, entity);
-            parent != entt::null && registry.all_of<Scene::WorldTransform>(entity))
-        {
-            children[parent].push_back(entity);
-        }
-    }
+    listChildren();
     std::vector<entt::entity> open{m_previewRoot};
     while (!open.empty())
     {
         const entt::entity parent = open.back();
         open.pop_back();
         const XMMATRIX parentWorld = XMLoadFloat4x4(&registry.get<Scene::WorldTransform>(parent).matrix);
-        for (const entt::entity child : children[parent])
+        for (entt::entity child = firstChild(parent); child != entt::null;
+             child = m_nextSibling[entt::to_entity(child)])
         {
+            if (!registry.all_of<Scene::WorldTransform>(child))
+            {
+                continue;
+            }
             const auto moved = locals.find(child);
             const Math::Transform& local =
                 moved != locals.end() ? moved->second : registry.get<Scene::LocalTransform>(child).value;
@@ -682,34 +780,6 @@ std::span<const float> AnimationSystem::weightsOf(entt::entity entity, const Ski
     const auto preview = m_previewWeights.find(entity);
     return preview != m_previewWeights.end() ? std::span<const float>{preview->second}
                                              : std::span<const float>{skinned.weights};
-}
-
-void AnimationSystem::pose(const Clip& clip, float time, const Binding& binding)
-{
-    Scene::Scene::Registry& registry = m_scene.registry();
-    for (const Assets::ImportedChannel& channel : clip.channels)
-    {
-        const entt::entity entity = binding.entities[static_cast<std::size_t>(channel.node)];
-        if (entity == entt::null)
-        {
-            continue;
-        }
-        if (channel.path == Assets::AnimationPath::Weights)
-        {
-            if (auto* skinned = registry.try_get<SkinnedMesh>(entity))
-            {
-                Assets::sampleWeights(channel, time, skinned->weights);
-            }
-            continue;
-        }
-        // A script or the Inspector may have taken the joint's transform away.
-        if (const auto* placed = registry.try_get<Scene::LocalTransform>(entity))
-        {
-            Math::Transform local = placed->value;
-            Assets::applyChannel(channel, time, local);
-            m_hierarchy.setLocal(entity, local);
-        }
-    }
 }
 
 void AnimationSystem::jointMatrices(const SkinnedMesh& skinned, const std::shared_ptr<const Rig>& rig,
@@ -771,9 +841,14 @@ const AnimationSystem::Binding& AnimationSystem::bind(const std::shared_ptr<cons
         bindings.push_back({.rig = rig, .root = root, .entities = {}, .parents = {}});
         found = bindings.end() - 1;
     }
-    if (!isCurrent(*found))
+    // Nothing below any entity changed since: as good as it was.
+    if (found->version != m_hierarchy.structureVersion())
     {
-        findEntities(*found);
+        if (!isCurrent(*found))
+        {
+            findEntities(*found);
+        }
+        found->version = m_hierarchy.structureVersion();
     }
     return *found;
 }
@@ -781,8 +856,7 @@ const AnimationSystem::Binding& AnimationSystem::bind(const std::shared_ptr<cons
 bool AnimationSystem::isCurrent(const Binding& binding) const
 {
     const Scene::Scene::Registry& registry = m_scene.registry();
-    if (binding.entities.size() != binding.rig->nodes.size() ||
-        (!binding.complete && binding.entityCount != m_scene.entityCount()))
+    if (binding.entities.size() != binding.rig->nodes.size() || !binding.complete)
     {
         return false;
     }
@@ -797,17 +871,59 @@ bool AnimationSystem::isCurrent(const Binding& binding) const
     return true;
 }
 
-void AnimationSystem::findEntities(Binding& binding) const
+void AnimationSystem::listChildren()
+{
+    if (m_childrenVersion == m_hierarchy.structureVersion())
+    {
+        return;
+    }
+    MEOW2_PROFILE_ZONE_NAMED("List children");
+    m_childrenVersion = m_hierarchy.structureVersion();
+    m_firstChild.assign(m_firstChild.size(), entt::null);
+    m_firstRoot = entt::null;
+    const auto grow = [](std::vector<entt::entity>& list, std::size_t index)
+    {
+        if (index >= list.size())
+        {
+            list.resize(std::max(index + 1, list.size() * 2), entt::null);
+        }
+    };
+    const Scene::Scene::Registry& registry = m_scene.registry();
+    for (const auto [entity, local] : registry.view<Scene::LocalTransform>().each())
+    {
+        const entt::entity parent = parentOf(registry, entity);
+        const std::size_t index = entt::to_entity(entity);
+        grow(m_nextSibling, index);
+        if (parent == entt::null)
+        {
+            m_nextSibling[index] = m_firstRoot;
+            m_firstRoot = entity;
+            continue;
+        }
+        const std::size_t parentIndex = entt::to_entity(parent);
+        grow(m_firstChild, parentIndex);
+        m_nextSibling[index] = m_firstChild[parentIndex];
+        m_firstChild[parentIndex] = entity;
+    }
+}
+
+entt::entity AnimationSystem::firstChild(entt::entity parent) const
+{
+    if (parent == entt::null)
+    {
+        return m_firstRoot;
+    }
+    const std::size_t index = entt::to_entity(parent);
+    return index < m_firstChild.size() ? m_firstChild[index] : entt::entity{entt::null};
+}
+
+void AnimationSystem::findEntities(Binding& binding)
 {
     const Scene::Scene::Registry& registry = m_scene.registry();
     const Rig& rig = *binding.rig;
-    // Every entity's children, in the order they were made (IDs sort by time), as loading a scene also orders them: so
-    // of two children with one name, the first is the model's first.
-    std::unordered_map<entt::entity, std::vector<entt::entity>> children;
-    for (const auto [entity, local] : registry.view<Scene::LocalTransform>().each())
-    {
-        children[parentOf(registry, entity)].push_back(entity);
-    }
+    listChildren();
+    // Children in the order they were made (IDs sort by time), as loading a scene also orders them: so of two children
+    // with one name, the first is the model's first.
     const auto order = [this](entt::entity a, entt::entity b)
     {
         const EntityId idA = m_scene.idOf(a);
@@ -817,7 +933,6 @@ void AnimationSystem::findEntities(Binding& binding) const
     binding.entities.assign(rig.nodes.size(), entt::null);
     binding.parents.assign(rig.nodes.size(), entt::null);
     binding.complete = true;
-    binding.entityCount = m_scene.entityCount();
     for (std::size_t node = 0; node < rig.nodes.size(); ++node)
     {
         const std::int32_t parentNode = rig.nodes[node].parent;
@@ -827,7 +942,8 @@ void AnimationSystem::findEntities(Binding& binding) const
         if (parentNode < 0 || parent != entt::null)
         {
             // The first one with the name that no earlier node took.
-            for (const entt::entity child : children[parent])
+            for (entt::entity child = firstChild(parent); child != entt::null;
+                 child = m_nextSibling[entt::to_entity(child)])
             {
                 if (nameOf(registry, child) == rig.nodes[node].name && (match == entt::null || order(child, match)) &&
                     std::ranges::find(binding.entities, child) == binding.entities.end())

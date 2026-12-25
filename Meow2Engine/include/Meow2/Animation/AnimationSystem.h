@@ -20,6 +20,11 @@
 #include <unordered_map>
 #include <vector>
 
+namespace Meow2::Jobs
+{
+class JobSystem;
+}
+
 namespace Meow2::Animation
 {
 /// @brief How AnimationSystem::play() plays an animation. Plain data.
@@ -59,13 +64,15 @@ struct AnimationEvent
 /// - **setPreview()** shows an animation at one moment without changing what the scene saves.
 /// - **jointMatrices()** (after TransformHierarchy::update(), also while editing) reads the joints' world transforms,
 ///   whoever moved them.
+/// - **Crowds:** update() works out the poses on jobs, then writes them in order on the calling thread, so the result
+///   doesn't depend on the threads.
 /// - **Names:** both find entities by walking the model's node tree and the scene's side by side (see Animator). The
 ///   result is kept until an entity in it is destroyed or gets another parent. A node without an entity stays at rest
 ///   relative to its parent.
 /// @par Thread safety
-/// Not thread-safe: the scene's owner thread.
+/// Not thread-safe: the scene's owner thread. update() uses the JobSystem and returns when all work is done.
 /// @par Lifetime
-/// The scene, the hierarchy and the library must outlive it.
+/// The scene, the hierarchy, the library and the job system must outlive it.
 class AnimationSystem
 {
 public:
@@ -73,7 +80,9 @@ public:
     /// @param scene     The scene.
     /// @param hierarchy Its transforms.
     /// @param library   The animations and rigs.
-    AnimationSystem(Scene::Scene& scene, Scene::TransformHierarchy& hierarchy, const AnimationLibrary& library);
+    /// @param jobs      Works out the poses.
+    AnimationSystem(Scene::Scene& scene, Scene::TransformHierarchy& hierarchy, const AnimationLibrary& library,
+                    Jobs::JobSystem& jobs);
 
     /// @brief Advances the Animators and poses their entities.
     /// @param seconds Since the last call.
@@ -135,7 +144,7 @@ private:
         std::vector<entt::entity> entities; ///< One per node; null where there's none.
         std::vector<entt::entity> parents;  ///< Each one's parent when it was found.
         bool complete = false;              ///< Every node has an entity.
-        std::size_t entityCount = 0;        ///< The scene's when nodes were last looked for.
+        std::uint64_t version = 0;          ///< TransformHierarchy::structureVersion() it was last checked at.
     };
 
     /// @brief One animation, or the entity's AnimationBlend, playing on an Animator. Plain data.
@@ -169,7 +178,8 @@ private:
     {
         std::shared_ptr<const Clip> clip;
         float time = 0.0F;
-        float weight = 0.0F; ///< 0: only names what must go back to rest.
+        float weight = 0.0F;                    ///< 0: only names what must go back to rest.
+        std::span<const entt::entity> entities; ///< The binding's, one per node of the clip's rig.
     };
 
     /// @brief One entity's mixed pose. Plain data.
@@ -184,23 +194,56 @@ private:
         std::array<bool, 4> moved{}; ///< By AnimationPath: some source animates it.
     };
 
+    /// @brief One entity's new pose. Plain data.
+    struct Posed
+    {
+        entt::entity entity = entt::null;
+        Math::Transform local{};     ///< Only the parts in `moved` count.
+        std::vector<float> morphs{}; ///< Its morph weights, if they moved.
+        std::array<bool, 4> moved{}; ///< By AnimationPath.
+    };
+
+    /// @brief One Animator's pose to work out: what a job reads and writes. Plain data.
+    struct Work
+    {
+        std::vector<Source> sources; ///< What's mixed.
+        std::vector<Posed> posed;    ///< The result.
+    };
+
+    /// @brief What one job thread needs to work out poses, kept to save allocations. Plain data.
+    struct Scratch
+    {
+        std::vector<Mixed> mixed;
+        std::unordered_map<entt::entity, std::size_t> mixedOf; ///< Entity → its place in `mixed`; with several rigs.
+        std::vector<Math::Transform> locals;                   ///< Per node, one source's pose.
+        std::vector<std::array<bool, 4>> moved;                ///< Per node, by AnimationPath.
+    };
+
     /// @brief The binding of a rig below a root, made or refreshed if needed.
     const Binding& bind(const std::shared_ptr<const Rig>& rig, entt::entity root);
     [[nodiscard]] bool isCurrent(const Binding& binding) const;
-    void findEntities(Binding& binding) const;
-    void pose(const Clip& clip, float time, const Binding& binding);
+    void findEntities(Binding& binding);
+    /// @brief Brings m_firstChild and m_nextSibling up to date with the scene.
+    void listChildren();
+    /// @brief The first entity below a parent (null: the first root). The next ones are in m_nextSibling.
+    [[nodiscard]] entt::entity firstChild(entt::entity parent) const;
     /// @brief Brings an Animator's layers up to its fields: a new one when what it plays changed.
     /// @return Whether it's a new one.
     bool followFields(const Animator& animator, const AnimationBlend* blend, State& state);
     /// @brief Moves an Animator's layers on in time, and notes the events passed.
     void advance(entt::entity entity, Animator& animator, const AnimationBlend* blend, State& state, float seconds,
                  bool started);
-    /// @brief Adds a layer's animations to m_sources, at `weight` together.
-    void addSources(const Layer& layer, const AnimationBlend* blend, const State& state, float weight);
-    /// @brief Poses the entities below `root` by m_sources, mixed.
-    void poseMixed(entt::entity root);
-    /// @brief The mix of an entity, made when it has none yet.
-    Mixed& mixedOf(entt::entity entity);
+    /// @brief Adds a layer's animations to `sources`, at `weight` together.
+    void addSources(const Layer& layer, const AnimationBlend* blend, const State& state, float weight,
+                    std::vector<Source>& sources) const;
+    /// @brief Works out a pose. Runs on jobs: touches only its arguments, and reads the immutable clips and rigs.
+    static void workOut(Work& work, Scratch& scratch);
+    /// @brief workOut() for one animation alone.
+    static void workOutSingle(const Source& source, std::vector<Posed>& out, Scratch& scratch);
+    /// @brief workOut() for several, mixed.
+    static void workOutMixed(std::span<const Source> sources, std::vector<Posed>& out, Scratch& scratch);
+    /// @brief Writes a pose to the scene.
+    void apply(std::vector<Posed>& posed);
     /// @brief How long one round of a blend takes at a value, in seconds.
     [[nodiscard]] float blendLength(const AnimationBlend& blend, float value) const;
     /// @brief Notes the marks an animation passes between two unwrapped times.
@@ -212,14 +255,16 @@ private:
     Scene::Scene& m_scene;
     Scene::TransformHierarchy& m_hierarchy;
     const AnimationLibrary& m_library;
+    Jobs::JobSystem& m_jobs;
     std::unordered_map<entt::entity, std::vector<Binding>> m_bindings;     ///< By root; usually one rig each.
     std::unordered_map<entt::entity, State> m_states;                      ///< By Animator.
     std::vector<AnimationEvent> m_events;                                  ///< events().
-    std::vector<Source> m_sources;                                         ///< Reused by update().
-    std::vector<Mixed> m_mixed;                                            ///< Reused by poseMixed().
-    std::unordered_map<entt::entity, std::size_t> m_mixedOf;               ///< Entity → its place in m_mixed.
-    std::vector<Math::Transform> m_locals;                                 ///< Reused by poseMixed().
-    std::vector<std::array<bool, 4>> m_moved;                              ///< Reused by poseMixed().
+    std::vector<Work> m_work;                                              ///< Reused by update().
+    std::vector<Scratch> m_scratch;                                        ///< One per job thread.
+    std::vector<entt::entity> m_firstChild;                                ///< By the parent's index in the registry.
+    std::vector<entt::entity> m_nextSibling;                               ///< By the entity's index.
+    entt::entity m_firstRoot = entt::null;                                 ///< firstChild() of null.
+    std::uint64_t m_childrenVersion = 0;                                   ///< The structureVersion() they show.
     entt::entity m_previewRoot = entt::null;                               ///< setPreview().
     AssetId m_previewAnimation;                                            ///< setPreview().
     float m_previewTime = 0.0F;                                            ///< setPreview().

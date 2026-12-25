@@ -29,7 +29,8 @@ GameWorld::Fresh GameWorld::makeScene() const
     Fresh fresh;
     fresh.scene = std::make_unique<Scene::Scene>(m_deps.ids, Memory::globalTracker(), m_deps.jobs.threadCount());
     fresh.hierarchy = std::make_unique<Scene::TransformHierarchy>(*fresh.scene, m_deps.jobs);
-    fresh.animations = std::make_unique<Animation::AnimationSystem>(*fresh.scene, *fresh.hierarchy, m_animationLibrary);
+    fresh.animations =
+        std::make_unique<Animation::AnimationSystem>(*fresh.scene, *fresh.hierarchy, m_animationLibrary, m_deps.jobs);
     m_deps.components.registerAll(*fresh.scene); // every pool before any job touches the scene (techstack.md §25)
     return fresh;
 }

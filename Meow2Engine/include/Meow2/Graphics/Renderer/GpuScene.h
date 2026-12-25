@@ -74,6 +74,23 @@ struct MeshletStats
     bool valid = false;               ///< False until a meshlet-path frame has come back from the GPU.
 };
 
+/// @brief Whether a view skips what's hidden behind other things (GpuScene::setOcclusionCulling()).
+enum class OcclusionCulling : std::uint8_t
+{
+    Off,   ///< Everything in the frustum is drawn.
+    On,    ///< Hidden instances and meshlets are skipped.
+    Frozen ///< As On, but what's hidden stays as it was in the last frame before: for looking at it from elsewhere.
+};
+
+/// @brief What occlusion culling skipped in a view, for statistics. Plain data.
+struct OcclusionStats
+{
+    std::uint32_t instances = 0;       ///< Opaque instances in the frustum, a few frames ago.
+    std::uint32_t instancesHidden = 0; ///< Of those, how many were hidden as a whole.
+    std::uint32_t meshletsHidden = 0;  ///< Meshlets of the others that were hidden (meshlet path only).
+    bool valid = false;                ///< False until a frame with occlusion culling has come back from the GPU.
+};
+
 /// @brief What to create a GpuScene with. Plain data.
 struct GpuSceneDesc
 {
@@ -83,6 +100,7 @@ struct GpuSceneDesc
     AssetId rayShadowShader{}; ///< `shaders/RayShadows.hlsl`: ray-traced shadows (setRayShadows()); unset: none.
     AssetId probeShader{};     ///< `shaders/Probes.hlsl`: bounced light (setBouncedLight()); unset: none. Needs
                                ///< rayShadowShader too, which prepares what its rays hit.
+    AssetId occlusionShader{}; ///< `shaders/DepthPyramid.hlsl`: occlusion culling (setOcclusionCulling()); unset: none.
     std::uint32_t instanceCapacity = 1;                   ///< Most instances; > 0.
     Rhi::RhiFormat colorFormat = Rhi::RhiFormat::Unknown; ///< Format of the colour target.
 };
@@ -275,6 +293,8 @@ struct LightShadowStats
 ///   *meshlet path*, on GPUs with mesh shaders, culls each instance's meshlets too: a task shader tests 32 at a time
 ///   against the frustum and by their normal cones, and a mesh shader draws the ones left. It's on by default where it
 ///   can run (setMeshlets()); both draw the same image.
+/// - **Occlusion culling** (setOcclusionCulling()): the lists are drawn in two phases, so what's hidden behind other
+///   things costs next to nothing and nothing visible is ever missing. Needs GpuSceneDesc::occlusionShader.
 /// - **Blended materials** are left out of the lists. They're drawn after them, one direct draw per instance, sorted
 ///   back to front on the CPU, without writing depth.
 /// - **Light:** one sun and a sky/ground ambient (SceneLighting), then exposure and a tone curve.
@@ -372,6 +392,19 @@ public:
     ///        meshlet pipelines.
     /// @return True for the meshlet path.
     [[nodiscard]] bool usesMeshlets() const;
+
+    /// @brief Chooses whether a view skips what's hidden behind other things, for the next frames.
+    ///
+    /// The first phase draws what last frame's depth doesn't hide; the second what it skipped but this frame's depth
+    /// shows. So the image is the same as without. Off until this is called.
+    /// @param mode How. Ignored (Off) without GpuSceneDesc::occlusionShader.
+    /// @param view Which view.
+    void setOcclusionCulling(OcclusionCulling mode, ViewId view = c_mainView);
+
+    /// @brief What occlusion culling skipped. The GPU's counts arrive a few frames late.
+    /// @param view Which view.
+    /// @return The counts.
+    [[nodiscard]] OcclusionStats occlusionStats(ViewId view = c_mainView) const;
 
     /// @brief Adds a view: a camera drawn each frame with its own culling lists, G-buffer and shadow maps (an editor's
     ///        second viewport). Its buffers are made at once; its textures at its first frame.
@@ -954,6 +987,30 @@ private:
 
     /// @brief Everything one camera needs that another doesn't: its constants, culling lists, meshlet task lists,
     ///        G-buffer, shadow cascades and caches, and this frame's blended order. One per view.
+    /// @brief A view's occlusion culling: the depth pyramid and what the first phase skipped. Plain data.
+    struct Occlusion
+    {
+        OcclusionCulling mode = OcclusionCulling::Off;
+        Rhi::BufferHandle pyramid; ///< Every level (shaders/Occlusion.hlsli).
+        Rhi::BufferHandle hidden;  ///< A uint per instance slot: the first phase found it hidden.
+        Rhi::ResourceState pyramidState = Rhi::ResourceState::Undefined;
+        Rhi::ResourceState hiddenState = Rhi::ResourceState::Undefined;
+        GraphResource pyramidResource;
+        GraphResource hiddenResource;
+        std::uint32_t depthWidth = 0; ///< The depth target it was made for.
+        std::uint32_t depthHeight = 0;
+        std::uint32_t width = 0; ///< Level 0.
+        std::uint32_t height = 0;
+        std::uint32_t levels = 0;
+        bool filled = false;      ///< The pyramid holds a frame's depth.
+        Math::Mat4 relative{};    ///< That frame's viewProjectionRelative.
+        Math::Vec4 camera{};      ///< And its cameraPosition.
+        bool frame = false;       ///< On in the frame being built.
+        bool second = false;      ///< And that frame has the second phase (not frozen).
+        bool listsForAll = false; ///< An overlay had the lists filled again, with hidden things too.
+        OcclusionStats stats{};   ///< occlusionStats().
+    };
+
     struct View
     {
         std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> frameBuffers{};   ///< FrameConstants per frame slot.
@@ -961,6 +1018,9 @@ private:
         std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> countReadback{};  ///< Meshlet counters, for the CPU.
         std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> deferredInputs{}; ///< DeferredInputs per frame slot.
         std::array<bool, Rhi::c_maxFramesInFlight> slotReadsBack{}; ///< A slot's last frame copied meshlet counts.
+        std::array<bool, Rhi::c_maxFramesInFlight> slotOccluded{};  ///< And occlusion culling's.
+        Occlusion occlusion;                                        ///< Its occlusion culling.
+        Shader::CullConstants cull{};                               ///< Of its last setView(), before flags.
         Rhi::BufferHandle drawBuffer;                               ///< IndirectDraw lists.
         Rhi::BufferHandle countBuffer;                              ///< One count per list.
         Rhi::BufferHandle taskBuffer;                               ///< TaskItem lists, one per draw list.
@@ -1282,9 +1342,24 @@ private:
 
     /// @brief Records the draws of the three lists, inside beginRendering(): one mesh dispatch per list on the meshlet
     ///        path (`pipelines.hasMeshLists`, from the view's task arguments), one indirect draw call per list from
-    ///        `draws` and `counts` on the other.
+    ///        `draws` and `counts` on the other. `record` (MEOW2_CULL_RECORD_*) says which culling filled them.
     void recordLists(const View& view, Rhi::IRhiCommandList& list, const DrawPipelines& pipelines,
-                     const Shader::PushConstants& push, Rhi::BufferHandle draws, Rhi::BufferHandle counts) const;
+                     const Shader::PushConstants& push, Rhi::BufferHandle draws, Rhi::BufferHandle counts,
+                     std::uint32_t record = MEOW2_CULL_RECORD_FIRST) const;
+
+    /// @brief Makes occlusion culling's buffers, if they aren't already there for this depth target.
+    /// @return False when there's no memory or shaders can't read the depth (the frame then draws without).
+    [[nodiscard]] bool ensureOcclusion(Rhi::IRhiDevice& device, Occlusion& occlusion, Rhi::TextureHandle depth);
+    /// @brief Destroys them; the mode stays.
+    static void destroyOcclusion(Rhi::IRhiDevice& device, Occlusion& occlusion);
+    /// @brief Decides whether the frame culls by occlusion, and writes the camera's cull records either way.
+    void beginOcclusion(View& view, RenderGraph& graph, std::uint32_t frameSlot, Rhi::TextureHandle depth);
+    /// @brief Takes over the states the frame left its buffers in, and remembers the camera the pyramid shows.
+    static void endOcclusion(View& view, const RenderGraph& graph);
+    /// @brief Adds the passes that fill the view's lists from one of its cull records (MEOW2_CULL_RECORD_*).
+    void addCullPasses(View& view, RenderGraph& graph, std::uint32_t frameSlot, std::uint32_t record, bool debug);
+    /// @brief Adds the pass that builds the depth pyramid from what's drawn so far.
+    void addPyramidPass(View& view, RenderGraph& graph, Rhi::TextureHandle depth);
 
     /// @brief Copies the meshlet counts read back for a frame slot into the view's stats, if that slot's frame used
     ///        the meshlet path. The GPU has finished the slot's last frame when it's being recorded again.
@@ -1295,6 +1370,7 @@ private:
     GpuSceneDesc m_desc;
     std::optional<PipelineId> m_cullPipeline;
     std::optional<PipelineId> m_taskArgsPipeline;   ///< csTaskArgs; only with mesh shaders.
+    std::optional<PipelineId> m_pyramidPipeline;    ///< DepthPyramid.hlsl; only with GpuSceneDesc::occlusionShader.
     std::optional<PipelineId> m_scatterPipeline;    ///< csScatter.
     std::optional<PipelineId> m_cullLightsPipeline; ///< csCullLights.
     std::array<std::optional<PipelineId>, MEOW2_DRAW_LIST_COUNT> m_drawPipelines{}; ///< One per draw list.

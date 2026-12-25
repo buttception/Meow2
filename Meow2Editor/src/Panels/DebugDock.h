@@ -67,6 +67,7 @@ private:
     std::vector<std::pair<QString, QRadioButton*>> m_wireframe; ///< By mode name.
     QCheckBox* m_freeze = nullptr;
     QCheckBox* m_showFrustum = nullptr;
+    QCheckBox* m_occlusion = nullptr;
     QCheckBox* m_grid = nullptr;
     QLabel* m_hint = nullptr;   ///< How to read the chosen view.
     QLabel* m_failed = nullptr; ///< Shown when a debug pipeline couldn't be built.

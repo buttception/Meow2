@@ -176,6 +176,16 @@ void StatsDock::show(const QJsonObject& stats)
                 .arg(static_cast<qint64>(stats.value(u"textures").toDouble()))
                 .arg(static_cast<qint64>(stats.value(u"lights").toDouble()))
                 .arg(stats.value(u"drawPath").toString());
+        if (stats.contains(u"instancesInView"))
+        {
+            scene += u"\nAll viewports: in view %1, hidden behind others %2"_s
+                         .arg(static_cast<qint64>(stats.value(u"instancesInView").toDouble()))
+                         .arg(static_cast<qint64>(stats.value(u"instancesHidden").toDouble()));
+            if (const double meshlets = stats.value(u"meshletsHidden").toDouble(); meshlets > 0.0)
+            {
+                scene += u" (and %1 meshlets)"_s.arg(static_cast<qint64>(meshlets));
+            }
+        }
         if (const double maps = stats.value(u"lightShadowMaps").toDouble(); maps > 0.0)
         {
             scene += u"\nLights with shadows %1 (%2 maps, %3 drawn)"_s

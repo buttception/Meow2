@@ -125,6 +125,13 @@ DebugDock::DebugDock(EditorCommandRegistry& commands, Log::Logger& log, QWidget*
     auto* cullingRow = new QHBoxLayout();
     cullingRow->addWidget(m_freeze);
     cullingRow->addWidget(m_showFrustum);
+    m_occlusion = new QCheckBox(u"Occlusion"_s, content);
+    m_occlusion->setObjectName(u"OcclusionCulling"_s);
+    m_occlusion->setToolTip(u"Skip what's hidden behind other things. The image is the same, only faster; with Freeze, "
+                            u"fly behind a wall to see what was skipped."_s);
+    connect(m_occlusion, &QCheckBox::clicked, this,
+            [this](bool on) { run(u"debug.setCulling"_s, {{u"occlusion"_s, on}}); });
+    cullingRow->addWidget(m_occlusion);
     cullingRow->addStretch(1);
     layout->addLayout(cullingRow);
 
@@ -223,6 +230,7 @@ void DebugDock::show(const QJsonObject& state)
     }
     m_freeze->setChecked(state.value(u"freezeCulling").toBool());
     m_showFrustum->setChecked(state.value(u"showFrustum").toBool());
+    m_occlusion->setChecked(state.value(u"occlusion").toBool());
     m_grid->setChecked(state.value(u"grid").toBool());
     m_failed->setVisible(state.value(u"failed").toBool());
 }

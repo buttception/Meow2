@@ -51,6 +51,9 @@ constexpr std::array<const char*, 5> c_gBufferNames{"G-buffer albedo", "G-buffer
                                                     "G-buffer emissive", "G-buffer motion"};
 /// @brief Bytes of one draw list's mesh dispatch arguments: x, y, z and a pad (csTaskArgs).
 constexpr std::uint32_t c_taskArgBytes = 16;
+
+/// @brief A view's lists: a set for each phase of occlusion culling.
+constexpr std::uint32_t c_viewLists = MEOW2_DRAW_LIST_COUNT * MEOW2_DRAW_PHASES;
 /// @brief The most TaskItems a list can use: one task group each, and a dispatch has at most 2^22 groups.
 constexpr std::uint32_t c_maxTaskItems = MEOW2_TASK_GROUPS_X * 128;
 
@@ -243,6 +246,16 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
         return Unexpected<Error>{cullLights.error()};
     }
     scene->m_cullLightsPipeline = *cullLights;
+    if (desc.occlusionShader.isValid())
+    {
+        Result<PipelineId> pyramid = pipelines.add(
+            ComputePipelineRequest{.shader = desc.occlusionShader, .entry = "csBuild", .name = "Depth pyramid"});
+        if (!pyramid)
+        {
+            return Unexpected<Error>{pyramid.error()};
+        }
+        scene->m_pyramidPipeline = *pyramid;
+    }
     // One pipeline per draw list: they differ only in which side is culled (see MEOW2_DRAW_LIST_*).
     for (std::uint32_t list = 0; list < MEOW2_DRAW_LIST_COUNT; ++list)
     {
@@ -447,9 +460,9 @@ Result<void> GpuScene::createViewBuffers(Rhi::IRhiDevice& device, View& view)
     view.taskCapacity = m_taskItemsNeeded;
     for (Result<void> made :
          {// Every list has room for every instance: an instance lands in exactly one, but which isn't known up front.
-          makeBuffer(device, view.drawBuffer, capacity * MEOW2_DRAW_LIST_COUNT * sizeof(Shader::IndirectDraw),
+          makeBuffer(device, view.drawBuffer, capacity * c_viewLists * sizeof(Shader::IndirectDraw),
                      Rhi::RhiMemory::GpuOnly, "Draws"),
-          makeBuffer(device, view.countBuffer, MEOW2_DRAW_LIST_COUNT * sizeof(std::uint32_t), Rhi::RhiMemory::GpuOnly,
+          makeBuffer(device, view.countBuffer, c_viewLists * sizeof(std::uint32_t), Rhi::RhiMemory::GpuOnly,
                      "Draw counts"),
           // The sun's shadow passes cull into their own lists, reused cascade after cascade.
           makeBuffer(device, view.shadowDrawBuffer, capacity * MEOW2_DRAW_LIST_COUNT * sizeof(Shader::IndirectDraw),
@@ -457,13 +470,12 @@ Result<void> GpuScene::createViewBuffers(Rhi::IRhiDevice& device, View& view)
           makeBuffer(device, view.shadowCountBuffer, MEOW2_DRAW_LIST_COUNT * sizeof(std::uint32_t),
                      Rhi::RhiMemory::GpuOnly, "Shadow draw counts"),
           // The meshlet path's: made on every GPU (they're small), used only with mesh shaders.
-          makeBuffer(device, view.taskBuffer,
-                     std::uint64_t{view.taskCapacity} * MEOW2_DRAW_LIST_COUNT * sizeof(Shader::TaskItem),
+          makeBuffer(device, view.taskBuffer, std::uint64_t{view.taskCapacity} * c_viewLists * sizeof(Shader::TaskItem),
                      Rhi::RhiMemory::GpuOnly, "Task items"),
           makeBuffer(device, view.taskCountBuffer, MEOW2_TASK_COUNT_SIZE * sizeof(std::uint32_t),
                      Rhi::RhiMemory::GpuOnly, "Meshlet counts"),
-          makeBuffer(device, view.taskArgsBuffer, std::uint64_t{MEOW2_DRAW_LIST_COUNT} * c_taskArgBytes,
-                     Rhi::RhiMemory::GpuOnly, "Task arguments")})
+          makeBuffer(device, view.taskArgsBuffer, std::uint64_t{c_viewLists} * c_taskArgBytes, Rhi::RhiMemory::GpuOnly,
+                     "Task arguments")})
     {
         if (!made)
         {
@@ -475,8 +487,8 @@ Result<void> GpuScene::createViewBuffers(Rhi::IRhiDevice& device, View& view)
         for (Result<void> made :
              {makeBuffer(device, view.frameBuffers[slot], sizeof(Shader::FrameConstants), Rhi::RhiMemory::Upload,
                          "Frame constants"),
-              makeBuffer(device, view.cullBuffers[slot], sizeof(Shader::CullConstants), Rhi::RhiMemory::Upload,
-                         "Cull constants"),
+              makeBuffer(device, view.cullBuffers[slot], MEOW2_CULL_RECORD_COUNT * sizeof(Shader::CullConstants),
+                         Rhi::RhiMemory::Upload, "Cull constants"),
               makeBuffer(device, view.countReadback[slot], MEOW2_TASK_COUNT_SIZE * sizeof(std::uint32_t),
                          Rhi::RhiMemory::Readback, "Meshlet counts readback"),
               makeBuffer(device, view.deferredInputs[slot], sizeof(Shader::DeferredInputs), Rhi::RhiMemory::Upload,
@@ -534,6 +546,7 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
             buffer = {};
         }
         view.slotReadsBack[slot] = false;
+        view.slotOccluded[slot] = false;
     }
     // The G-buffer is made again at the next deferred frame, at the targets' size.
     for (Rhi::TextureHandle& texture : view.gBuffer)
@@ -563,6 +576,7 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
     destroyLightShadows(device, view.lightShadows); // made again when a light needs them
     destroyRayShadows(device, view.rays);           // likewise
     destroyProbes(device, view.probes);             // made again, and filled again, when bounced light is on
+    destroyOcclusion(device, view.occlusion);
     // The new buffers and the next depth target start with no contents.
     for (Rhi::ResourceState* state :
          {&view.drawState, &view.countState, &view.depthState, &view.taskState, &view.taskCountState,
@@ -631,11 +645,11 @@ bool GpuScene::ensureTaskBuffer(Rhi::IRhiDevice& device, View& view)
     device.destroy(view.taskBuffer); // deferred until the GPU is done with it
     view.taskBuffer = {};
     view.taskCapacity = 0;
-    Result<Rhi::BufferHandle> buffer = device.createBuffer(
-        {.size = std::uint64_t{m_taskItemsNeeded} * MEOW2_DRAW_LIST_COUNT * sizeof(Shader::TaskItem),
-         .memory = Rhi::RhiMemory::GpuOnly,
-         .tag = Memory::MemTag::Renderer,
-         .name = "Task items"});
+    Result<Rhi::BufferHandle> buffer =
+        device.createBuffer({.size = std::uint64_t{m_taskItemsNeeded} * c_viewLists * sizeof(Shader::TaskItem),
+                             .memory = Rhi::RhiMemory::GpuOnly,
+                             .tag = Memory::MemTag::Renderer,
+                             .name = "Task items"});
     if (!buffer)
     {
         return false;
@@ -1329,12 +1343,23 @@ void GpuScene::readMeshletStats(Rhi::IRhiDevice& device, View& view, std::uint32
 {
     view.meshletStats.meshlets = m_meshletTotals.meshlets;
     view.meshletStats.triangles = m_meshletTotals.triangles;
-    if (!view.slotReadsBack[frameSlot])
+    if (!view.slotReadsBack[frameSlot] && !view.slotOccluded[frameSlot])
     {
         return;
     }
     std::array<std::uint32_t, MEOW2_TASK_COUNT_SIZE> counts{};
     std::memcpy(counts.data(), device.mappedMemory(view.countReadback[frameSlot]).data(), sizeof(counts));
+    if (view.slotOccluded[frameSlot])
+    {
+        view.occlusion.stats = {.instances = counts[MEOW2_TASK_COUNT_INSTANCES],
+                                .instancesHidden = counts[MEOW2_TASK_COUNT_HIDDEN],
+                                .meshletsHidden = counts[MEOW2_TASK_COUNT_MESHLETS_HIDDEN],
+                                .valid = true};
+    }
+    if (!view.slotReadsBack[frameSlot])
+    {
+        return;
+    }
     view.meshletStats.meshletsDrawn = counts[MEOW2_TASK_COUNT_MESHLETS];
     view.meshletStats.trianglesDrawn = counts[MEOW2_TASK_COUNT_TRIANGLES];
     view.meshletStats.valid = true;
@@ -1353,7 +1378,8 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
     Shader::FrameConstants constants = frame;
     constants.materialBuffer = device.bindlessIndex(m_materialBuffer);
     constants.materialCount = static_cast<std::uint32_t>(m_materials.size());
-    constants.taskBuffer = device.bindlessIndex(view.taskBuffer);
+    // Writable: the first phase's task shaders add to the second's lists.
+    constants.taskBuffer = device.bindlessStorageIndex(view.taskBuffer);
     constants.taskCounts = device.bindlessStorageIndex(view.taskCountBuffer);
     constants.taskCapacity = view.taskCapacity;
     constants.cullBuffer = device.bindlessIndex(view.cullBuffers[frameSlot]);
@@ -1415,7 +1441,8 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
         view.blendOrder.push_back(slot);
     }
 
-    Shader::CullConstants cull{};
+    Shader::CullConstants& cull = view.cull; // addPasses() writes it to the GPU, once it knows the path
+    cull = {};
     cull.plane0 = frustum.planes[0];
     cull.plane1 = frustum.planes[1];
     cull.plane2 = frustum.planes[2];
@@ -1438,7 +1465,6 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
     cull.taskCounts = device.bindlessStorageIndex(view.taskCountBuffer);
     cull.taskCapacity = view.taskCapacity;
     cull.taskArguments = device.bindlessStorageIndex(view.taskArgsBuffer);
-    std::memcpy(device.mappedMemory(view.cullBuffers[frameSlot]).data(), &cull, sizeof(cull));
 }
 
 void GpuScene::writeLights(View& view, std::uint32_t frameSlot, const Math::Frustum& frustum,
@@ -1697,66 +1723,21 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
     const bool meshlets = usesMeshlets() && view.taskBuffer.isSet() && view.taskCapacity >= m_taskItemsNeeded;
     view.frameUsesMeshlets = meshlets;
     view.slotReadsBack[frameSlot] = meshlets;
-    const std::uint32_t meshletFlag = meshlets ? 1U : 0U;
-    std::memcpy(m_device.device().mappedMemory(view.cullBuffers[frameSlot]).data() +
-                    offsetof(Shader::CullConstants, meshlets),
-                &meshletFlag, sizeof(meshletFlag));
+    view.cull.meshlets = meshlets ? 1U : 0U;
+    beginOcclusion(view, graph, frameSlot, depth); // writes the cull records
+    const bool occluding = view.occlusion.frame;
+    view.slotOccluded[frameSlot] = occluding;
+    if (meshlets || occluding)
+    {
+        view.taskCountResource = graph.import(view.taskCountBuffer, view.taskCountState, "Meshlet counts");
+    }
     if (meshlets)
     {
         view.taskResource = graph.import(view.taskBuffer, view.taskState, "Task items");
-        view.taskCountResource = graph.import(view.taskCountBuffer, view.taskCountState, "Meshlet counts");
         view.taskArgsResource = graph.import(view.taskArgsBuffer, view.taskArgsState, "Task arguments");
     }
 
-    const std::uint32_t cullIndex = m_device.device().bindlessIndex(view.cullBuffers[frameSlot]);
-    const auto slotCount = static_cast<std::uint32_t>(m_instances.size());
-    graph.addPass({.name = "Clear draw count",
-                   .accesses = {{view.countResource, ResourceState::CopyTarget}},
-                   .record = [v](Rhi::IRhiCommandList& list) { list.fillBuffer(v->countBuffer, 0); },
-                   .small = true});
-    if (meshlets)
-    {
-        graph.addPass({.name = "Clear meshlet counts",
-                       .accesses = {{view.taskCountResource, ResourceState::CopyTarget}},
-                       .record = [v](Rhi::IRhiCommandList& list) { list.fillBuffer(v->taskCountBuffer, 0); },
-                       .small = true});
-    }
-    std::vector<GraphAccess> cullAccesses = instanceReads();
-    cullAccesses.push_back({view.countResource, ResourceState::ShaderWrite});
-    cullAccesses.push_back({view.drawResource, ResourceState::ShaderWrite});
-    if (meshlets)
-    {
-        cullAccesses.push_back({view.taskResource, ResourceState::ShaderWrite});
-        cullAccesses.push_back({view.taskCountResource, ResourceState::ShaderWrite});
-    }
-    graph.addPass({.name = "Cull instances",
-                   .accesses = std::move(cullAccesses),
-                   .record =
-                       [this, cullIndex, slotCount](Rhi::IRhiCommandList& list)
-                   {
-                       Shader::PushConstants push{};
-                       push.userData = cullIndex;
-                       list.setPipeline(m_pipelines.get(*m_cullPipeline));
-                       list.setPushConstants(push);
-                       list.dispatch((slotCount + c_cullGroupSize - 1) / c_cullGroupSize);
-                   },
-                   .small = true});
-    if (meshlets)
-    {
-        graph.addPass({.name = "Task arguments",
-                       .accesses = {{view.taskCountResource, ResourceState::ShaderWrite},
-                                    {view.taskArgsResource, ResourceState::ShaderWrite}},
-                       .record =
-                           [this, cullIndex](Rhi::IRhiCommandList& list)
-                       {
-                           Shader::PushConstants push{};
-                           push.userData = cullIndex;
-                           list.setPipeline(m_pipelines.get(*m_taskArgsPipeline));
-                           list.setPushConstants(push);
-                           list.dispatch(1);
-                       },
-                       .small = true});
-    }
+    addCullPasses(view, graph, frameSlot, MEOW2_CULL_RECORD_FIRST, false);
 
     // Three passes, so debugging tools can show each step's output: everything opaque (clearing the targets), the
     // sky behind it (where depth is still far), then what's blended over both. Each keeps what the one before drew.
@@ -1772,9 +1753,13 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         if (lists && meshlets)
         {
             accesses.push_back({view.taskArgsResource, ResourceState::IndirectArgs});
-            accesses.push_back({view.taskResource, ResourceState::ShaderRead});
-            accesses.push_back(
-                {view.taskCountResource, ResourceState::ShaderWrite}); // the task shader counts survivors
+            // The task shader counts survivors, and adds what it finds hidden to the second phase's lists.
+            accesses.push_back({view.taskResource, ResourceState::ShaderWrite});
+            accesses.push_back({view.taskCountResource, ResourceState::ShaderWrite});
+            if (occluding)
+            {
+                accesses.push_back({view.occlusion.pyramidResource, ResourceState::ShaderRead});
+            }
         }
         else if (lists)
         {
@@ -1871,14 +1856,21 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
             gBuffer.meshLists[drawList] = m_gBufferPipelines->meshLists[drawList];
         }
         gBuffer.hasMeshLists = meshlets && m_gBufferPipelines->hasMeshLists;
-        std::vector<GraphAccess> gBufferAccesses = targets(true, false);
         for (std::size_t i = 0; i < view.gBuffer.size(); ++i)
         {
             view.gBufferResources[i] = graph.import(view.gBuffer[i], view.gBufferState, c_gBufferNames[i]);
-            gBufferAccesses.push_back({view.gBufferResources[i], ResourceState::ColorTarget});
         }
+        const auto gBufferTargets = [&]
+        {
+            std::vector<GraphAccess> accesses = targets(true, false);
+            for (const GraphResource resource : view.gBufferResources)
+            {
+                accesses.push_back({resource, ResourceState::ColorTarget});
+            }
+            return accesses;
+        };
         graph.addPass({.name = "G-buffer",
-                       .accesses = std::move(gBufferAccesses),
+                       .accesses = gBufferTargets(),
                        .record = [this, v, depth, push, gBuffer](Rhi::IRhiCommandList& list)
                        {
                            // Cleared to zero: a pixel nothing covers stays empty (its depth too, for the sky).
@@ -1891,6 +1883,23 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                            recordLists(*v, list, gBuffer, push, v->drawBuffer, v->countBuffer);
                            list.endRendering();
                        }});
+        if (view.occlusion.second)
+        {
+            addPyramidPass(view, graph, depth);
+            addCullPasses(view, graph, frameSlot, MEOW2_CULL_RECORD_SECOND, false);
+            graph.addPass(
+                {.name = "G-buffer: uncovered",
+                 .accesses = gBufferTargets(),
+                 .record = [this, v, depth, push, gBuffer](Rhi::IRhiCommandList& list)
+                 {
+                     list.beginRendering(
+                         Rhi::RenderTargets{.color = v->gBuffer[0],
+                                            .extraColors = {v->gBuffer[1], v->gBuffer[2], v->gBuffer[3], v->gBuffer[4]},
+                                            .depth = depth});
+                     recordLists(*v, list, gBuffer, push, v->drawBuffer, v->countBuffer, MEOW2_CULL_RECORD_SECOND);
+                     list.endRendering();
+                 }});
+        }
 
         std::vector<GraphAccess> rayResults;
         const std::uint32_t rayShadows = addRayShadowPasses(view, graph, frameSlot, push, depth, rayResults);
@@ -1955,8 +1964,22 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                            recordLists(*v, list, current, push, v->drawBuffer, v->countBuffer);
                            list.endRendering();
                        }});
+        if (view.occlusion.second)
+        {
+            addPyramidPass(view, graph, depth);
+            addCullPasses(view, graph, frameSlot, MEOW2_CULL_RECORD_SECOND, false);
+            graph.addPass({.name = "Opaque: uncovered",
+                           .accesses = targets(true),
+                           .record = [this, v, begin, push, current](Rhi::IRhiCommandList& list)
+                           {
+                               begin(list, std::nullopt, std::nullopt);
+                               recordLists(*v, list, current, push, v->drawBuffer, v->countBuffer,
+                                           MEOW2_CULL_RECORD_SECOND);
+                               list.endRendering();
+                           }});
+        }
     }
-    if (meshlets)
+    if (meshlets || occluding)
     {
         // The counts come back to the CPU a few frames later, without waiting (meshletStats()).
         graph.addPass({.name = "Read meshlet counts",
@@ -2140,18 +2163,20 @@ Result<void> GpuScene::addMeshPipelines(const DrawPipelineOptions& options, Draw
 }
 
 void GpuScene::recordLists(const View& view, Rhi::IRhiCommandList& list, const DrawPipelines& pipelines,
-                           const Shader::PushConstants& push, Rhi::BufferHandle draws, Rhi::BufferHandle counts) const
+                           const Shader::PushConstants& push, Rhi::BufferHandle draws, Rhi::BufferHandle counts,
+                           std::uint32_t record) const
 {
+    const std::uint32_t base = record == MEOW2_CULL_RECORD_SECOND ? MEOW2_DRAW_LIST_COUNT : 0;
     if (pipelines.hasMeshLists)
     {
         // One mesh dispatch per list, sized by csTaskArgs; the task shader learns its list from g_push.instance.
         for (std::uint32_t drawList = 0; drawList < MEOW2_DRAW_LIST_COUNT; ++drawList)
         {
             Shader::PushConstants listPush = push;
-            listPush.instance = drawList;
+            listPush.instance = drawList | (record << 8U);
             list.setPipeline(m_pipelines.get(pipelines.meshLists[drawList]));
             list.setPushConstants(listPush);
-            list.dispatchMeshIndirect(view.taskArgsBuffer, std::uint64_t{drawList} * c_taskArgBytes);
+            list.dispatchMeshIndirect(view.taskArgsBuffer, std::uint64_t{base + drawList} * c_taskArgBytes);
         }
         return;
     }
@@ -2160,8 +2185,8 @@ void GpuScene::recordLists(const View& view, Rhi::IRhiCommandList& list, const D
     {
         list.setPipeline(m_pipelines.get(pipelines.lists[drawList]));
         list.setPushConstants(push);
-        list.drawIndirectCount(draws, counts, m_desc.instanceCapacity, drawList * listBytes,
-                               drawList * sizeof(std::uint32_t));
+        list.drawIndirectCount(draws, counts, m_desc.instanceCapacity, (base + drawList) * listBytes,
+                               (base + drawList) * sizeof(std::uint32_t));
     }
 }
 
@@ -2170,8 +2195,16 @@ void GpuScene::addOverlayPass(RenderGraph& graph, std::string name, const DrawPi
                               bool debug, ViewId viewId, std::span<const GraphAccess> extra)
 {
     Rhi::IRhiDevice& device = m_device.device();
-    const View& view = this->view(viewId);
+    View& view = this->view(viewId);
     const View* const v = &view;
+    if (view.occlusion.frame && !view.occlusion.listsForAll)
+    {
+        // An overlay may show what's hidden (picking and the selection outline do), so the lists are filled again with
+        // everything in the frustum. The scene is drawn, so nothing needs them as they were.
+        addCullPasses(view, graph, frameSlot, MEOW2_CULL_RECORD_ALL, true);
+        view.occlusion.listsForAll = true;
+    }
+    const std::uint32_t record = view.occlusion.frame ? MEOW2_CULL_RECORD_ALL : MEOW2_CULL_RECORD_FIRST;
     Shader::PushConstants push{};
     push.frameBuffer = device.bindlessIndex(view.frameBuffers[frameSlot]);
     push.instanceBuffer = device.bindlessIndex(m_transformBuffer);
@@ -2198,7 +2231,7 @@ void GpuScene::addOverlayPass(RenderGraph& graph, std::string name, const DrawPi
     if (lists && view.frameUsesMeshlets)
     {
         accesses.push_back({view.taskArgsResource, Rhi::ResourceState::IndirectArgs});
-        accesses.push_back({view.taskResource, Rhi::ResourceState::ShaderRead});
+        accesses.push_back({view.taskResource, Rhi::ResourceState::ShaderWrite}); // asMain can write it
         accesses.push_back({view.taskCountResource, Rhi::ResourceState::ShaderWrite});
     }
     else if (lists)
@@ -2206,28 +2239,28 @@ void GpuScene::addOverlayPass(RenderGraph& graph, std::string name, const DrawPi
         accesses.push_back({view.countResource, Rhi::ResourceState::IndirectArgs});
         accesses.push_back({view.drawResource, Rhi::ResourceState::IndirectArgs});
     }
-    graph.addPass(
-        {.name = std::move(name),
-         .accesses = std::move(accesses),
-         .record =
-             [this, v, used, lists, push, colorTexture, depth, blended = view.blendDraws](Rhi::IRhiCommandList& list)
-         {
-             list.beginRendering(Rhi::RenderTargets{.color = colorTexture, .depth = depth});
-             if (lists)
-             {
-                 recordLists(*v, list, used, push, v->drawBuffer, v->countBuffer);
-             }
-             list.setPipeline(m_pipelines.get(used.blend));
-             for (const auto& [slot, indexCount] : blended)
-             {
-                 Shader::PushConstants draw = push;
-                 draw.instance = slot;
-                 list.setPushConstants(draw);
-                 list.draw(indexCount);
-             }
-             list.endRendering();
-         },
-         .debug = debug});
+    graph.addPass({.name = std::move(name),
+                   .accesses = std::move(accesses),
+                   .record =
+                       [this, v, used, lists, push, record, colorTexture, depth,
+                        blended = view.blendDraws](Rhi::IRhiCommandList& list)
+                   {
+                       list.beginRendering(Rhi::RenderTargets{.color = colorTexture, .depth = depth});
+                       if (lists)
+                       {
+                           recordLists(*v, list, used, push, v->drawBuffer, v->countBuffer, record);
+                       }
+                       list.setPipeline(m_pipelines.get(used.blend));
+                       for (const auto& [slot, indexCount] : blended)
+                       {
+                           Shader::PushConstants draw = push;
+                           draw.instance = slot;
+                           list.setPushConstants(draw);
+                           list.draw(indexCount);
+                       }
+                       list.endRendering();
+                   },
+                   .debug = debug});
 }
 
 bool GpuScene::ensureGBuffer(Rhi::IRhiDevice& device, View& view, Rhi::TextureHandle color)
@@ -2324,10 +2357,14 @@ void GpuScene::endFrame(const RenderGraph& graph)
         {
             view.gBufferState = graph.finalState(view.gBufferResources[0]); // all end where Lighting read them
         }
+        if (view.frameUsesMeshlets || view.occlusion.frame)
+        {
+            view.taskCountState = graph.finalState(view.taskCountResource);
+        }
+        endOcclusion(view, graph);
         if (view.frameUsesMeshlets)
         {
             view.taskState = graph.finalState(view.taskResource);
-            view.taskCountState = graph.finalState(view.taskCountResource);
             view.taskArgsState = graph.finalState(view.taskArgsResource);
         }
     }

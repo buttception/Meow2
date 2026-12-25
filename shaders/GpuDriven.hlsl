@@ -7,10 +7,14 @@
 // - Meshlet path (GPUs with mesh shaders): the lists hold TaskItems, up to 32 meshlets of an instance each. csTaskArgs
 //   turns their counts into mesh dispatches; asMain culls each meshlet against the frustum and by its normal cone, and
 //   msMain draws the ones left.
+//
+// With occlusion culling both run twice a frame: first without what last frame's depth hides, then, with a depth pyramid
+// made from that, once more for what was skipped but can be seen after all.
 #include "Common.hlsli"
 #include "DebugColors.hlsli"
 #include "Deform.hlsli" // csDeform
 #include "Lighting.hlsli" // shading, shared with Deferred.hlsl
+#include "Occlusion.hlsli"
 #include "Vertices.hlsli"
 
 #ifndef GBUFFER
@@ -174,11 +178,25 @@ float3 worldNormal(Instance instance, float3 normal)
 [numthreads(64, 1, 1)]
 void csCull(uint3 id : SV_DispatchThreadID)
 {
-    // g_push.instance picks the record: the camera's is 0; the sun's shadow passes keep one per cascade and caster set.
+    // g_push.instance picks the record: the camera's are MEOW2_CULL_RECORD_*; the sun's shadow passes keep one per
+    // cascade and caster set.
     const CullConstants cull = loadElement<CullConstants>(g_push.userData, g_push.instance);
     if (id.x >= cull.instanceCount)
     {
         return;
+    }
+    if ((cull.flags & MEOW2_CULL_REMEMBER) != 0)
+    {
+        RWByteAddressBuffer hidden = ResourceDescriptorHeap[cull.hiddenBuffer];
+        hidden.Store(id.x * 4, 0);
+    }
+    else if ((cull.flags & MEOW2_CULL_RETRY) != 0)
+    {
+        RWByteAddressBuffer hidden = ResourceDescriptorHeap[cull.hiddenBuffer];
+        if (hidden.Load(id.x * 4) == 0)
+        {
+            return; // drawn in the first phase, or never will be
+        }
     }
     const Instance instance = loadInstance(cull.instanceBuffer, cull.instanceInfoBuffer, id.x);
     if ((instance.flags & MEOW2_INSTANCE_FREE) != 0)
@@ -215,6 +233,32 @@ void csCull(uint3 id : SV_DispatchThreadID)
         }
     }
 
+    if ((cull.flags & MEOW2_CULL_COUNT) != 0)
+    {
+        RWByteAddressBuffer counts = ResourceDescriptorHeap[cull.taskCounts];
+        counts.InterlockedAdd(MEOW2_TASK_COUNT_INSTANCES * 4, 1);
+    }
+    if ((cull.flags & MEOW2_CULL_TEST_DEPTH) != 0)
+    {
+        const float3 extents = mesh.boundsExtents.xyz;
+        if (hiddenByDepth(cull, center, instance.worldRow0.xyz * extents.x, instance.worldRow1.xyz * extents.y,
+                          instance.worldRow2.xyz * extents.z))
+        {
+            if ((cull.flags & MEOW2_CULL_REMEMBER) != 0)
+            {
+                RWByteAddressBuffer hidden = ResourceDescriptorHeap[cull.hiddenBuffer];
+                hidden.Store(id.x * 4, 1);
+            }
+            else
+            {
+                RWByteAddressBuffer counts = ResourceDescriptorHeap[cull.taskCounts];
+                counts.InterlockedAdd(MEOW2_TASK_COUNT_HIDDEN * 4, 1);
+            }
+            return;
+        }
+    }
+    drawList += cull.listBase;
+
     if (cull.meshlets != 0)
     {
         // Meshlet path: one TaskItem per 32 meshlets, in consecutive slots taken with one atomic add.
@@ -237,7 +281,7 @@ void csCull(uint3 id : SV_DispatchThreadID)
             item.instance = id.x;
             item.firstMeshlet = k * MEOW2_TASK_MESHLETS;
             item.meshletCount = min(MEOW2_TASK_MESHLETS, mesh.meshletCount - item.firstMeshlet);
-            item.padding0 = 0;
+            item.mask = 0xFFFFFFFFu;
             tasks.Store<TaskItem>((drawList * cull.taskCapacity + first + k) * sizeof(TaskItem), item);
         }
         return;
@@ -273,14 +317,15 @@ void csTaskArgs(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    const CullConstants cull = loadElement<CullConstants>(g_push.userData, 0);
+    const CullConstants cull = loadElement<CullConstants>(g_push.userData, g_push.instance);
+    const uint drawList = cull.listBase + id.x;
     RWByteAddressBuffer counts = ResourceDescriptorHeap[cull.taskCounts];
-    const uint items = min(min(counts.Load((MEOW2_TASK_COUNT_ITEMS + id.x) * 4), cull.taskCapacity),
+    const uint items = min(min(counts.Load((MEOW2_TASK_COUNT_ITEMS + drawList) * 4), cull.taskCapacity),
                            MEOW2_TASK_GROUPS_X * 128);
     const uint3 groups = items <= 65535 ? uint3(items, 1, 1)
                                         : uint3(MEOW2_TASK_GROUPS_X, (items + MEOW2_TASK_GROUPS_X - 1) / MEOW2_TASK_GROUPS_X, 1);
     RWByteAddressBuffer arguments = ResourceDescriptorHeap[cull.taskArguments];
-    arguments.Store4(id.x * 16, uint4(groups, 0));
+    arguments.Store4(drawList * 16, uint4(groups, 0));
 }
 
 struct VertexOutput
@@ -390,6 +435,7 @@ struct TaskPayload
 groupshared TaskPayload s_payload;
 groupshared uint s_visible[MEOW2_TASK_MESHLETS];   ///< 1 for each thread whose meshlet survived.
 groupshared uint s_triangles[MEOW2_TASK_MESHLETS]; ///< Its triangles, for the statistics.
+groupshared uint s_hidden[MEOW2_TASK_MESHLETS];    ///< 1 for each thread whose meshlet the depth pyramid hides.
 
 /// Whether a meshlet can be seen: its sphere is in the frustum and, unless both sides are drawn, some of its triangles
 /// face the camera.
@@ -419,51 +465,78 @@ bool meshletVisible(CullConstants cull, Instance instance, Meshlet meshlet, uint
     return dot(fromCamera, axis) < meshlet.cone.w * length(fromCamera) + radius;
 }
 
+/// Whether the depth pyramid hides a meshlet, by the cube around its sphere.
+bool meshletHidden(CullConstants cull, Instance instance, Meshlet meshlet)
+{
+    const float3 center = mul(float4(meshlet.sphere.xyz, 1.0), MEOW2_ROWS(instance, world)).xyz;
+    const float3 scales = axisScales(instance);
+    const float radius = meshlet.sphere.w * max(scales.x, max(scales.y, scales.z));
+    return hiddenByDepth(cull, center, float3(radius, 0, 0), float3(0, radius, 0), float3(0, 0, radius));
+}
+
 /// The meshlet path's task shader: one group per TaskItem, one thread per meshlet. The survivors are packed in their
 /// original order (not by an atomic, whose order changes between runs), so a frame draws the same way every time.
-/// g_push.instance is the draw list; g_push.userData the MeshDraw array.
+/// g_push.instance is the draw list, and from bit 8 the camera's cull record; g_push.userData the MeshDraw array.
+///
+/// In the first phase of occlusion culling, the meshlets hidden by last frame's depth go into the second phase's list as
+/// one more TaskItem, with a bit each.
 [numthreads(MEOW2_TASK_MESHLETS, 1, 1)]
 void asMain(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
 {
     const FrameConstants frame = frameConstants();
-    const uint drawList = g_push.instance;
+    const uint drawList = g_push.instance & 0xFFu;
+    const CullConstants cull = loadElement<CullConstants>(frame.cullBuffer, g_push.instance >> 8);
+    const uint listIndex = cull.listBase + drawList;
+    RWByteAddressBuffer tasks = ResourceDescriptorHeap[frame.taskBuffer];
     RWByteAddressBuffer counts = ResourceDescriptorHeap[frame.taskCounts];
-    const uint itemCount = min(counts.Load((MEOW2_TASK_COUNT_ITEMS + drawList) * 4), frame.taskCapacity);
+    const uint itemCount = min(counts.Load((MEOW2_TASK_COUNT_ITEMS + listIndex) * 4), frame.taskCapacity);
     const uint itemIndex = groupId.y * MEOW2_TASK_GROUPS_X + groupId.x; // 2D past 65535 groups (csTaskArgs)
 
     bool visible = false;
+    bool hidden = false;
+    TaskItem item = (TaskItem)0;
     uint meshletIndex = 0;
     uint triangles = 0;
     if (itemIndex < itemCount)
     {
-        const TaskItem item = loadElement<TaskItem>(frame.taskBuffer, drawList * frame.taskCapacity + itemIndex);
+        item = tasks.Load<TaskItem>((listIndex * frame.taskCapacity + itemIndex) * sizeof(TaskItem));
         if (thread == 0)
         {
             s_payload.instance = item.instance;
         }
-        if (thread < item.meshletCount)
+        if (thread < item.meshletCount && (item.mask & (1u << thread)) != 0)
         {
-            const CullConstants cull = loadElement<CullConstants>(frame.cullBuffer, 0);
             const Instance instance = loadInstance(g_push.instanceBuffer, frame.instanceInfoBuffer, item.instance);
             const MeshDraw mesh = loadElement<MeshDraw>(g_push.userData, instance.mesh);
             meshletIndex = item.firstMeshlet + thread;
             const Meshlet meshlet = loadElement<Meshlet>(mesh.meshletBuffer, meshletIndex);
-            visible = (mesh.flags & MEOW2_MESH_DEFORMED) != 0 || meshletVisible(cull, instance, meshlet, drawList);
+            if ((mesh.flags & MEOW2_MESH_DEFORMED) != 0)
+            {
+                visible = true;
+            }
+            else if (meshletVisible(cull, instance, meshlet, drawList))
+            {
+                hidden = (cull.flags & MEOW2_CULL_TEST_DEPTH) != 0 && meshletHidden(cull, instance, meshlet);
+                visible = !hidden;
+            }
             triangles = meshlet.triangleCount;
         }
     }
     s_visible[thread] = visible ? 1 : 0;
     s_triangles[thread] = visible ? triangles : 0;
+    s_hidden[thread] = hidden ? 1 : 0;
     GroupMemoryBarrierWithGroupSync();
 
     uint slot = 0;
     uint survivors = 0;
     uint drawnTriangles = 0;
+    uint hiddenMask = 0;
     for (uint k = 0; k < MEOW2_TASK_MESHLETS; ++k)
     {
         slot += k < thread ? s_visible[k] : 0;
         survivors += s_visible[k];
         drawnTriangles += s_triangles[k];
+        hiddenMask |= s_hidden[k] << k;
     }
     if (visible)
     {
@@ -473,6 +546,24 @@ void asMain(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
     {
         counts.InterlockedAdd(MEOW2_TASK_COUNT_MESHLETS * 4, survivors);
         counts.InterlockedAdd(MEOW2_TASK_COUNT_TRIANGLES * 4, drawnTriangles);
+    }
+    if (thread == 0 && hiddenMask != 0)
+    {
+        if ((cull.flags & MEOW2_CULL_REMEMBER) != 0)
+        {
+            uint retry = 0;
+            const uint retryList = MEOW2_DRAW_LIST_COUNT + drawList;
+            counts.InterlockedAdd((MEOW2_TASK_COUNT_ITEMS + retryList) * 4, 1, retry);
+            if (retry < frame.taskCapacity) // always: each TaskItem is in the second list at most once
+            {
+                item.mask = hiddenMask;
+                tasks.Store<TaskItem>((retryList * frame.taskCapacity + retry) * sizeof(TaskItem), item);
+            }
+        }
+        else
+        {
+            counts.InterlockedAdd(MEOW2_TASK_COUNT_MESHLETS_HIDDEN * 4, countbits(hiddenMask));
+        }
     }
     GroupMemoryBarrierWithGroupSync(); // every slot of the payload is written before it's handed on
     DispatchMesh(survivors, 1, 1, s_payload);

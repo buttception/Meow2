@@ -236,6 +236,11 @@ StatsActions drawStatsWindow(const StatsInfo& info, const UiFonts& fonts, SunCon
         ImGui::Text("Triangles %u of %llu", info.meshlets.trianglesDrawn,
                     static_cast<unsigned long long>(info.meshlets.triangles));
     }
+    if (info.occlusion.valid)
+    {
+        ImGui::Text("In view %u, hidden %u (and %u meshlets)", info.occlusion.instances, info.occlusion.instancesHidden,
+                    info.occlusion.meshletsHidden);
+    }
     if (info.shadowCascades > 0)
     {
         // Static casters are drawn only when a cascade moves, the sun turns or the scene changes: this should rarely

@@ -122,6 +122,7 @@ protected:
                               .shadowShader = optional(m_withShadows, "01a1b5e2-3c1e-8000-80a4-7b19d2e6c05f"),
                               .rayShadowShader = optional(m_withRays, "01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
                               .probeShader = optional(m_withRays, "01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
+                              .occlusionShader = optional(true, "01a1b5e2-3c27-8000-80a4-7b19d2e6c068"),
                               .instanceCapacity = capacity,
                               .colorFormat = OffscreenTarget::format()});
         ASSERT_TRUE(scene) << scene.error().message;
@@ -273,6 +274,17 @@ protected:
         m_render->device().destroy(*readback);
         m_lastCounts = counts;
         return counts[0] + counts[1] + counts[2];
+    }
+
+    /// @brief Runs frames until the GPU's statistics of an identical one are back: the first may have no depth to test
+    ///        against yet, the second does, and its counts come when its slot is used again.
+    [[nodiscard]] OcclusionStats occlusionAfter(Math::Frustum& frustum)
+    {
+        for (std::uint32_t i = 0; i < Rhi::c_maxFramesInFlight + 2; ++i)
+        {
+            (void)runFrame(frustum);
+        }
+        return m_scene->occlusionStats();
     }
 
     /// @brief The G-buffer's motion vector in the middle of the last deferred frame.
@@ -1000,6 +1012,168 @@ TEST_F(GpuSceneTest, MeshletCullingSkipsHiddenClusters)
     drawn = drawBoth(instanceOf(at({0.0F, 0.0F, 4.0F}), *sphere, *twoSided));
     EXPECT_EQ(drawn, sphereMeshlets);
     EXPECT_EQ(m_lastMeshletCounts[MEOW2_TASK_COUNT_TRIANGLES], m_scene->meshletStats().triangles);
+}
+
+// given a wall in front of small cubes and one beside it, when occlusion culling is on, then the cubes behind are
+// skipped and the image is the same; when the wall goes or the camera steps aside, they're there in that very frame
+TEST_F(GpuSceneTest, SkipsHiddenInstances)
+{
+    for (const bool deferred : {false, true})
+    {
+        for (const bool meshlets : {false, true})
+        {
+            m_scene.reset();
+            m_withDeferred = deferred;
+            m_size = 96; // not a power of two: the pyramid's first level is smaller than the depth
+            m_target.reset();
+            if (m_depth.isSet())
+            {
+                m_render->device().destroy(m_depth);
+                m_depth = {};
+            }
+            m_cameraPosition = {};
+            makeScene(64);
+            m_scene->setDeferred(deferred);
+            m_scene->setMeshlets(meshlets);
+            if (meshlets && !m_scene->meshletsAvailable())
+            {
+                continue;
+            }
+            SCOPED_TRACE(std::format("deferred {}, meshlets {}", deferred, meshlets));
+            std::vector<InstanceDesc> instances;
+            InstanceDesc wall = instanceAt({0.0F, 0.0F, 6.0F});
+            wall.world = Math::toMat4(
+                Math::Transform{.position = {0.0F, 0.0F, 6.0F}, .rotation = {}, .scale = {4.0F, 4.0F, 0.2F}});
+            instances.push_back(wall);
+            for (int i = 0; i < 25; ++i)
+            {
+                InstanceDesc cube = instanceAt({});
+                const Math::Vec3 position{static_cast<float>(i % 5 - 2) * 0.6F, static_cast<float>(i / 5 - 2) * 0.6F,
+                                          12.0F};
+                cube.world =
+                    Math::toMat4(Math::Transform{.position = position, .rotation = {}, .scale = {0.3F, 0.3F, 0.3F}});
+                instances.push_back(cube);
+            }
+            instances.push_back(instanceAt({5.0F, 0.0F, 14.0F})); // beside the wall
+            m_scene->setInstances(instances);
+            Math::Frustum frustum{};
+
+            m_scene->setOcclusionCulling(OcclusionCulling::Off);
+            (void)runFrame(frustum);
+            const std::vector<std::uint8_t> all = image();
+            EXPECT_FALSE(m_scene->occlusionStats().valid);
+            m_scene->setOcclusionCulling(OcclusionCulling::On);
+            (void)runFrame(frustum);
+            EXPECT_EQ(differentPixels(all, image()), 0U) << "the first frame, with no depth to go by";
+            const OcclusionStats stats = occlusionAfter(frustum);
+            EXPECT_EQ(differentPixels(all, image()), 0U);
+            ASSERT_TRUE(stats.valid);
+            EXPECT_EQ(stats.instances, 27U);
+            EXPECT_EQ(stats.instancesHidden, 25U) << "the cubes behind the wall";
+
+            // Frozen: what was hidden stays so, however far the camera goes; an overlay still sees it.
+            m_scene->setOcclusionCulling(OcclusionCulling::Frozen);
+            m_cullFrustum = frustum;
+            m_cameraPosition = {0.0F, 0.0F, 9.0F}; // past the wall
+            (void)runFrame(frustum);
+            const std::vector<std::uint8_t> frozen = image();
+            m_scene->setOcclusionCulling(OcclusionCulling::Off);
+            (void)runFrame(frustum);
+            EXPECT_GT(differentPixels(frozen, image()), 100U) << "frozen, the cubes are missing from here";
+            m_cullFrustum.reset();
+
+            // Stepping past the wall in one frame, nothing is missing.
+            m_cameraPosition = {};
+            m_scene->setOcclusionCulling(OcclusionCulling::On);
+            (void)runFrame(frustum);
+            (void)runFrame(frustum);
+            m_cameraPosition = {0.0F, 0.0F, 9.0F};
+            (void)runFrame(frustum);
+            const std::vector<std::uint8_t> stepped = image();
+            m_scene->setOcclusionCulling(OcclusionCulling::Off);
+            (void)runFrame(frustum);
+            EXPECT_EQ(differentPixels(stepped, image()), 0U) << "the second phase drew what came into view";
+
+            // And with the wall gone.
+            m_cameraPosition = {};
+            m_scene->setOcclusionCulling(OcclusionCulling::On);
+            (void)runFrame(frustum);
+            (void)runFrame(frustum);
+            instances.erase(instances.begin());
+            m_scene->setInstances(instances);
+            (void)runFrame(frustum);
+            const std::vector<std::uint8_t> opened = image();
+            m_scene->setOcclusionCulling(OcclusionCulling::Off);
+            (void)runFrame(frustum);
+            EXPECT_EQ(differentPixels(opened, image()), 0U);
+        }
+    }
+}
+
+// given a cube behind a wall, when an overlay without depth testing is drawn (as picking and the selection outline
+// are), then it shows the cube, though the scene skipped it
+TEST_F(GpuSceneTest, OverlaysSeeHiddenInstances)
+{
+    makeScene(4);
+    const Result<DrawPipelines> wire = m_scene->makeDrawPipelines({.options = {{"DEBUG_VIEW", "2"}},
+                                                                   .fill = Rhi::FillMode::Wireframe,
+                                                                   .depthTest = false,
+                                                                   .depthWrite = false,
+                                                                   .name = "Seen through"});
+    ASSERT_TRUE(wire);
+    InstanceDesc wall = instanceAt({});
+    wall.world =
+        Math::toMat4(Math::Transform{.position = {0.0F, 0.0F, 4.0F}, .rotation = {}, .scale = {3.0F, 3.0F, 0.2F}});
+    const std::vector<InstanceDesc> instances{wall, instanceAt({0.0F, 0.0F, 9.0F})};
+    m_scene->setInstances(instances);
+    for (const bool meshlets : {false, true})
+    {
+        m_scene->setMeshlets(meshlets);
+        SCOPED_TRACE(m_scene->usesMeshlets() ? "meshlets" : "indirect");
+        Math::Frustum frustum{};
+        m_overlay.reset();
+        m_scene->setOcclusionCulling(OcclusionCulling::On);
+        EXPECT_EQ(occlusionAfter(frustum).instancesHidden, 1U);
+        const std::vector<std::uint8_t> plain = image();
+        m_overlay = *wire;
+        (void)runFrame(frustum);
+        const std::vector<std::uint8_t> with = image();
+        m_scene->setOcclusionCulling(OcclusionCulling::Off);
+        (void)runFrame(frustum);
+        EXPECT_EQ(differentPixels(with, image()), 0U);
+        EXPECT_GT(differentPixels(with, plain), 0U);
+    }
+}
+
+// given a big mesh mostly behind a wall, when meshlets are drawn, then its hidden meshlets are skipped one by one
+TEST_F(GpuSceneTest, SkipsHiddenMeshlets)
+{
+    m_meshlets = true;
+    makeScene(4);
+    if (!m_scene->meshletsAvailable())
+    {
+        GTEST_SKIP() << "this GPU has no mesh shaders";
+    }
+    const Result<std::uint32_t> grid = m_scene->addMesh(makeGrid(32));
+    const Result<std::uint32_t> material = m_scene->addMaterial({.metallic = 0.0F, .doubleSided = true});
+    ASSERT_TRUE(grid && material);
+    Math::Transform back = at({0.0F, 0.0F, 8.0F});
+    back.scale = {6.0F, 6.0F, 6.0F};
+    InstanceDesc wall = instanceAt({});
+    wall.world =
+        Math::toMat4(Math::Transform{.position = {1.2F, 0.0F, 4.0F}, .rotation = {}, .scale = {2.4F, 6.0F, 0.2F}});
+    const std::vector<InstanceDesc> instances{instanceOf(back, *grid, *material), wall};
+    m_scene->setInstances(instances);
+    Math::Frustum frustum{};
+    const std::uint32_t before = runFrame(frustum);
+    const std::vector<std::uint8_t> all = image();
+    m_scene->setOcclusionCulling(OcclusionCulling::On);
+    const OcclusionStats stats = occlusionAfter(frustum);
+    EXPECT_EQ(differentPixels(all, image()), 0U);
+    EXPECT_EQ(stats.instancesHidden, 0U) << "half of the grid shows";
+    EXPECT_GT(stats.meshletsHidden, 0U);
+    EXPECT_EQ(m_lastMeshletCounts[MEOW2_TASK_COUNT_MESHLETS] + stats.meshletsHidden, before)
+        << "each meshlet is drawn once or hidden";
 }
 
 TEST_F(GpuSceneTest, MeshletViewColoursClusters)
@@ -3494,7 +3668,7 @@ TEST_F(DeformedMeshTest, AnimatedModelBends)
     Scene::TransformHierarchy hierarchy{world, m_jobs};
     Animation::AnimationLibrary library;
     library.addModel(*model, *meshIds, clips);
-    Animation::AnimationSystem animations{world, hierarchy, library};
+    Animation::AnimationSystem animations{world, hierarchy, library, m_jobs};
     Game::MeshPoser poser{*m_scene, m_log};
     Math::Transform place;
     place.position = {0.0F, -1.0F, 4.0F};

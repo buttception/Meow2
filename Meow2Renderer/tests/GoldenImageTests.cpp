@@ -318,6 +318,7 @@ protected:
                                   .shadowShader = assetId("01a1b5e2-3c1e-8000-80a4-7b19d2e6c05f"),
                                   .rayShadowShader = assetId("01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
                                   .probeShader = assetId("01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
+                                  .occlusionShader = assetId("01a1b5e2-3c27-8000-80a4-7b19d2e6c068"),
                                   .colorFormat = c_hdrFormat,
                                   .sky = m_sky.get(),
                                   .textures = {.compress = false, .cache = nullptr, .jobs = &m_jobs}},
@@ -383,6 +384,7 @@ protected:
             frame.viewProjection = matrices.viewProjection;
             frame.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
             m_view->gpu().setDeferred(!forward);
+            m_view->gpu().setOcclusionCulling(Renderer::OcclusionCulling::On); // must not change a pixel
             m_view->gpu().setLighting(
                 {.sunDirection = sunDirection, .sunIntensity = sun.intensity, .exposure = sun.exposure});
 
