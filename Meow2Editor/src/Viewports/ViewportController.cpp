@@ -93,17 +93,48 @@ ViewportController::ViewportController(const ViewportControllerDeps& deps)
 
 ViewportController::~ViewportController()
 {
-    for (const auto* name : {u"viewport.focus", u"viewport.setCameraMode", u"viewport.setRenderScale", u"viewport.info",
-                             u"viewport.setGizmo", u"viewport.viewFrom", u"viewport.screenshot",
-                             u"viewport.screenshotResult", u"viewport.set2DView", u"viewport.setUiView"})
+    for (const auto* name :
+         {u"viewport.focus", u"viewport.setCameraMode", u"viewport.setRenderScale", u"viewport.info",
+          u"viewport.setGizmo", u"viewport.viewFrom", u"viewport.screenshot", u"viewport.screenshotResult",
+          u"viewport.set2DView", u"viewport.setUiView", u"viewport.setUpscaling"})
     {
         m_deps.commands.remove(QStringView{name});
     }
 }
 
+QJsonObject ViewportController::describeUpscaling() const
+{
+    const Renderer::UpscalingSettings settings = upscaling();
+    const std::string running = m_deps.renderer != nullptr && m_gameViewport
+                                    ? m_deps.renderer->upscalerRunning(*m_gameViewport)
+                                    : std::string{};
+    const auto text = [](std::string_view name)
+    {
+        return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
+    };
+    return {{u"method"_s, text(Renderer::upscalingMethodName(settings.method))},
+            {u"quality"_s, text(Renderer::upscalingQualityName(settings.quality))},
+            {u"sharpness"_s, static_cast<double>(std::lround(settings.sharpness * 100.0F))},
+            {u"running"_s, text(running)}}; // what the last frame really used
+}
+
 int ViewportController::renderScalePercent() const
 {
     return static_cast<int>(m_deps.settings.intValue(QString::fromLatin1(c_gameRenderScaleKey)));
+}
+
+Renderer::UpscalingSettings ViewportController::upscaling() const
+{
+    const auto choice = [this](const char* key)
+    {
+        return m_deps.settings.value(QString::fromLatin1(key)).toString().toStdString();
+    };
+    return {
+        .method = Renderer::parseUpscalingMethod(choice(c_gameUpscalingKey)).value_or(Renderer::UpscalingMethod::Off),
+        .quality = Renderer::parseUpscalingQuality(choice(c_gameUpscalingQualityKey))
+                       .value_or(Renderer::UpscalingQuality::Quality),
+        .sharpness =
+            static_cast<float>(m_deps.settings.intValue(QString::fromLatin1(c_gameUpscalingSharpnessKey))) / 100.0F};
 }
 
 std::pair<std::uint32_t, std::uint32_t> ViewportController::sizeOf(const QWidget& widget) const
@@ -996,6 +1027,7 @@ void ViewportController::tick(float deltaSeconds)
     if (prepare(m_gameViewport, m_deps.gameViewport))
     {
         renderer->setRenderScale(*m_gameViewport, static_cast<float>(renderScalePercent()) / 100.0F);
+        renderer->setUpscaling(*m_gameViewport, upscaling());
         Scene::Scene& scene = m_deps.world.scene();
         if (const std::optional<entt::entity> main = Scene::findMainCamera(scene))
         {
@@ -1144,6 +1176,44 @@ void ViewportController::registerCommands()
             return CommandOutcome{.result = renderScalePercent()};
         });
 
+    QJsonObject method = propertySchema(
+        u"string"_s, u"off; taa: the engine's temporal anti-aliasing; fsr: AMD FSR (taa where it can't run)."_s);
+    method.insert(u"enum", QJsonArray{u"off"_s, u"taa"_s, u"fsr"_s});
+    QJsonObject quality = propertySchema(
+        u"string"_s, u"How large the scene is drawn: 1, 1/1.5, 1/1.7, 1/2 or 1/3 of the width and height."_s);
+    quality.insert(u"enum",
+                   QJsonArray{u"native"_s, u"quality"_s, u"balanced"_s, u"performance"_s, u"ultraPerformance"_s});
+    QJsonObject sharpness = propertySchema(u"integer"_s, u"FSR's sharpening in percent."_s);
+    sharpness.insert(u"minimum", 0);
+    sharpness.insert(u"maximum", 100);
+    [[maybe_unused]] const Result<void> setUpscaling = commands.add(
+        {.name = u"viewport.setUpscaling"_s,
+         .description = u"The game viewport's temporal anti-aliasing and upscaling, instead of the render scale: the "
+                        u"scene is drawn smaller and rebuilt at full size from several frames. 3D scenes only. Each "
+                        u"parameter is optional."_s,
+         .parameters = objectSchema({{.name = u"method"_s, .schema = method},
+                                     {.name = u"quality"_s, .schema = quality},
+                                     {.name = u"sharpness"_s, .schema = sharpness}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            // Preferences, as the render scale is.
+            for (const auto& [name, key] :
+                 {std::pair{u"method"_s, c_gameUpscalingKey}, std::pair{u"quality"_s, c_gameUpscalingQualityKey},
+                  std::pair{u"sharpness"_s, c_gameUpscalingSharpnessKey}})
+            {
+                if (!parameters.contains(name))
+                {
+                    continue;
+                }
+                if (Result<void> stored = m_deps.settings.set(QString::fromLatin1(key), parameters.value(name));
+                    !stored)
+                {
+                    return Unexpected<Error>{stored.error()};
+                }
+            }
+            return CommandOutcome{.result = describeUpscaling()};
+        });
+
     QJsonObject gizmoMode = propertySchema(u"string"_s, u"translate: arrows; rotate: rings; scale: boxes."_s);
     gizmoMode.insert(u"enum", QJsonArray{u"translate"_s, u"rotate"_s, u"scale"_s});
     QJsonObject gizmoSpace = propertySchema(u"string"_s, u"world: the world's axes; local: the entity's own."_s);
@@ -1250,6 +1320,7 @@ void ViewportController::registerCommands()
                      QJsonArray{static_cast<double>(camera.position.x), static_cast<double>(camera.position.y),
                                 static_cast<double>(camera.position.z)}},
                     {u"renderScale"_s, renderScalePercent()},
+                    {u"upscaling"_s, describeUpscaling()},
                     {u"view2D"_s, m_camera.is2D()},
                     {u"uiView"_s, m_uiView},
                     {u"page"_s, QJsonObject{{u"width"_s, static_cast<double>(m_page.pageWidth)},

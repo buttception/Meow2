@@ -300,6 +300,15 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     connect(
         &m_gameDock->renderScaleBox(), &QComboBox::activated, this, [this](int index)
         { run(u"viewport.setRenderScale"_s, {{u"percent"_s, m_gameDock->renderScaleBox().itemData(index).toInt()}}); });
+    connect(
+        &m_gameDock->upscalingBox(), &QComboBox::activated, this, [this](int index)
+        { run(u"viewport.setUpscaling"_s, {{u"method"_s, m_gameDock->upscalingBox().itemData(index).toString()}}); });
+    connect(&m_gameDock->upscalingQualityBox(), &QComboBox::activated, this,
+            [this](int index)
+            {
+                run(u"viewport.setUpscaling"_s,
+                    {{u"quality"_s, m_gameDock->upscalingQualityBox().itemData(index).toString()}});
+            });
     registerViewCommands();
     createMenusAndToolbar();
     refreshActions();
@@ -606,6 +615,11 @@ void EditorMainWindow::refreshActions()
         key->setEnabled(!flying);
     }
     m_gameDock->showRenderScale(m_viewports->renderScalePercent());
+    const Renderer::UpscalingSettings upscaling = m_viewports->upscaling();
+    const std::string_view method = Renderer::upscalingMethodName(upscaling.method);
+    const std::string_view quality = Renderer::upscalingQualityName(upscaling.quality);
+    m_gameDock->showUpscaling(QString::fromUtf8(method.data(), static_cast<qsizetype>(method.size())),
+                              QString::fromUtf8(quality.data(), static_cast<qsizetype>(quality.size())));
 
     // The labels name the next step: "Undo Set position". Only rebuilt when the history changed.
     const UndoStack& history = m_commands.history();

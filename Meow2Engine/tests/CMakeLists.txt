@@ -119,7 +119,8 @@ meow2_add_test_suite(
               Graphics/Renderer/MeshProcessingTests.cpp
               Graphics/Renderer/PerformanceOverlayTests.cpp
               Graphics/Renderer/RenderGraphTests.cpp Graphics/Renderer/SceneModelTests.cpp
-              Graphics/Renderer/ShadowAtlasTests.cpp Graphics/Renderer/ShadowCascadesTests.cpp Graphics/Renderer/SpritesTests.cpp)
+              Graphics/Renderer/ShadowAtlasTests.cpp Graphics/Renderer/ShadowCascadesTests.cpp Graphics/Renderer/SpritesTests.cpp
+              Graphics/Renderer/UpscalingTests.cpp)
 target_compile_definitions(Meow2EngineRendererTests PRIVATE
     MEOW2_TEST_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/BarlowSemiCondensed/BarlowSemiCondensed-Regular.ttf")
 
@@ -155,6 +156,7 @@ set(meow2RhiGpuTestSources
     Graphics/Renderer/FrameResourcesTests.cpp Graphics/Renderer/GpuSceneTests.cpp
     Graphics/Renderer/RenderDeviceTests.cpp Graphics/Renderer/SkyAtmosphereTests.cpp
     Graphics/Renderer/SpritePassTests.cpp Graphics/Renderer/ToneMapPassTests.cpp Graphics/Renderer/UiPassTests.cpp
+    Graphics/Renderer/UpscalingGpuTests.cpp
     Graphics/Rhi/RhiDrawTests.cpp Graphics/Rhi/RhiGpuTests.cpp)
 if(MEOW2_RHI_VULKAN AND MEOW2_GPU_TESTS AND MEOW2_SHADER_TOOLS)
     meow2_add_test_suite(
@@ -163,6 +165,7 @@ if(MEOW2_RHI_VULKAN AND MEOW2_GPU_TESTS AND MEOW2_SHADER_TOOLS)
         LABELS    gpu
         SOURCES   ${meow2RhiGpuTestSources})
     add_dependencies(Meow2EngineRhiGpuTests Meow2Shaders)
+    meow2_use_fsr(Meow2EngineRhiGpuTests)
     target_include_directories(Meow2EngineRhiGpuTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(Meow2EngineRhiGpuTests PRIVATE MEOW2_COOKED_DIR="${MEOW2_COOKED_DIR}" MEOW2_TEST_D3D12=0)
 endif()
@@ -179,6 +182,7 @@ if(MEOW2_RHI_D3D12 AND MEOW2_GPU_TESTS AND MEOW2_SHADER_TOOLS)
     target_compile_definitions(Meow2EngineRhiGpuD3D12Tests PRIVATE
         MEOW2_COOKED_DIR="${MEOW2_COOKED_DIR}" MEOW2_TEST_D3D12=1)
     meow2_use_agility(Meow2EngineRhiGpuD3D12Tests)
+    meow2_use_fsr(Meow2EngineRhiGpuD3D12Tests)
 endif()
 
 # Shader compiler (needs DXC, which lands next to the test executable).

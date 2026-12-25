@@ -115,7 +115,7 @@ Workflow: [`.github/workflows/docs.yml`](../../.github/workflows/docs.yml). On e
 
 ## Download cache
 
-Configure downloads DXC and the Agility SDK ([Building → Downloads](Building.md#downloads-at-configure-time)). On the self-hosted runner, the Windows jobs of `ci.yml` and `release.yml` set `MEOW2_DOWNLOAD_CACHE` to `${{ runner.tool_cache }}\meow2-downloads` (inside `C:\actions-runner\_work\_tool`). That folder survives between jobs, while the checkout is cleaned, so after the first job the files come from the PC and a server hiccup can't fail a build. Each cached file is checked against its pinned SHA-256 before use. Deleting the folder is always safe: the next job downloads again.
+Configure downloads DXC, the Agility SDK and FSR ([Building → Downloads](Building.md#downloads-at-configure-time)). On the self-hosted runner, the Windows jobs of `ci.yml` and `release.yml` set `MEOW2_DOWNLOAD_CACHE` to `${{ runner.tool_cache }}\meow2-downloads` (inside `C:\actions-runner\_work\_tool`). That folder survives between jobs, while the checkout is cleaned, so after the first job the files come from the PC and a server hiccup can't fail a build. Each cached file is checked against its pinned SHA-256 before use. Deleting the folder is always safe: the next job downloads again.
 
 GitHub-hosted Linux jobs start from a fresh machine, so they rely on the retries alone.
 

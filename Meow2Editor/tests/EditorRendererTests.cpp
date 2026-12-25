@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -190,6 +191,45 @@ TEST_F(EditorRendererTest, TwoViewportsAndRenderScale)
     runFrame();
     EXPECT_FALSE(m_renderer->wasDrawn(m_editor));
     EXPECT_TRUE(m_renderer->wasDrawn(m_game));
+}
+
+// #323: the game view drawn at half size and rebuilt, by our own filter and by FSR (or ours where FSR can't run).
+TEST_F(EditorRendererTest, UpscalesTheGameView)
+{
+    const auto far = [](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b)
+    {
+        std::uint32_t count = 0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+        {
+            count += std::abs(int{a[i]} - int{b[i]}) > 40 ? 1U : 0U;
+        }
+        return count;
+    };
+    runFrame();
+    const std::vector<std::uint8_t> native = copyPixels(m_game);
+    const std::vector<std::uint8_t> editor = copyPixels(m_editor);
+    EXPECT_EQ(m_renderer->upscalerRunning(m_game), "");
+    for (const Meow2::Renderer::UpscalingMethod method :
+         {Meow2::Renderer::UpscalingMethod::Taa, Meow2::Renderer::UpscalingMethod::Fsr})
+    {
+        m_renderer->setUpscaling(
+            m_game, {.method = method, .quality = Meow2::Renderer::UpscalingQuality::Performance, .sharpness = 0.2F});
+        for (int frame = 0; frame < 24; ++frame)
+        {
+            runFrame();
+        }
+        EXPECT_EQ(m_renderer->sceneSize(m_game), (std::pair{c_size / 2, c_size / 2}));
+        EXPECT_NE(m_renderer->upscalerRunning(m_game), "");
+        EXPECT_GT(litPixels(m_game), c_size * c_size / 2) << "fills the viewport";
+        EXPECT_LT(far(native, copyPixels(m_game)), c_size * c_size * 4 / 12) << "the same picture, but for its edges";
+        EXPECT_EQ(m_renderer->sceneSize(m_editor), (std::pair{c_size, c_size}));
+        EXPECT_EQ(changedPixels(editor, copyPixels(m_editor)), 0U) << "the editor view isn't touched";
+    }
+    // Off again: exactly the picture from before.
+    m_renderer->setUpscaling(m_game, {});
+    runFrame();
+    EXPECT_EQ(m_renderer->upscalerRunning(m_game), "");
+    EXPECT_EQ(changedPixels(native, copyPixels(m_game)), 0U);
 }
 
 // #216: a window viewport whose size changed was resized inside the frame, which the RHI forbids (an assert).

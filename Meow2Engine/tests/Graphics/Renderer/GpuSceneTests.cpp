@@ -192,6 +192,7 @@ protected:
         frame.cameraPosition = {m_cameraPosition.x, m_cameraPosition.y, m_cameraPosition.z, 1.0F};
         const auto c_side = static_cast<float>(m_size);
         frame.viewport = {c_side, c_side, 1.0F / c_side, 1.0F / c_side}; // the light tiles cover it
+        frame.jitter = {m_jitter.x, m_jitter.y, 0.0F, 0.0F};
         if (m_sky)
         {
             m_sky->setView(slot, {.sunDirection = m_sun}, matrices.viewProjection);
@@ -335,6 +336,7 @@ protected:
     bool m_withRays = false;     ///< Give the scene ray-traced shadows (shaders/RayShadows.hlsl).
     bool m_withDeferred = false; ///< Give the scene the deferred path (shaders/Deferred.hlsl).
     std::array<std::uint32_t, MEOW2_TASK_COUNT_SIZE> m_lastMeshletCounts{}; ///< From the last meshlet-path frame.
+    Math::Vec2 m_jitter{};                                                  ///< FrameConstants::jitter, in clip space.
     std::uint32_t m_debugView = 0;              ///< FrameConstants::debugView, for the DEBUG_VIEW = 1 pipelines.
     std::optional<Math::Frustum> m_cullFrustum; ///< Culls with this instead of the camera's (frozen culling).
     Math::Vec3 m_cameraPosition{};              ///< Where the camera is.
@@ -2989,6 +2991,44 @@ TEST_F(VoxelBouncedLightTest, BuildsNoRayScene)
 }
 
 // The G-buffer's motion vectors: how far a surface moved since the last frame, in normalised device coordinates.
+// #323: temporal anti-aliasing shifts every frame differently; what stands still must still have no motion.
+TEST_F(GpuSceneTest, JitterLeavesMotionVectorsAtZero)
+{
+    m_withDeferred = true;
+    makeScene(1);
+    m_scene->setDeferred(true);
+    Math::Frustum frustum;
+    m_scene->setInstances(std::vector{instanceAt({0.0F, 0.0F, 3.0F})});
+    static_cast<void>(runFrame(frustum));
+    const std::vector<std::uint8_t> still = image();
+    constexpr float c_shift = 8.0F / c_size; // four pixels, to be seen
+    m_jitter = {c_shift, -c_shift};
+    static_cast<void>(runFrame(frustum));
+    EXPECT_NEAR(motionAtCentre().x, 0.0F, 1e-4F);
+    EXPECT_NEAR(motionAtCentre().y, 0.0F, 1e-4F);
+    const std::vector<std::uint8_t> shifted = image();
+    std::uint32_t wrong = 0;
+    for (std::uint32_t y = 0; y + 4 < c_size; ++y)
+    {
+        for (std::uint32_t x = 0; x + 4 < c_size; ++x)
+        {
+            // Four pixels right and down: clip space's Y is up.
+            const int before = still[(std::size_t{y} * c_size + x) * 4];
+            const int after = shifted[(std::size_t{y + 4} * c_size + x + 4) * 4];
+            wrong += std::abs(before - after) > 12 ? 1U : 0U;
+        }
+    }
+    EXPECT_LT(wrong, c_size * c_size / 100) << "the picture is the same, four pixels on";
+    EXPECT_NE(still, shifted);
+    // And with the instance moving, its motion alone.
+    m_jitter = {-c_shift, 0.0F};
+    m_scene->setInstances(std::vector{instanceAt({0.25F, 0.1F, 3.0F})});
+    static_cast<void>(runFrame(frustum));
+    const Math::Mat4 projection = Math::cameraMatrices(Math::Transform{}, Math::CameraLens{}, 1.0F).projection;
+    EXPECT_NEAR(motionAtCentre().x, projection._11 * 0.25F / 2.5F, 2e-3F);
+    EXPECT_NEAR(motionAtCentre().y, projection._22 * 0.1F / 2.5F, 2e-3F);
+}
+
 TEST_F(GpuSceneTest, MotionVectorsFollowTheInstance)
 {
     m_withDeferred = true;

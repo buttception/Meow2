@@ -27,6 +27,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Levels of detail: detailed models are drawn from fewer triangles where nobody can tell, picked by size on screen with nothing to set up. Animated characters that are small on screen are posed less often, and those out of sight hardly at all, while their time and events go on; `alwaysPosed` on an Animator keeps one at full rate. (#319)
 - A Lights debug view showing how many lights each part of the screen has, and the number of lights in the Stats dock. (#301)
 - Performance overlay: press F3 in the editor, Meow2Renderer or the player for frames per second, and again for a graph, the slowest 1 %, CPU and GPU time, the longest GPU passes and memory. In exported games F3 stays the game's own unless `overlay.key` is on. Over MCP: `debug.setOverlay`. (#321)
+- Upscaling and smooth edges: draw a 3D game smaller and rebuild it at full size with AMD's FSR, or with the engine's own temporal anti-aliasing on any GPU. Choose it and its quality at the top of the Game window, or with `player.upscaling` in a game; the UI stays sharp. Off by default. Over MCP: `viewport.setUpscaling`. (#324)
 
 ### Changed
 - Crowds of animated characters: spawning hundreds at once no longer freezes the game (500 took 1.4 seconds, now 2 milliseconds), and animating them takes a fifth of the time on a CPU with many cores. (#317)

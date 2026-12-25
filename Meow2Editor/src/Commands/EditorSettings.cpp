@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <QJsonArray>
+#include <QStringList>
 #include <utility>
 
 namespace Meow2::Editor
@@ -47,6 +49,26 @@ std::vector<SettingInfo> editorSettingList()
          .type = SettingType::Integer,
          .defaultValue = 100,
          .minimum = 25,
+         .maximum = 100},
+        {.key = QString::fromLatin1(c_gameUpscalingKey),
+         .label = u"Game view upscaling"_s,
+         .description = u"Smooths edges and rebuilds the game view from several frames: off, taa (the engine's own) or "
+                        u"fsr (AMD FSR)."_s,
+         .type = SettingType::Choice,
+         .choices = {u"off"_s, u"taa"_s, u"fsr"_s}},
+        {.key = QString::fromLatin1(c_gameUpscalingQualityKey),
+         .label = u"Game view upscaling quality"_s,
+         .description = u"With upscaling on, how large the scene is drawn: native is full size, ultraPerformance a "
+                        u"third of the width and height."_s,
+         .type = SettingType::Choice,
+         .defaultValue = 1,
+         .choices = {u"native"_s, u"quality"_s, u"balanced"_s, u"performance"_s, u"ultraPerformance"_s}},
+        {.key = QString::fromLatin1(c_gameUpscalingSharpnessKey),
+         .label = u"Game view FSR sharpness (%)"_s,
+         .description = u"How much FSR sharpens the picture it rebuilt; 0 is not at all."_s,
+         .type = SettingType::Integer,
+         .defaultValue = 0,
+         .minimum = 0,
          .maximum = 100},
         {.key = u"editor.snap.translate"_s,
          .label = u"Move snap (cm)"_s,
@@ -132,6 +154,10 @@ QJsonValue EditorSettings::value(const QString& key) const
     {
         return m_config.getBool(key.toStdString(), info->defaultValue != 0);
     }
+    if (info->type == SettingType::Choice)
+    {
+        return info->choices.at(static_cast<std::size_t>(intValue(key)));
+    }
     return static_cast<double>(intValue(key)); // JSON numbers are doubles; settings stay far below 2^53
 }
 
@@ -145,6 +171,12 @@ std::int64_t EditorSettings::intValue(const QString& key) const
     if (info->type == SettingType::Bool)
     {
         return m_config.getBool(key.toStdString(), info->defaultValue != 0) ? 1 : 0;
+    }
+    if (info->type == SettingType::Choice)
+    {
+        const auto found =
+            std::ranges::find(info->choices, QString::fromStdString(m_config.getString(key.toStdString(), "")));
+        return found == info->choices.end() ? info->defaultValue : found - info->choices.begin();
     }
     // A hand-edited file may hold anything; the editor only ever sees a value in range.
     return std::clamp(m_config.getInt(key.toStdString(), info->defaultValue), info->minimum, info->maximum);
@@ -165,6 +197,16 @@ Result<void> EditorSettings::set(const QString& key, const QJsonValue& value)
             return fail(ErrorCode::InvalidArgument, std::format("{} takes true or false", keyText));
         }
         m_config.setBool(keyText, value.toBool());
+    }
+    else if (info->type == SettingType::Choice)
+    {
+        if (!value.isString() || std::ranges::find(info->choices, value.toString()) == info->choices.end())
+        {
+            return fail(ErrorCode::InvalidArgument,
+                        std::format("{} takes one of: {}", keyText,
+                                    QStringList(info->choices.begin(), info->choices.end()).join(u", ").toStdString()));
+        }
+        m_config.setString(keyText, value.toString().toStdString());
     }
     else
     {
@@ -189,12 +231,19 @@ QJsonObject EditorSettings::toJson(const SettingInfo& info) const
     QJsonObject json{{u"key"_s, info.key},
                      {u"label"_s, info.label},
                      {u"description"_s, info.description},
-                     {u"type"_s, info.type == SettingType::Bool ? u"boolean"_s : u"integer"_s},
+                     {u"type"_s, info.type == SettingType::Bool     ? u"boolean"_s
+                                 : info.type == SettingType::Choice ? u"string"_s
+                                                                    : u"integer"_s},
                      {u"value"_s, value(info.key)},
                      {u"needsRestart"_s, info.needsRestart}};
     if (info.type == SettingType::Bool)
     {
         json.insert(u"default", info.defaultValue != 0);
+    }
+    else if (info.type == SettingType::Choice)
+    {
+        json.insert(u"default", info.choices.at(static_cast<std::size_t>(info.defaultValue)));
+        json.insert(u"enum", QJsonArray::fromStringList({info.choices.begin(), info.choices.end()}));
     }
     else
     {

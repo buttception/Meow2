@@ -20,6 +20,7 @@
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/GameUi/UiLayout.h>
 #include <Meow2/GameUi/UiWidgets.h>
+#include <Meow2/Graphics/Renderer/Upscaling.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 
 #include <cstdint>
@@ -74,6 +75,8 @@ struct ViewportControllerDeps
 /// - `viewport.setCameraMode {mode}`: `orbit` or `fly`;
 /// - `viewport.setRenderScale {percent}`: the game viewport's render scale, 25..100, saved as
 ///   `editor.gameRenderScale`;
+/// - `viewport.setUpscaling {method, quality, sharpness}`: the game viewport's temporal anti-aliasing and upscaling
+///   (each optional), saved as `editor.gameUpscaling*`; it replaces the render scale while it's on;
 /// - `viewport.viewFrom {side}`: looks from +x, -x, +y, -y, +z or -z (the view-axis gizmo in the top-right corner);
 /// - `viewport.setGizmo {mode, space, snap}`: the gizmo's mode (`translate`, `rotate`, `scale`), axes (`world`,
 ///   `local`) and snapping (each optional);
@@ -183,6 +186,10 @@ public:
     /// @return 25 to 100.
     [[nodiscard]] int renderScalePercent() const;
 
+    /// @brief The game viewport's upscaling, from the settings.
+    /// @return It.
+    [[nodiscard]] Renderer::UpscalingSettings upscaling() const;
+
     /// @brief The editor viewport's debug tools and the Stats dock's figures (their commands are registered).
     /// @return Them.
     [[nodiscard]] const DebugTools& debugTools() const
@@ -193,6 +200,8 @@ public:
 private:
     /// @brief Registers `viewport.*`.
     void registerCommands();
+    /// @brief The game viewport's upscaling and what its last frame really used, for the commands' answers.
+    [[nodiscard]] QJsonObject describeUpscaling() const;
     /// @brief Adds the two viewports to the renderer, if their widgets have native windows.
     void addViewports();
     /// @brief Turns a left click (press and release without moving, no Alt) into a pick request.

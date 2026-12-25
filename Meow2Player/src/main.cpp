@@ -263,6 +263,15 @@ int main(int argc, char** argv)
             renderer = std::move(*made);
             viewport = *added;
             renderer->setParallax(*viewport, true); // the game's view moves parallax layers with its camera
+            renderer->setUpscaling(
+                *viewport,
+                {.method = Meow2::Renderer::parseUpscalingMethod(config.getString("player.upscaling", "off"))
+                               .value_or(Meow2::Renderer::UpscalingMethod::Off),
+                 .quality =
+                     Meow2::Renderer::parseUpscalingQuality(config.getString("player.upscalingQuality", "quality"))
+                         .value_or(Meow2::Renderer::UpscalingQuality::Quality),
+                 .sharpness =
+                     std::clamp(static_cast<float>(config.getFloat("player.upscalingSharpness", 0.0)), 0.0F, 1.0F)});
         }
         else
         {

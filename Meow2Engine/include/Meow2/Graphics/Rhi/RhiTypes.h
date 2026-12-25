@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <span>
 #include <string>
 
@@ -152,6 +153,7 @@ struct RhiDeviceDesc
     bool presentation = true;                ///< False for a device that never opens a swapchain (headless).
     std::uint32_t recordingThreads = 1;      ///< Threads that may record at once: a command pool each, per frame slot.
     std::span<const std::byte> pipelineCache{}; ///< From IRhiDevice::pipelineCacheData(); ignored if from another GPU.
+    std::filesystem::path upscalerFolder{};     ///< Where the upscaler's DLLs are; empty: `FSR/` next to the exe.
 };
 
 /// @brief What to create a swapchain with. Plain data.

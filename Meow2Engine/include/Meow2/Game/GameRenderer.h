@@ -26,6 +26,7 @@
 #include <Meow2/Graphics/Renderer/SpritePass.h>
 #include <Meow2/Graphics/Renderer/ToneMapPass.h>
 #include <Meow2/Graphics/Renderer/UiPass.h>
+#include <Meow2/Graphics/Renderer/Upscaling.h>
 #include <Meow2/Math/Camera.h>
 #include <Meow2/Math/Transform.h>
 #include <Meow2/Platform/Window/Window.h>
@@ -223,6 +224,24 @@ public:
     /// @return 0.25 to 1.
     [[nodiscard]] float renderScale(ViewportId viewport) const;
 
+    /// @brief Sets a viewport's temporal anti-aliasing and upscaling. While it's on, its quality decides the scene's
+    /// size
+    ///        instead of the render scale; the UI, bloom and overlay shapes are drawn at full size. It needs motion
+    ///        vectors, so 2D scenes, the debug viewport and one with a selection outline are drawn as without it.
+    /// @param viewport The viewport.
+    /// @param settings The method, quality and sharpness.
+    void setUpscaling(ViewportId viewport, const Renderer::UpscalingSettings& settings);
+
+    /// @brief A viewport's upscaling, as set.
+    /// @param viewport The viewport.
+    /// @return The settings.
+    [[nodiscard]] const Renderer::UpscalingSettings& upscaling(ViewportId viewport) const;
+
+    /// @brief What rebuilt a viewport's last frame: FSR gives way to our own filter where it can't run.
+    /// @param viewport The viewport.
+    /// @return `TAA`, FSR with its version, or empty when the last frame wasn't upscaled.
+    [[nodiscard]] std::string upscalerRunning(ViewportId viewport) const;
+
     /// @brief Draws one frame of every visible viewport that has a camera.
     /// @param cameras One entry per viewport id: its camera, or nothing to skip it this frame.
     /// @return Nothing, or an error if the device was lost.
@@ -395,6 +414,10 @@ private:
         std::uint32_t width = 0;                              ///< The output's size in pixels.
         std::uint32_t height = 0;
         float renderScale = 1.0F;                     ///< setRenderScale().
+        Renderer::UpscalingSettings upscaling{};      ///< setUpscaling().
+        std::unique_ptr<Renderer::Upscaler> upscaler; ///< Made when it's first upscaled.
+        std::uint32_t jitterFrame = 0;                ///< Counts its upscaled frames, each shifted differently.
+        bool upscaled = false;                        ///< The last frame was rebuilt by `upscaler`.
         bool visible = true;                          ///< setVisible().
         bool drawn = false;                           ///< Drawn by the last frame.
         Renderer::ViewId view = Renderer::c_mainView; ///< Its GpuScene view.
@@ -444,9 +467,13 @@ private:
     /// @param slot The frame slot, whose GPU work has finished.
     void readPick(std::uint32_t slot);
 
-    /// @brief Makes a viewport's scene textures at its size times its render scale, if they aren't already.
+    /// @brief Whether a viewport's next frame can be upscaled (setUpscaling()).
+    [[nodiscard]] bool upscales(ViewportId id) const;
+
+    /// @brief Makes a viewport's scene textures, if they aren't already: at its size times its render scale, or at the
+    ///        size its upscaling asks for.
     /// @return False if a texture couldn't be made (the viewport is skipped this frame).
-    bool ensureSceneTextures(Viewport& viewport);
+    bool ensureSceneTextures(Viewport& viewport, bool upscaling);
 
     /// @brief A new, empty GPU scene with the editor's settings (deferred, shadows, the sky, the current light).
     /// @return It, or the error.

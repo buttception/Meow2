@@ -7,6 +7,7 @@
 #include <Meow2/Core/Result.h>
 #include <Meow2/Graphics/Rhi/IRhiCommandList.h>
 #include <Meow2/Graphics/Rhi/IRhiSwapchain.h>
+#include <Meow2/Graphics/Rhi/IRhiUpscaler.h>
 #include <Meow2/Graphics/Rhi/RhiTypes.h>
 
 #include <cstddef>
@@ -167,6 +168,12 @@ public:
     /// @return The buffer; an unset handle for a stale structure.
     /// @note Thread-safe.
     [[nodiscard]] virtual BufferHandle accelerationStructureBuffer(AccelerationStructureHandle structure) = 0;
+
+    /// @brief Creates an upscaler for one view (AMD's FSR), which takes a moment: it compiles its pipelines.
+    /// @param desc The sizes.
+    /// @return The upscaler; ErrorCode::Unsupported if this build has none, its DLLs aren't in
+    ///         RhiDeviceDesc::upscalerFolder, or the GPU can't run it.
+    [[nodiscard]] virtual Result<std::unique_ptr<IRhiUpscaler>> createUpscaler(const UpscalerDesc& desc) = 0;
 
     /// @brief Creates a texture and gives it a slot in the heap. It starts in ResourceState::Undefined.
     /// @param desc Size and format.

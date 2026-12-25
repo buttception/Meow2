@@ -18,9 +18,17 @@ namespace Meow2::Editor
 /// @brief A setting's value type.
 enum class SettingType
 {
-    Bool,   ///< On or off; a checkbox.
-    Integer ///< A whole number in [minimum, maximum]; a spin box.
+    Bool,    ///< On or off; a checkbox.
+    Integer, ///< A whole number in [minimum, maximum]; a spin box.
+    Choice   ///< One of a few names; a drop-down.
 };
+
+/// @brief `editor.gameUpscaling`: what smooths and upscales the game viewport.
+inline constexpr const char* c_gameUpscalingKey = "editor.gameUpscaling";
+/// @brief `editor.gameUpscalingQuality`: how large its scene is drawn then.
+inline constexpr const char* c_gameUpscalingQualityKey = "editor.gameUpscalingQuality";
+/// @brief `editor.gameUpscalingSharpness`: FSR's sharpening in percent.
+inline constexpr const char* c_gameUpscalingSharpnessKey = "editor.gameUpscalingSharpness";
 
 /// @brief One editor preference: its config key, how to show it, its range. Plain data.
 struct SettingInfo
@@ -29,10 +37,11 @@ struct SettingInfo
     QString label{};                         ///< What the settings window calls it.
     QString description{};                   ///< One sentence: what it changes (tooltip, MCP).
     SettingType type = SettingType::Integer; ///< Its type.
-    std::int64_t defaultValue = 0;           ///< The value when the config has none (0 or 1 for a Bool).
-    std::int64_t minimum = 0;                ///< Smallest allowed value (Integer only).
-    std::int64_t maximum = 0;                ///< Largest allowed value (Integer only).
-    bool needsRestart = false;               ///< Read at startup only, so a change shows after the editor restarts.
+    std::int64_t defaultValue = 0;  ///< The value when the config has none (0 or 1 for a Bool, a Choice's index).
+    std::int64_t minimum = 0;       ///< Smallest allowed value (Integer only).
+    std::int64_t maximum = 0;       ///< Largest allowed value (Integer only).
+    std::vector<QString> choices{}; ///< The names (Choice only), as saved.
+    bool needsRestart = false;      ///< Read at startup only, so a change shows after the editor restarts.
 };
 
 /// @brief The editor's preferences: a fixed list of SettingInfo, read from and written to the editor's Config.

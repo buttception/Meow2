@@ -155,6 +155,7 @@ void GpuScene::writeShadows(View& view, std::uint32_t frameSlot, const Math::Vec
     {
         Shader::FrameConstants caster = constants;
         caster.viewProjection = cascades[i].viewProjection;
+        caster.jitter = {}; // the picture's: a cached map must not depend on it
         // The vertex shader projects (world - camera): translate back by the camera, then by the cascade.
         XMStoreFloat4x4(&caster.viewProjectionRelative,
                         XMMatrixMultiply(XMMatrixTranslation(constants.cameraPosition.x, constants.cameraPosition.y,

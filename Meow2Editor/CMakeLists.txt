@@ -197,6 +197,7 @@ endif()
 if(MEOW2_RHI_D3D12)
     meow2_use_agility(Meow2Editor) # the D3D12 runtime in D3D12/ next to the exe
 endif()
+meow2_use_fsr(Meow2Editor) # AMD FSR in FSR/ next to the exe; does nothing without MEOW2_FSR
 meow2_gui_subsystem_in_release(Meow2Editor) # no console window in Release
 
 # Release zip (cmake/Meow2Packaging.cmake): the editor, then Qt's deploy script, which runs windeployqt on the

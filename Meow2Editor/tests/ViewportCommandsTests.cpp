@@ -55,6 +55,49 @@ TEST_F(ViewportCommandsTest, RenderScaleAndModes)
     EXPECT_EQ((*info)[u"cameraPosition"].toArray().size(), 3);
 }
 
+TEST_F(ViewportCommandsTest, SetsUpscaling)
+{
+    ASSERT_TRUE(m_world.buildDefaultScene(nullptr));
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    EXPECT_EQ(window.viewports().upscaling().method, Meow2::Renderer::UpscalingMethod::Off) << "off unless asked for";
+
+    const Meow2::Result<QJsonValue> set = m_commands.execute(
+        u"viewport.setUpscaling", {{u"method"_s, u"fsr"_s}, {u"quality"_s, u"performance"_s}, {u"sharpness"_s, 40}});
+    ASSERT_TRUE(set) << set.error().message;
+    EXPECT_EQ((*set)[u"method"].toString(), u"fsr"_s);
+    EXPECT_EQ((*set)[u"running"].toString(), QString{}) << "nothing is drawn without a GPU";
+    EXPECT_EQ(m_config.getString("editor.gameUpscaling", ""), "fsr");
+    const Meow2::Renderer::UpscalingSettings settings = window.viewports().upscaling();
+    EXPECT_EQ(settings.method, Meow2::Renderer::UpscalingMethod::Fsr);
+    EXPECT_EQ(settings.quality, Meow2::Renderer::UpscalingQuality::Performance);
+    EXPECT_FLOAT_EQ(settings.sharpness, 0.4F);
+
+    // One parameter leaves the others; unknown names are refused, here and through the settings.
+    ASSERT_TRUE(m_commands.execute(u"viewport.setUpscaling", {{u"method"_s, u"taa"_s}}));
+    EXPECT_EQ(window.viewports().upscaling().quality, Meow2::Renderer::UpscalingQuality::Performance);
+    EXPECT_FALSE(m_commands.execute(u"viewport.setUpscaling", {{u"method"_s, u"dlss"_s}}));
+    EXPECT_FALSE(m_commands.execute(u"settings.set", {{u"key"_s, u"editor.gameUpscaling"_s}, {u"value"_s, u"dlss"_s}}));
+    EXPECT_FALSE(m_history.canUndo()) << "a preference, not a document change";
+    const Meow2::Result<QJsonValue> info = m_commands.execute(u"viewport.info");
+    ASSERT_TRUE(info) << info.error().message;
+    EXPECT_EQ((*info)[u"upscaling"][u"method"].toString(), u"taa"_s);
+
+    // The Game window's drop-downs show it and run the command; what doesn't count is greyed out.
+    window.tick();
+    Meow2::Editor::GameViewportDock& dock = window.gameDock();
+    EXPECT_EQ(dock.upscalingBox().currentData().toString(), u"taa"_s);
+    EXPECT_EQ(dock.upscalingQualityBox().currentData().toString(), u"performance"_s);
+    EXPECT_FALSE(dock.renderScaleBox().isEnabled()) << "the quality decides the size";
+    dock.upscalingQualityBox().setCurrentIndex(dock.upscalingQualityBox().findData(u"balanced"_s));
+    emit dock.upscalingQualityBox().activated(dock.upscalingQualityBox().currentIndex());
+    EXPECT_EQ(m_config.getString("editor.gameUpscalingQuality", ""), "balanced");
+    dock.upscalingBox().setCurrentIndex(dock.upscalingBox().findData(u"off"_s));
+    emit dock.upscalingBox().activated(dock.upscalingBox().currentIndex());
+    window.tick();
+    EXPECT_TRUE(dock.renderScaleBox().isEnabled());
+    EXPECT_FALSE(dock.upscalingQualityBox().isEnabled());
+}
+
 TEST_F(ViewportCommandsTest, DefaultSceneHasAMainCamera)
 {
     ASSERT_TRUE(m_world.buildDefaultScene(nullptr));

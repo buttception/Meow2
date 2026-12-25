@@ -377,6 +377,7 @@ Result<void> RhiDeviceVulkan::createDevice(const RhiDeviceDesc& desc)
 {
     MEOW2_ASSERT(desc.recordingThreads > 0, "At least one thread records");
     m_recordingThreads = desc.recordingThreads;
+    m_upscalerFolder = desc.upscalerFolder;
     DeviceFeatures features;
     features.core.features.multiDrawIndirect = VK_TRUE;
     features.core.features.drawIndirectFirstInstance = VK_TRUE; // firstInstance carries the instance index
@@ -396,6 +397,13 @@ Result<void> RhiDeviceVulkan::createDevice(const RhiDeviceDesc& desc)
     vkGetPhysicalDeviceFeatures(m_physicalDevice, &supported);
     features.core.features.shaderStorageImageReadWithoutFormat = supported.shaderStorageImageReadWithoutFormat;
     m_adapter.storageReads = supported.shaderStorageImageReadWithoutFormat != VK_FALSE;
+    // AMD's FSR picks its shaders by what the GPU can do, not by what's switched on, so what they use is switched on
+    // wherever it exists; the engine's own shaders don't need it.
+    features.core.features.shaderInt16 = supported.shaderInt16;
+    VkPhysicalDeviceVulkan12Features supported12{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceFeatures2 query12{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &supported12};
+    vkGetPhysicalDeviceFeatures2(m_physicalDevice, &query12);
+    features.v12.shaderFloat16 = supported12.shaderFloat16;
     features.v12.timelineSemaphore = VK_TRUE;
     features.v12.bufferDeviceAddress = VK_TRUE;
     features.v12.drawIndirectCount = VK_TRUE;
@@ -440,6 +448,18 @@ Result<void> RhiDeviceVulkan::createDevice(const RhiDeviceDesc& desc)
                  .pNext = features.core.pNext,
                  .deviceFault = VK_TRUE};
         features.core.pNext = &fault;
+    }
+
+    // Derivatives in compute shaders, which FSR's shaders declare.
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivatives{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
+    if (hasExtension(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME))
+    {
+        VkPhysicalDeviceFeatures2 query{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &derivatives};
+        vkGetPhysicalDeviceFeatures2(m_physicalDevice, &query);
+        extensions.push_back(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+        derivatives.pNext = features.core.pNext; // asks for what the GPU has
+        features.core.pNext = &derivatives;
     }
 
     // Task and mesh shaders, for the meshlet path (techstack.md §11). Both stages or neither: the engine's mesh
@@ -696,12 +716,18 @@ Result<void> RhiDeviceVulkan::beginCommands(VkCommandBuffer commands)
     {
         return fail(ErrorCode::Unknown, std::format("vkBeginCommandBuffer: {}", vulkanResultName(result)));
     }
-    // Bound once per list and never again: nothing else in the engine is ever bound (techstack.md §11).
+    // Bound once per list: nothing else in the engine is ever bound (techstack.md §11), except by an upscaler, which
+    // is followed by another call.
+    bindHeap(commands);
+    return {};
+}
+
+void RhiDeviceVulkan::bindHeap(VkCommandBuffer commands) const
+{
     for (const VkPipelineBindPoint point : {VK_PIPELINE_BIND_POINT_GRAPHICS, VK_PIPELINE_BIND_POINT_COMPUTE})
     {
         vkCmdBindDescriptorSets(commands, point, m_pipelineLayout, 0, 1, &m_heapSet, 0, nullptr);
     }
-    return {};
 }
 
 Result<IRhiCommandList*> RhiDeviceVulkan::commandList(std::uint32_t threadIndex)

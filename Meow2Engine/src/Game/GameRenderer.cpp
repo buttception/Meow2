@@ -550,6 +550,7 @@ Result<void> GameRenderer::resetScene()
         {
             viewport.autoExposure->reset(); // another scene may be much brighter or darker: no slow fade into it
         }
+        viewport.upscaler.reset(); // it holds pictures of the old scene
     }
     // The debug views' pipelines are the old scene's too: new tools, the same settings (frozen culling starts over).
     const Renderer::RenderDebugState debugState = m_debug->state();
@@ -715,6 +716,31 @@ float GameRenderer::renderScale(ViewportId viewport) const
     return m_viewports.at(viewport).renderScale;
 }
 
+void GameRenderer::setUpscaling(ViewportId viewport, const Renderer::UpscalingSettings& settings)
+{
+    m_viewports.at(viewport).upscaling = settings;
+}
+
+const Renderer::UpscalingSettings& GameRenderer::upscaling(ViewportId viewport) const
+{
+    return m_viewports.at(viewport).upscaling;
+}
+
+std::string GameRenderer::upscalerRunning(ViewportId viewport) const
+{
+    const Viewport& found = m_viewports.at(viewport);
+    return found.upscaled && found.upscaler ? found.upscaler->running() : std::string{};
+}
+
+bool GameRenderer::upscales(ViewportId id) const
+{
+    // Sprites have no motion vectors, which is all a 2D scene has. The outline and the debug tools work on the scene's
+    // own pixels.
+    const Viewport& viewport = m_viewports[id];
+    return viewport.upscaling.method != Renderer::UpscalingMethod::Off && !m_twoD && m_debugViewport != id &&
+           !viewport.outline && m_scene->drawsDeferred();
+}
+
 bool GameRenderer::wasDrawn(ViewportId viewport) const
 {
     return m_viewports.at(viewport).drawn;
@@ -731,15 +757,16 @@ Renderer::OffscreenTarget* GameRenderer::offscreenTarget(ViewportId viewport)
     return m_viewports.at(viewport).offscreen.get();
 }
 
-bool GameRenderer::ensureSceneTextures(Viewport& viewport)
+bool GameRenderer::ensureSceneTextures(Viewport& viewport, bool upscaling)
 {
-    // The scene is drawn at the render scale; the tone map scales it up to the output.
+    // The scene is drawn at the render scale; the tone map scales it up to the output. Or an upscaler does.
     const auto scaled = [&viewport](std::uint32_t size)
     {
         return std::max(1U, static_cast<std::uint32_t>(std::lround(static_cast<float>(size) * viewport.renderScale)));
     };
-    const std::uint32_t width = scaled(viewport.width);
-    const std::uint32_t height = scaled(viewport.height);
+    const auto [width, height] =
+        upscaling ? Renderer::upscalingRenderSize(viewport.width, viewport.height, viewport.upscaling.quality)
+                  : std::pair{scaled(viewport.width), scaled(viewport.height)};
     if (viewport.color.isSet() && viewport.sceneWidth == width && viewport.sceneHeight == height)
     {
         return true;
@@ -870,13 +897,35 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                 continue; // minimised or mid-resize: nothing to draw to this frame
             }
         }
-        if (!ensureSceneTextures(viewport))
+        // The debug tools are for one viewport (the editor's); any other is set back to normal before it's drawn.
+        const bool debugging = m_debugViewport == id;
+        if (!debugging)
+        {
+            Renderer::RenderDebug::restore(*m_scene);
+        }
+        const bool upscaling = upscales(id);
+        viewport.upscaled = false;
+        if (!ensureSceneTextures(viewport, upscaling))
         {
             continue;
         }
         const ViewportCamera& camera = *cameras[id];
         const float aspect = static_cast<float>(viewport.sceneWidth) / static_cast<float>(viewport.sceneHeight);
         const Math::CameraMatrices matrices = Math::cameraMatrices(camera.transform, camera.lens, aspect);
+        // An upscaled frame is shifted by a fraction of a pixel, another one each time. `drawnViewProjection` has the
+        // shift; what's drawn after the upscaler, and what's worked out from the camera, uses the steady matrices.
+        Math::Vec2 jitter{};
+        Math::Vec2 jitterShift{};
+        Math::Mat4 drawnViewProjection = matrices.viewProjection;
+        if (upscaling)
+        {
+            jitter = Renderer::jitterOffset(viewport.jitterFrame++, Renderer::jitterPhases(viewport.upscaling.quality));
+            jitterShift = Renderer::jitterClip(jitter, viewport.sceneWidth, viewport.sceneHeight);
+            DirectX::XMStoreFloat4x4(
+                &drawnViewProjection,
+                DirectX::XMMatrixMultiply(DirectX::XMLoadFloat4x4(&matrices.viewProjection),
+                                          DirectX::XMMatrixTranslation(jitterShift.x, jitterShift.y, 0.0F)));
+        }
         if (!skyAdded)
         {
             // The sky's lookup tables depend only on the camera's altitude, so one update serves every view; each
@@ -887,7 +936,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                             // Never smaller than the real sun: size 0 asks for sharp shadows, not for no sun.
                             .sunAngularRadius = std::max(m_sunAngle * 0.5F, Renderer::c_sunAngularRadius),
                             .cameraAltitudeKm = 0.05F + std::max(camera.transform.position.y, 0.0F) * 0.001F},
-                           matrices.viewProjection);
+                           drawnViewProjection);
             m_sky->addPasses(graph, slot);
             skyAdded = true;
         }
@@ -911,6 +960,10 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         frame.viewport = {static_cast<float>(viewport.sceneWidth), static_cast<float>(viewport.sceneHeight),
                           1.0F / static_cast<float>(viewport.sceneWidth),
                           1.0F / static_cast<float>(viewport.sceneHeight)};
+        if (upscaling)
+        {
+            frame.jitter = {jitterShift.x, jitterShift.y, Renderer::upscalingMipBias(viewport.upscaling), 0.0F};
+        }
         const bool picking = m_pickRequest && m_pickRequest->viewport == id && !m_pickInFlight[slot];
         const bool outlining = viewport.outline && (m_hasSelection || !m_selectedSprites.empty());
         const bool overlays = (picking || outlining) && ensureMask(viewport);
@@ -926,9 +979,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             frame.pickBuffer = device.bindlessStorageIndex(m_pickBuffer);
             frame.pickPixel = (x & 0xFFFFU) | (y << 16U);
         }
-        // The debug tools are for one viewport (the editor's): it gets their pipelines, frozen frustum and clear
-        // colour; any other view of the scene is set back to normal before its passes are added.
-        const bool debugging = m_debugViewport == id;
+        // The debug viewport gets the tools' pipelines, frozen frustum and clear colour.
         Math::Frustum frustum = Math::frustumFromCamera(matrices);
         Math::Color clear = c_clear;
         if (debugging)
@@ -936,10 +987,6 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             m_debug->apply(*m_scene, frame);
             frustum = m_debug->cullingFrustum(frustum, frame);
             clear = m_debug->clearColor(c_clear);
-        }
-        else
-        {
-            Renderer::RenderDebug::restore(*m_scene);
         }
         if (m_twoD)
         {
@@ -1040,7 +1087,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         const auto spriteInputs = [&]
         {
             return Renderer::SpritePassInputs{.frameSlot = slot,
-                                              .viewProjection = matrices.viewProjection,
+                                              .viewProjection = drawnViewProjection,
                                               .sprites = m_sortedSprites,
                                               .color = hdr,
                                               .colorTexture = viewport.color,
@@ -1069,6 +1116,55 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             }
             m_spritePass->addPass(graph, spriteInputs(), 1.0F);
         };
+        // The picture everything after the scene works on: the scene's own, or the upscaler's at full size.
+        Renderer::GraphResource picture = hdr;
+        Rhi::TextureHandle pictureTexture = viewport.color;
+        std::uint32_t pictureWidth = viewport.sceneWidth;
+        std::uint32_t pictureHeight = viewport.sceneHeight;
+        const auto upscale = [&]
+        {
+            if (!upscaling || !m_scene->drewDeferred(viewport.view))
+            {
+                return;
+            }
+            if (!viewport.upscaler)
+            {
+                viewport.upscaler = std::make_unique<Renderer::Upscaler>(
+                    *m_device, *m_pipelines, shaderId("01a1b5e2-3c28-8000-80a4-7b19d2e6c069"), m_deps.log,
+                    viewport.name);
+            }
+            Renderer::UpscalingSettings settings = viewport.upscaling;
+            if (camera.lens.type == Math::ProjectionType::Orthographic &&
+                settings.method == Renderer::UpscalingMethod::Fsr)
+            {
+                settings.method = Renderer::UpscalingMethod::Taa; // FSR reads depth as a perspective camera's
+            }
+            const std::optional<Renderer::UpscaledPicture> rebuilt =
+                viewport.upscaler->addPasses(graph, slot, settings,
+                                             {.color = hdr,
+                                              .colorTexture = viewport.color,
+                                              .depth = m_scene->depthResource(viewport.view),
+                                              .depthTexture = viewport.depth,
+                                              .motion = m_scene->motionResource(viewport.view),
+                                              .motionTexture = m_scene->gBuffer(viewport.view)[4],
+                                              .renderWidth = viewport.sceneWidth,
+                                              .renderHeight = viewport.sceneHeight,
+                                              .outputWidth = viewport.width,
+                                              .outputHeight = viewport.height,
+                                              .jitter = jitter,
+                                              .reprojection = m_scene->clipToPrevious(viewport.view),
+                                              .seconds = seconds,
+                                              .nearPlane = camera.lens.nearZ,
+                                              .verticalFov = camera.lens.verticalFov});
+            if (rebuilt)
+            {
+                viewport.upscaled = true;
+                picture = rebuilt->resource;
+                pictureTexture = rebuilt->texture;
+                pictureWidth = viewport.width;
+                pictureHeight = viewport.height;
+            }
+        };
         // The glow of the scene and its sprites alone: what's drawn over them later (the grid, gizmos, outlines)
         // doesn't glow. Not with a debug view, whose colours aren't brightness.
         std::optional<Renderer::BloomInput> bloom;
@@ -1083,12 +1179,12 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                 viewport.bloom = std::make_unique<Renderer::Bloom>(
                     *m_device, *m_pipelines, shaderId("01a1b5e2-3c24-8000-80a4-7b19d2e6c065"), m_deps.log);
             }
-            bloom = viewport.bloom->addPasses(graph, hdr, viewport.color, viewport.sceneWidth, viewport.sceneHeight,
-                                              *m_bloom);
+            bloom = viewport.bloom->addPasses(graph, picture, pictureTexture, pictureWidth, pictureHeight, *m_bloom);
         };
         if (!debugging)
         {
             drawSprites();
+            upscale();
             addBloom();
         }
         std::optional<Renderer::GraphResource> position; // the Position view's texture, shown instead of the scene
@@ -1270,7 +1366,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             {
                 viewport.debugLines->add(line);
             }
-            viewport.debugLines->addPass(graph, slot, matrices.viewProjection, hdr, viewport.color);
+            viewport.debugLines->addPass(graph, slot, matrices.viewProjection, picture, pictureTexture);
             // Screen-space shapes (the view-axis gizmo) in the viewport's pixels: x right, y down, to clip space.
             fill(*viewport.screenLines, viewport.overlay.screenLines, viewport.overlay.screenTriangles);
             Math::Mat4 pixels;
@@ -1278,7 +1374,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                                      DirectX::XMMatrixSet(2.0F / static_cast<float>(viewport.width), 0.0F, 0.0F, 0.0F,
                                                           0.0F, -2.0F / static_cast<float>(viewport.height), 0.0F, 0.0F,
                                                           0.0F, 0.0F, 1.0F, 0.0F, -1.0F, 1.0F, 0.0F, 1.0F));
-            viewport.screenLines->addPass(graph, slot, pixels, hdr, viewport.color);
+            viewport.screenLines->addPass(graph, slot, pixels, picture, pictureTexture);
         }
         // A debug view is shown as it is, without the tone curve (the Position view from its own texture).
         const Renderer::GraphResource shown = position.value_or(hdr);
@@ -1290,7 +1386,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             Renderer::ToneMapPass* toneMap = presented ? nullptr : toneMapFor(viewport.swapchain->format());
             if (toneMap != nullptr)
             {
-                toneMap->addPass(graph, hdr, viewport.color, *viewport.swapchain, device, bloom);
+                toneMap->addPass(graph, picture, pictureTexture, *viewport.swapchain, device, bloom);
             }
             if (!viewport.ui.empty())
             {
@@ -1307,7 +1403,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             Renderer::ToneMapPass* toneMap = presented ? nullptr : toneMapFor(Renderer::OffscreenTarget::format());
             if (toneMap != nullptr)
             {
-                toneMap->addPass(graph, hdr, viewport.color, target, viewport.offscreen->texture(), device, bloom);
+                toneMap->addPass(graph, picture, pictureTexture, target, viewport.offscreen->texture(), device, bloom);
             }
             if (!viewport.ui.empty())
             {
@@ -1330,6 +1426,13 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
     Result<std::vector<Rhi::IRhiCommandList*>> lists = graph.execute(device, m_deps.jobs);
     m_scene->endFrame(graph);
     m_capture->endFrame(graph);
+    for (Viewport& viewport : m_viewports)
+    {
+        if (viewport.upscaler)
+        {
+            viewport.upscaler->endFrame(graph); // without passes in this frame, it starts over next time
+        }
+    }
     if (m_positionView)
     {
         m_positionView->endFrame(graph);

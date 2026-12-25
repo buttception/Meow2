@@ -18,6 +18,7 @@ Cat Game/
   Cat Game.m2pak    the game's files, compressed
   fonts/            the UI font
   D3D12/            the Direct3D 12 runtime
+  FSR/              AMD's upscaler and its licence
   *.dll             the C++ runtime (RelWithDebInfo and Release players)
   dotnet/           C# games only: the script host and the .NET runtime, about 77 MB
 ```

@@ -72,6 +72,28 @@ struct FrameConstants
     MEOW2_MATRIX(previousViewProjectionRelative); ///< Last frame's viewProjectionRelative, for motion vectors (the
                                                   ///< G-buffer). Set by GpuScene::setView(); this frame's on the first.
     float4 previousCameraPosition; ///< xyz: last frame's cameraPosition; w: unused.
+    float4 jitter; ///< xy: how far this frame's picture is shifted, in clip space, for temporal anti-aliasing: on top of
+                   ///< the matrices given to GpuScene::setView(), and never in motion vectors; z: added to the mip level
+                   ///< materials read their textures at; w: unused.
+};
+
+/// What TemporalAA.hlsl needs, once per view and frame.
+struct TemporalConstants
+{
+    float4 renderSize; ///< The scene's size in pixels, then 1 / size.
+    float4 outputSize; ///< The rebuilt picture's.
+    MEOW2_MATRIX(reprojection); ///< This frame's clip space → last frame's, without the shifts.
+    float2 jitter;       ///< This frame's shift in scene pixels, Y down.
+    uint color;          ///< Heap index of the scene.
+    uint depth;          ///< Its depth.
+    uint drawnMotion;    ///< The G-buffer's motion vectors.
+    uint motion;         ///< The complete ones, the sky's included.
+    uint motionStorage;  ///< Writable heap index of the same.
+    uint history;        ///< Last frame's picture; alpha: how many samples it's made of.
+    uint historyStorage; ///< Writable: this frame's, for the next.
+    uint output;         ///< Writable: the picture.
+    uint linearSampler;  ///< Sampler heap index: linear, clamped.
+    uint firstFrame;     ///< 1: there's no last frame.
 };
 
 /// Point and spot lights: each frame the CPU drops the ones out of view and sorts the rest by view depth, csCullLights

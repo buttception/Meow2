@@ -116,6 +116,9 @@ Edit → Settings…: one field per editor setting. A change runs `settings.set`
 |---|---|---|---|
 | `editor.undoLimit` | 200 | 10–10000 | applies at once |
 | `editor.gameRenderScale` | 100 | 25–100 (%) | applies at once; also the Game dock's drop-down |
+| `editor.gameUpscaling` | off | off, taa, fsr | applies at once; also the Game dock's drop-down ([Upscaling](Upscaling.md)) |
+| `editor.gameUpscalingQuality` | quality | native, quality, balanced, performance, ultraPerformance | ditto; decides the scene's size while upscaling is on |
+| `editor.gameUpscalingSharpness` | 0 | 0–100 (%) | FSR's sharpening |
 | `editor.snap.translate` | 50 | 1–100000 (cm) | the move gizmo's snap step |
 | `editor.snap.angle` | 15 | 1–180 (°) | the rotate gizmo's snap step |
 | `editor.snap.scale` | 10 | 1–1000 (%) | the scale gizmo snaps to multiples of it |
@@ -251,6 +254,7 @@ The **editor viewport** (the Scene dock, in the middle) shows the scene through 
 
   The rigs are the engine's ([Math → Camera rigs](Math.md#camera-rigs)), shared with Meow2Renderer. Switching between them never jumps: the fly camera starts where the orbit was, and the orbit picks up around the point ahead of where the flight ended.
 - **Render scale** (the Game dock's drop-down: 100, 75, 50, 25 %; `editor.gameRenderScale`): the game view's scene is drawn at that share of the viewport's size and scaled up by the tone-map pass, which samples the smaller image with linear filtering. At 50 % that's a quarter of the pixels to shade. The editor viewport always draws at full size.
+- **Upscaling** (two drop-downs beside it: the method, and how large the scene is drawn): rebuilds the full size from several frames, with smooth edges, by AMD's FSR or the engine's own filter ([Upscaling](Upscaling.md)). While it's on, the render scale is greyed out.
 - **A viewport that can't be seen draws nothing:** a hidden dock, a tab behind another, or a zero size. `ViewportController` checks each widget every frame (`isVisible()` and a non-empty visible region) before the renderer culls or draws anything for it.
 - **The dock layout** (where the Game and Console docks are, their sizes, which are hidden) is saved in `editor.layout` at exit and restored at the next start.
 - **The scene** is the open scene file's, or a new one ([Project and scenes](#project-and-scenes)); its `Environment` sets the viewports' sun and exposure. (`GameWorld::buildDefaultScene()`, a ground slab and coloured cubes, is kept for tests.) Each frame the world's transforms are updated and handed to `GpuScene::setInstances()`, which uploads only what moved.
@@ -351,6 +355,7 @@ The engine's `InputSystem` is fed by `QtInputSource`, an event filter on both vi
 | `viewport.viewFrom` | action | `side` (`+x`, `-x`, `+y`, `-y`, `+z`, `-z`) | Looks from that side at what the camera looks at (the view-axis gizmo). |
 | `viewport.setCameraMode` | action | `mode` (`orbit`, `fly`) | The editor camera's mode (View menu). |
 | `viewport.setRenderScale` | action | `percent` (25–100) | The game view's render scale; saved as `editor.gameRenderScale`. |
+| `viewport.setUpscaling` | action | `method` (`off`, `taa`, `fsr`), `quality`, `sharpness` (0–100), each optional | The game view's [upscaling](Upscaling.md); saved as `editor.gameUpscaling…`. Returns the settings and what's `running`. |
 | `viewport.setGizmo` | action | `mode` (`translate`, `rotate`, `scale`), `space` (`world`, `local`), `snap` (each optional) | The gizmo's mode, axes and snapping (toolbar, W/E/R). |
 | `viewport.set2DView` | action | `enabled` | In a 2D scene: the 2D view (front, orthographic, the gizmo in the plane) or the 3D camera and full gizmo, keeping what the view shows (the toolbar's 2D button). On again for each 2D scene opened; nothing in a 3D scene. |
 | `viewport.info` | query | — | Each viewport's size, visibility, whether it drew, its scene size; the camera mode and position; the render scale; the gizmo's mode, space and snapping; `view2D`, whether the 2D view shows. |

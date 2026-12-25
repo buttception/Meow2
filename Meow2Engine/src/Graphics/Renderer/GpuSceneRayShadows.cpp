@@ -593,17 +593,9 @@ std::uint32_t GpuScene::addRayShadowPasses(View& view, RenderGraph& graph, std::
     }
     rays.frame = true;
 
-    // This frame's clip space → last frame's: back to where the point is around this camera, over to the last one, and
-    // through its projection.
-    const XMMATRIX relative = XMLoadFloat4x4(&view.relative);
-    const XMMATRIX inverse = XMMatrixInverse(nullptr, relative);
-    const Math::Mat4& before = view.hasPrevious ? view.previousRelative : view.relative;
-    const Math::Vec4& camera = view.hasPrevious ? view.previousCamera : view.camera;
-    const XMMATRIX moved =
-        XMMatrixTranslation(view.camera.x - camera.x, view.camera.y - camera.y, view.camera.z - camera.z);
+    const XMMATRIX inverse = XMMatrixInverse(nullptr, XMLoadFloat4x4(&view.drawnRelative));
     Shader::RayShadowConstants constants{};
-    XMStoreFloat4x4(&constants.reprojection,
-                    XMMatrixMultiply(XMMatrixMultiply(inverse, moved), XMLoadFloat4x4(&before)));
+    constants.reprojection = clipToPrevious(view);
     XMStoreFloat4x4(&constants.inverseViewProjection, inverse);
     XMStoreFloat4x4(&constants.inverseProjection, XMMatrixInverse(nullptr, XMLoadFloat4x4(&view.projection)));
     constants.width = rays.width;
