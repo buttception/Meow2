@@ -1,6 +1,7 @@
 /// @file
 /// @brief GameSession (GameSession.h): the editor's Play and the Player's game, built and stepped the same way.
 
+#include <Meow2/Ai/AiScene.h>
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Assets/Texture/Image.h>
 #include <Meow2/Audio/AudioScene.h>
@@ -60,6 +61,7 @@ struct GameSession::Parts
     std::unique_ptr<Physics2D::PhysicsWorld2D> physicsWorld2D; ///< With 2D bodies.
     std::unique_ptr<Physics2D::PhysicsScene2D> physicsScene2D; ///< With 2D bodies; goes before its world.
     std::unique_ptr<Audio::AudioScene> audioScene;             ///< With sound.
+    std::unique_ptr<Ai::AiScene> ai;                           ///< Always; its trees call the scripts.
     std::unique_ptr<Scripting::ScriptScene> scripts;           ///< Always (a scene without scripts runs none).
 };
 
@@ -73,6 +75,7 @@ GameSession::~GameSession()
 {
     // The scripts' onDestroy runs on the played scene, before anything goes.
     m_parts->scripts.reset();
+    m_parts->ai.reset();         // after the scripts, whose onDestroy may still read a blackboard
     m_parts->audioScene.reset(); // its voices stop (after the scripts, whose onDestroy may still play one)
     if (m_deps.audio != nullptr)
     {
@@ -173,6 +176,43 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
             .scene = world.scene(), .audio = *deps.audio, .sounds = *deps.sounds, .log = deps.log});
         parts.audioScene->start();
     }
+    // Behaviour trees before the scripts, whose onStart may write to blackboards; they call the scripts as they step.
+    const auto pathOf = [&world](AssetId id)
+    {
+        const std::optional<Assets::AssetRecord> record = world.assets().find(id);
+        return record ? record->sourcePath : id.uuid().toString();
+    };
+    parts.ai = std::make_unique<Ai::AiScene>(Ai::AiSceneDeps{
+        .scene = world.scene(),
+        .log = deps.log,
+        .treeOf = [&world](AssetId id) -> Result<std::shared_ptr<const Ai::BehaviorTree>>
+        {
+            Assets::AssetManager& assets = world.assets();
+            const std::optional<Assets::AssetRecord> record = assets.find(id);
+            if (!record)
+            {
+                return fail(ErrorCode::NotFound, "there's no such behaviour tree");
+            }
+            const Result<std::string> text = assets.files().readText(record->sourcePath);
+            if (!text)
+            {
+                return Unexpected<Error>{text.error()};
+            }
+            Result<Ai::BehaviorTree> tree = Ai::parseBehaviorTree(*text, record->sourcePath);
+            if (!tree)
+            {
+                return Unexpected<Error>{tree.error()};
+            }
+            return std::make_shared<const Ai::BehaviorTree>(std::move(*tree));
+        },
+        .pathOf = pathOf,
+        .call =
+            [&parts](entt::entity entity, std::string_view function, std::span<const Ai::Value> arguments, float step)
+        {
+            return parts.scripts->callFunction(entity, function, arguments, step);
+        }});
+    const std::vector<std::string> aiWarnings = parts.ai->build();
+    warnings.insert(warnings.end(), aiWarnings.begin(), aiWarnings.end());
     // Scripts last, so their onStart sees the bodies; a script that can't load is a warning, not a refusal to play.
     parts.scripts = std::make_unique<Scripting::ScriptScene>(Scripting::ScriptSceneDeps{
         .scene = world.scene(),
@@ -215,6 +255,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
                                             .world2D = parts.physicsWorld2D.get()},
         .audio = Scripting::ScriptAudio{.scene = parts.audioScene.get(), .system = deps.audio},
         .animation = Scripting::ScriptAnimation{.system = &world.animations(), .library = &world.animationLibrary()},
+        .ai = parts.ai.get(),
         // Scripts come from the project, and a required path never leaves its requiring file's mount (LuaRuntime),
         // so everything read here is the project's.
         .readFile = [&world](std::string_view path) -> Result<std::string>
@@ -252,7 +293,20 @@ std::size_t GameSession::stoppedScripts() const
 std::vector<std::string> GameSession::scriptErrors() const
 {
     const std::span<const std::string> errors = m_parts->scripts->errors();
-    return {errors.begin(), errors.end()};
+    std::vector<std::string> all{errors.begin(), errors.end()};
+    const std::span<const std::string> aiErrors = m_parts->ai->errors();
+    all.insert(all.end(), aiErrors.begin(), aiErrors.end());
+    return all;
+}
+
+std::size_t GameSession::behaviorTrees() const
+{
+    return m_parts->ai->characterCount();
+}
+
+const Ai::BehaviorRunner* GameSession::behaviorOf(entt::entity entity) const
+{
+    return m_parts->ai->runnerOf(entity);
 }
 
 void GameSession::setPaused(bool paused)
@@ -278,6 +332,7 @@ void GameSession::fixedUpdate(float seconds)
         feedPlayerInput();
     }
     m_parts->scripts->fixedUpdate(seconds); // gameplay before the physics step, as Unity's FixedUpdate
+    m_parts->ai->fixedUpdate(seconds);      // after the scripts, which write what they noticed to the blackboards
     if (m_parts->physicsScene)
     {
         m_parts->physicsScene->step(seconds);
@@ -326,6 +381,7 @@ void GameSession::update(float seconds)
     {
         m_sinceReload = 0.0;
         static_cast<void>(m_parts->scripts->reloadChanged()); // what went wrong is logged, and listed by scriptErrors()
+        m_parts->ai->reloadChanged();
     }
 }
 

@@ -161,11 +161,12 @@ namespace Meow2.Scripting.Hosting
         /// <param name="functionLength">Its bytes.</param>
         /// <param name="arguments">The encoded arguments.</param>
         /// <param name="argumentsLength">Their bytes.</param>
-        /// <param name="sink">Receives the error.</param>
-        /// <returns>1 when it ran (or there's no such function), 0 after an error.</returns>
+        /// <param name="wantsResult">1 to get what it returned.</param>
+        /// <param name="sink">Receives the encoded result (if wanted), or the error.</param>
+        /// <returns>1 when it ran, 2 when there's no such function, 0 after an error.</returns>
         [UnmanagedCallersOnly]
         public static int Call(IntPtr session, uint instance, byte* function, int functionLength, byte* arguments,
-                               int argumentsLength, IntPtr sink)
+                               int argumentsLength, int wantsResult, IntPtr sink)
         {
             var target = Target<Session>(session);
             try
@@ -176,10 +177,29 @@ namespace Meow2.Scripting.Hosting
                 {
                     values.Add(reader.Value());
                 }
-                string? error = target.Call(instance, Text(function, functionLength), values.ToArray());
-                if (error == null)
+                string name = Text(function, functionLength);
+                string? error = target.Call(instance, name, values.ToArray(), out object? result, out bool found);
+                if (error == null && !found)
+                {
+                    return 2;
+                }
+                if (error == null && wantsResult == 0)
                 {
                     return 1;
+                }
+                if (error == null)
+                {
+                    var writer = new ValueWriter();
+                    try
+                    {
+                        writer.Value(result);
+                        Native.Write(target.Host.Api, sink, writer.Written);
+                        return 1;
+                    }
+                    catch (ScriptException exception)
+                    {
+                        error = $"what {ApiGenerator.Pascal(name)} returned: {exception.Message}";
+                    }
                 }
                 Native.Write(target.Host.Api, sink, error);
             }

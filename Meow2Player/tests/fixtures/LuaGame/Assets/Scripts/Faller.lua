@@ -10,11 +10,20 @@ function Faller:onStart()
     end
 end
 
+-- Called every step by Faller.m2tree: behaviour trees run in packed games too.
+function Faller:count(dt)
+    self.entity:setBlackboard("steps", self.entity:blackboard("steps") + 1)
+    return "running"
+end
+
 function Faller:onUpdate(dt)
     local y = self.entity:position()[2]
     self._label:setText(string.format("Height %.2f m", y))
     if time.seconds() > 0.3 and y >= self._startY then
         error("the body doesn't fall: physics isn't running")
+    end
+    if time.seconds() > 0.3 and self.entity:blackboard("steps") < 5 then
+        error("the behaviour tree doesn't run")
     end
 end
 

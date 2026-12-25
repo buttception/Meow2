@@ -30,6 +30,11 @@ namespace Meow2::Input
 class InputSystem;
 } // namespace Meow2::Input
 
+namespace Meow2::Ai
+{
+class BehaviorRunner;
+} // namespace Meow2::Ai
+
 namespace Meow2::Physics
 {
 class PhysicsLibrary;
@@ -75,7 +80,8 @@ struct GameSessionDeps
     ///        every script is compiled from its source. A C# script with an assembly there isn't compiled, so its
     ///        source needn't exist (packed games leave it out).
     std::string compiledScripts{};
-    /// @brief Whether changed script files are reloaded while playing (checked twice a second): the editor's hot
+    /// @brief Whether changed script and behaviour tree files are reloaded while playing (checked twice a second): the
+    /// editor's hot
     ///        reload. A packed game doesn't change.
     bool reloadScripts = true;
     /// @brief Receives text a game UI input field copies or cuts (Ctrl+C, Ctrl+X): the app's clipboard. Null: dropped.
@@ -89,8 +95,9 @@ struct GameSessionDeps
 ///   components, a 2D world when the scene has 2D bodies, an AudioScene that plays the `playOnStart` sources, then
 ///   the scripts (each `onStart`, after the bodies exist). What can't be built is a warning (warnings()), not a
 ///   refusal: a game with a broken script still runs.
-/// - **fixedUpdate():** player input to `playerInput` characters, the scripts' `onFixedUpdate`, the physics steps, then
-///   the steps' contact and sensor events to the scripts.
+/// - **fixedUpdate():** player input to `playerInput` characters, the scripts' `onFixedUpdate`, the behaviour trees,
+/// the
+///   physics steps, then the steps' contact and sensor events to the scripts.
 /// - **update():** the game UI's events (clicks, value changes) to the scripts, `onUpdate`, the sound sources and
 ///   listener moved where the frame left them, and (with `reloadScripts`) changed scripts reloaded.
 /// - **Paused** (setPaused()): nothing steps or runs, the voices pause, and the UI's events are dropped.
@@ -163,9 +170,19 @@ public:
         return m_warnings;
     }
 
-    /// @brief The scripts' errors so far, with file and line.
+    /// @brief The scripts' errors so far, with file and line, then the behaviour trees' (a tree that can't run, a
+    ///        function no script has).
     /// @return One message per error.
     [[nodiscard]] std::vector<std::string> scriptErrors() const;
+
+    /// @brief How many entities run a behaviour tree.
+    /// @return The count.
+    [[nodiscard]] std::size_t behaviorTrees() const;
+
+    /// @brief An entity's behaviour tree at work: its blackboard, and which nodes ran and how they ended.
+    /// @param entity The entity.
+    /// @return The runner, until the session next steps; null when it runs no tree.
+    [[nodiscard]] const Ai::BehaviorRunner* behaviorOf(entt::entity entity) const;
 
 private:
     /// @brief Only start() can make one: the constructor needs a value of this private type.

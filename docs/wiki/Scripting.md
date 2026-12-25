@@ -149,6 +149,12 @@ end
 Options are a **record**: a Lua table with names (`{ bus = "ui" }`), in C# `new Record { { "bus", "ui" } }`. An unknown
 option is an error, which `pcall` (Lua) or `catch (ScriptException)` (C#) can catch.
 
+## Behaviour trees
+
+An entity with a `BehaviorTree` component has its script functions called by the tree: actions every fixed step, conditions
+when they're checked ([Behaviour trees](BehaviorTrees.md)). `entity:blackboard(key)`, `entity:setBlackboard(key, value)`
+and `entity:restartBehavior()` reach the tree from any script.
+
 ## The API
 
 Every language binds the same table, `Scripting::scriptApi()`: a module, a name, a description, typed parameters and a
@@ -156,7 +162,7 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 
 | Module | Functions |
 |---|---|
-| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `playAnimation(name[, options])`, `stopAnimation([fade])`, `isPlayingAnimation([name])`, `animationLength(name)`, `setAnimationBlend(value)`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)`, `options()`, `setOptions(list)` ([GameUi](GameUi.md)). `get` and `set` reach every component's fields, e.g. `set("Light", "intensity", 4)` ([Lights](Lights.md)) |
+| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `blackboard(key)`, `setBlackboard(key, value)`, `restartBehavior()`, `playAnimation(name[, options])`, `stopAnimation([fade])`, `isPlayingAnimation([name])`, `animationLength(name)`, `setAnimationBlend(value)`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)`, `options()`, `setOptions(list)` ([GameUi](GameUi.md)). `get` and `set` reach every component's fields, e.g. `set("Light", "intensity", 4)` ([Lights](Lights.md)) |
 | `regex` | `test(pattern, text[, flags])`, `match(pattern, text[, flags])` (the whole match and its groups, empty when none), `findAll(pattern, text[, flags])`, `replace(pattern, text, replacement[, flags])` (`$1`, `${name}`, ``text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)` ([GameUi](GameUi.md)) |`, `$`), `split(pattern, text[, flags])`; flags `i`, `m`, `s`. The engine's linear-time [regex](Regex.md), the same in every language; a bad pattern is an error naming where |
 | `scene` | `find(name)`, `findById(id)`, `create(name)` |
 | `input` | `isDown(key)`, `wasPressed(key)`, `wasReleased(key)` |

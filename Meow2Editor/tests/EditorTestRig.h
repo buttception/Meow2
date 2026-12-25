@@ -17,6 +17,7 @@
 #include "QtTestApplication.h"
 #include "Viewports/GameTypes.h"
 
+#include <Meow2/Ai/AiComponents.h>
 #include <Meow2/Animation/AnimationComponents.h>
 #include <Meow2/Audio/AudioComponents.h>
 #include <Meow2/Audio/AudioSystem.h>
@@ -173,6 +174,7 @@ protected:
         Physics2D::registerPhysics2DComponents(registry);
         Scripting::registerScriptComponents(registry);
         Audio::registerAudioComponents(registry);
+        Ai::registerAiComponents(registry);
         Animation::registerAnimationComponents(registry);
         GameUi::registerUiComponents(registry);
         return registry;

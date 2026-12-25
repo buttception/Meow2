@@ -1,6 +1,7 @@
 /// @file
 /// @brief The script API's table and functions (ScriptApi.h).
 
+#include <Meow2/Ai/AiScene.h>
 #include <Meow2/Animation/AnimationSystem.h>
 #include <Meow2/Audio/AudioComponents.h>
 #include <Meow2/Audio/AudioScene.h>
@@ -1324,6 +1325,44 @@ Result<ScriptValue> entityIsPlayingSound(ApiContext& context, Arguments argument
     return context.audio.scene != nullptr && context.audio.scene->isPlaying(entity);
 }
 
+// ---- behaviour trees ---------------------------------------------------------------------------------------------
+
+/// @brief What runs the trees, or why nothing does.
+Result<Ai::AiScene*> aiOf(const ApiContext& context)
+{
+    if (context.ai == nullptr)
+    {
+        return fail(ErrorCode::Unsupported, "nothing runs behaviour trees here");
+    }
+    return context.ai;
+}
+
+Result<ScriptValue> entityBlackboard(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const Result<Ai::AiScene*> ai = aiOf(context);
+    return ai ? (*ai)->blackboardValue(entity, std::get<std::string>(arguments[1]))
+              : Result<ScriptValue>{Unexpected<Error>{ai.error()}};
+}
+
+Result<ScriptValue> entitySetBlackboard(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const Result<Ai::AiScene*> ai = aiOf(context);
+    const Result<void> written =
+        ai ? (*ai)->setBlackboardValue(entity, std::get<std::string>(arguments[1]), arguments[2])
+           : Result<void>{Unexpected<Error>{ai.error()}};
+    return written ? Result<ScriptValue>{ScriptValue{}} : Result<ScriptValue>{Unexpected<Error>{written.error()}};
+}
+
+Result<ScriptValue> entityRestartBehavior(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const Result<Ai::AiScene*> ai = aiOf(context);
+    const Result<void> restarted = ai ? (*ai)->restart(entity) : Result<void>{Unexpected<Error>{ai.error()}};
+    return restarted ? Result<ScriptValue>{ScriptValue{}} : Result<ScriptValue>{Unexpected<Error>{restarted.error()}};
+}
+
 // ---- animation ---------------------------------------------------------------------------------------------------
 
 /// @brief Fails when an entity can't play animations here.
@@ -1978,6 +2017,25 @@ std::span<const ApiFunction> scriptApi()
          {c_self, {"volume", Number}, {"fade", Number, true}},
          Nil,
          entitySetSoundVolume},
+        {"entity",
+         "blackboard",
+         "A value its behaviour tree remembers, by key; nil for an entity key that names none.",
+         {c_self, {"key", String}},
+         Any,
+         entityBlackboard},
+        {"entity",
+         "setBlackboard",
+         "Changes a value its behaviour tree remembers, by key: of the type the tree declares, or nil for that "
+         "type's empty value (false, 0, \"\", no numbers, no entity).",
+         {c_self, {"key", String}, {"value", Any}},
+         Nil,
+         entitySetBlackboard},
+        {"entity",
+         "restartBehavior",
+         "Makes its behaviour tree start again at the next step, interrupting what runs. The remembered values stay.",
+         {c_self},
+         Nil,
+         entityRestartBehavior},
         {"entity",
          "playAnimation",
          "Plays an animation on its Animator, fading from the pose shown: by its name in the model's file, or an "

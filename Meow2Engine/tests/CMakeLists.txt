@@ -297,6 +297,12 @@ meow2_add_test_suite(
     MODULE    Physics2D
     SOURCES   Physics2D/PhysicsScene2DTests.cpp Physics2D/PhysicsWorld2DTests.cpp)
 
+# Ai: behaviour trees.
+meow2_add_test_suite(
+    TARGET    Meow2EngineAiTests
+    MODULE    Ai
+    SOURCES   Ai/BehaviorRunnerTests.cpp Ai/BehaviorTreeTests.cpp)
+
 # Scripting: the shared core, and the contract every language must pass (Lua and C#).
 meow2_add_test_suite(
     TARGET    Meow2EngineScriptingTests

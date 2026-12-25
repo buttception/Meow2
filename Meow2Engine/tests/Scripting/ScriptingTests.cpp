@@ -2537,3 +2537,95 @@ public class Hero : Script
 }
 )"));
 }
+
+// #325 T12: callFunction() returns what a script's function returned, tells apart a missing function and an error, and
+// finds the function on whichever of the entity's scripts has it.
+TEST_F(LuaScriptTest, CallsReturnValues)
+{
+    const AssetId other = addScript("Scripts/Other.lua", "return { onStart = function(self) end }");
+    const AssetId script = addScript("Scripts/Guard.lua", R"(
+local Guard = {}
+function Guard:patrol(dt, args) return "speed " .. args.speed .. " dt " .. dt end
+function Guard:sees() return true end
+function Guard:quiet() end
+function Guard:breaks() error("ouch") end
+return Guard
+)");
+    const entt::entity guard = make("Guard", {other, script});
+    const std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    const auto call = [&](std::string_view function, std::vector<ScriptValue> arguments = {})
+    {
+        return scene->callFunction(guard, function, arguments, c_step);
+    };
+    const ScriptValue record{ScriptRecord{{{.name = "speed", .value = 2.5}}}};
+    Result<std::optional<ScriptValue>> answer = call("patrol", {ScriptValue{0.5}, record});
+    ASSERT_TRUE(answer.has_value()) << answer.error().message;
+    ASSERT_TRUE(answer->has_value());
+    EXPECT_EQ(**answer, ScriptValue{std::string{"speed 2.5 dt 0.5"}});
+    answer = call("sees");
+    ASSERT_TRUE(answer.has_value() && answer->has_value());
+    EXPECT_EQ(**answer, ScriptValue{true});
+    answer = call("quiet");
+    ASSERT_TRUE(answer.has_value() && answer->has_value());
+    EXPECT_EQ(**answer, ScriptValue{});
+    answer = call("dance");
+    ASSERT_TRUE(answer.has_value()) << answer.error().message;
+    EXPECT_FALSE(answer->has_value()) << "no script has it";
+    answer = scene->callFunction(make("Nobody"), "patrol", {}, c_step);
+    ASSERT_TRUE(answer.has_value());
+    EXPECT_FALSE(answer->has_value());
+
+    EXPECT_FALSE(call("breaks").has_value());
+    EXPECT_TRUE(anyError(*scene, "Guard.lua")) << "reported with its file";
+    const std::size_t errors = scene->errors().size();
+    EXPECT_EQ(call("patrol", {ScriptValue{0.5}, record}).error().code, ErrorCode::Cancelled) << "it stopped";
+    EXPECT_EQ(scene->errors().size(), errors) << "and is reported once";
+}
+
+// #325 T12, in C#.
+TEST_F(CSharpScriptTest, CallsReturnValues)
+{
+    const AssetId other = addScript("Scripts/Other.cs", "public class Other : Script { public void OnStart() { } }");
+    const AssetId script = addScript("Scripts/Guard.cs", R"(
+public class Guard : Script
+{
+    public string Patrol(float dt, Record args) => FormattableString.Invariant($"speed {args["speed"]} dt {dt}");
+    public bool Sees() => true;
+    public void Quiet() { }
+    public string Breaks() => throw new Exception("ouch");
+}
+)");
+    const entt::entity guard = make("Guard", {other, script});
+    const std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    const auto call = [&](std::string_view function, std::vector<ScriptValue> arguments = {})
+    {
+        return scene->callFunction(guard, function, arguments, c_step);
+    };
+    const ScriptValue record{ScriptRecord{{{.name = "speed", .value = 2.5}}}};
+    Result<std::optional<ScriptValue>> answer = call("patrol", {ScriptValue{0.5}, record});
+    ASSERT_TRUE(answer.has_value()) << answer.error().message;
+    ASSERT_TRUE(answer->has_value());
+    EXPECT_EQ(**answer, ScriptValue{std::string{"speed 2.5 dt 0.5"}});
+    answer = call("sees");
+    ASSERT_TRUE(answer.has_value() && answer->has_value());
+    EXPECT_EQ(**answer, ScriptValue{true});
+    answer = call("quiet");
+    ASSERT_TRUE(answer.has_value() && answer->has_value());
+    EXPECT_EQ(**answer, ScriptValue{});
+    answer = call("dance");
+    ASSERT_TRUE(answer.has_value()) << answer.error().message;
+    EXPECT_FALSE(answer->has_value()) << "no script has it";
+    answer = scene->callFunction(make("Nobody"), "patrol", {}, c_step);
+    ASSERT_TRUE(answer.has_value());
+    EXPECT_FALSE(answer->has_value());
+
+    EXPECT_FALSE(call("breaks").has_value());
+    EXPECT_TRUE(anyError(*scene, "Guard.cs")) << "reported with its file";
+    const std::size_t errors = scene->errors().size();
+    EXPECT_EQ(call("patrol", {ScriptValue{0.5}, record}).error().code, ErrorCode::Cancelled) << "it stopped";
+    EXPECT_EQ(scene->errors().size(), errors) << "and is reported once";
+}

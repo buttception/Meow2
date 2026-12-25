@@ -83,6 +83,8 @@ struct AssetCommandsDeps
 /// | `sound.info` | query | Length, channels, rate, loading setting, whether it streams |
 /// | `sound.setSettings` | action | Changes how it loads (auto, decode, stream); undoable |
 /// | `sound.preview`, `sound.stopPreview` | query | Plays it once on the UI bus to listen to, or stops that |
+/// | `behaviorTree.create`, `behaviorTree.set` | action | Creates or changes a behaviour tree |
+/// | `behaviorTree.info` | query | A behaviour tree's keys, nodes and problems |
 /// | `audio.state` | query | The sound system: library, output, voices, bus volumes |
 /// @par Thread safety
 /// Not thread-safe; the GUI thread, like every command.
@@ -128,6 +130,8 @@ private:
     void registerSoundCommands();
     /// @brief Registers `animation.*` but `animation.list` (AnimationCommands.cpp).
     void registerAnimationCommands();
+    /// @brief Registers `behaviorTree.create`, `.info` and `.set` (BehaviorCommands.cpp).
+    void registerBehaviorCommands();
     /// @brief Registers `font.info` (FontCommands.cpp).
     void registerFontCommands();
 

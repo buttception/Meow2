@@ -119,6 +119,7 @@ struct ScriptSceneDeps
     ScriptPhysics physics{};                    ///< What scripts' physics functions use; events come from it.
     ScriptAudio audio{};                        ///< What scripts' sound functions use; none: they do nothing.
     ScriptAnimation animation{};                ///< What scripts' animation functions use; none: they fail.
+    Ai::AiScene* ai = nullptr;                  ///< What scripts' behaviour tree functions use; null: they fail.
     ReadScriptFile readFile{};                  ///< Reads files scripts `require`; unset: require fails.
     DotNetLibrary* dotnet = nullptr;            ///< Runs C# scripts (started at the first one); null: they fail.
     /// @brief The project's one script language (owner decision 2026-12-13): scripts in another are reported and make
@@ -190,6 +191,18 @@ public:
     ///        doesn't loop ended.
     /// @param events AnimationSystem::events(), after its update().
     void dispatchAnimationEvents(std::span<const Animation::AnimationEvent> events);
+
+    /// @brief Calls a function of an entity's scripts that answers, as behaviour trees do: the first running instance
+    ///        (in the Script's order) that has it. It sees input as `onFixedUpdate` does.
+    /// @param entity    The entity.
+    /// @param function  The function's name, e.g. `patrol` (`Patrol` in C#).
+    /// @param arguments What it gets.
+    /// @param seconds   The step's time.
+    /// @return What it returned (nil for nothing), or nothing when no script of the entity has it. An error when it
+    ///         raised one (logged, and that instance stops, as after an error in `onUpdate`), and
+    ///         ErrorCode::Cancelled when a script that may have it has stopped or didn't load.
+    Result<std::optional<ScriptValue>> callFunction(entt::entity entity, std::string_view function,
+                                                    std::span<const ScriptValue> arguments, float seconds);
 
     /// @brief One frame: `onUpdate(seconds)` of every running instance.
     /// @param seconds The frame's time.

@@ -8,6 +8,11 @@ configure_file(src/Core/Version.h.in "${meow2GeneratedDir}/Meow2/Core/Version.h"
 
 target_sources(Meow2Engine
     PRIVATE
+        src/Ai/AiComponents.cpp
+        src/Ai/AiScene.cpp
+        src/Ai/BehaviorRunner.cpp
+        src/Ai/BehaviorTree.cpp
+        src/Ai/Blackboard.cpp
         src/Animation/AnimationComponents.cpp
         src/Animation/AnimationLibrary.cpp
         src/Animation/AnimationSystem.cpp
@@ -146,6 +151,11 @@ target_sources(Meow2Engine
             include
             "${meow2GeneratedDir}"
         FILES
+            include/Meow2/Ai/AiComponents.h
+            include/Meow2/Ai/AiScene.h
+            include/Meow2/Ai/BehaviorRunner.h
+            include/Meow2/Ai/BehaviorTree.h
+            include/Meow2/Ai/Blackboard.h
             include/Meow2/Animation/AnimationComponents.h
             include/Meow2/Animation/AnimationLibrary.h
             include/Meow2/Animation/AnimationSystem.h
