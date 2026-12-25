@@ -15,10 +15,16 @@
 #include <Meow2/Math/Random.h>
 
 #include <cstdint>
+#include <functional>
 #include <QImage>
 #include <QString>
 #include <unordered_map>
 #include <vector>
+
+namespace Meow2::Ai
+{
+struct BehaviorTree;
+} // namespace Meow2::Ai
 
 namespace Meow2::Assets
 {
@@ -44,6 +50,7 @@ class DotNetLibrary;
 namespace Meow2::Editor
 {
 class SceneDocument;
+struct BehaviorTreeFile;
 
 /// @brief What AssetCommands works with. Plain data; everything must outlive it.
 struct AssetCommandsDeps
@@ -84,8 +91,10 @@ struct AssetCommandsDeps
 /// | `sound.setSettings` | action | Changes how it loads (auto, decode, stream); undoable |
 /// | `sound.preview`, `sound.stopPreview` | query | Plays it once on the UI bus to listen to, or stops that |
 /// | `behaviorTree.create`, `behaviorTree.set` | action | Creates or changes a behaviour tree |
-/// | `behaviorTree.info` | query | A behaviour tree's keys, nodes and problems |
-/// | `audio.state` | query | The sound system: library, output, voices, bus volumes |
+/// | `behaviorTree.addNode`, `.setNode`, `.removeNodes`, `.connect`, `.disconnect`, `.moveNodes`, `.arrange`,
+/// `.setRoot`, `.setKey`, `.removeKey` | action | One small change to a behaviour tree | | `behaviorTree.info` | query
+/// | A behaviour tree's keys, nodes and problems | | `audio.state` | query | The sound system: library, output, voices,
+/// bus volumes |
 /// @par Thread safety
 /// Not thread-safe; the GUI thread, like every command.
 class AssetCommands
@@ -132,6 +141,17 @@ private:
     void registerAnimationCommands();
     /// @brief Registers `behaviorTree.create`, `.info` and `.set` (BehaviorCommands.cpp).
     void registerBehaviorCommands();
+    /// @brief Registers the commands that change one thing in a tree (BehaviorEditCommands.cpp).
+    void registerBehaviorEditCommands();
+    /// @brief The tree `parameters.behaviorTree` names (by ID or path), as its file is now.
+    [[nodiscard]] Result<BehaviorTreeFile> behaviorTreeOf(const QJsonObject& parameters);
+    /// @brief Reads the `root`, `keys` and `nodes` given into a tree, checked by the file's parser.
+    [[nodiscard]] Result<void> readBehaviorTree(const QJsonObject& parameters, Ai::BehaviorTree& tree);
+    /// @brief Changes the tree `parameters.behaviorTree` names and writes its file: one undo step, or none when
+    ///        nothing changed. The outcome is what `change` returns and `problems`. When it fails nothing is written.
+    [[nodiscard]] Result<CommandOutcome>
+    changeBehaviorTree(const QJsonObject& parameters, const QString& label,
+                       const std::function<Result<QJsonObject>(Ai::BehaviorTree&)>& change);
     /// @brief Registers `font.info` (FontCommands.cpp).
     void registerFontCommands();
 

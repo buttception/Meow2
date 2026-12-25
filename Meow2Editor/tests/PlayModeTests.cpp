@@ -1131,3 +1131,55 @@ seconds = 100
     EXPECT_FALSE(m_commands.execute(u"behaviorTree.state", {{u"id"_s, plain}})) << "it has no tree";
     ok(m_commands, u"play.stop");
 }
+
+// #327 T10: behaviorTree.characters lists who runs a tree while playing, also as a sub-tree of theirs.
+TEST_F(PlayModeTest, BehaviorTreeCharacters)
+{
+    std::filesystem::create_directories(m_project / "Assets");
+    const auto treeOf = [&](const char* name, const std::string& node)
+    {
+        std::ofstream(m_project / "Assets" / name, std::ios::binary)
+            << "format = \"meow2.behaviortree\"\nversion = 1\nroot = 1\n\n[[node]]\nid = 1\n"
+            << node;
+        const auto source = m_document->virtualPath(u"Assets/"_s + QString::fromUtf8(name), {".m2tree"});
+        const auto id = m_assets.importSource(source.value());
+        return QString::fromStdString(id.value().uuid().toString());
+    };
+    const QString idle = treeOf("Idle.m2tree", "kind = \"wait\"\nseconds = 100\n");
+    const QString guardTree = treeOf("Guard.m2tree", "kind = \"subtree\"\ntree = \"" + idle.toStdString() + "\"\n");
+    const auto addTo = [&](const QString& name, const QString& tree)
+    {
+        const QString id = ok(m_commands, u"entity.create", {{u"name"_s, name}}).value(u"id").toString();
+        ok(m_commands, u"component.add", {{u"id"_s, id}, {u"component"_s, u"BehaviorTree"_s}});
+        setField(m_commands, id, u"BehaviorTree"_s, u"tree"_s, tree);
+        return id;
+    };
+    const QString zoe = addTo(u"Zoe"_s, idle);
+    const QString abe = addTo(u"Abe"_s, guardTree);
+    const auto listed = [&](const QJsonObject& parameters)
+    {
+        return ok(m_commands, u"behaviorTree.characters", parameters).value(u"characters").toArray();
+    };
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Editor::PlayMode play{{.commands = m_commands,
+                                  .history = m_history,
+                                  .world = m_world,
+                                  .jobs = m_jobs,
+                                  .physics = &physics,
+                                  .log = m_log}};
+    EXPECT_TRUE(listed({}).isEmpty()) << "not playing";
+    const Meow2::Result<void> started = play.start();
+    if (!started && started.error().code == Meow2::ErrorCode::Unsupported)
+    {
+        GTEST_SKIP() << "built without physics (MEOW2_PHYSICS_BACKEND=None)";
+    }
+    ASSERT_TRUE(started) << started.error().message;
+    play.fixedUpdate(0.1F);
+    const QJsonObject abeEntry{{u"id"_s, abe}, {u"name"_s, u"Abe"_s}};
+    const QJsonObject zoeEntry{{u"id"_s, zoe}, {u"name"_s, u"Zoe"_s}};
+    EXPECT_EQ(listed({}), (QJsonArray{abeEntry, zoeEntry}));
+    EXPECT_EQ(listed({{u"behaviorTree"_s, idle}}), (QJsonArray{abeEntry, zoeEntry}));
+    EXPECT_EQ(listed({{u"behaviorTree"_s, guardTree}}), (QJsonArray{abeEntry}));
+    EXPECT_FALSE(m_commands.execute(u"behaviorTree.characters", {{u"behaviorTree"_s, u"nonsense"_s}}));
+    ok(m_commands, u"play.stop");
+}

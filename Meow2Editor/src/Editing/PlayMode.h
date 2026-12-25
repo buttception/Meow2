@@ -67,6 +67,7 @@ struct PlayModeDeps
 ///   still playing, so it can be looked at and inspected; Stop still restores it.
 /// - **Stop** (`play.stop`): the physics goes, and the scene is read back from the snapshot, with the same entity IDs,
 ///   so the selection survives. The GPU keeps its meshes.
+/// - `behaviorTree.characters` (query): the playing entities that run a behaviour tree.
 /// - `behaviorTree.state` (query): a playing entity's behaviour tree: its blackboard, and how each node stands.
 /// - `play.state` (query): whether it's playing and paused, for how long, how many bodies, and what couldn't be built.
 /// @par Thread safety
@@ -130,7 +131,7 @@ public:
 private:
     /// @brief Registers `play.start`, `play.stop`, `play.pause`, `play.resume` and `play.state`.
     void registerCommands();
-    /// @brief Registers `behaviorTree.state`: what a playing character's tree does.
+    /// @brief Registers `behaviorTree.characters` and `behaviorTree.state`: who runs a tree, and what it does.
     void registerBehaviorState();
 
     PlayModeDeps m_deps;

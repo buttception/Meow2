@@ -71,6 +71,9 @@ add_library(Meow2EditorCore STATIC
     src/Editing/SceneEditor.cpp
     src/Editing/SceneEditor.h
     src/Editing/BehaviorCommands.cpp
+    src/Editing/BehaviorEdit.cpp
+    src/Editing/BehaviorEdit.h
+    src/Editing/BehaviorEditCommands.cpp
     src/Editing/BehaviorJson.h
     src/Editing/SoundCommands.cpp
     src/Editing/TextureChannels.cpp
@@ -100,6 +103,10 @@ add_library(Meow2EditorCore STATIC
     src/Panels/AnimationTimeline.h
     src/Panels/AudioDock.cpp
     src/Panels/AudioDock.h
+    src/Panels/BehaviorGraphView.cpp
+    src/Panels/BehaviorGraphView.h
+    src/Panels/BehaviorTreeDock.cpp
+    src/Panels/BehaviorTreeDock.h
     src/Panels/ConsoleDock.cpp
     src/Panels/ConsoleDock.h
     src/Panels/DebugDock.cpp

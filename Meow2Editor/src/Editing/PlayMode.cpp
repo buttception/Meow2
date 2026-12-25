@@ -6,8 +6,10 @@
 #include "Commands/CommandSchema.h"
 #include "Editing/BehaviorJson.h"
 
+#include <Meow2/Ai/AiComponents.h>
 #include <Meow2/Ai/BehaviorRunner.h>
 
+#include <algorithm>
 #include <format>
 #include <optional>
 #include <QClipboard>
@@ -15,6 +17,8 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <span>
+#include <utility>
+#include <vector>
 
 namespace Meow2::Editor
 {
@@ -47,8 +51,8 @@ PlayMode::~PlayMode()
     {
         static_cast<void>(stop());
     }
-    for (const auto* name :
-         {u"play.start", u"play.stop", u"play.pause", u"play.resume", u"play.state", u"behaviorTree.state"})
+    for (const auto* name : {u"play.start", u"play.stop", u"play.pause", u"play.resume", u"play.state",
+                             u"behaviorTree.state", u"behaviorTree.characters"})
     {
         m_deps.commands.remove(QStringView{name});
     }
@@ -261,6 +265,50 @@ void PlayMode::registerCommands()
 
 void PlayMode::registerBehaviorState()
 {
+    [[maybe_unused]] const Result<void> listed = m_deps.commands.add(
+        {.name = u"behaviorTree.characters"_s,
+         .description = u"The playing entities that run a behaviour tree, also as a sub-tree of theirs: ID and name, "
+                        u"sorted by name. Empty when not playing."_s,
+         .kind = CommandKind::Query,
+         .parameters = objectSchema({{.name = u"behaviorTree"_s,
+                                      .schema = propertySchema(u"string"_s, u"The tree's asset ID; any tree if "
+                                                                            u"missing."_s)}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            AssetId wanted;
+            if (parameters.contains(u"behaviorTree"))
+            {
+                const Result<Uuid> uuid = Uuid::parse(parameters.value(u"behaviorTree").toString().toStdString());
+                const Result<AssetId> id =
+                    uuid ? AssetId::fromUuid(*uuid) : Result<AssetId>{Unexpected<Error>{uuid.error()}};
+                if (!id)
+                {
+                    return Unexpected<Error>{id.error()};
+                }
+                wanted = *id;
+            }
+            std::vector<std::pair<QString, QString>> found; // name, ID
+            const Scene::Scene& scene = m_deps.world.scene();
+            for (const entt::entity entity : scene.registry().view<Ai::BehaviorTreeComponent>())
+            {
+                const Ai::BehaviorRunner* runner = playing() ? m_session->behaviorOf(entity) : nullptr;
+                if (runner == nullptr || (wanted.isValid() && std::ranges::find(runner->tree()->trees, wanted) ==
+                                                                  runner->tree()->trees.end()))
+                {
+                    continue;
+                }
+                const auto* name = scene.registry().try_get<Scene::NameComponent>(entity);
+                found.emplace_back(name != nullptr ? QString::fromStdString(name->name) : QString{},
+                                   QString::fromStdString(scene.idOf(entity).uuid().toString()));
+            }
+            std::ranges::sort(found);
+            QJsonArray characters;
+            for (const auto& [name, id] : found)
+            {
+                characters.append(QJsonObject{{u"id"_s, id}, {u"name"_s, name}});
+            }
+            return CommandOutcome{.result = QJsonObject{{u"characters"_s, characters}}};
+        });
     [[maybe_unused]] const Result<void> added = m_deps.commands.add(
         {.name = u"behaviorTree.state"_s,
          .description =

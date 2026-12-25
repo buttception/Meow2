@@ -610,7 +610,13 @@ TEST_F(RhiDrawTest, MarkersAndMemoryStats)
 // #320 T3: passes are timed by their markers while that's on, and not otherwise.
 TEST_F(RhiDrawTest, TimesPasses)
 {
-    const TextureHandle target = makeTarget();
+    // Work the GPU's clock can measure: one small clear can start and end on the same tick.
+    constexpr std::uint32_t c_size = 1024;
+    constexpr int c_clears = 32;
+    Result<TextureHandle> texture = m_device->createTexture(
+        {.width = c_size, .height = c_size, .format = RhiFormat::Rgba8Unorm, .renderTarget = true});
+    ASSERT_TRUE(texture) << texture.error().message;
+    const TextureHandle target = *texture;
     const auto frame = [&]
     {
         runFrame(
@@ -620,8 +626,13 @@ TEST_F(RhiDrawTest, TimesPasses)
                     const ScopedMarker first{list, "First"};
                     const ScopedMarker part{list, "Part"};
                     list.barrier(target, ResourceState::Undefined, ResourceState::ColorTarget);
-                    list.beginRendering(RenderTargets{.color = target, .clearColor = Math::Color{.a = 1.0F}});
-                    list.endRendering();
+                    for (int i = 0; i < c_clears; ++i)
+                    {
+                        // A colour of its own each time, so no clear can be skipped or done the fast way.
+                        const Math::Color color{.r = 0.3F, .g = static_cast<float>(i) / c_clears, .b = 0.7F, .a = 1.0F};
+                        list.beginRendering(RenderTargets{.color = target, .clearColor = color});
+                        list.endRendering();
+                    }
                 }
                 const ScopedMarker second{list, "Second"};
                 list.barrier(target, ResourceState::ColorTarget, ResourceState::CopySource);
