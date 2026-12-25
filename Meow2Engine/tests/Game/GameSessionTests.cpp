@@ -440,13 +440,13 @@ function = "arrive"
         const auto box = [&](const Meow2::Math::Vec3& at, const Meow2::Math::Vec3& size)
         {
             const entt::entity entity = world.scene().create("Box");
-            world.hierarchy().add(entity, {.position = at});
+            world.hierarchy().add(entity, {.position = at, .rotation = {}});
             registry.emplace<Meow2::Physics::Collider>(entity, Meow2::Physics::Collider{.size = size});
         };
         box({0, -0.5F, 0}, {20, 1, 20});
         box({0, 1, 0}, {0.5F, 2, 8});
         const entt::entity guard = world.scene().create("Guard");
-        world.hierarchy().add(guard, {.position = {-4, 0, 0}});
+        world.hierarchy().add(guard, {.position = {-4, 0, 0}, .rotation = {}});
         registry.emplace<Meow2::Navigation::NavAgent>(guard);
         registry.emplace<Meow2::Physics::CharacterController>(guard);
         registry.emplace<Meow2::Scripting::Script>(guard, Meow2::Scripting::Script{.scripts = {scriptId}});

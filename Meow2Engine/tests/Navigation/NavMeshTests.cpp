@@ -30,7 +30,7 @@ using Math::Vec3;
 /// @brief A box with its bottom at a height.
 NavPiece boxOn(float x, float bottom, float z, const Vec3& size, bool walkable = true)
 {
-    return navBox({.position = {x, bottom + size.y * 0.5F, z}}, size, walkable);
+    return navBox({.position = {x, bottom + size.y * 0.5F, z}, .rotation = {}}, size, walkable);
 }
 
 float distance(const Vec3& a, const Vec3& b)
@@ -171,7 +171,7 @@ TEST_F(NavMeshTest, RespectsTheAgent)
     // A slope of 30 degrees, both ways round (a mirrored box is the same box).
     for (const float mirror : {1.0F, -1.0F})
     {
-        Math::Transform at{.position = {0, 1.6F, 3}, .scale = {mirror, 1, 1}};
+        Math::Transform at{.position = {0, 1.6F, 3}, .rotation = {}, .scale = {mirror, 1, 1}};
         at.rotation = Math::fromEuler({Math::toRadians(-30.0F), 0.0F, 0.0F});
         const std::vector<NavPiece> slope{boxOn(0, -1, -5, {10, 1, 10}), navBox(at, {6, 0.2F, 12})};
         const Vec3 top{0, 3.4F, 6};
@@ -262,7 +262,7 @@ TEST_F(NavMeshTest, RebuildsOnlyChangedTiles)
 
 TEST_F(NavMeshTest, BuildsTheSameEveryTime)
 {
-    std::vector<NavPiece> level{m_floor, m_wall, navCapsule({.position = {4, 1, 4}}, 0.5F, 0.5F)};
+    std::vector<NavPiece> level{m_floor, m_wall, navCapsule({.position = {4, 1, 4}, .rotation = {}}, 0.5F, 0.5F)};
     const std::vector<std::byte> first = build(level)->save();
     Jobs::JobSystem alone{{.threadCount = 1}, m_log};
     const auto second = NavMesh::build({}, level, {}, alone);

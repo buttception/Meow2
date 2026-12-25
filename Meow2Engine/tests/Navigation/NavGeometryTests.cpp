@@ -108,8 +108,8 @@ TEST_F(NavGeometry, TakesStaticColliders)
     auto& registry = m_scene.registry();
 
     // Placed and scaled as physics does it.
-    const entt::entity parent = make("Parent", {.position = {10, 0, 0}, .scale = {2, 2, 2}});
-    const entt::entity box = make("Box", {.position = {1, 0, 0}}, parent);
+    const entt::entity parent = make("Parent", {.position = {10, 0, 0}, .rotation = {}, .scale = {2, 2, 2}});
+    const entt::entity box = make("Box", {.position = {1, 0, 0}, .rotation = {}}, parent);
     registry.emplace<Collider>(box, Collider{.center = {0, 1, 0}, .size = {1, 2, 3}});
     const std::vector<NavPiece> boxes = piecesOf(box);
     ASSERT_EQ(boxes.size(), 1U);
@@ -137,7 +137,7 @@ TEST_F(NavGeometry, TakesStaticColliders)
     };
     for (const float mirror : {1.0F, -1.0F})
     {
-        const entt::entity mesh = make("Mesh", {.scale = {mirror, 1, 1}});
+        const entt::entity mesh = make("Mesh", {.position = {}, .rotation = {}, .scale = {mirror, 1, 1}});
         registry.emplace<Collider>(mesh, Collider{.shape = ColliderShape::Mesh});
         const std::vector<NavPiece> meshes = piecesOf(mesh);
         ASSERT_EQ(meshes.size(), 1U);
@@ -181,7 +181,7 @@ TEST_F(NavGeometry, TakesStaticColliders)
     registry.get<Collider>(box).size.x = 1.5F;
     const std::uint64_t resized = navFingerprint(m_scene, box, m_source);
     EXPECT_NE(before, resized);
-    m_transforms.setLocal(box, {.position = {2, 0, 0}});
+    m_transforms.setLocal(box, {.position = {2, 0, 0}, .rotation = {}});
     m_transforms.update();
     EXPECT_NE(resized, navFingerprint(m_scene, box, m_source));
 }
@@ -212,19 +212,25 @@ TEST_F(NavGeometry2D, LaysTheLevelFlat)
                             {.width = 10.0F, .height = 1.0F});
     EXPECT_NEAR(turned[0].bounds.extents.z, 5.0F, 1e-3F);
 
-    const auto circle = add({.position = {-5, 6, 0}}, {.shape = ColliderShape2D::Circle, .radius = 1.0F});
+    const auto circle =
+        add({.position = {-5, 6, 0}, .rotation = {}}, {.shape = ColliderShape2D::Circle, .radius = 1.0F});
     EXPECT_NEAR(circle[0].bounds.extents.x, 1.0F, 0.03F);
-    const auto capsule =
-        add({.position = {0, 6, 0}}, {.shape = ColliderShape2D::Capsule, .height = 4.0F, .radius = 0.5F});
+    const auto capsule = add({.position = {0, 6, 0}, .rotation = {}},
+                             {.shape = ColliderShape2D::Capsule, .height = 4.0F, .radius = 0.5F});
     EXPECT_NEAR(capsule[0].bounds.extents.z, 2.0F, 0.03F);
-    EXPECT_EQ(add({.position = {5, 6, 0}}, {.shape = ColliderShape2D::Polygon, .points = {0, 0, 1, 0, 0, 1}}).size(),
-              1U);
-    EXPECT_EQ(add({.position = {-9, 8, 0}}, {.shape = ColliderShape2D::Chain, .points = {0, 0, 1, 0, 1, 1}}).size(), 2U)
+    EXPECT_EQ(
+        add({.position = {5, 6, 0}, .rotation = {}}, {.shape = ColliderShape2D::Polygon, .points = {0, 0, 1, 0, 0, 1}})
+            .size(),
+        1U);
+    EXPECT_EQ(
+        add({.position = {-9, 8, 0}, .rotation = {}}, {.shape = ColliderShape2D::Chain, .points = {0, 0, 1, 0, 1, 1}})
+            .size(),
+        2U)
         << "a wall per segment";
 
     // An L of tiles: two rectangles. Rows go down from the entity.
     m_tiles = Physics2D::TileGrid{.width = 3, .height = 3, .cellSize = 1.0F, .solid = {1, 0, 0, 1, 0, 0, 1, 1, 1}};
-    const auto tiles = add({.position = {4, 12, 0}}, {.shape = ColliderShape2D::Tilemap});
+    const auto tiles = add({.position = {4, 12, 0}, .rotation = {}}, {.shape = ColliderShape2D::Tilemap});
     ASSERT_EQ(tiles.size(), 2U);
     EXPECT_NEAR(tiles[0].bounds.center.x, 4.5F, 1e-3F);
     EXPECT_NEAR(tiles[0].bounds.center.z, 10.5F, 1e-3F);

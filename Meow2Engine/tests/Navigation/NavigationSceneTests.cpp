@@ -60,7 +60,7 @@ protected:
     entt::entity make(std::string_view name, const Vec3& position = {}, entt::entity parent = entt::null)
     {
         const entt::entity entity = m_scene.create(name);
-        m_transforms.add(entity, {.position = position}, parent);
+        m_transforms.add(entity, {.position = position, .rotation = {}}, parent);
         return entity;
     }
 
@@ -228,7 +228,7 @@ TEST_F(NavigationSceneTest, AgentsWalk)
     const entt::entity leader = make("Leader", {-5, 0, 8});
     m_scene.registry().get<NavAgent>(walker).target = leader;
     ASSERT_TRUE(runUntil(10.0F, [&] { return m_navigation->status(walker) == NavMoveStatus::Arrived; }));
-    m_transforms.setLocal(leader, {.position = {5, 0, 8}});
+    m_transforms.setLocal(leader, {.position = {5, 0, 8}, .rotation = {}});
     ASSERT_TRUE(runUntil(10.0F, [&] { return flat(at(walker), {5, 0, 8}) < 0.3F; }));
     EXPECT_TRUE(m_navigation->errors().empty());
 }
@@ -391,7 +391,7 @@ TEST_F(NavigationSceneTest, FollowsTheLevel)
     const std::size_t corners = m_navigation->pathOf(walker).size();
     EXPECT_GE(corners, 3U);
     // The wall goes: the way becomes straight, while walking.
-    m_transforms.setLocal(wall, {.position = {0, -50, 0}});
+    m_transforms.setLocal(wall, {.position = {0, -50, 0}, .rotation = {}});
     ASSERT_TRUE(runUntil(6.0F, [&] { return m_navigation->status(walker) == NavMoveStatus::Arrived; }))
         << "straight over, not the 13 s around";
     EXPECT_LT(flat(at(walker), {-10, 0, 5}), 0.3F);
@@ -408,7 +408,7 @@ TEST_F(NavigationSceneTest, FollowsTheLevel)
              [&]
              {
                  x -= 0.1F;
-                 m_transforms.setLocal(crate, {.position = {x, 0.5F, 5}});
+                 m_transforms.setLocal(crate, {.position = {x, 0.5F, 5}, .rotation = {}});
                  return false;
              });
     EXPECT_TRUE(m_navigation->nearestPoint({5, 0, 5}, 0.3F));
@@ -430,7 +430,7 @@ TEST_F(NavigationSceneTest, UsesTheBakedMesh)
     EXPECT_EQ(m_navigation->bakeState(), NavBakeState::Current);
     EXPECT_TRUE(m_navigation->findPath({-10, 0, -5}, {-10, 0, 5}));
 
-    m_transforms.setLocal(wall, {.position = {0, -50, 0}});
+    m_transforms.setLocal(wall, {.position = {0, -50, 0}, .rotation = {}});
     EXPECT_GT(m_navigation->refresh(true), 0U);
     EXPECT_EQ(m_navigation->bakeState(), NavBakeState::Outdated);
     ASSERT_TRUE(m_navigation->build());
