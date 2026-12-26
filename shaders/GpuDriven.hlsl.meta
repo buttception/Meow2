@@ -35,6 +35,19 @@ stage = "pixel"
 name = "vsBlend"
 stage = "vertex"
 
+# Glass and liquids (GpuSceneGlass.cpp): in forward shading vsBlend and psGlass, over deferred lighting the other two.
+[[entry]]
+name = "vsGlass"
+stage = "vertex"
+
+[[entry]]
+name = "psGlass"
+stage = "pixel"
+
+[[entry]]
+name = "psGlassMotion"
+stage = "pixel"
+
 # The meshlet path, on GPUs with mesh shaders: clusters culled by the task shader, drawn by the mesh shader.
 [[entry]]
 name = "asMain"

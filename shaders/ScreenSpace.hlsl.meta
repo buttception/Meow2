@@ -27,3 +27,8 @@ stage = "compute"
 [[entry]]
 name = "csKeepPicture"
 stage = "compute"
+
+# The picture glass shows behind it (GpuSceneGlass.cpp).
+[[entry]]
+name = "csPictureBehind"
+stage = "compute"

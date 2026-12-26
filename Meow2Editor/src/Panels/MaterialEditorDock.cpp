@@ -58,7 +58,13 @@ constexpr std::array<const char*, static_cast<std::size_t>(Assets::MaterialParam
     "Specular texture",
     "Specular colour",
     "Specular colour texture",
-    "Index of refraction"};
+    "Index of refraction",
+    "Transmission",
+    "Transmission texture",
+    "Thickness",
+    "Thickness texture",
+    "Tint inside",
+    "Tint distance"};
 
 /// @brief What a value does, where its name doesn't say it; empty for the others.
 QString tipOf(Assets::MaterialParam param)
@@ -75,8 +81,48 @@ QString tipOf(Assets::MaterialParam param)
             return u"Tints reflections seen face on; metals ignore it"_s;
         case Assets::MaterialParam::Ior:
             return u"How much it bends light, so how much it reflects: water 1.33, most things 1.5, diamond 2.4"_s;
+        case Assets::MaterialParam::Transmission:
+            return u"How much light passes through, as in glass and water; roughness makes it frosted"_s;
+        case Assets::MaterialParam::Thickness:
+            return u"How much glass there is behind the surface: bends and tints what's seen; 0 for a thin sheet"_s;
+        case Assets::MaterialParam::AttenuationColor:
+            return u"What white light becomes after the tint distance inside"_s;
+        case Assets::MaterialParam::AttenuationDistance:
+            return u"How far light goes inside before it has the tint; 0 keeps it clear"_s;
         default:
             return {};
+    }
+}
+
+/// @brief The heading a value starts a section with; null for the others.
+const char* headingAt(Assets::MaterialParam param)
+{
+    switch (param)
+    {
+        case Assets::MaterialParam::ClearCoat:
+            return "<b>Coatings and reflections</b>";
+        case Assets::MaterialParam::Transmission:
+            return "<b>Glass and liquids</b>";
+        default:
+            return nullptr;
+    }
+}
+
+/// @brief The largest number a value can be set to here.
+double largest(Assets::MaterialParam param)
+{
+    switch (param)
+    {
+        case Assets::MaterialParam::NormalScale:
+        case Assets::MaterialParam::ClearCoatNormalScale:
+            return 10.0;
+        case Assets::MaterialParam::Ior: // models can ask for full reflections with a very high one
+        case Assets::MaterialParam::Thickness:
+            return 1000.0;
+        case Assets::MaterialParam::AttenuationDistance:
+            return 100000.0;
+        default:
+            return 1.0;
     }
 }
 
@@ -145,6 +191,7 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
 
     auto* grid = new QGridLayout();
     grid->setColumnStretch(2, 1);
+    int line = 0;
     for (std::size_t i = 0; i < m_rows.size(); ++i)
     {
         const auto param = static_cast<Assets::MaterialParam>(i);
@@ -228,16 +275,7 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
             case Assets::MaterialValueKind::Float:
             {
                 auto* number = new QDoubleSpinBox(content);
-                const bool scale =
-                    param == Assets::MaterialParam::NormalScale || param == Assets::MaterialParam::ClearCoatNormalScale;
-                if (param == Assets::MaterialParam::Ior)
-                {
-                    number->setRange(1.0, 1000.0); // models can ask for full reflections with a very high one
-                }
-                else
-                {
-                    number->setRange(0.0, scale ? 10.0 : 1.0);
-                }
+                number->setRange(param == Assets::MaterialParam::Ior ? 1.0 : 0.0, largest(param));
                 number->setSingleStep(0.05);
                 number->setDecimals(3);
                 connect(number, &QDoubleSpinBox::editingFinished, this,
@@ -286,12 +324,11 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                 break;
             }
         }
-        const bool coating = param >= Assets::MaterialParam::ClearCoat;
-        if (param == Assets::MaterialParam::ClearCoat)
+        if (const char* heading = headingAt(param); heading != nullptr)
         {
-            grid->addWidget(new QLabel(u"<b>Coatings and reflections</b>"_s, content), static_cast<int>(i), 0, 1, 3);
+            grid->addWidget(new QLabel(QString::fromLatin1(heading), content), line, 0, 1, 3);
+            ++line;
         }
-        const int line = static_cast<int>(i) + (coating ? 1 : 0); // under the heading
         grid->addWidget(row.overrideBox, line, 0);
         grid->addWidget(row.label, line, 1);
         if (row.extra != nullptr)
@@ -305,6 +342,7 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
         {
             grid->addWidget(row.editor, line, 2);
         }
+        ++line;
     }
     layout->addLayout(grid);
     layout->addStretch(1);

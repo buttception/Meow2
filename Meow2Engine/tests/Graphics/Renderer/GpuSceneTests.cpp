@@ -194,7 +194,10 @@ protected:
         frame.viewProjection = matrices.viewProjection;
         frame.cameraPosition = {m_cameraPosition.x, m_cameraPosition.y, m_cameraPosition.z, 1.0F};
         const auto c_side = static_cast<float>(m_size);
-        frame.viewport = {c_side, c_side, 1.0F / c_side, 1.0F / c_side}; // the light tiles cover it
+        if (m_withViewport)
+        {
+            frame.viewport = {c_side, c_side, 1.0F / c_side, 1.0F / c_side}; // the light tiles cover it
+        }
         frame.jitter = {m_jitter.x, m_jitter.y, 0.0F, 0.0F};
         if (m_sky)
         {
@@ -295,7 +298,8 @@ protected:
     }
 
     /// @brief The G-buffer's motion vector in the middle of the last deferred frame.
-    [[nodiscard]] Math::Vec2 motionAtCentre()
+    /// @param left The state the frame left it in: glass is drawn into it last.
+    [[nodiscard]] Math::Vec2 motionAtCentre(Rhi::ResourceState left = Rhi::ResourceState::ShaderRead)
     {
         Rhi::IRhiDevice& device = m_render->device();
         const Rhi::TextureHandle motion = m_scene->gBuffer()[4];
@@ -305,9 +309,9 @@ protected:
         EXPECT_TRUE(device.beginFrame());
         Result<Rhi::IRhiCommandList*> list = device.commandList(0);
         EXPECT_TRUE(list);
-        (*list)->barrier(motion, Rhi::ResourceState::ShaderRead, Rhi::ResourceState::CopySource);
+        (*list)->barrier(motion, left, Rhi::ResourceState::CopySource);
         (*list)->copyTextureToBuffer(motion, *readback);
-        (*list)->barrier(motion, Rhi::ResourceState::CopySource, Rhi::ResourceState::ShaderRead);
+        (*list)->barrier(motion, Rhi::ResourceState::CopySource, left);
         (*list)->barrier(*readback, Rhi::ResourceState::CopyTarget, Rhi::ResourceState::HostRead);
         EXPECT_TRUE(device.endFrame(std::vector<Rhi::IRhiCommandList*>{*list}));
         device.waitIdle();
@@ -340,6 +344,7 @@ protected:
     bool m_withDeferred = false; ///< Give the scene the deferred path (shaders/Deferred.hlsl).
     std::array<std::uint32_t, MEOW2_TASK_COUNT_SIZE> m_lastMeshletCounts{}; ///< From the last meshlet-path frame.
     Math::Vec2 m_jitter{};                                                  ///< FrameConstants::jitter, in clip space.
+    bool m_withViewport = true;                 ///< Whether the frame says how big it is; small previews don't.
     std::uint32_t m_debugView = 0;              ///< FrameConstants::debugView, for the DEBUG_VIEW = 1 pipelines.
     std::optional<Math::Frustum> m_cullFrustum; ///< Culls with this instead of the camera's (frozen culling).
     Math::Vec3 m_cameraPosition{};              ///< Where the camera is.
@@ -1639,6 +1644,340 @@ TEST_F(GpuSceneTest, SpecularChangesReflections)
         metal.specular = 0.0F;
         metal.ior = 2.0F;
         EXPECT_NEAR(brightness(middleOf(metal)), before, 3) << "metals reflect their own colour";
+    }
+}
+
+namespace
+{
+/// @brief A scene to look through glass at: a glowing wall behind, which nothing but its own light shows.
+class GlassTest : public GpuSceneTest
+{
+protected:
+    void SetUp() override
+    {
+        GpuSceneTest::SetUp();
+        m_withDeferred = true;
+        makeScene(16);
+        m_scene->setLighting(
+            {.sunIntensity = 0.0F, .skyColor = {0.0F, 0.0F, 0.0F, 1.0F}, .groundColor = {0.0F, 0.0F, 0.0F, 1.0F}});
+        const Result<std::uint32_t> quad = m_scene->addMesh(makeQuad());
+        ASSERT_TRUE(quad);
+        m_quad = *quad;
+        m_grey = glowing({0.4F, 0.4F, 0.4F, 1.0F});
+        m_red = glowing({0.8F, 0.0F, 0.0F, 1.0F});
+    }
+
+    /// @brief A black material that glows.
+    std::uint32_t glowing(const Math::Color& light)
+    {
+        return m_scene
+            ->addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .emissiveFactor = light})
+            .value_or(0);
+    }
+
+    /// @brief Clear, smooth glass to change.
+    static MaterialDesc clearGlass()
+    {
+        return {.metallic = 0.0F, .roughness = 0.0F, .transmission = 1.0F};
+    }
+
+    /// @brief The wall: 6 m ahead, big enough to fill the picture from `left` on.
+    [[nodiscard]] InstanceDesc wall(float left = -8.0F) const
+    {
+        Math::Transform transform = at({left + 8.0F, 0.0F, 6.0F});
+        transform.scale = {8.0F, 8.0F, 1.0F};
+        return instanceOf(transform, m_quad, m_grey);
+    }
+
+    /// @brief A pane 3 m ahead that fills the picture, turned by an angle around Y.
+    [[nodiscard]] InstanceDesc pane(const MaterialDesc& desc, float angle = 0.0F)
+    {
+        Math::Transform transform = at({0.0F, 0.0F, 3.0F});
+        transform.scale = {6.0F, 6.0F, 1.0F};
+        transform.rotation = Math::fromAxisAngle(Math::c_up, angle);
+        return instanceOf(transform, m_quad, m_scene->addMaterial(desc).value_or(0));
+    }
+
+    /// @brief Draws instances and gives the middle pixel.
+    std::array<std::uint8_t, 4> draw(const std::vector<InstanceDesc>& instances)
+    {
+        m_scene->setInstances(instances);
+        Math::Frustum frustum{};
+        (void)runFrame(frustum);
+        return pixelAt(c_size / 2, c_size / 2);
+    }
+
+    /// @brief How many passes of a name the last frame had.
+    [[nodiscard]] std::ptrdiff_t passes(std::string_view name) const
+    {
+        return std::ranges::count(m_lastPasses, name, &std::pair<std::string, bool>::first);
+    }
+
+    std::uint32_t m_quad = 0; ///< makeQuad().
+    std::uint32_t m_grey = 0; ///< The wall's material.
+    std::uint32_t m_red = 0;  ///< A red one.
+};
+} // namespace
+
+// #335, T3: glass shows what's behind it, tinted by its colour; without transmission it hides it.
+TEST_F(GlassTest, ShowsWhatIsBehind)
+{
+    for (const bool deferred : {false, true})
+    {
+        SCOPED_TRACE(deferred ? "deferred" : "forward");
+        m_scene->setDeferred(deferred);
+        const int bare = brightness(draw({wall()}));
+        ASSERT_GT(bare, 100);
+        MaterialDesc desc = clearGlass();
+        const std::array<std::uint8_t, 4> clear = draw({wall(), pane(desc)});
+        EXPECT_LT(brightness(clear), bare) << "it reflects a little";
+        EXPECT_GT(brightness(clear), bare - 24);
+        desc.baseColorFactor = {1.0F, 0.1F, 0.1F, 1.0F};
+        const std::array<std::uint8_t, 4> tinted = draw({wall(), pane(desc)});
+        EXPECT_NEAR(tinted[0], clear[0], 3);
+        EXPECT_LT(tinted[1], clear[1] / 2) << "a red pane";
+        desc.transmission = 0.0F;
+        EXPECT_LT(brightness(draw({wall(), pane(desc)})), 3) << "a solid one";
+    }
+}
+
+// Whoever draws a small view may leave the frame's size out: glass still shows what's behind it, not the corner.
+TEST_F(GlassTest, NeedsNoViewportSize)
+{
+    m_withViewport = false;
+    const InstanceDesc right = wall(-0.5F); // the left edge of the picture stays empty
+    const int bare = brightness(draw({right}));
+    ASSERT_GT(bare, 100);
+    EXPECT_GT(brightness(draw({right, pane(clearGlass())})), bare - 24);
+}
+
+// Alpha counts only where the material asks for blending: half there, the pane tints half as much.
+TEST_F(GlassTest, BlendsByAlpha)
+{
+    MaterialDesc desc = clearGlass();
+    desc.baseColorFactor = {1.0F, 0.0F, 0.0F, 0.5F};
+    const std::array<std::uint8_t, 4> whole = draw({wall(), pane(desc)});
+    EXPECT_LT(whole[1], 3) << "alpha means nothing";
+    desc.blend = true;
+    const std::array<std::uint8_t, 4> half = draw({wall(), pane(desc)});
+    EXPECT_GT(half[1], 40) << "half of the wall's green";
+    EXPECT_LT(half[1], half[0] - 20);
+}
+
+// #335, T4: rough glass blurs what's behind it.
+TEST_F(GlassTest, FrostedGlassBlurs)
+{
+    // The wall's edge goes down the middle: how many pixels of the middle row are neither dark nor bright?
+    const auto softness = [&](const MaterialDesc& desc)
+    {
+        (void)draw({wall(0.0F), pane(desc)});
+        const int bright = brightness(pixelAt(c_size - 1, c_size / 2));
+        int soft = 0;
+        for (std::uint32_t x = 0; x < c_size; ++x)
+        {
+            const int value = brightness(pixelAt(x, c_size / 2));
+            soft += value > bright / 8 && value < bright * 7 / 8 ? 1 : 0;
+        }
+        return soft;
+    };
+    MaterialDesc desc = clearGlass();
+    const int clear = softness(desc);
+    desc.roughness = 0.3F;
+    const int frosted = softness(desc);
+    desc.roughness = 0.6F;
+    const int rough = softness(desc);
+    EXPECT_LE(clear, 1);
+    EXPECT_GT(frosted, 2);
+    EXPECT_GT(rough, frosted + 3);
+}
+
+// #335, T5: thick glass bends what's behind it by its index of refraction, and its colour deepens with its thickness.
+TEST_F(GlassTest, ThickGlassBendsAndColours)
+{
+    // Where the wall's edge is seen through a pane at an angle.
+    const auto edge = [&](const MaterialDesc& desc)
+    {
+        (void)draw({wall(0.0F), pane(desc, 0.6F)});
+        std::uint32_t x = 0;
+        while (x < c_size && brightness(pixelAt(x, c_size / 2)) < 60)
+        {
+            ++x;
+        }
+        return static_cast<int>(x);
+    };
+    MaterialDesc desc = clearGlass();
+    const int thin = edge(desc);
+    EXPECT_NEAR(thin, static_cast<int>(c_size) / 2, 1) << "a thin sheet bends nothing";
+    desc.thickness = 0.4F; // × the pane's average scale
+    const int bent = edge(desc);
+    EXPECT_GT(std::abs(bent - thin), 1);
+    desc.ior = 2.0F;
+    EXPECT_GT(std::abs(edge(desc) - thin), std::abs(bent - thin)) << "bends light more";
+    desc.ior = 1.0F;
+    EXPECT_NEAR(edge(desc), thin, 1) << "like air";
+
+    desc = clearGlass();
+    desc.attenuationColor = {0.2F, 1.0F, 0.2F, 1.0F};
+    desc.attenuationDistance = 1.0F;
+    const std::array<std::uint8_t, 4> none = draw({wall(), pane(desc)});
+    EXPECT_NEAR(none[0], none[1], 1) << "no thickness, no inside to colour";
+    desc.thickness = 0.1F;
+    const std::array<std::uint8_t, 4> some = draw({wall(), pane(desc)});
+    desc.thickness = 0.3F;
+    const std::array<std::uint8_t, 4> more = draw({wall(), pane(desc)});
+    EXPECT_LT(some[0], none[0] - 15);
+    EXPECT_LT(more[0], some[0] - 15);
+    EXPECT_NEAR(more[1], none[1], 3) << "green passes";
+}
+
+// #335, T8: something before the glass isn't drawn into it a second time.
+TEST_F(GlassTest, DoesNotBendInWhatIsInFront)
+{
+    Math::Transform before = at({0.0F, 0.0F, 1.5F});
+    before.scale = {0.15F, 0.4F, 1.0F};
+    const InstanceDesc post = instanceOf(before, m_quad, m_red);
+    const auto redPixels = [&]
+    {
+        int count = 0;
+        for (std::uint32_t y = 0; y < c_size; ++y)
+        {
+            for (std::uint32_t x = 0; x < c_size; ++x)
+            {
+                const std::array<std::uint8_t, 4> pixel = pixelAt(x, y);
+                count += pixel[0] > pixel[1] + 40 ? 1 : 0;
+            }
+        }
+        return count;
+    };
+    (void)draw({wall(), post});
+    const int alone = redPixels();
+    ASSERT_GT(alone, 50);
+    MaterialDesc desc = clearGlass();
+    desc.thickness = 0.4F;
+    (void)draw({wall(), pane(desc, 0.6F), post});
+    EXPECT_EQ(redPixels(), alone);
+}
+
+// #335, T7: only a frame that shows glass copies the picture for it.
+TEST_F(GlassTest, PlainScenesKeepNoPicture)
+{
+    (void)draw({wall()});
+    EXPECT_EQ(passes("Picture behind glass"), 0);
+    EXPECT_EQ(passes("Blended"), 0);
+    InstanceDesc behind = pane(clearGlass());
+    behind.world = Math::toMat4(at({0.0F, 0.0F, -5.0F}));
+    (void)draw({wall(), behind});
+    EXPECT_EQ(passes("Picture behind glass"), 0) << "behind the camera";
+    (void)draw({wall(), pane(clearGlass())});
+    EXPECT_EQ(passes("Picture behind glass"), 1);
+    EXPECT_EQ(passes("Blended behind glass"), 0);
+    (void)draw({wall(), pane(clearGlass()), pane(clearGlass())});
+    EXPECT_EQ(passes("Picture behind glass"), 1) << "one for all";
+}
+
+// Smoke behind the glass is in the picture; smoke before it is drawn over it.
+TEST_F(GlassTest, BlendedSurfacesOnBothSides)
+{
+    const Result<std::uint32_t> smoke = m_scene->addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 0.5F},
+                                                              .metallic = 0.0F,
+                                                              .emissiveFactor = {0.0F, 0.6F, 0.0F, 1.0F},
+                                                              .blend = true});
+    ASSERT_TRUE(smoke);
+    const auto smokeAt = [&](float z)
+    {
+        Math::Transform transform = at({0.0F, 0.0F, z});
+        transform.scale = {6.0F, 6.0F, 1.0F};
+        return instanceOf(transform, m_quad, *smoke);
+    };
+    const std::array<std::uint8_t, 4> clear = draw({wall(), pane(clearGlass())});
+    const std::array<std::uint8_t, 4> behind = draw({wall(), pane(clearGlass()), smokeAt(4.5F)});
+    EXPECT_EQ(passes("Blended behind glass"), 1);
+    const std::array<std::uint8_t, 4> before = draw({wall(), pane(clearGlass()), smokeAt(2.0F)});
+    EXPECT_EQ(passes("Blended behind glass"), 0);
+    for (const std::array<std::uint8_t, 4>& seen : {behind, before})
+    {
+        EXPECT_LT(seen[0], clear[0] - 20) << "half hidden";
+        EXPECT_GT(seen[1], seen[0] + 20) << "and green";
+    }
+}
+
+// Temporal anti-aliasing follows glass by its own motion, not by that of what's behind it.
+TEST_F(GlassTest, WritesItsMotion)
+{
+    m_scene->setDeferred(true);
+    (void)draw({wall(), pane(clearGlass())});
+    (void)draw({wall(), pane(clearGlass())});
+    const Math::Vec2 still = motionAtCentre(Rhi::ResourceState::ColorTarget);
+    EXPECT_NEAR(still.x, 0.0F, 1e-3F);
+    // Moved in place, so its last transform is known.
+    InstanceDesc moved = pane(clearGlass());
+    Math::Transform transform = at({0.3F, 0.0F, 3.0F});
+    transform.scale = {6.0F, 6.0F, 1.0F};
+    moved.world = Math::toMat4(transform);
+    m_scene->updateInstance(1, moved);
+    Math::Frustum frustum{};
+    (void)runFrame(frustum);
+    const Math::Vec2 after = motionAtCentre(Rhi::ResourceState::ColorTarget);
+    // 0.3 m to the right at 3 m: what the projection makes of it.
+    const float expected = 0.1F / std::tan(Math::CameraLens{}.verticalFov * 0.5F);
+    EXPECT_NEAR(after.x, expected, 0.005F);
+    EXPECT_NEAR(after.y, 0.0F, 1e-3F);
+}
+
+// #335, T6: glass looks the same however the rest is drawn, mirrored or double-sided too.
+TEST_F(GlassTest, MatchesOnEveryPath)
+{
+    const Result<std::uint32_t> sphere = m_scene->addMesh(makeSphere(24, 48));
+    MaterialDesc desc = clearGlass();
+    desc.baseColorFactor = {0.6F, 0.9F, 0.7F, 1.0F};
+    desc.roughness = 0.2F;
+    desc.thickness = 0.6F;
+    desc.attenuationColor = {0.5F, 0.9F, 0.6F, 1.0F};
+    desc.attenuationDistance = 1.0F;
+    const Result<std::uint32_t> green = m_scene->addMaterial(desc);
+    desc.clearCoat = 1.0F;
+    desc.doubleSided = true;
+    const Result<std::uint32_t> coated = m_scene->addMaterial(desc);
+    const Result<std::uint32_t> paint =
+        m_scene->addMaterial({.baseColorFactor = {0.7F, 0.2F, 0.1F, 1.0F}, .metallic = 0.0F});
+    ASSERT_TRUE(sphere && green && coated && paint);
+    m_scene->setLighting({.sunDirection = {0.4F, 0.8F, -0.6F}});
+    Math::Transform mirrored = at({1.2F, 0.3F, 4.0F});
+    mirrored.scale = {-1.0F, 1.0F, 1.0F};
+    m_scene->setInstances(std::vector<InstanceDesc>{
+        wall(), instanceOf(at({-1.2F, 0.0F, 4.0F}), *sphere, *green), instanceOf(mirrored, *sphere, *coated),
+        instanceOf(at({-0.6F, 0.4F, 5.2F}), *sphere, *paint), instanceOf(at({0.4F, -1.3F, 3.6F}), *sphere, *paint)});
+    m_scene->setDeferred(false);
+    m_scene->setOcclusionCulling(OcclusionCulling::Off);
+    Math::Frustum frustum{};
+    (void)runFrame(frustum);
+    const std::vector<std::uint8_t> reference = image();
+    for (const bool deferred : {false, true})
+    {
+        for (const bool meshlets : {false, true})
+        {
+            if (meshlets && !m_scene->meshletsAvailable())
+            {
+                continue;
+            }
+            for (const OcclusionCulling culling : {OcclusionCulling::Off, OcclusionCulling::On})
+            {
+                SCOPED_TRACE(std::format("deferred {}, meshlets {}, occlusion culling {}", deferred, meshlets,
+                                         culling == OcclusionCulling::On));
+                m_scene->setDeferred(deferred);
+                m_scene->setMeshlets(meshlets);
+                m_scene->setOcclusionCulling(culling);
+                (void)runFrame(frustum);
+                (void)runFrame(frustum); // the second has a depth pyramid to test against
+                const std::vector<std::uint8_t> drawn = image();
+                std::size_t different = 0;
+                for (std::size_t i = 0; i < drawn.size(); ++i)
+                {
+                    different += std::abs(int{drawn[i]} - int{reference[i]}) > 8 ? 1U : 0U;
+                }
+                EXPECT_LT(different, drawn.size() / 200);
+            }
+        }
     }
 }
 

@@ -96,6 +96,12 @@ struct ImportedMaterial
     Math::Color specularColor{1.0F, 1.0F, 1.0F, 1.0F};   ///< Linear RGB.
     ImportedTexture specularColorTexture{};              ///< sRGB colour.
     float ior = 1.5F;                                    ///< KHR_materials_ior: 1 or more.
+    float transmission = 0.0F;                           ///< KHR_materials_transmission: 0..1.
+    ImportedTexture transmissionTexture{};               ///< Linear: how much light passes, in R.
+    float thickness = 0.0F;             ///< KHR_materials_volume: in the mesh's units; 0: a thin sheet.
+    ImportedTexture thicknessTexture{}; ///< Linear: the thickness in G.
+    Math::Color attenuationColor{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear RGB: white light after attenuationDistance.
+    float attenuationDistance = 0.0F;                     ///< In the world's units; 0: as clear as air.
 };
 
 /// @brief The joints that move a vertex, and how much each does. Plain data.

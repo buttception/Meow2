@@ -432,6 +432,54 @@ TEST_F(MaterialEditor, EditsCoatings)
         m_commands.execute(u"material.set", {{u"material"_s, id}, {u"param"_s, u"clearCoat"_s}, {u"value"_s, 1.5}}));
 }
 
+// #335, T9: likewise glass and liquids.
+TEST_F(MaterialEditor, EditsGlass)
+{
+    const QString id = ok(u"material.create", {{u"path"_s, u"Assets/Glass.m2material"_s}}).value(u"id").toString();
+    Meow2::Editor::MaterialEditorDock editor{m_commands, u"Assets/Glass.m2material"_s,
+                                             [this] { return m_assetCommands.revision(); }, m_log};
+    const auto numberOf = [&editor](MaterialParam param)
+    {
+        return static_cast<QDoubleSpinBox&>(editor.editorOf(param)).value();
+    };
+    EXPECT_DOUBLE_EQ(numberOf(MaterialParam::Transmission), 0.0);
+    editor.setValue(MaterialParam::Metallic, 0.0);
+    editor.setValue(MaterialParam::Roughness, 0.0);
+    const auto preview = [&]
+    {
+        return ok(u"material.preview", {{u"material"_s, id}, {u"size"_s, 64}});
+    };
+    QJsonObject before = preview();
+    const std::array<std::pair<MaterialParam, QJsonValue>, 5> edits{
+        {{MaterialParam::Transmission, 1.0},
+         {MaterialParam::Thickness, 20.0},
+         {MaterialParam::AttenuationColor, QJsonArray{0.1, 0.9, 0.3, 1.0}},
+         {MaterialParam::AttenuationDistance, 10.0},
+         {MaterialParam::Roughness, 1.0}}};
+    for (const auto& [param, value] : edits)
+    {
+        const QString name = QString::fromUtf8(Meow2::Assets::materialParams()[static_cast<std::size_t>(param)].name);
+        editor.setValue(param, value);
+        EXPECT_FALSE(ok(u"material.get", {{u"material"_s, id}}).value(u"values").toObject().value(name).isUndefined());
+        if (param != MaterialParam::AttenuationColor) // which needs a distance to do anything
+        {
+            EXPECT_NE(preview(), before) << name.toStdString() << " shows in the preview";
+        }
+        before = preview();
+    }
+    EXPECT_DOUBLE_EQ(numberOf(MaterialParam::Thickness), 20.0);
+    EXPECT_DOUBLE_EQ(numberOf(MaterialParam::AttenuationDistance), 10.0);
+    ok(u"edit.undo");
+    ok(u"edit.undo");
+    editor.refresh();
+    EXPECT_DOUBLE_EQ(numberOf(MaterialParam::AttenuationDistance), 0.0);
+
+    EXPECT_FALSE(
+        m_commands.execute(u"material.set", {{u"material"_s, id}, {u"param"_s, u"transmission"_s}, {u"value"_s, 1.5}}));
+    EXPECT_FALSE(
+        m_commands.execute(u"material.set", {{u"material"_s, id}, {u"param"_s, u"thickness"_s}, {u"value"_s, -1.0}}));
+}
+
 // T10: the window makes materials and instances in the project, and opens a window per asset, once.
 TEST_F(AssetsDockMaterials, CreateMaterialAndInstance)
 {

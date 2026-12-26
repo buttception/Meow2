@@ -3,7 +3,7 @@
 Materials you make in the editor, as in Unreal: **material files** (`.m2material`) with the renderer's PBR values and textures, **material instances** that change a few values of a parent, **per-slot material overrides** on entities, and **texture import settings**. The editor opens a window per asset: a material editor with a preview sphere, and a texture viewer.
 
 - Code: `Meow2Engine/include/Meow2/Assets/Material/MaterialFile.h`, `Assets/Texture/TextureSettings.h`, `Graphics/Renderer/MaterialLibrary.h`; editor: `Meow2Editor/src/Editing/AssetCommands.*`, `Editing/MaterialPreview.*`, `Panels/MaterialEditorDock.*`, `Panels/TextureViewerDock.*`.
-- Status: ✅ (#246, pulled forward from M14 at the owner's request; coatings in #331). A node graph that generates shaders could come later on top of these files.
+- Status: ✅ (#246, pulled forward from M14 at the owner's request; coatings in #331, glass in #335). A node graph that generates shaders could come later on top of these files.
 
 ## Material files
 
@@ -58,6 +58,22 @@ Values for car paint, varnish, cloth and unusual reflections, from glTF's `KHR_m
 - Files saved before these values existed read as before; the file version is still 1. An *older* build refuses a file that has them, naming the first one.
 
 How they're shaded is in [Rendering → Coatings](Rendering.md#coatings-clear-coat-sheen-and-reflection-strength).
+
+## Glass and liquids
+
+Values for what light passes through (glTF's `KHR_materials_transmission` and `KHR_materials_volume`). Models bring them in, and they're edited like every other value.
+
+| Value | Default | Meaning |
+|---|---|---|
+| `transmission`, `transmissionTexture` (R) | 0 | How much light passes through instead of scattering back: 1 for glass and water. Above 0 the surface shows what's behind it. |
+| `thickness`, `thicknessTexture` (G) | 0 | How much of it there is behind the surface, in the mesh's units (scaled with the entity). It bends what's seen through it; 0 is a thin sheet, like a window pane, which bends nothing. |
+| `attenuationColor`, `attenuationDistance` | white, 0 | What's left of white light after that distance inside, in metres: thick parts get darker and more coloured. A distance of 0 keeps it clear. |
+
+- **`roughness` frosts it**, `ior` says how much it bends (water 1.33, glass 1.5, diamond 2.4), and `baseColor` tints everything seen through it. Use a `metallic` of 0: metal lets nothing through.
+- **Leave `alpha` opaque.** Blending makes a surface *absent* in part, reflections included, like smoke or gauze; glass is all there and still shows its highlights.
+- Window glass: `transmission = 1`, `roughness = 0`. A bottle: add `thickness` and a green `attenuationColor`. Bathroom glass: `roughness = 0.4`.
+
+How it's drawn, and what it can't show, is in [Rendering → Glass and liquids](Rendering.md#glass-and-liquids).
 
 ## Material instances
 
@@ -125,7 +141,7 @@ materials = ["", "01a21e3c-0bd2-8000-81a2-3d9b6f02c5e4"]   # slot 0 keeps its ow
 - **Assets dock:** materials and textures are listed with their icons. Double-click opens the asset's window; right-click offers *Create material*, *Create material instance* (on a material) and *Open*. New files go in the clicked folder, or `Assets/`.
 - **Asset windows:** one per asset, floating at first; drag one onto any dock area to make it a tab. Opening an asset that's open brings its window forward (`EditorMainWindow::openAssetEditor()`, the `asset.open` command).
 - **Material editor:** a preview sphere and a row per value: colour swatches (a colour picker; emissive has a brightness), numbers, texture drop-downs of the project's textures, alpha mode, double-sided, and under a heading the coatings and reflections. An instance's rows have an **Override** box: off, the value comes from the parent (greyed); ticking keeps the current value as the instance's own, unticking takes the parent's again. Every edit is saved at once and can be undone.
-  - The preview (`renderMaterialPreview()`) is drawn on the CPU: one sun, a soft sky, GGX highlights, the normal map, occlusion, emissive, a clear coat (without its normal map) and a sheen, alpha over a checkerboard, a filmic curve. It has no shadows or image-based reflections, so a smooth metal looks darker than in the scene.
+  - The preview (`renderMaterialPreview()`) is drawn on the CPU: one sun, a soft sky, GGX highlights, the normal map, occlusion, emissive, a clear coat (without its normal map) a sheen and glass, alpha over a checkerboard, a filmic curve. It has no shadows or image-based reflections, so a smooth metal looks darker than in the scene.
 - **Texture viewer:** the picture with R, G, B, A buttons (one channel alone shows as grey), a mip drop-down, zoom (Ctrl + wheel, 1/16× to 32×, texels as squares past 1×) and drag to pan; its size, GPU format and memory; and its settings (kind, compression, mipmaps), which cook it again and update every material using it. The picture is the uncompressed mip chain. The viewer keeps the shown mip's pixels (read straight from the preview cook through `AssetCommands::textureMip()`, no PNG) and fetches them again only when the mip or the texture changes; the channel buttons just re-mask them (`showChannels()`), so a toggle takes about 25 ms on a 2048² texture in a Debug editor instead of about 2 s (#250). `texture.image` still gives agents PNGs.
 - **Inspector:** MeshRenderer's *materials* shows a row per material slot of the entity's mesh, named after the model's material, each a drop-down of the project's materials.
 
@@ -163,6 +179,7 @@ Materials and textures are named by their asset ID or their path in the project.
 | `Assets.MaterialFile.RoundTrip` | Every value survives writing and reading; the text is the same twice. |
 | `Assets.MaterialFile.InstanceOverrides` | An instance changes only what it overrides; the parent's edits and the defaults show through, two levels deep. |
 | `Assets.MaterialFile.BadFiles` | Broken files, wrong types, out-of-range values, unknown keys, a loop and a missing parent are refused with a message. |
+| `Assets.MaterialFile.GlassRoundTrip` | So do glass values. |
 | `Assets.MaterialFile.CoatingsRoundTrip` | Coatings survive a round trip, out-of-range ones are refused, and an instance overrides the last value alone. |
 | `Assets.TextureSettingsTest.MetaRoundTrip` | Settings in a `.meta` keep its ID and other keys; bad values are refused. |
 | `Assets.TextureSettingsTest.CookFollowsSettings` | Colour is sRGB RGBA8, data linear, mipmaps off keeps one level, a compressed normal map is BC5. |
@@ -173,6 +190,7 @@ Materials and textures are named by their asset ID or their path in the project.
 | `Editor.TextureViewer.ChannelsDontRefetch` | Channel buttons and zoom fetch nothing; a different mip or a settings change fetches once; without the direct reader the viewer still works through `texture.image`. |
 | `Editor.TextureChannels.MasksChannels` | All channels share the picture, none is nothing, one is opaque grey, some keep their colours and show alpha only when chosen; other formats are converted. |
 | `Editor.MaterialEditor.EditsSaveAndUndo` | Edits are saved and undoable, the preview follows, an instance inherits and overrides. |
+| `Editor.MaterialEditor.EditsGlass` | Glass is shown, edited and undone in the window, and changes the preview. |
 | `Editor.MaterialEditor.EditsCoatings` | Coatings are shown, edited and undone in the window; each changes the preview; out-of-range values are refused. |
 | `Editor.AssetsDockMaterials.CreateMaterialAndInstance` | Materials get `.meta` IDs and are listed; one window per asset. |
 | `Editor.MaterialOverrides.MaterialOverrideCommand` | `MeshRenderer.materials` set and undone through commands, described as an asset list. |

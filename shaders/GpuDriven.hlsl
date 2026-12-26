@@ -391,6 +391,29 @@ struct VertexOutput
 static const uint c_noMeshlet = 0xFFFFFFFFu;
 #endif
 
+/// Where a vertex was in clip space last frame, without that frame's shift: x, y and w.
+/// `local`: its position in the mesh; `previous0` to `previous2`: the instance's last placement.
+float3 clipBefore(FrameConstants frame, MeshDraw mesh, uint index, float4 local, float4 previous0, float4 previous1,
+                  float4 previous2)
+{
+    if (mesh.previousVertices != 0) // it bends: where this vertex was, in last frame's shape
+    {
+        local.xyz = unpackPosition(loadElement<PackedVertex>(mesh.vertexBuffer, mesh.previousVertices + index), mesh);
+    }
+    const float3 before = float3(dot(previous0, local), dot(previous1, local), dot(previous2, local));
+    return mul(float4(before - frame.previousCameraPosition.xyz, 1.0), MEOW2_ROWS(frame, previousViewProjectionRelative))
+        .xyw;
+}
+
+/// How far a pixel moved since last frame, in normalised device coordinates: where it is comes from the rasterizer,
+/// less this frame's shift; where it was from the vertices' last placement and camera (clipBefore()), which had none.
+float2 motionSince(FrameConstants frame, float2 pixel, float3 previousClip)
+{
+    const float2 now = float2(pixel.x * frame.viewport.z * 2.0 - 1.0, 1.0 - pixel.y * frame.viewport.w * 2.0) -
+                       frame.jitter.xy;
+    return now - previousClip.xy / max(previousClip.z, 1e-6);
+}
+
 /// One vertex of an instance, by its index in the mesh's vertex buffer: for every path.
 VertexOutput shadeStoredVertex(uint instanceIndex, Instance instance, MeshDraw mesh, uint index)
 {
@@ -409,16 +432,8 @@ VertexOutput shadeStoredVertex(uint instanceIndex, Instance instance, MeshDraw m
     output.position = position;
     output.worldPosition = world.xyz;
 #if GBUFFER
-    float4 localBefore = local;
-    if (mesh.previousVertices != 0) // it bends: where this vertex was, in last frame's shape
-    {
-        localBefore.xyz =
-            unpackPosition(loadElement<PackedVertex>(mesh.vertexBuffer, mesh.previousVertices + index), mesh);
-    }
-    const float3 before = float3(dot(instance.previous0, localBefore), dot(instance.previous1, localBefore),
-                                 dot(instance.previous2, localBefore));
-    output.previousClip = mul(float4(before - frame.previousCameraPosition.xyz, 1.0),
-                              MEOW2_ROWS(frame, previousViewProjectionRelative)).xyw;
+    output.previousClip =
+        clipBefore(frame, mesh, index, local, instance.previous0, instance.previous1, instance.previous2);
 #endif
 
     // Normals go through the inverse transpose (worldNormal()), so non-uniform scale doesn't tilt them.
@@ -471,6 +486,30 @@ VertexOutput vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
 VertexOutput vsBlend(uint vertexId : SV_VertexID)
 {
     return shadeVertex(g_push.instance, vertexId, 0);
+}
+
+/// A vertex of glass drawn over deferred lighting: vsBlend's, and where it was last frame.
+struct GlassVertex
+{
+    VertexOutput vertex;
+    float3 before : GLASSBEFORE0; ///< clipBefore().
+};
+
+/// Glass instances: one direct draw each, like vsBlend.
+GlassVertex vsGlass(uint vertexId : SV_VertexID)
+{
+    const FrameConstants frame = frameConstants();
+    const InstanceTransform transform = loadElement<InstanceTransform>(g_push.instanceBuffer, g_push.instance);
+    const InstanceInfo info = loadElement<InstanceInfo>(frame.instanceInfoBuffer, g_push.instance);
+    const MeshDraw mesh = loadElement<MeshDraw>(g_push.userData, info.mesh);
+    const uint index = loadElement<uint>(mesh.indexBuffer, mesh.firstIndex + vertexId);
+    const float4 local =
+        float4(unpackPosition(loadElement<PackedVertex>(mesh.vertexBuffer, index), mesh), 1.0);
+    GlassVertex output;
+    output.vertex = shadeVertex(g_push.instance, vertexId, 0);
+    output.before =
+        clipBefore(frame, mesh, index, local, transform.previous0, transform.previous1, transform.previous2);
+    return output;
 }
 
 /// What a task group hands its mesh groups: the instance, and its meshlets that survived, one per mesh group.
@@ -714,6 +753,110 @@ void applyCoating(MaterialCoating coating, float2 uv, float3 meshNormal, float3 
     surface.f90 = specular;
 }
 
+/// Whether psMain draws glass. Only psGlass and psGlassMotion set it, so the compiler drops all of glass elsewhere.
+static bool g_glass = false;
+
+/// A smooth lookup of one level: a cubic B-spline from four bilinear samples (Sigg and Hadwiger 2005). Bilinear alone
+/// would show the small levels' texels as squares.
+float3 smoothLevel(Texture2D<float4> picture, SamplerState clamped, float2 uv, float2 levelSize, float level)
+{
+    const float2 at = uv * levelSize - 0.5;
+    const float2 texel = floor(at);
+    const float2 f = at - texel;
+    const float2 g = 1.0 - f;
+    const float2 w0 = g * g * g / 6.0;
+    const float2 w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+    const float2 w3 = f * f * f / 6.0;
+    const float2 low = w0 + w1;
+    const float2 high = 1.0 - low;
+    const float2 a = (texel - 0.5 + w1 / low) / levelSize;
+    const float2 b = (texel + 1.5 + w3 / high) / levelSize;
+    return low.y * (low.x * picture.SampleLevel(clamped, a, level).rgb +
+                    high.x * picture.SampleLevel(clamped, float2(b.x, a.y), level).rgb) +
+           high.y * (low.x * picture.SampleLevel(clamped, float2(a.x, b.y), level).rgb +
+                     high.x * picture.SampleLevel(clamped, b, level).rgb);
+}
+
+/// The picture behind glass, blurred as much as a level of it (0: as it is; between two levels, between them).
+float3 blurredPicture(Texture2D<float4> picture, SamplerState clamped, float2 uv, float level)
+{
+    uint width;
+    uint height;
+    uint levels;
+    picture.GetDimensions(0, width, height, levels);
+    level = clamp(level, 0.0, float(levels - 1));
+    const float lower = min(floor(level), max(float(levels) - 2.0, 0.0));
+    const float share = level - lower;
+    const float2 size = float2(width, height);
+    float3 light = lower == 0.0 ? picture.SampleLevel(clamped, uv, 0.0).rgb
+                                : smoothLevel(picture, clamped, uv, max(floor(size / exp2(lower)), 1.0), lower);
+    if (share > 0.0)
+    {
+        const float3 blurrier =
+            smoothLevel(picture, clamped, uv, max(floor(size / exp2(lower + 1.0)), 1.0), lower + 1.0);
+        light = lerp(light, blurrier, share);
+    }
+    return light;
+}
+
+/// Where a position in the instances' space is in the picture, 0..1, Y down.
+float2 pictureUv(FrameConstants frame, float3 position)
+{
+    const float4 clip =
+        mul(float4(position - frame.cameraPosition.xyz, 1.0), MEOW2_ROWS(frame, viewProjectionRelative));
+    return clip.xy / max(clip.w, 1e-6) * float2(0.5, -0.5) + 0.5;
+}
+
+/// The light that reaches the eye through glass, exposed: what's behind it, bent by the index of refraction, blurred by
+/// the roughness and tinted by the base colour and by what the glass inside takes away (glTF's KHR_materials_volume).
+///
+/// Only what's on screen can be seen through it, and no other glass. Without the picture, the surroundings show.
+/// `depth`: the glass' own; `thickness`: in the world's units.
+float3 lightThrough(FrameConstants frame, Surface surface, LightTerms terms, MaterialGlass glass, float depth,
+                    float thickness)
+{
+    const float3 onward = thickness > 0.0 ? refract(-terms.view, surface.normal, 1.0 / glass.ior) : -terms.view;
+    // An index of 1 is air: nothing bends, and nothing blurs either.
+    const float blur = surface.roughness <= 0.045 ? 0.0 : surface.roughness * saturate(glass.ior * 2.0 - 2.0);
+    float3 behind;
+    const uint index = uint(frame.skyColor.w);
+    if (index != 0)
+    {
+        const Texture2D<float4> picture = ResourceDescriptorHeap[index];
+        const SamplerState clamped = heapSampler(uint(frame.previousCameraPosition.w));
+        // The picture's own size, not frame.viewport: whoever draws only a small view (a preview) may leave that empty.
+        uint width;
+        uint height;
+        picture.GetDimensions(width, height);
+        const float2 size = float2(width, height);
+        // By how far the way out is from the way in, so glass that bends nothing shows each pixel exactly.
+        const float2 here = (float2(surface.pixel) + 0.5) / size;
+        float2 uv = here;
+        if (thickness > 0.0)
+        {
+            uv += pictureUv(frame, surface.position + onward * thickness) - pictureUv(frame, surface.position);
+            uv = clamp(uv, 0.5 / size, 1.0 - 0.5 / size);
+            if (picture.Load(int3(uv * size, 0)).a > depth)
+            {
+                uv = here; // something in front of the glass is there
+            }
+        }
+        behind = blurredPicture(picture, clamped, uv, blur * log2(size.y));
+    }
+    else
+    {
+        behind = skyReflection(frame, onward, blur) * frame.sunColor.w;
+    }
+    if (glass.attenuation.w > 0.0)
+    {
+        behind *= pow(max(glass.attenuation.rgb, 1e-6), thickness / glass.attenuation.w);
+    }
+    const float3 f0 = lerp(surface.f0, surface.baseColor, surface.metallic);
+    const float3 reflected = saturate(environmentBrdf(f0, terms.f90, terms.nDotV, surface.roughness));
+    return behind * surface.baseColor * (1.0 - reflected) *
+           (surface.transmission * (1.0 - surface.metallic) * terms.underCoat * terms.underSheen);
+}
+
 /// The sun's shadow casters (depth only, no colour target): only alpha-masked materials need a pixel shader, to cut out
 /// what their alpha says is empty, so leaves and fences cast the shadow of their shape, not of their quads.
 void psShadow(VertexOutput input)
@@ -781,6 +924,7 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
 
     const float3 geometricNormal = normal;
     uint coating = 0;
+    uint glassRecord = 0;
 #if DEBUG_VIEW == 1
     float mipLevel = -1.0; // no base colour texture
 #endif
@@ -824,7 +968,8 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
                                   normal, tangent, bitangentSign);
         }
         coating = material.coating;
-        if ((material.flags & MEOW2_MATERIAL_BLEND) == 0)
+        glassRecord = material.glass;
+        if ((material.flags & MEOW2_MATERIAL_BLEND) == 0 || (material.flags & MEOW2_MATERIAL_IGNORE_ALPHA) != 0)
         {
             baseColor.a = 1.0;
         }
@@ -860,11 +1005,7 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
             gbuffer.emissive.a = coatNormal.y;
         }
     }
-    // Where the pixel is now comes from the rasterizer, less this frame's shift; where it was from the vertices' last
-    // placement and camera, which had none.
-    const float2 now = float2(input.position.x * frame.viewport.z * 2.0 - 1.0,
-                              1.0 - input.position.y * frame.viewport.w * 2.0) - frame.jitter.xy;
-    gbuffer.motion = now - input.previousClip.xy / max(input.previousClip.z, 1e-6);
+    gbuffer.motion = motionSince(frame, input.position.xy, input.previousClip);
     return gbuffer;
 #else
     Surface surface;
@@ -886,6 +1027,15 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
     {
         // Over deferred lighting, whose shadows, occlusion and reflections are of these surfaces.
         useScreenResults(loadElement<DeferredInputs>(uint(frame.jitter.w), 0));
+    }
+    MaterialGlass glass = (MaterialGlass)0;
+    if (g_glass)
+    {
+        glass = heapBuffer(frame.materialBuffer).Load<MaterialGlass>(glassRecord);
+        surface.transmission =
+            glass.transmission * sampleMaterial(glass.transmissionTexture, glass.transmissionSampler,
+                                                transformUv(glass.transmissionUv0, glass.transmissionUv1, input.uv),
+                                                float4(1, 1, 1, 1)).r;
     }
     const LightTerms terms = lightSurface(frame, surface);
     const float3 view = terms.view;
@@ -1008,9 +1158,65 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
             break;
     }
 #endif
+    if (g_glass)
+    {
+        const float3 scales = axisScales(
+            loadInstance(g_push.instanceBuffer, frame.instanceInfoBuffer, g_push.instance)); // glass: a draw each
+        const float thickness =
+            glass.thickness * (scales.x + scales.y + scales.z) / 3.0 *
+            sampleMaterial(glass.thicknessTexture, glass.thicknessSampler,
+                           transformUv(glass.thicknessUv0, glass.thicknessUv1, input.uv), float4(1, 1, 1, 1)).g;
+        float3 seen = color + lightThrough(frame, surface, terms, glass, input.position.z, thickness);
+        if (baseColor.a < 1.0 && uint(frame.skyColor.w) != 0)
+        {
+            // Blended glass: it replaces what's behind it in the target, so it's mixed here.
+            const Texture2D<float4> picture = ResourceDescriptorHeap[uint(frame.skyColor.w)];
+            seen = lerp(picture.Load(int3(surface.pixel, 0)).rgb, seen, baseColor.a);
+        }
+        return float4(seen, 1.0);
+    }
     return float4(color, baseColor.a);
 #endif
 }
+
+#if GBUFFER
+// The entries exist in every variant of the shader; glass is always shaded where it's drawn, never through the G-buffer.
+float4 psGlass(VertexOutput input) : SV_Target
+{
+    discard;
+    return float4(input.color.rgb * 0.0, 0.0);
+}
+
+float4 psGlassMotion(GlassVertex input) : SV_Target
+{
+    discard;
+    return float4(input.vertex.color.rgb * 0.0, 0.0);
+}
+#else
+/// Glass and liquids: lit like everything else, plus what's seen through them.
+float4 psGlass(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
+{
+    g_glass = true;
+    return psMain(input, frontFace);
+}
+
+/// psGlassMotion's targets.
+struct GlassOutput
+{
+    float4 color : SV_Target0;  ///< As psGlass's.
+    float2 motion : SV_Target1; ///< As the G-buffer's: glass writes depth, so its motion must go with it.
+};
+
+/// The same over deferred lighting, with motion vectors for temporal anti-aliasing.
+GlassOutput psGlassMotion(GlassVertex input, bool frontFace : SV_IsFrontFace)
+{
+    g_glass = true;
+    GlassOutput output;
+    output.color = psMain(input.vertex, frontFace);
+    output.motion = motionSince(frameConstants(), input.vertex.position.xy, input.before);
+    return output;
+}
+#endif
 
 #if DEBUG_VIEW == 1
 /// Whether an alpha-masked surface is cut away at this fragment (the cutoff of psShadow and the shading).

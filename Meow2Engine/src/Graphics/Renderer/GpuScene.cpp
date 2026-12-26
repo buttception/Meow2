@@ -84,6 +84,18 @@ bool isCoated(const MaterialDesc& material)
     return material.clearCoat > 0.0F || !black(material.sheenColor) || !plainReflections;
 }
 
+/// @brief Whether light passes through a material: glass, liquids.
+bool isGlass(const MaterialDesc& material)
+{
+    return material.transmission > 0.0F;
+}
+
+/// @brief Whether a material is drawn after everything opaque.
+bool drawsBlended(const MaterialDesc& material)
+{
+    return material.blend || isGlass(material);
+}
+
 /// @brief Where a frustum's side planes meet: the camera of a perspective frustum, the origin of the meshlets' cone
 ///        test. It's taken from the frustum rather than the camera, so frozen culling freezes this point too.
 /// @param frustum The frustum.
@@ -411,6 +423,11 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
         return Unexpected<Error>{made.error()};
     }
 
+    if (Result<void> made = scene->createGlassPipelines(); !made)
+    {
+        return Unexpected<Error>{made.error()};
+    }
+
     if (Result<void> made = scene->createProbePipelines(); !made)
     {
         return Unexpected<Error>{made.error()};
@@ -468,7 +485,8 @@ Result<void> GpuScene::createBuffers(Rhi::IRhiDevice& device)
           makeBuffer(device, m_meshBuffer, std::uint64_t{c_maxMeshes} * sizeof(Shader::MeshDraw),
                      Rhi::RhiMemory::Upload, "Meshes"),
           makeBuffer(device, m_materialBuffer,
-                     std::uint64_t{c_maxMaterials} * (sizeof(Shader::MaterialData) + sizeof(Shader::MaterialCoating)),
+                     std::uint64_t{c_maxMaterials} * (sizeof(Shader::MaterialData) + sizeof(Shader::MaterialCoating) +
+                                                      sizeof(Shader::MaterialGlass)),
                      Rhi::RhiMemory::Upload, "Materials")})
     {
         if (!made)
@@ -593,7 +611,7 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
     }
     view.gBufferWidth = 0;
     view.gBufferHeight = 0;
-    view.gBufferState = Rhi::ResourceState::Undefined;
+    view.gBufferStates.fill(Rhi::ResourceState::Undefined);
     // The shadow maps are made again at the next frame with shadows, and every cache drawn again.
     for (std::size_t i = 0; i < c_maxShadowCascades; ++i)
     {
@@ -613,6 +631,7 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
     destroyLightShadows(device, view.lightShadows); // made again when a light needs them
     destroyRayShadows(device, view.rays);           // likewise
     destroyScreenSpace(device, view.screen);        // likewise
+    destroyGlass(device, view.glass);               // likewise
     destroyProbes(device, view.probes);             // made again, and filled again, when bounced light is on
     destroyOcclusion(device, view.occlusion);
     // The new buffers and the next depth target start with no contents.
@@ -1053,7 +1072,8 @@ void GpuScene::writeMaterial(Rhi::IRhiDevice& device, std::uint32_t index)
     uvRows(material.emissive, data.emissiveUv0, data.emissiveUv1);
     data.flags = (material.alphaMask ? MEOW2_MATERIAL_ALPHA_MASK : 0U) |
                  (material.doubleSided ? MEOW2_MATERIAL_DOUBLE_SIDED : 0U) |
-                 (material.blend ? MEOW2_MATERIAL_BLEND : 0U);
+                 (drawsBlended(material) ? MEOW2_MATERIAL_BLEND : 0U) |
+                 (isGlass(material) && !material.blend ? MEOW2_MATERIAL_IGNORE_ALPHA : 0U);
     std::byte* const mapped = device.mappedMemory(m_materialBuffer).data();
     if (isCoated(material))
     {
@@ -1082,6 +1102,22 @@ void GpuScene::writeMaterial(Rhi::IRhiDevice& device, std::uint32_t index)
         data.coating = c_maxMaterials * static_cast<std::uint32_t>(sizeof(data)) +
                        index * static_cast<std::uint32_t>(sizeof(coating));
         std::memcpy(mapped + data.coating, &coating, sizeof(coating));
+    }
+    if (isGlass(material))
+    {
+        Shader::MaterialGlass glass{};
+        glass.attenuation = {material.attenuationColor.r, material.attenuationColor.g, material.attenuationColor.b,
+                             std::max(material.attenuationDistance, 0.0F)};
+        glass.transmission = material.transmission;
+        glass.thickness = std::max(material.thickness, 0.0F);
+        glass.ior = std::max(material.ior, 1.0F);
+        slot(material.transmissionTexture, glass.transmissionTexture, glass.transmissionSampler);
+        slot(material.thicknessTexture, glass.thicknessTexture, glass.thicknessSampler);
+        uvRows(material.transmissionTexture, glass.transmissionUv0, glass.transmissionUv1);
+        uvRows(material.thicknessTexture, glass.thicknessUv0, glass.thicknessUv1);
+        data.glass = c_maxMaterials * static_cast<std::uint32_t>(sizeof(data) + sizeof(Shader::MaterialCoating)) +
+                     index * static_cast<std::uint32_t>(sizeof(glass));
+        std::memcpy(mapped + data.glass, &glass, sizeof(glass));
     }
     std::memcpy(mapped + std::size_t{index} * sizeof(data), &data, sizeof(data));
 }
@@ -1326,6 +1362,7 @@ void GpuScene::refreshDerived()
     hash(&m_materialRevision, sizeof(m_materialRevision));
     m_hasMovable = false;
     m_hasCoated = false;
+    m_hasGlass = false;
     m_movableHash = 0;
     m_staticCasters.clear();
     m_movableCasters.clear();
@@ -1354,9 +1391,10 @@ void GpuScene::refreshDerived()
             hash(&instance.material, sizeof(instance.material));
             hash(&instance.pose, sizeof(instance.pose));
         }
-        const bool blended = instance.material < m_materials.size() && m_materials[instance.material].blend;
+        const bool blended = instance.material < m_materials.size() && drawsBlended(m_materials[instance.material]);
         if (blended)
         {
+            m_hasGlass = m_hasGlass || isGlass(m_materials[instance.material]);
             m_blended.push_back(slot);
         }
         else if (instance.mesh < m_meshes.size())
@@ -1536,9 +1574,16 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
     }
     std::sort(distances.begin(), distances.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     view.blendOrder.clear();
+    view.glass.visible = false;
     for (const auto& [distance, slot] : distances)
     {
         view.blendOrder.push_back(slot);
+        const InstanceDesc& instance = m_instances[slot].desc;
+        if (!view.glass.visible && isGlass(m_materials[instance.material]) && instance.mesh < m_meshes.size())
+        {
+            const Math::Aabb box = Math::transformAabb(m_meshes[instance.mesh].bounds, XMLoadFloat4x4(&instance.world));
+            view.glass.visible = Math::test(frustum, box) != Math::Containment::Outside;
+        }
     }
 
     Shader::CullConstants& cull = view.cull; // addPasses() writes it to the GPU, once it knows the path
@@ -1976,7 +2021,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         gBuffer.hasMeshLists = meshlets && m_gBufferPipelines->hasMeshLists;
         for (std::size_t i = 0; i < view.gBuffer.size(); ++i)
         {
-            view.gBufferResources[i] = graph.import(view.gBuffer[i], view.gBufferState, c_gBufferNames[i]);
+            view.gBufferResources[i] = graph.import(view.gBuffer[i], view.gBufferStates[i], c_gBufferNames[i]);
         }
         const auto gBufferTargets = [&]
         {
@@ -2169,45 +2214,87 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         addKeepPicturePass(view, graph, frameSlot, color, colorResource);
     }
 
-    // Blended draws are recorded directly, one per instance, in this frame's order: {slot, index count}.
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> blended;
-    blended.reserve(view.blendOrder.size());
-    for (const std::uint32_t slot : view.blendOrder)
+    // Blended draws are recorded directly, one per instance, in this frame's order.
+    std::vector<BlendDraw> blended = blendDraws(view);
+    view.blendDraws.clear(); // for overlay passes this frame
+    for (const BlendDraw& draw : blended)
     {
-        if (slot >= m_instances.size() || (m_instances[slot].flags & MEOW2_INSTANCE_FREE) != 0)
-        {
-            continue;
-        }
-        const std::uint32_t mesh = m_instances[slot].desc.mesh;
-        if (mesh < m_meshes.size())
-        {
-            blended.emplace_back(slot, static_cast<std::uint32_t>(drawnMesh(mesh).indices.size()));
-        }
+        view.blendDraws.emplace_back(draw.slot, draw.indexCount);
     }
-    view.blendDraws = blended; // for overlay passes this frame
+    const auto addBlendedPass = [&](const char* name, std::vector<BlendDraw> draws)
+    {
+        std::vector<GraphAccess> accesses = targets(false);
+        const bool motion = std::ranges::any_of(draws, &BlendDraw::motion);
+        if (motion)
+        {
+            accesses.push_back({view.gBufferResources[4], ResourceState::ColorTarget});
+        }
+        if (view.glass.frame)
+        {
+            accesses.push_back({view.glass.picture.resource, ResourceState::ShaderRead});
+        }
+        graph.addPass(
+            {.name = name,
+             .accesses = std::move(accesses),
+             .record =
+                 [this, begin, push, color, depth, motionTarget = motion ? view.gBuffer[4] : Rhi::TextureHandle{},
+                  draws = std::move(draws)](Rhi::IRhiCommandList& list)
+             {
+                 // After everything opaque, so they mix with it; vsBlend reads the instance from g_push. Glass over
+                 // deferred lighting has a second target, for its motion, so it can't share a render pass with the
+                 // rest.
+                 std::optional<bool> open;
+                 for (const BlendDraw& draw : draws)
+                 {
+                     if (!open || *open != draw.motion)
+                     {
+                         if (open)
+                         {
+                             list.endRendering();
+                             list.barrier(color, ResourceState::ColorTarget, ResourceState::ColorTarget);
+                             list.barrier(depth, ResourceState::DepthTarget, ResourceState::DepthTarget);
+                             list.barrier(motionTarget, ResourceState::ColorTarget, ResourceState::ColorTarget);
+                         }
+                         if (draw.motion)
+                         {
+                             list.beginRendering(
+                                 Rhi::RenderTargets{.color = color, .extraColors = {motionTarget}, .depth = depth});
+                         }
+                         else
+                         {
+                             begin(list, std::nullopt, std::nullopt);
+                         }
+                         open = draw.motion;
+                     }
+                     list.setPipeline(m_pipelines.get(draw.pipeline));
+                     Shader::PushConstants own = push;
+                     own.instance = draw.slot;
+                     list.setPushConstants(own);
+                     list.draw(draw.indexCount);
+                 }
+                 list.endRendering();
+             },
+             .small = true});
+    };
+    view.glass.frame = false;
+    const auto firstGlass = std::ranges::find_if(blended, &BlendDraw::glass);
+    if (swapchain == nullptr && view.glass.visible && firstGlass != blended.end())
+    {
+        // Glass shows the picture as it is before the farthest glass: blended surfaces behind that are in it.
+        if (firstGlass != blended.begin())
+        {
+            addBlendedPass("Blended behind glass", {blended.begin(), firstGlass});
+            blended.erase(blended.begin(), firstGlass);
+        }
+        addPictureBehindPass(view, graph, frameSlot, color, colorResource, depth);
+    }
+    if (!m_hasGlass)
+    {
+        destroyGlass(device, view.glass); // tens of megabytes at 4K
+    }
     if (!blended.empty())
     {
-        // The pipeline is chosen now, not when the pass records: another view of this scene may be added with a
-        // different override (or none) before the graph runs (the editor's debug views are for one viewport).
-        const PipelineId blendPipeline = m_override ? m_override->blend : *m_blendPipeline;
-        graph.addPass({.name = "Blended",
-                       .accesses = targets(false),
-                       .record =
-                           [this, begin, push, blendPipeline, blended = std::move(blended)](Rhi::IRhiCommandList& list)
-                       {
-                           // After everything opaque, so they mix with it; vsBlend reads the instance from g_push.
-                           begin(list, std::nullopt, std::nullopt);
-                           list.setPipeline(m_pipelines.get(blendPipeline));
-                           for (const auto& [slot, indexCount] : blended)
-                           {
-                               Shader::PushConstants draw = push;
-                               draw.instance = slot;
-                               list.setPushConstants(draw);
-                               list.draw(indexCount);
-                           }
-                           list.endRendering();
-                       },
-                       .small = true});
+        addBlendedPass("Blended", std::move(blended));
     }
     if (view.showProbes && view.probes.frame)
     {
@@ -2450,7 +2537,7 @@ bool GpuScene::ensureGBuffer(Rhi::IRhiDevice& device, View& view, Rhi::TextureHa
     }
     view.gBufferWidth = target.width;
     view.gBufferHeight = target.height;
-    view.gBufferState = Rhi::ResourceState::Undefined;
+    view.gBufferStates.fill(Rhi::ResourceState::Undefined);
     return true;
 }
 
@@ -2490,6 +2577,11 @@ void GpuScene::endFrame(const RenderGraph& graph)
         view.hasPrevious = true;
         endRayShadows(view.rays, graph);
         endScreenSpace(view.screen, graph);
+        if (view.glass.frame)
+        {
+            view.glass.picture.state = graph.finalState(view.glass.picture.resource);
+            view.glass.frame = false;
+        }
         endProbes(view.probes, graph);
         if (view.frameShadows)
         {
@@ -2515,7 +2607,10 @@ void GpuScene::endFrame(const RenderGraph& graph)
         }
         if (view.frameDeferred)
         {
-            view.gBufferState = graph.finalState(view.gBufferResources[0]); // all end where Lighting read them
+            for (std::size_t i = 0; i < view.gBufferStates.size(); ++i)
+            {
+                view.gBufferStates[i] = graph.finalState(view.gBufferResources[i]);
+            }
         }
         if (view.frameUsesMeshlets || view.occlusion.frame)
         {

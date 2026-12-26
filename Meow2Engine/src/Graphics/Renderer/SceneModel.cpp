@@ -125,6 +125,8 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
             want(material.sheenRoughnessTexture, Assets::TextureKind::Color);
             want(material.specularTexture, Assets::TextureKind::Color);
             want(material.specularColorTexture, Assets::TextureKind::Color);
+            want(material.transmissionTexture, Assets::TextureKind::Data);
+            want(material.thicknessTexture, Assets::TextureKind::Data);
         }
         const Jobs::Job cookAll = cooking.jobs->parallelFor(
             static_cast<std::uint32_t>(wanted.size()), 1,
@@ -245,7 +247,13 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
              .specularTexture = slot(material.specularTexture, Assets::TextureKind::Color),
              .specularColor = material.specularColor,
              .specularColorTexture = slot(material.specularColorTexture, Assets::TextureKind::Color),
-             .ior = material.ior});
+             .ior = material.ior,
+             .transmission = material.transmission,
+             .transmissionTexture = slot(material.transmissionTexture, Assets::TextureKind::Data),
+             .thickness = material.thickness,
+             .thicknessTexture = slot(material.thicknessTexture, Assets::TextureKind::Data),
+             .attenuationColor = material.attenuationColor,
+             .attenuationDistance = material.attenuationDistance});
         if (!added)
         {
             return Unexpected<Error>{added.error()};

@@ -174,13 +174,58 @@ TEST(MaterialFile, CoatingsRoundTrip)
     const AssetId instanceId = ids.next<IdKind::Asset>();
     store[parentId] = file;
     MaterialFile instance = newMaterialInstance(parentId);
-    instance.values.ior = 2.0F; // the last parameter: its bit is the highest
+    instance.values.ior = 2.0F;
     setOverridden(instance, MaterialParam::Ior, true);
     store[instanceId] = instance;
     const Result<MaterialParameters> resolved = resolveMaterial(instanceId, loaderFor(store));
     ASSERT_TRUE(resolved);
     EXPECT_FLOAT_EQ(resolved->ior, 2.0F);
     EXPECT_FLOAT_EQ(resolved->clearCoat, 0.75F) << "the parent's";
+}
+
+// #335, T2: so does glass.
+TEST(MaterialFile, GlassRoundTrip)
+{
+    UuidGenerator ids;
+    MaterialFile file = newMaterial();
+    MaterialParameters& set = file.values;
+    set.transmission = 0.75F;
+    set.transmissionTexture = ids.next<IdKind::Asset>();
+    set.thickness = 2.5F;
+    set.thicknessTexture = ids.next<IdKind::Asset>();
+    set.attenuationColor = {0.5F, 0.25F, 0.125F, 1.0F};
+    set.attenuationDistance = 40.0F;
+    const std::string text = writeMaterial(file);
+    const Result<MaterialFile> read = parseMaterial(text, "Glass.m2material");
+    ASSERT_TRUE(read) << read.error().message;
+    const MaterialParameters& v = read->values;
+    EXPECT_FLOAT_EQ(v.transmission, 0.75F);
+    EXPECT_EQ(v.transmissionTexture, set.transmissionTexture);
+    EXPECT_FLOAT_EQ(v.thickness, 2.5F);
+    EXPECT_EQ(v.thicknessTexture, set.thicknessTexture);
+    EXPECT_FLOAT_EQ(v.attenuationColor.b, 0.125F);
+    EXPECT_FLOAT_EQ(v.attenuationDistance, 40.0F);
+    EXPECT_EQ(writeMaterial(*read), text);
+
+    for (const std::string_view bad : {"transmission = 1.5", "thickness = -1.0", "attenuationDistance = -0.5"})
+    {
+        const std::string broken =
+            std::string{"format = \"meow2.material\"\nversion = 1\n\n[values]\n"} + std::string{bad};
+        EXPECT_FALSE(parseMaterial(broken, "Bad.m2material")) << bad;
+    }
+
+    MaterialStore store;
+    const AssetId parentId = ids.next<IdKind::Asset>();
+    const AssetId instanceId = ids.next<IdKind::Asset>();
+    store[parentId] = file;
+    MaterialFile instance = newMaterialInstance(parentId);
+    instance.values.attenuationDistance = 3.0F; // the last parameter: its bit is the highest
+    setOverridden(instance, MaterialParam::AttenuationDistance, true);
+    store[instanceId] = instance;
+    const Result<MaterialParameters> resolved = resolveMaterial(instanceId, loaderFor(store));
+    ASSERT_TRUE(resolved);
+    EXPECT_FLOAT_EQ(resolved->attenuationDistance, 3.0F);
+    EXPECT_FLOAT_EQ(resolved->transmission, 0.75F) << "the parent's";
 }
 
 // T3: broken files and parent chains are refused with a message, never an assert.

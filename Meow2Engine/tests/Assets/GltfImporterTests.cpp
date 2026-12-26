@@ -698,6 +698,45 @@ TEST_F(GltfImporterTest, ImportsCoatings)
     EXPECT_FLOAT_EQ(plain.ior, 1.5F);
 }
 
+// #335, T1: what light passes through arrives, and stays off where a file says nothing.
+TEST_F(GltfImporterTest, ImportsGlass)
+{
+    std::string json = attributeJson(dataUri(attributeBuffer()), flatNormalUri(), R"(, "TEXCOORD_0": 5)");
+    const std::string_view materials = R"("materials": [)";
+    json.replace(json.find(materials), materials.size(), R"("materials": [
+    {"name": "Bottle", "extensions": {
+      "KHR_materials_transmission": {"transmissionFactor": 0.9, "transmissionTexture": {"index": 0}},
+      "KHR_materials_volume": {"thicknessFactor": 0.25, "thicknessTexture": {"index": 0},
+        "attenuationColor": [0.1, 0.6, 0.2], "attenuationDistance": 0.5}}},
+    {"name": "Pane", "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1},
+      "KHR_materials_volume": {}}}, )");
+    json.replace(json.find(R"("asset")"), 0,
+                 R"("extensionsRequired": ["KHR_materials_transmission", "KHR_materials_volume",)"
+                 R"( "KHR_texture_transform"], )");
+    write("glass.gltf", json);
+
+    const Result<ImportedModel> model = import("glass.gltf");
+
+    ASSERT_TRUE(model) << model.error().message;
+    EXPECT_TRUE(model->warnings.empty()) << model->warnings.front();
+    ASSERT_EQ(model->materials.size(), 3U);
+    const ImportedMaterial& bottle = model->materials[0];
+    EXPECT_FLOAT_EQ(bottle.transmission, 0.9F);
+    EXPECT_EQ(bottle.transmissionTexture.image, 0);
+    EXPECT_FLOAT_EQ(bottle.thickness, 0.25F);
+    EXPECT_EQ(bottle.thicknessTexture.image, 0);
+    EXPECT_FLOAT_EQ(bottle.attenuationColor.g, 0.6F);
+    EXPECT_FLOAT_EQ(bottle.attenuationDistance, 0.5F);
+    const ImportedMaterial& pane = model->materials[1];
+    EXPECT_FLOAT_EQ(pane.transmission, 1.0F);
+    EXPECT_EQ(pane.transmissionTexture.image, -1);
+    EXPECT_FLOAT_EQ(pane.thickness, 0.0F);
+    EXPECT_FLOAT_EQ(pane.attenuationDistance, 0.0F) << "no distance given: it stays clear";
+    const ImportedMaterial& plain = model->materials[2];
+    EXPECT_FLOAT_EQ(plain.transmission, 0.0F);
+    EXPECT_FLOAT_EQ(plain.attenuationColor.r, 1.0F);
+}
+
 TEST_F(GltfImporterTest, GeneratesTangentsFromUvs)
 {
     write("attributes.gltf",
