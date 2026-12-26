@@ -226,7 +226,7 @@ Planned as four PRs (PR 2, scene files, moved to M7), plus PRs 6, 7 and 8 for th
 
 **Done when:** the suggested scenes open in Renderer on both backends with validation clean and match their golden images; a meshlet-drawn sample scene matches the indirect path.
 
-**Released as `v0.7.0`** once PR #203, M6's last PR (owner decision 2026-11-14: shadows moved into M6), is merged and tagged on its merge commit (with the owner's go-ahead). The version was set to 0.7.0 by PR #195. Every suggested scene matches its reference screenshot except where the reference uses another view or environment; ABeautifulGame's glass (`KHR_materials_transmission`) draws opaque until M14.
+**Released as `v0.7.0`** once PR #203, M6's last PR (owner decision 2026-11-14: shadows moved into M6), is merged and tagged on its merge commit (with the owner's go-ahead). The version was set to 0.7.0 by PR #195. Every suggested scene matches its reference screenshot except where the reference uses another view or environment; ABeautifulGame's glass (`KHR_materials_transmission`) drew opaque until M14 (#335).
 
 **Not in M6** (M14): skinning, morph targets, Draco and meshopt compression, Basis Universal textures, `KHR_materials_*` extensions. Node animation is played in Renderer only, without an animation system.
 
@@ -402,7 +402,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - Compression: Draco and meshopt meshes, Basis Universal textures
 - **Material extras** (glTF's `KHR_materials_*` extensions; owner decision 2026-12-25: before trying a game), planned as two PRs:
   - ✅ **PR 1 Coatings** — #331 / PR #332: clear coat, sheen, reflection strength and tint, index of refraction, stronger glow; in models, material files, the material editor and MCP
-  - **PR 2 Glass and liquids**: transmission with rough blur, refraction, volume
+  - ✅ **PR 2 Glass and liquids** — #335 / PR #336: see-through, frosted and tinted glass that bends what is behind it and deepens in colour with its thickness; in models, material files, the material editor and MCP
 - ✅ **Ambient occlusion and screen-space reflections** (owner request 2026-12-26, before glass) — #333 / PR #334: corners and contacts darken, and polished surfaces reflect what is on screen; both scene settings, off by default
 - **Virtual texturing** (megatexture-style), only if a game needs it (owner question 2026-11-29): huge unique textures split into tiles and streamed in at the detail the camera needs, through a feedback pass, a page table and a tile cache; for 3D terrain and large hand-painted 2D worlds. 2D level streaming (M9) comes first
 - ✅ Occlusion culling (two phases against a depth pyramid, per object and per meshlet), and crowds of animated characters measured and made faster: #316
@@ -524,3 +524,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-26 — M14: material extras planned as two PRs; PR 1 coatings (#331 / PR #332).
 - 2026-12-26 — M17 Gameplay foundations added from the owner's game design; it starts once the graphics in M14 are done (owner decision).
 - 2026-12-26 — M14: ambient occlusion and screen-space reflections (#333 / PR #334), ahead of glass (owner request).
+- 2026-12-26 — M14: glass and liquids (#335 / PR #336), the second PR of material extras.

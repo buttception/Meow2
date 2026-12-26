@@ -35,10 +35,10 @@ constexpr std::array<std::string_view, 4> c_unsupportedRequired{"KHR_draco_mesh_
                                                                 "KHR_texture_basisu", "EXT_texture_webp"};
 
 /// @brief Extensions a file may require that the importer reads: nothing to warn about.
-constexpr std::array<std::string_view, 7> c_imported{
-    "KHR_lights_punctual",  "KHR_materials_clearcoat", "KHR_materials_emissive_strength",
-    "KHR_materials_ior",    "KHR_materials_sheen",     "KHR_materials_specular",
-    "KHR_texture_transform"};
+constexpr std::array<std::string_view, 9> c_imported{
+    "KHR_lights_punctual",        "KHR_materials_clearcoat", "KHR_materials_emissive_strength",
+    "KHR_materials_ior",          "KHR_materials_sheen",     "KHR_materials_specular",
+    "KHR_materials_transmission", "KHR_materials_volume",    "KHR_texture_transform"};
 
 void* cgltfAllocate(void* /*user*/, cgltf_size size)
 {
@@ -724,6 +724,9 @@ std::optional<ImportedAnimation> importAnimation(const cgltf_animation& animatio
 /// @brief The index of refraction standing in for KHR_materials_ior's special 0: reflects 99.6 % face on.
 constexpr float c_fullReflectionIor = 1000.0F;
 
+/// @brief From this attenuation distance on, a volume counts as clear.
+constexpr float c_clearDistance = 1e9F;
+
 /// @brief Fills a material from cgltf's.
 ImportedMaterial importMaterial(const cgltf_material& material, const cgltf_data& data,
                                 std::vector<std::string>& warnings)
@@ -820,6 +823,22 @@ ImportedMaterial importMaterial(const cgltf_material& material, const cgltf_data
     {
         // 0 is the extension's way of asking for full reflections (files converted from specular-glossiness).
         out.ior = material.ior.ior <= 0.0F ? c_fullReflectionIor : std::max(material.ior.ior, 1.0F);
+    }
+    if (material.has_transmission)
+    {
+        out.transmission = Math::saturate(material.transmission.transmission_factor);
+        out.transmissionTexture = textureOf(material.transmission.transmission_texture, "transmission");
+    }
+    if (material.has_volume)
+    {
+        const cgltf_volume& volume = material.volume;
+        out.thickness = std::max(volume.thickness_factor, 0.0F);
+        out.thicknessTexture = textureOf(volume.thickness_texture, "thickness");
+        out.attenuationColor = {volume.attenuation_color[0], volume.attenuation_color[1], volume.attenuation_color[2],
+                                1.0F};
+        // Without a distance, light goes on forever: cgltf says so with the largest float, we with 0.
+        const bool clear = volume.attenuation_distance <= 0.0F || volume.attenuation_distance >= c_clearDistance;
+        out.attenuationDistance = clear ? 0.0F : volume.attenuation_distance;
     }
     return out;
 }

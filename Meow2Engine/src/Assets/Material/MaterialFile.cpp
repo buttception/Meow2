@@ -120,6 +120,24 @@ void visitValue(Values& values, MaterialParam param, Function&& function)
         case MaterialParam::Ior:
             function(values.ior);
             return;
+        case MaterialParam::Transmission:
+            function(values.transmission);
+            return;
+        case MaterialParam::TransmissionTexture:
+            function(values.transmissionTexture);
+            return;
+        case MaterialParam::Thickness:
+            function(values.thickness);
+            return;
+        case MaterialParam::ThicknessTexture:
+            function(values.thicknessTexture);
+            return;
+        case MaterialParam::AttenuationColor:
+            function(values.attenuationColor);
+            return;
+        case MaterialParam::AttenuationDistance:
+            function(values.attenuationDistance);
+            return;
         case MaterialParam::Count:
             return;
     }
@@ -142,7 +160,8 @@ bool isUnitRange(MaterialParam param)
     return param == MaterialParam::Metallic || param == MaterialParam::Roughness ||
            param == MaterialParam::OcclusionStrength || param == MaterialParam::AlphaCutoff ||
            param == MaterialParam::ClearCoat || param == MaterialParam::ClearCoatRoughness ||
-           param == MaterialParam::SheenRoughness || param == MaterialParam::Specular;
+           param == MaterialParam::SheenRoughness || param == MaterialParam::Specular ||
+           param == MaterialParam::Transmission;
 }
 
 /// @brief What's wrong with a number for `param`, or empty when it's in range.
@@ -159,6 +178,10 @@ std::string_view rangeProblem(MaterialParam param, float value)
     if (param == MaterialParam::Ior && value < 1.0F)
     {
         return "expected a number of 1 or more"; // light is never faster than in a vacuum
+    }
+    if ((param == MaterialParam::Thickness || param == MaterialParam::AttenuationDistance) && value < 0.0F)
+    {
+        return "expected a number of 0 or more";
     }
     return {};
 }
@@ -348,6 +371,12 @@ const std::array<MaterialParamInfo, static_cast<std::size_t>(MaterialParam::Coun
         {"specularColor", MaterialValueKind::Color},
         {"specularColorTexture", MaterialValueKind::Texture},
         {"ior", MaterialValueKind::Float},
+        {"transmission", MaterialValueKind::Float},
+        {"transmissionTexture", MaterialValueKind::Texture},
+        {"thickness", MaterialValueKind::Float},
+        {"thicknessTexture", MaterialValueKind::Texture},
+        {"attenuationColor", MaterialValueKind::Color},
+        {"attenuationDistance", MaterialValueKind::Float},
     }};
     return c_params;
 }

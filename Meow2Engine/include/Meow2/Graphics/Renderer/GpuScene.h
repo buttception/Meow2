@@ -286,6 +286,14 @@ struct MaterialDesc
     Math::Color specularColor{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear RGB: tints them; multiplies the texture.
     MaterialTexture specularColorTexture{};            ///< sRGB texture.
     float ior = 1.5F;                                  ///< Index of refraction, 1 or more.
+    // Glass and liquids (KHR_materials_transmission, _volume). Above 0, `transmission` draws the surface after
+    // everything opaque, showing what's behind it; `blend` then only says whether alpha counts as well.
+    float transmission = 0.0F;             ///< 0..1: how much light passes through; multiplies the texture's R.
+    MaterialTexture transmissionTexture{}; ///< Linear texture.
+    float thickness = 0.0F;                ///< In the mesh's units; multiplies the texture's G; 0: a thin sheet.
+    MaterialTexture thicknessTexture{};    ///< Linear texture.
+    Math::Color attenuationColor{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear RGB: white light after `attenuationDistance`.
+    float attenuationDistance = 0.0F;                     ///< World units; 0: the inside stays clear.
 };
 
 /// @brief One instance to draw: a mesh with a material at a place in the world. Plain data.
@@ -1027,6 +1035,34 @@ private:
         bool frameReflections = false; ///< Ditto, reflections.
     };
 
+    /// @brief What one view's glass shows behind it (GpuSceneGlass.cpp). Made when a view first sees glass, released
+    ///        once the scene has none.
+    struct Glass
+    {
+        TrackedTexture picture{}; ///< The picture so far and its depth, with ever blurrier smaller levels.
+        std::uint32_t width = 0;  ///< Its size.
+        std::uint32_t height = 0; ///< Ditto.
+        bool visible = false;     ///< The last setView() found glass in the frustum.
+        bool frame = false;       ///< The frame being built copies the picture.
+    };
+
+    /// @brief One blended or glass instance to draw. Plain data.
+    struct BlendDraw
+    {
+        std::uint32_t slot = 0;       ///< The instance.
+        std::uint32_t indexCount = 0; ///< Its mesh's indices.
+        PipelineId pipeline{};        ///< What draws it.
+        bool motion = false;          ///< Writes motion vectors too.
+        bool glass = false;           ///< Shows the picture behind it.
+    };
+
+    /// @brief How glass is drawn, by MEOW2_DRAW_LIST_* (the sides culled).
+    struct GlassPipelines
+    {
+        std::array<PipelineId, MEOW2_DRAW_LIST_COUNT> forward{}; ///< Colour only.
+        std::array<PipelineId, MEOW2_DRAW_LIST_COUNT> motion{};  ///< Over deferred lighting: motion vectors too.
+    };
+
     /// @brief One view's light probes. Made when bounced light is first on, released when it's off.
     struct Probes
     {
@@ -1169,7 +1205,7 @@ private:
         std::array<Rhi::TextureHandle, 5> gBuffer{}; ///< Albedo, normal, material, emissive, motion.
         std::uint32_t gBufferWidth = 0;              ///< Their size.
         std::uint32_t gBufferHeight = 0;
-        Rhi::ResourceState gBufferState = Rhi::ResourceState::Undefined;
+        std::array<Rhi::ResourceState, 5> gBufferStates{}; ///< Undefined until drawn.
         std::array<GraphResource, 5> gBufferResources{};
         ShadowCascades cascades;                                          ///< Fitted to this view's camera.
         std::array<Rhi::TextureHandle, c_maxShadowCascades> staticMaps{}; ///< Cached static casters, per cascade.
@@ -1204,6 +1240,7 @@ private:
         bool frameLights = false;       ///< Whether its last setView() found lights (and the buffers for them).
         LightShadows lightShadows;      ///< Its point and spot lights' shadow maps.
         RayShadows rays;                ///< Its ray-traced shadows.
+        Glass glass;                    ///< What its glass shows.
         ScreenSpace screen;             ///< Its ambient occlusion and reflections.
         bool jittered = false;          ///< Its last setView() shifted the camera within a pixel.
         Probes probes;                  ///< Its bounced light.
@@ -1306,8 +1343,22 @@ private:
     /// @brief Adds the pass that keeps the lit picture for the next frame's reflections; none if they're off.
     void addKeepPicturePass(View& view, RenderGraph& graph, std::uint32_t frameSlot, Rhi::TextureHandle color,
                             GraphResource colorResource);
+    /// @brief Makes m_screenSampler if it isn't there.
+    /// @return Whether it's there now.
+    [[nodiscard]] bool ensureScreenSampler();
     /// @brief Takes over the states the frame left them in.
     static void endScreenSpace(ScreenSpace& screen, const RenderGraph& graph);
+
+    /// @brief Makes the pipelines glass is drawn with.
+    [[nodiscard]] Result<void> createGlassPipelines();
+    /// @brief Releases a view's picture behind glass.
+    static void destroyGlass(Rhi::IRhiDevice& device, Glass& glass);
+    /// @brief Adds the pass that copies the picture drawn so far, and tells the view's shaders where it is; nothing if
+    ///        it can't be made, and glass then shows the surroundings.
+    void addPictureBehindPass(View& view, RenderGraph& graph, std::uint32_t frameSlot, Rhi::TextureHandle color,
+                              GraphResource colorResource, Rhi::TextureHandle depth);
+    /// @brief The view's blended and glass instances of this frame, farthest first.
+    [[nodiscard]] std::vector<BlendDraw> blendDraws(const View& view) const;
 
     /// @brief Makes the light probes' pipelines, if the shader was given and the GPU can run them.
     [[nodiscard]] Result<void> createProbePipelines();
@@ -1657,11 +1708,12 @@ private:
     {
         PipelineId occlusion;              ///< csOcclusion.
         PipelineId smoothOcclusion;        ///< csSmoothOcclusion.
-        std::optional<PipelineId> nearest; ///< csNearestDepth; this and the next four with storage reads only.
+        std::optional<PipelineId> nearest; ///< csNearestDepth; this and the next ones with storage reads only.
         std::optional<PipelineId> reflect; ///< csReflect.
         std::optional<PipelineId> shrink;  ///< csShrinkReflections.
         std::optional<PipelineId> blur;    ///< csBlurReflections.
         std::optional<PipelineId> keep;    ///< csKeepPicture.
+        std::optional<PipelineId> behind;  ///< csPictureBehind; ditto.
     };
     std::optional<ScreenSpacePipelines> m_screenSpacePipelines; ///< Only with GpuSceneDesc::screenSpaceShader.
     ScreenSpaceSettings m_screenSpaceSettings{};                ///< setScreenSpace().
@@ -1681,15 +1733,17 @@ private:
     std::uint32_t m_rayCapacity = 0;                            ///< Instances both have room for.
     std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_rayInputs{};    ///< RayInstanceInputs.
     std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_rayAddresses{}; ///< Each mesh's structure address.
-    Rhi::SamplerHandle m_raySampler;    ///< Linear, clamped: reads the denoiser's history.
-    std::uint64_t m_rayMaterials = 0;   ///< m_materialRevision when the scene's structure was last built.
-    std::size_t m_rayMaterialCount = 0; ///< Materials then.
-    bool m_raySceneStale = true;        ///< It must be built again.
-    bool m_raySceneReady = false;       ///< This frame may trace against it.
-    bool m_raySceneAdded = false;       ///< This frame's graph has its passes.
-    Math::Sphere m_casters{};           ///< Around every instance.
-    bool m_hasCoated = false;           ///< Whether any opaque instance has a coated material.
-    bool m_hasMovable = false;          ///< Whether any instance is MEOW2_INSTANCE_MOVABLE.
-    DeviceUser m_deviceUser;            ///< Last: stops its callbacks before the members they use go away.
+    Rhi::SamplerHandle m_raySampler;                ///< Linear, clamped: reads the denoiser's history.
+    std::uint64_t m_rayMaterials = 0;               ///< m_materialRevision when the scene's structure was last built.
+    std::size_t m_rayMaterialCount = 0;             ///< Materials then.
+    bool m_raySceneStale = true;                    ///< It must be built again.
+    bool m_raySceneReady = false;                   ///< This frame may trace against it.
+    bool m_raySceneAdded = false;                   ///< This frame's graph has its passes.
+    Math::Sphere m_casters{};                       ///< Around every instance.
+    std::optional<GlassPipelines> m_glassPipelines; ///< Set by create().
+    bool m_hasGlass = false;                        ///< Whether any instance is glass.
+    bool m_hasCoated = false;                       ///< Whether any opaque instance has a coated material.
+    bool m_hasMovable = false;                      ///< Whether any instance is MEOW2_INSTANCE_MOVABLE.
+    DeviceUser m_deviceUser;                        ///< Last: stops its callbacks before the members they use go away.
 };
 } // namespace Meow2::Renderer

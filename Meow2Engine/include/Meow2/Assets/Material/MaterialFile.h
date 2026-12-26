@@ -70,6 +70,15 @@ struct MaterialParameters
     AssetId specularColorTexture{};                    ///< sRGB colour texture; multiplies `specularColor`.
     float ior =
         1.5F; ///< Index of refraction, 1 or more: water 1.33, most things 1.5, diamond 2.4. Higher reflects more.
+
+    // Glass and liquids (KHR_materials_transmission and _volume): what's behind is seen through the surface, bent by
+    // `ior`, blurred by `roughness` and tinted by the base colour.
+    float transmission = 0.0F;                            ///< 0..1: how much light passes through; metals ignore it.
+    AssetId transmissionTexture{};                        ///< Linear texture: multiplies it, in R.
+    float thickness = 0.0F;                               ///< How thick it is, in the mesh's units; 0: a thin sheet.
+    AssetId thicknessTexture{};                           ///< Linear texture: multiplies it, in G.
+    Math::Color attenuationColor{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear RGB: white light after `attenuationDistance`.
+    float attenuationDistance = 0.0F; ///< How far light goes until it has that colour, world units; 0: it stays clear.
 };
 
 /// @brief One value of MaterialParameters, for overrides and editors.
@@ -104,6 +113,12 @@ enum class MaterialParam : std::uint8_t
     SpecularColor,             ///< MaterialParameters::specularColor.
     SpecularColorTexture,      ///< MaterialParameters::specularColorTexture.
     Ior,                       ///< MaterialParameters::ior.
+    Transmission,              ///< MaterialParameters::transmission.
+    TransmissionTexture,       ///< MaterialParameters::transmissionTexture.
+    Thickness,                 ///< MaterialParameters::thickness.
+    ThicknessTexture,          ///< MaterialParameters::thicknessTexture.
+    AttenuationColor,          ///< MaterialParameters::attenuationColor.
+    AttenuationDistance,       ///< MaterialParameters::attenuationDistance.
     Count,                     ///< The number of values, not one of them.
 };
 

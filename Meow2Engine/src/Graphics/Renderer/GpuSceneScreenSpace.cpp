@@ -114,7 +114,8 @@ Result<void> GpuScene::createScreenSpacePipelines()
               std::tuple{&made.reflect, "csReflect", "Reflections"},
               std::tuple{&made.shrink, "csShrinkReflections", "Shrink reflections"},
               std::tuple{&made.blur, "csBlurReflections", "Blur reflections"},
-              std::tuple{&made.keep, "csKeepPicture", "Keep picture"}})
+              std::tuple{&made.keep, "csKeepPicture", "Keep picture"},
+              std::tuple{&made.behind, "csPictureBehind", "Picture behind glass"}})
         {
             if (Result<void> added = add(pipeline->emplace(), entry, name); !added)
             {
@@ -146,6 +147,23 @@ void GpuScene::destroyScreenSpace(Rhi::IRhiDevice& device, ScreenSpace& screen)
     screen = {};
 }
 
+bool GpuScene::ensureScreenSampler()
+{
+    if (!m_screenSampler.isSet())
+    {
+        Result<Rhi::SamplerHandle> made = m_device.device().createSampler({.filter = Rhi::SamplerFilter::Linear,
+                                                                           .addressU = Rhi::SamplerAddress::Clamp,
+                                                                           .addressV = Rhi::SamplerAddress::Clamp,
+                                                                           .name = "Kept picture"});
+        if (!made)
+        {
+            return false;
+        }
+        m_screenSampler = *made;
+    }
+    return true;
+}
+
 bool GpuScene::ensureScreenSpace(Rhi::IRhiDevice& device, View& view, bool occlusion, bool reflections)
 {
     ScreenSpace& screen = view.screen;
@@ -174,17 +192,9 @@ bool GpuScene::ensureScreenSpace(Rhi::IRhiDevice& device, View& view, bool occlu
     {
         return false;
     }
-    if (!m_screenSampler.isSet())
+    if (!ensureScreenSampler())
     {
-        Result<Rhi::SamplerHandle> made = device.createSampler({.filter = Rhi::SamplerFilter::Linear,
-                                                                .addressU = Rhi::SamplerAddress::Clamp,
-                                                                .addressV = Rhi::SamplerAddress::Clamp,
-                                                                .name = "Kept picture"});
-        if (!made)
-        {
-            return false;
-        }
-        m_screenSampler = *made;
+        return false;
     }
     for (Rhi::BufferHandle& constants : screen.constants)
     {

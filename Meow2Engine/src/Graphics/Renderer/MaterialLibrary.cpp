@@ -98,7 +98,13 @@ Result<MaterialDesc> MaterialLibrary::build(AssetId material, Entry& entry)
                       .specularTexture = slot(values->specularTexture),
                       .specularColor = values->specularColor,
                       .specularColorTexture = slot(values->specularColorTexture),
-                      .ior = values->ior};
+                      .ior = values->ior,
+                      .transmission = values->transmission,
+                      .transmissionTexture = slot(values->transmissionTexture),
+                      .thickness = values->thickness,
+                      .thicknessTexture = slot(values->thicknessTexture),
+                      .attenuationColor = values->attenuationColor,
+                      .attenuationDistance = values->attenuationDistance};
     if (!failed)
     {
         // The material still draws, without the texture that couldn't be loaded; the caller reports why.

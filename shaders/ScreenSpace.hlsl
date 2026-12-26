@@ -585,3 +585,38 @@ void csKeepPicture(uint3 id : SV_DispatchThreadID)
     }
     output[id.xy] = float4(sum, 1.0);
 }
+
+/// Copies the picture drawn so far for glass to show (GpuSceneGlass.cpp), as it is: exposed, and as bright as it gets.
+/// Alpha is the depth, so glass can tell what's in front of it. The smaller levels are blurrier, for frosted glass.
+/// Heap indices: instanceBuffer: the level written; frameBuffer: the picture, or the level before; userData: the depth.
+[numthreads(8, 8, 1)]
+void csPictureBehind(uint3 id : SV_DispatchThreadID)
+{
+    RWTexture2D<float4> output = ResourceDescriptorHeap[g_push.instanceBuffer];
+    int2 size;
+    output.GetDimensions(size.x, size.y);
+    if (any(int2(id.xy) >= size))
+    {
+        return;
+    }
+    if (g_push.instance == 0)
+    {
+        const Texture2D<float4> picture = ResourceDescriptorHeap[g_push.frameBuffer];
+        const Texture2D<float> depth = ResourceDescriptorHeap[g_push.userData];
+        // Within what the format holds; min and max drop NaNs too.
+        output[id.xy] = float4(min(max(picture.Load(int3(id.xy, 0)).rgb, 0.0), 65000.0), depth.Load(int3(id.xy, 0)));
+        return;
+    }
+    RWTexture2D<float4> above = ResourceDescriptorHeap[g_push.frameBuffer];
+    int2 last;
+    above.GetDimensions(last.x, last.y);
+    last -= 1;
+    const float weights[4] = {0.125, 0.375, 0.375, 0.125};
+    float4 sum = 0.0;
+    for (int i = 0; i < 16; ++i)
+    {
+        const int2 texel = clamp(int2(id.xy) * 2 - 1 + int2(i & 3, i >> 2), int2(0, 0), last);
+        sum += above[texel] * weights[i & 3] * weights[i >> 2];
+    }
+    output[id.xy] = sum;
+}

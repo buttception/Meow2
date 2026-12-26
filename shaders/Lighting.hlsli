@@ -30,9 +30,10 @@ struct Surface
     float3 coatNormal;    ///< Its unit normal.
     float3 sheenColor;    ///< The light fibres standing up from the surface scatter; black: none.
     float sheenRoughness; ///< How spread out: 0.1..1.
+    float transmission;   ///< Glass: how much of the light that enters passes through instead of scattering back, 0..1.
 };
 
-/// Makes a surface plain: no coat, no sheen, the usual reflections. The compiler then drops all of their maths.
+/// Makes a surface plain: no coat, no sheen, the usual reflections, nothing passing through. The compiler then drops all of their maths.
 void clearCoating(inout Surface surface)
 {
     surface.f0 = float3(0.04, 0.04, 0.04);
@@ -42,6 +43,7 @@ void clearCoating(inout Surface surface)
     surface.coatNormal = surface.normal;
     surface.sheenColor = 0.0;
     surface.sheenRoughness = 1.0;
+    surface.transmission = 0.0;
 }
 
 /// The parts of a pixel's light, before exposure; the sum (plus emissive) is its colour. Debug views show them apart.
@@ -449,7 +451,7 @@ LightTerms lightSurface(FrameConstants frame, Surface surface)
 {
     LightTerms terms;
     terms.alpha = surface.roughness * surface.roughness;
-    const float3 diffuseColor = surface.baseColor * (1.0 - surface.metallic);
+    const float3 diffuseColor = surface.baseColor * (1.0 - surface.metallic) * (1.0 - surface.transmission);
     const float3 f0 = lerp(surface.f0, surface.baseColor, surface.metallic);
     const float3 normal = surface.normal;
 

@@ -42,7 +42,8 @@ struct FrameConstants
                              ///< each; set by GpuScene.
     float4 sunDirection;     ///< xyz: unit direction towards the sun; w: its intensity.
     float4 sunColor;         ///< rgb: the sun's linear colour; w: exposure (scales the final colour).
-    float4 skyColor;         ///< rgb: ambient light from above, without a sky; w: unused.
+    float4 skyColor;         ///< rgb: ambient light from above, without a sky; w: heap index (a whole number) of
+                             ///< the picture behind glass, set by GpuScene::addPasses(); 0: none.
     float4 groundColor;      ///< rgb: ambient light from below, without a sky; w: the camera's altitude in km.
     uint environmentMap;     ///< Heap index of the sky's prefiltered octahedral environment map; 0 without a sky.
     uint environmentLevels;  ///< Its mip levels: level i is prefiltered for roughness i / (levels - 1).
@@ -72,7 +73,8 @@ struct FrameConstants
     uint probes;         ///< Heap index of the view's ProbeConstants (bounced light); 0: none, the sky lights everything.
     MEOW2_MATRIX(previousViewProjectionRelative); ///< Last frame's viewProjectionRelative, for motion vectors (the
                                                   ///< G-buffer). Set by GpuScene::setView(); this frame's on the first.
-    float4 previousCameraPosition; ///< xyz: last frame's cameraPosition; w: unused.
+    float4 previousCameraPosition; ///< xyz: last frame's cameraPosition; w: sampler heap index (a whole number) for
+                                   ///< the picture behind glass: linear, clamped.
     float4 jitter; ///< xy: how far this frame's picture is shifted, in clip space, for temporal anti-aliasing: on top of
                    ///< the matrices given to GpuScene::setView(), and never in motion vectors; z: added to the mip level
                    ///< materials read their textures at; w: heap index of this frame's DeferredInputs, for the coated pass.
@@ -281,7 +283,8 @@ struct UiDraw
 /// Bits of MaterialData::flags.
 #define MEOW2_MATERIAL_ALPHA_MASK 1u    ///< Discard pixels whose alpha is below the cutoff.
 #define MEOW2_MATERIAL_DOUBLE_SIDED 2u  ///< Draw back faces too, lit from their own side.
-#define MEOW2_MATERIAL_BLEND 4u         ///< Blended over what's behind, after everything opaque.
+#define MEOW2_MATERIAL_BLEND 4u         ///< Drawn after everything opaque: blended over what's behind, or glass.
+#define MEOW2_MATERIAL_IGNORE_ALPHA 8u  ///< Glass that isn't blended as well: its alpha means nothing.
 
 /// FrameConstants::debugView: what a debugging tool shows instead of the shaded scene (GpuDriven.hlsl's DEBUG_VIEW = VIEW
 /// variant; the game variant has none of this).
@@ -330,7 +333,7 @@ struct MaterialData
     uint emissiveTexture;          ///< Heap index of an sRGB Texture2D.
     uint flags;                    ///< MEOW2_MATERIAL_* bits.
     uint coating;                  ///< Byte offset of its MaterialCoating in this buffer; 0: a plain material.
-    uint padding1;                 ///< Pads to 16 bytes.
+    uint glass;                    ///< Byte offset of its MaterialGlass in this buffer; 0: no light passes through.
     uint baseColorSampler;         ///< Sampler heap index for each texture, in the same order.
     uint metallicRoughnessSampler; ///< Sampler heap index.
     uint normalSampler;            ///< Sampler heap index.
@@ -390,6 +393,25 @@ struct MaterialCoating
     float4 specularUv1;                ///< Row 1 of its UV transform.
     float4 specularColorUv0;           ///< Row 0 of its UV transform.
     float4 specularColorUv1;           ///< Row 1 of its UV transform.
+};
+
+/// What a material light passes through has beyond MaterialData: glass and liquids. In the same buffer, after the
+/// MaterialCoating array, and only read for materials that have one.
+struct MaterialGlass
+{
+    float4 attenuation;        ///< rgb: what's left of white light after w metres inside; w: 0 when it stays clear.
+    float transmission;        ///< How much light passes through, 0..1.
+    float thickness;           ///< In the mesh's units; 0: a thin sheet, which bends nothing.
+    float ior;                 ///< Index of refraction, 1 or more.
+    uint transmissionTexture;  ///< Heap index of a linear Texture2D: multiplies transmission, in R; 0: none.
+    uint thicknessTexture;     ///< Heap index of a linear Texture2D: multiplies thickness, in G; 0: none.
+    uint transmissionSampler;  ///< Sampler heap index.
+    uint thicknessSampler;     ///< Sampler heap index.
+    uint padding0;             ///< Pads to 16 bytes.
+    float4 transmissionUv0;    ///< Row 0 of the texture's UV transform, as in MaterialData.
+    float4 transmissionUv1;    ///< Row 1 of its UV transform.
+    float4 thicknessUv0;       ///< Row 0 of its UV transform.
+    float4 thicknessUv1;       ///< Row 1 of its UV transform.
 };
 
 /// One mesh, in a buffer shaders read by index.

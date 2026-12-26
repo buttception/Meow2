@@ -208,6 +208,27 @@ All of it is in `shaders/Lighting.hlsli`, for the sun, point and spot lights, an
 
 **Limits:** bounced light (the probes) sees the surface without its coatings, and the sun's part of a coat uses the shadow found for the surface under it.
 
+### Glass and liquids
+
+Materials with `transmission` ([Materials → Glass and liquids](Materials.md#glass-and-liquids)) show what's behind them. A real renderer would follow light through the glass; a rasterizer can't, but it already has a picture of nearly everything the glass could show: **the frame so far**. So glass is drawn after everything opaque and looks things up in a copy of it.
+
+1. **Glass is sorted with the blended surfaces**, farthest first. Blended surfaces behind the farthest glass are drawn first (**Blended behind glass**), so smoke behind a window shows in it.
+2. **Picture behind glass** (`csPictureBehind` in `shaders/ScreenSpace.hlsl`) copies the picture and its depth into a texture, then halves it again and again. Each level is a blurrier picture, which is what frosted glass shows.
+3. **Blended** draws the glass and the remaining blended surfaces in order. Glass has pipelines of its own (`psGlass`): it *replaces* the pixel, since what's behind is already in its colour, and writes depth, so of one bottle's surfaces the nearest shows, whatever order its triangles come in.
+
+What the shader works out (`lightThrough()` in `shaders/GpuDriven.hlsl`), on top of the usual reflections, whose diffuse part is scaled by `1 − transmission`:
+
+- **Bending:** the view ray is refracted at the surface (Snell's law, by the index of refraction) and followed for the material's thickness, times the instance's scale. Where it comes out is projected to the screen, and the picture is read as far from the pixel as that is from the way in. If something *in front of* the glass is there, the pixel's own place is read instead.
+- **Frosting:** the level read is `roughness × log2(height)`, less for an index near 1 (air bends nothing, so it blurs nothing). Levels above the first are read through a cubic B-spline (four bilinear samples), because bilinear alone shows their texels as squares.
+- **Colour:** `baseColor`, and inside the glass `attenuationColor ^ (thickness / attenuationDistance)` (Beer–Lambert: every further metre takes the same share), so thick parts are darker and more coloured.
+- **What's reflected doesn't pass through:** the light is dimmed by the surface's reflectance, its clear coat and its sheen.
+
+The picture is already exposed, so what's read is added after the exposure. Glass over deferred lighting also writes **motion vectors** (`psGlassMotion`): it writes depth, and temporal anti-aliasing would otherwise move the glass by what's behind it.
+
+**On the GPU**, a glass material has a `MaterialGlass` record after the coatings, found through `MaterialData::glass`. The copy's heap index travels in `FrameConstants::skyColor.w`, and its sampler's in `previousCameraPosition.w`: both were spare. **A scene without glass, or with none in view, has none of these passes**; the texture (8 bytes per pixel and a third more for its levels, 88 MB at 4K) goes with the last glass in the scene.
+
+**Limits:** glass doesn't show other glass behind it, only what's on screen can be seen through it, and it casts no shadow and no coloured light. Its ambient occlusion and reflections come from the sky and lights, not from the [picture](ScreenSpace.md). On GPUs whose shaders can't read storage textures, and when drawing straight to a window, it shows the sky.
+
 ### Normal maps and tangents
 
 A normal map stores directions in *tangent space*: X along the texture's U, Y along the bitangent, Z out of the surface. To use one, every vertex needs a tangent (and the bitangent's sign, ±1: whether the UVs are mirrored).
@@ -359,6 +380,14 @@ The sun casts **cascaded shadow maps** (`GpuScene::setShadows()`, `shaders/Shado
 | `RhiGpu*.GpuSceneTest.SheenBrightensTheEdges` | a red sheen brightens a sphere's edge much more than its middle, and adds no blue |
 | `RhiGpu*.GpuSceneTest.SpecularChangesReflections` | a black surface with no specular is black, a higher index of refraction reflects more, a tint tints; metals ignore them |
 | `RhiGpu*.GpuSceneTest.CoatedMatchesOnEveryPath` | coated spheres and quads (mirrored, double-sided, cut out, hidden) look the same forward and deferred, on both draw paths, with and without occlusion culling |
+| `RhiGpu*.GlassTest.ShowsWhatIsBehind`, `.BlendsByAlpha` | clear glass shows a glowing wall, red glass tints it, solid hides it; alpha counts only in blended materials |
+| `RhiGpu*.GlassTest.FrostedGlassBlurs` | an edge seen through glass gets softer with roughness |
+| `RhiGpu*.GlassTest.ThickGlassBendsAndColours` | thickness and the index of refraction move the edge, and thicker glass is more coloured |
+| `RhiGpu*.GlassTest.DoesNotBendInWhatIsInFront` | an object before the glass appears once |
+| `RhiGpu*.GlassTest.PlainScenesKeepNoPicture` | no copy of the picture without glass in view, one for several panes |
+| `RhiGpu*.GlassTest.BlendedSurfacesOnBothSides` | smoke behind and before glass both show |
+| `RhiGpu*.GlassTest.WritesItsMotion` | glass has its own motion vectors |
+| `RhiGpu*.GlassTest.MatchesOnEveryPath` | the same picture forward and deferred, on both draw paths, with and without occlusion culling |
 | `RhiGpu*.GpuSceneTest.PlainScenesHaveNoCoatedPass` | the Coated pass comes and goes with the last coated material |
 | `Visual.Samples/GoldenImageTest.MatchesGolden/*`, `*_forward` | the 25 samples match the same goldens deferred and forward |
 | `Renderer.ShadowCascades.*` | splits rise from the near plane to the shadow distance; every corner of every slice lies in its cascade's box, wherever the camera looks; small camera moves keep a cascade, large ones move it by whole texels, a new sun moves all |

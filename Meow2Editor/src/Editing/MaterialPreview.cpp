@@ -93,9 +93,9 @@ float coatFresnel(float cosine)
 }
 
 /// @brief The checkerboard behind the sphere and through transparent materials, linear.
-V3 background(int x, int y)
+V3 background(float x, float y)
 {
-    const bool light = ((x / 10) + (y / 10)) % 2 == 0;
+    const bool light = std::fmod(std::floor(x / 10.0F) + std::floor(y / 10.0F), 2.0F) == 0.0F;
     const float value = light ? 0.045F : 0.025F;
     return {value, value, value};
 }
@@ -119,6 +119,8 @@ QImage renderMaterialPreview(const Assets::MaterialParameters& material, const P
     const QImage* sheenRoughnessTexture = find(material.sheenRoughnessTexture);
     const QImage* specularTexture = find(material.specularTexture);
     const QImage* specularColorTexture = find(material.specularColorTexture);
+    const QImage* transmissionTexture = find(material.transmissionTexture);
+    const QImage* thicknessTexture = find(material.thicknessTexture);
     const float bend = (material.ior - 1.0F) / (material.ior + 1.0F);
     const float headOn = bend * bend; // what a non-metal reflects face on
 
@@ -137,7 +139,7 @@ QImage renderMaterialPreview(const Assets::MaterialParameters& material, const P
             const float x = (static_cast<float>(px) + 0.5F - centre) / radius;
             const float y = (centre - static_cast<float>(py) - 0.5F) / radius;
             const float r2 = x * x + y * y;
-            V3 colour = background(px, py);
+            V3 colour = background(static_cast<float>(px), static_cast<float>(py));
             if (r2 <= 1.0F)
             {
                 const V3 normal{x, y, std::sqrt(1.0F - r2)};
@@ -190,13 +192,36 @@ QImage renderMaterialPreview(const Assets::MaterialParameters& material, const P
                 const float k = (roughness + 1.0F) * (roughness + 1.0F) / 8.0F;
                 const float geometry = (nDotL / (nDotL * (1.0F - k) + k)) * (nDotV / (nDotV * (1.0F - k) + k));
                 const V3 specular = fresnel * (distribution * geometry / std::max(1e-4F, 4.0F * nDotL * nDotV));
-                const V3 diffuse = albedo * ((1.0F - metallic) / c_pi);
+                const float through = material.transmission * sample(transmissionTexture, u, v)[0];
+                const V3 scattering = albedo * ((1.0F - metallic) * (1.0F - through));
+                const V3 diffuse = scattering * (1.0F / c_pi);
                 const V3 direct = (diffuse + specular) * (sun * nDotL);
-                const V3 ambient = (albedo * (1.0F - metallic) + f0 * 0.5F) * (sky * occlusion);
+                const V3 ambient = (scattering + f0 * 0.5F) * (sky * occlusion);
                 const std::array<float, 4> glow = sample(emissiveTexture, u, v);
                 const V3 emissive = V3{material.emissive.r, material.emissive.g, material.emissive.b} *
                                     V3{toLinear(glow[0]), toLinear(glow[1]), toLinear(glow[2])};
                 V3 lit = direct + ambient;
+                if (through > 0.0F)
+                {
+                    // Glass: the checkerboard, bent and tinted by as much glass as it's thick. The sphere is 1 m wide.
+                    const float thickness = material.thickness * sample(thicknessTexture, u, v)[1];
+                    const float ratio = 1.0F / std::max(material.ior, 1.0F);
+                    const float bent = ratio * nDotV - std::sqrt(1.0F - ratio * ratio * (1.0F - nDotV * nDotV));
+                    const float shift = thickness * 2.0F * radius * bent; // along the normal, in pixels
+                    V3 behind = background(static_cast<float>(px) + n.x * shift, static_cast<float>(py) - n.y * shift);
+                    const float blur =
+                        roughness <= 0.045F ? 0.0F : roughness * std::clamp(material.ior * 2.0F - 2.0F, 0.0F, 1.0F);
+                    const float average = 0.035F; // the squares', which is all that frosted glass leaves of them
+                    behind = behind * (1.0F - blur) + V3{average, average, average} * blur;
+                    if (material.attenuationDistance > 0.0F)
+                    {
+                        const float share = thickness / material.attenuationDistance;
+                        behind = behind * V3{std::pow(std::max(material.attenuationColor.r, 1e-6F), share),
+                                             std::pow(std::max(material.attenuationColor.g, 1e-6F), share),
+                                             std::pow(std::max(material.attenuationColor.b, 1e-6F), share)};
+                    }
+                    lit = lit + behind * albedo * (through * (1.0F - metallic));
+                }
 
                 // A sheen, then a clear coat, each taking what it reflects from what's under it.
                 const std::array<float, 4> fibres = sample(sheenTexture, u, v);
