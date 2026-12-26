@@ -604,7 +604,7 @@ Requirement: **anything a user can do in the editor, an AI agent can do through 
 | Part | Changes when | Who |
 |---|---|---|
 | MAJOR | stays **0** until the public API and the game package format are promised stable (M13, export, at the earliest). Under 0.x, any MINOR may break things. | owner decides |
-| MINOR | **once per milestone.** The PR that closes a milestone sets `0.<milestone+1>.0`: M0 → 0.1.0, M1 → 0.2.0, M2 → 0.3.0, … | the milestone-closing PR |
+| MINOR | **once per milestone.** The PR that closes a milestone sets `0.<milestone+1>.0`: M0 → 0.1.0, M1 → 0.2.0, M2 → 0.3.0, … One that closes two milestones takes the later one's (M14 and M15 → 0.16.0) | the milestone-closing PR |
 | PATCH | **only for a fix to an already-tagged release**, e.g. a bug in `v0.2.0` shipped as 0.2.1 before the next milestone is done. Normal feature PRs never touch it. | a `fix/` PR on a release branch |
 
 - **Feature PRs don't change the version.** Every one would edit the same `VERSION` line, so any two open PRs would conflict, and a number that moves with every merge says no more than the commit hash.
@@ -868,3 +868,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-12-26 — §11: glass and liquids from a copy of the frame (M14).
 - 2026-12-26 — §11: fog and light shafts (M14).
 - 2026-12-26 — §11: colour grading and camera effects (M14).
+- 2026-12-26 — §21: a release that closes two milestones takes the later one's version. M14 and M15 done (0.16.0).

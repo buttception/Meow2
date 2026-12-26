@@ -43,16 +43,16 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Input (keys, mouse, gamepads, events, SDL sources) | [Input](Input.md) | ✅ M2 |
 | File system (virtual paths, folder and package mounts) | [FileSystem](FileSystem.md) | ✅ M2 |
 | Packaging (exporting a game folder and a Windows installer from the editor, `.m2pak` game packages with zstd, packing a project and `Meow2Packer`, C# compiled when packing, one script language per project, opening a package to run it) | [Packaging](Packaging.md) | ✅ M13 |
-| Game (`GameWorld`, `GameRenderer`, `GameSession`: a scene played the same in the editor's Play and `Meow2Player`, which runs packages) | [Game](Game.md) | 🟨 M13 |
+| Game (`GameWorld`, `GameRenderer`, `GameSession`: a scene played the same in the editor's Play and `Meow2Player`, which runs packages) | [Game](Game.md) | ✅ M13 |
 | Physics (`PhysicsWorld`: bodies, shapes, layers, queries, contact events, joints, height fields, characters; Jolt or None) | [Physics](Physics.md) | ✅ M8 |
-| Physics 2D (`PhysicsWorld2D`: bodies, circles to chains, one-way platforms, layers, queries, contact events; Box2D or None) | [Physics2D](Physics2D.md) | 🟨 M9 |
-| Animation (`Animator`, `SkinnedMesh`: skeletons and morph targets from glTF, played in Play and in games, bent on the GPU; fades, `AnimationBlend` by speed, events, the Animation window) | [Animation](Animation.md) | 🟨 M14 |
-| Sprites (`SpriteRenderer`, `SpriteAnimation`, `SpritePass`: atlases, sprite sheets, 9-slice, sorting) | [Sprites](Sprites.md) | 🟨 M9 |
-| Tilemaps (`Tilemap`: tile grids drawn as sprites, tilemap colliders, `tilemap.*` commands) | [Tilemaps](Tilemaps.md) | 🟨 M9 |
-| 2D scenes (`mode = "2d"`, the 2D editor view and gizmo, `RigidBody2D` and `Collider2D` in Play, test scenes) | [Scenes2D](Scenes2D.md) | 🟨 M9 |
+| Physics 2D (`PhysicsWorld2D`: bodies, circles to chains, one-way platforms, layers, queries, contact events; Box2D or None) | [Physics2D](Physics2D.md) | ✅ M9 |
+| Animation (`Animator`, `SkinnedMesh`: skeletons and morph targets from glTF, played in Play and in games, bent on the GPU; fades, `AnimationBlend` by speed, events, the Animation window) | [Animation](Animation.md) | ✅ M14 |
+| Sprites (`SpriteRenderer`, `SpriteAnimation`, `SpritePass`: atlases, sprite sheets, 9-slice, sorting) | [Sprites](Sprites.md) | ✅ M9 |
+| Tilemaps (`Tilemap`: tile grids drawn as sprites, tilemap colliders, `tilemap.*` commands) | [Tilemaps](Tilemaps.md) | ✅ M9 |
+| 2D scenes (`mode = "2d"`, the 2D editor view and gizmo, `RigidBody2D` and `Collider2D` in Play, test scenes) | [Scenes2D](Scenes2D.md) | ✅ M9 |
 | Scripting (`Script` component, Lua 5.4 and C# on .NET side by side, one API for every language, hot reload, Play runs scripts) | [Scripting](Scripting.md) | ✅ M10 |
-| Behaviour trees (`.m2tree`: selectors, sequences, conditions, decorators, sub-trees; actions in Lua or C#, a blackboard per character, interrupting; a graph window that lights up the branches a character goes through) | [Behaviour trees](BehaviorTrees.md) | 🟨 M15 |
-| Navigation (meshes built from the scene's colliders, path finding, agents that avoid each other, links for jumps and doors; 3D and top-down 2D; from scripts and over MCP) | [Navigation](Navigation.md) | 🟨 M15 |
+| Behaviour trees (`.m2tree`: selectors, sequences, conditions, decorators, sub-trees; actions in Lua or C#, a blackboard per character, interrupting; a graph window that lights up the branches a character goes through) | [Behaviour trees](BehaviorTrees.md) | ✅ M15 |
+| Navigation (meshes built from the scene's colliders, path finding, agents that avoid each other, links for jumps and doors; 3D and top-down 2D; from scripts and over MCP) | [Navigation](Navigation.md) | ✅ M15 |
 | Audio (`AudioSystem`, `AudioSource`, `AudioListener`: miniaudio, buses with fades, ducking and effects, 3D and 2D, sound groups and variation, decoded or streamed sounds, from scripts and the editor) | [Audio](Audio.md) | ✅ M11 |
 | Game UI (`UiCanvas`, `UiRect`, `UiImage`, `UiText`, layout groups: anchors, canvas scaling, 9-slice images, distance-field text from `.ttf` fonts with rich-text tags, drawn over the scene; buttons, toggles, sliders, input fields, scroll views, drop-downs; scripts hear their events) | [GameUi](GameUi.md) | ✅ M12 |
 | Regex (linear-time regular expressions for the engine, input fields and scripts) | [Regex](Regex.md) | ✅ M12 |
@@ -66,24 +66,24 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Scene (entities and components on EnTT, command buffers) | [Scene](Scene.md) | ✅ M2 |
 | Shaders (HLSL through DXC) | [Shaders](Shaders.md) | ✅ M4 |
 | Assets (stable IDs, `.meta` sidecars, loading) | [Assets](Assets.md) | ✅ M4 |
-| Scene files (`.m2scene`: merging, versions, migrations, unknown components kept), component field descriptors | [SceneFiles](SceneFiles.md) | 🟨 M7 |
+| Scene files (`.m2scene`: merging, versions, migrations, unknown components kept), component field descriptors | [SceneFiles](SceneFiles.md) | ✅ M7 |
 | glTF import (`.gltf`/`.glb`, images, sample fetch) | [Gltf](Gltf.md) | ✅ M6 |
 | Materials and textures (`.m2material` files and instances, texture import settings, slot overrides, the material editor and texture viewer) | [Materials](Materials.md) | ✅ M14 (pulled forward) |
 | Materials and shading (PBR, normal maps, mips, double-sided, mirrored, blended, meshlets) | [Rendering](Rendering.md) | ✅ M6 |
-| 2D lighting and bloom (lit sprites and tilemaps, shadows from colliders, normal maps, emission) | [Lights2D](Lights2D.md) | 🟨 M14 |
-| Bounced light in 3D scenes (global illumination from ray-traced light probes) | [BouncedLight](BouncedLight.md) | 🟨 M14 |
-| Ambient occlusion and screen reflections | [ScreenSpace](ScreenSpace.md) | 🟨 M14 |
-| Fog and light shafts | [Fog](Fog.md) | 🟨 M14 |
-| Colour grading and camera effects (depth of field, motion blur, vignette, grain, fringing) | [CameraEffects](CameraEffects.md) | 🟨 M14 |
-| Occlusion culling (two phases, the depth pyramid) | [Occlusion culling](Occlusion.md) | 🟨 M14 |
-| Levels of detail (simpler meshes, fewer poses far away) | [Levels of detail](LevelsOfDetail.md) | 🟨 M14 |
-| Lights and automatic exposure (point and spot lights, tiled culling, the luminance histogram) | [Lights](Lights.md) | 🟨 M14 |
+| 2D lighting and bloom (lit sprites and tilemaps, shadows from colliders, normal maps, emission) | [Lights2D](Lights2D.md) | ✅ M14 |
+| Bounced light in 3D scenes (global illumination from ray-traced light probes) | [BouncedLight](BouncedLight.md) | ✅ M14 |
+| Ambient occlusion and screen reflections | [ScreenSpace](ScreenSpace.md) | ✅ M14 |
+| Fog and light shafts | [Fog](Fog.md) | ✅ M14 |
+| Colour grading and camera effects (depth of field, motion blur, vignette, grain, fringing) | [CameraEffects](CameraEffects.md) | ✅ M14 |
+| Occlusion culling (two phases, the depth pyramid) | [Occlusion culling](Occlusion.md) | ✅ M14 |
+| Levels of detail (simpler meshes, fewer poses far away) | [Levels of detail](LevelsOfDetail.md) | ✅ M14 |
+| Lights and automatic exposure (point and spot lights, tiled culling, the luminance histogram) | [Lights](Lights.md) | ✅ M14 |
 | Meow2Renderer (ImGui shell, scene picker, stats, debug views) | [Renderer](Renderer.md) | ✅ M6 |
 | Theme: colours, fonts, app and asset icons (Renderer and Editor) | [Theme](Theme.md) | ✅ |
 | RHI (Vulkan and D3D12, bindless, render graph, GPU-driven drawing, switching backends while running) | [Rhi](Rhi.md) | ✅ M5 |
 | Jobs (`JobSystem`, enkiTS) | [Jobs](Jobs.md) | ✅ M1 |
-| Upscaling and temporal anti-aliasing (FSR, TAA) | [Upscaling](Upscaling.md) | 🟨 M14 |
-| Performance overlay (F3) | [Performance overlay](PerformanceOverlay.md) | 🟨 M14 |
+| Upscaling and temporal anti-aliasing (FSR, TAA) | [Upscaling](Upscaling.md) | ✅ M14 |
+| Performance overlay (F3) | [Performance overlay](PerformanceOverlay.md) | ✅ M14 |
 | Profiling (Tracy) | [Profiling](Profiling.md) | ✅ M1 |
 | Releases (zip, GitHub Releases) | [Releases](Releases.md) | ✅ M1 |
 | Crash dumps (minidumps) | [CrashDumps](CrashDumps.md) | ✅ M1 (Windows) |
