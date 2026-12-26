@@ -100,6 +100,37 @@ struct TemporalConstants
     uint firstFrame;     ///< 1: there's no last frame.
 };
 
+/// What CameraEffects.hlsl's depth of field and motion blur need, once per view and frame.
+struct CameraBlurConstants
+{
+    float4 size; ///< The picture's size in pixels, then 1 / size.
+    MEOW2_MATRIX(reprojection); ///< This frame's clip space → last frame's, for what stands still.
+    float4 focus;      ///< x: metres to what's in focus; y: how far around it is sharp too; z: the blur's radius
+                       ///< infinitely far away, in pixels; w: the largest.
+    float4 motionBlur; ///< x: how much of a frame's movement counts, to one side; y: the longest, in pixels; z: a tile's
+                       ///< side in pixels; w: the camera's near plane.
+    uint depth;         ///< Heap index of the scene's depth.
+    uint motion;        ///< Its motion vectors; 0: none, only the camera's movement counts.
+    uint linearSampler; ///< Sampler heap index: linear, clamped.
+    uint front;         ///< The blur in front of the focus (csFocusCombine).
+};
+
+/// What CameraEffects.hlsl's csLook needs, once per view and frame.
+struct LookConstants
+{
+    float4 size;       ///< The picture's size in pixels, then 1 / size.
+    float4 balance;    ///< rgb: the white balance; w: contrast.
+    float4 shadows;    ///< rgb: the dark colours' tint; w: saturation.
+    float4 midtones;   ///< rgb: the middle ones'; w: vignette.
+    float4 highlights; ///< rgb: the bright ones'; w: film grain.
+    float4 lens;       ///< x: colour fringing, in picture sizes at the corners; y: the glow's strength; z: a grain's side
+                       ///< in pixels; w: unused.
+    uint glow;          ///< Heap index of the glow to add (Bloom); 0: none.
+    uint linearSampler; ///< Sampler heap index: linear, clamped.
+    uint seed;          ///< Another one each frame, so the grain moves.
+    uint unused;        ///< Padding.
+};
+
 #define MEOW2_FOG_SLICES 64u ///< Slices of the fog's grid, from the camera to its far end.
 #define MEOW2_FOG_TILES 8u   ///< They lie side by side in a texture, this many each way.
 

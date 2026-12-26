@@ -270,6 +270,11 @@ void GameRenderer::setParallax(ViewportId viewport, bool parallax)
     m_viewports.at(viewport).parallax = parallax;
 }
 
+void GameRenderer::setCameraEffects(ViewportId viewport, bool effects)
+{
+    m_viewports.at(viewport).cameraEffects = effects;
+}
+
 void GameRenderer::setHasSelection(bool any)
 {
     m_hasSelection = any;
@@ -595,6 +600,7 @@ void GameRenderer::setEnvironment(const Scene::Environment& environment)
     }
     m_autoExposure = adapt ? std::optional{Renderer::autoExposureSettings(environment)} : std::nullopt;
     m_bloom = Renderer::bloomSettings(environment);
+    m_effects = Renderer::cameraEffectsSettings(environment);
     m_scene->setLighting({.sunDirection = m_sunDirection,
                           .sunColor = environment.sunColor,
                           .sunIntensity = m_sunIntensity,
@@ -1173,6 +1179,49 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                 pictureHeight = viewport.height;
             }
         };
+        // The scene's look: depth of field and motion blur before the glow, so blurred lights glow too, and the grading
+        // after it. Not with a debug view, whose colours mean something.
+        Renderer::CameraEffectsSettings look = m_effects;
+        if (!viewport.cameraEffects)
+        {
+            look = {.grading = m_effects.grading};
+        }
+        if (debugging && m_debug->active())
+        {
+            look = {};
+        }
+        if ((look.grading || look.lens || look.focus || look.motionBlur) && !viewport.effects)
+        {
+            viewport.effects = std::make_unique<Renderer::CameraEffects>(
+                *m_device, *m_pipelines, shaderId("01a1b5e2-3c2b-8000-80a4-7b19d2e6c06c"), m_deps.log);
+        }
+        const auto applyEffects = [&](const auto& effects)
+        {
+            const Renderer::CameraPicture result = effects(Renderer::CameraPicture{
+                .resource = picture, .texture = pictureTexture, .width = pictureWidth, .height = pictureHeight});
+            picture = result.resource;
+            pictureTexture = result.texture;
+        };
+        const auto addCameraEffects = [&]
+        {
+            if (!look.focus && !look.motionBlur)
+            {
+                return;
+            }
+            Renderer::CameraEffectsView shown{.depth = m_scene->depthResource(viewport.view),
+                                              .depthTexture = viewport.depth,
+                                              .reprojection = m_scene->clipToPrevious(viewport.view),
+                                              .nearPlane = camera.lens.nearZ,
+                                              .seconds = seconds,
+                                              .perspective = camera.lens.type != Math::ProjectionType::Orthographic};
+            if (m_scene->drewDeferred(viewport.view))
+            {
+                shown.motion = m_scene->motionResource(viewport.view);
+                shown.motionTexture = m_scene->gBuffer(viewport.view)[4];
+            }
+            applyEffects([&](const Renderer::CameraPicture& before)
+                         { return viewport.effects->addCamera(graph, slot, before, look, shown); });
+        };
         // The glow of the scene and its sprites alone: what's drawn over them later (the grid, gizmos, outlines)
         // doesn't glow. Not with a debug view, whose colours aren't brightness.
         std::optional<Renderer::BloomInput> bloom;
@@ -1189,11 +1238,23 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             }
             bloom = viewport.bloom->addPasses(graph, picture, pictureTexture, pictureWidth, pictureHeight, *m_bloom);
         };
+        // Right after the glow: what's drawn over the scene later (debug overlays, outlines, gizmos, the UI) keeps its
+        // own colours.
+        const auto addLook = [&]
+        {
+            if (look.grading || look.lens)
+            {
+                applyEffects([&](const Renderer::CameraPicture& before)
+                             { return viewport.effects->addLook(graph, slot, before, look, bloom); });
+            }
+        };
         if (!debugging)
         {
             drawSprites();
             upscale();
+            addCameraEffects();
             addBloom();
+            addLook();
         }
         std::optional<Renderer::GraphResource> position; // the Position view's texture, shown instead of the scene
         if (debugging)
@@ -1216,11 +1277,16 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                                   viewport.depth, viewport.sceneWidth, viewport.sceneHeight, plane, scale);
             }
             drawSprites();
+            addCameraEffects();
             addBloom();
-            m_debug->addOverlays(graph, *m_scene, hdr, viewport.color, viewport.depth, slot, viewport.view);
+            addLook();
+            m_debug->addOverlays(graph, *m_scene, picture, pictureTexture, viewport.depth, slot, viewport.view);
             if (anySprites)
             {
-                m_debug->addSpriteOverlays(*m_spritePass, graph, spriteInputs());
+                Renderer::SpritePassInputs over = spriteInputs();
+                over.color = picture;
+                over.colorTexture = pictureTexture;
+                m_debug->addSpriteOverlays(*m_spritePass, graph, over);
             }
             if (m_debug->state().view == static_cast<int>(MEOW2_DEBUG_VIEW_POSITION))
             {
@@ -1310,10 +1376,10 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                 Shader::PushConstants push{};
                 push.instance = device.bindlessIndex(viewport.mask);
                 const Rhi::PipelineHandle pipeline = m_pipelines->get(m_outlinePipeline);
-                const Rhi::TextureHandle colorTexture = viewport.color;
+                const Rhi::TextureHandle colorTexture = pictureTexture;
                 graph.addPass(
                     {.name = "Selection outline",
-                     .accesses = {{mask, Rhi::ResourceState::ShaderRead}, {hdr, Rhi::ResourceState::ColorTarget}},
+                     .accesses = {{mask, Rhi::ResourceState::ShaderRead}, {picture, Rhi::ResourceState::ColorTarget}},
                      .record =
                          [pipeline, push, colorTexture](Rhi::IRhiCommandList& list)
                      {
@@ -1439,6 +1505,10 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         if (viewport.upscaler)
         {
             viewport.upscaler->endFrame(graph); // without passes in this frame, it starts over next time
+        }
+        if (viewport.effects)
+        {
+            viewport.effects->endFrame(graph);
         }
     }
     if (m_positionView)

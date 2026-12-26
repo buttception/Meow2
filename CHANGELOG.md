@@ -39,6 +39,8 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Glass and liquids: materials light passes through show what's behind them, tinted, frosted when rough, bent when thick, and darker the more glass there is. They come in with glTF models and are edited in the material window, material files and over MCP (`transmission`, `thickness`, `attenuationColor`, `attenuationDistance`). Models whose glass was drawn solid are now see-through; scenes without glass look and cost the same. (#336)
 - Fog and light shafts for 3D scenes: turn on `fog` in Scene settings for haze that hides what's far away, lies low over the ground if you like, and shows the beams of the sun and the lamps where shadows cut them. It has a colour, a glow of its own for nebulae, and a `fogStrength` on every Light. Off by default. (#338)
 - Drag a number by its name: the mouse becomes a left-right arrow over a number's name in the Inspector, Scene settings and the material editor, and dragging changes it, live. A vector's or colour's name moves all its numbers together, and its X, Y, Z or R, G, B, A letter just that one; script numbers work too. Shift is faster, Alt finer, Escape cancels. Number boxes in Scene settings and the material editor can now be dragged as well. (#338)
+- Colour grading: contrast, saturation, warm or cold white balance, and tints for the dark, middle and bright parts give each scene its own mood, in Scene settings. (#340)
+- Camera effects in Scene settings, all off by default: depth of field (one distance is sharp), motion blur (as long at any frame rate), vignette, film grain and colour fringing. They show in the Game window, exported games and Meow2Renderer, not in the Scene view one works in. (#340)
 
 ### Changed
 - Crowds of animated characters: spawning hundreds at once no longer freezes the game (500 took 1.4 seconds, now 2 milliseconds), and animating them takes a fifth of the time on a CPU with many cores. (#317)
@@ -47,7 +49,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Editor: the first layout is like Unity's: Hierarchy left, Scene and Game as tabs in the middle, Inspector right, Assets and Console below, the other windows closed until opened. Play shows the game view and Stop the scene again. Layouts saved before this are replaced by it. (#303)
 
 ### Fixed
-- Turning the sun slowly no longer leaves some of its shadows behind: every shadow cascade now follows the sun at once, however little it turns. (#338)
+- Turning the sun slowly no longer leaves some of its shadows behind: every shadow cascade now follows the sun at once, however little it turns. (#340)
 - Bounced light no longer leaves black patches beside low blocks, at the foot of walls and in the cracks between things, with ray tracing or without. (#334)
 - Editor: the windows at the bottom can be dragged shorter again, not only taller. (#334)
 - Ray-traced shadows reach clear-coated surfaces on D3D12 too on GPUs without mesh shaders. (#334)

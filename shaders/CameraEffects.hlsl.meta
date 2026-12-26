@@ -1,0 +1,33 @@
+id = "01a1b5e2-3c2b-8000-80a4-7b19d2e6c06c"
+
+[[entry]]
+name = "csFocusHalf"
+stage = "compute"
+
+[[entry]]
+name = "csFocusBlur"
+stage = "compute"
+
+[[entry]]
+name = "csFocusFill"
+stage = "compute"
+
+[[entry]]
+name = "csFocusCombine"
+stage = "compute"
+
+[[entry]]
+name = "csMotionTiles"
+stage = "compute"
+
+[[entry]]
+name = "csMotionSpread"
+stage = "compute"
+
+[[entry]]
+name = "csMotionBlur"
+stage = "compute"
+
+[[entry]]
+name = "csLook"
+stage = "compute"

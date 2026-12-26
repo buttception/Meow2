@@ -69,6 +69,8 @@ float2 transformUv(float4 row0, float4 row1, float2 uv)
 typedef uint Meow2CheckPushConstants[sizeof(PushConstants) == 16 ? 1 : -1];
 typedef uint Meow2CheckFrameConstants[sizeof(FrameConstants) == 608 ? 1 : -1];
 typedef uint Meow2CheckTemporalConstants[sizeof(TemporalConstants) == 144 ? 1 : -1];
+typedef uint Meow2CheckCameraBlurConstants[sizeof(CameraBlurConstants) == 128 ? 1 : -1];
+typedef uint Meow2CheckLookConstants[sizeof(LookConstants) == 112 ? 1 : -1];
 typedef uint Meow2CheckRayShadowConstants[sizeof(RayShadowConstants) == 256 ? 1 : -1];
 typedef uint Meow2CheckDeferredInputs[sizeof(DeferredInputs) == 48 ? 1 : -1];
 typedef uint Meow2CheckScreenSpaceConstants[sizeof(ScreenSpaceConstants) == 304 ? 1 : -1];

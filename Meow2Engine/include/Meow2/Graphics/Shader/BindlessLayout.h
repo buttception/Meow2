@@ -41,6 +41,8 @@ using float4x4 = Math::Mat4;
 static_assert(sizeof(PushConstants) == 16, "16 bytes: Vulkan guarantees 128, and D3D12 root constants are costly");
 static_assert(sizeof(FrameConstants) == 608);
 static_assert(sizeof(TemporalConstants) == 144);
+static_assert(sizeof(CameraBlurConstants) == 128);
+static_assert(sizeof(LookConstants) == 112);
 static_assert(sizeof(RayShadowConstants) == 256);
 static_assert(sizeof(VertexInfluences) == 16);
 static_assert(sizeof(MorphDelta) == 24);

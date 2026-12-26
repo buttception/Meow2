@@ -79,6 +79,7 @@ target_sources(Meow2Engine
         src/Core/Version.cpp
         src/Graphics/Renderer/AutoExposure.cpp
         src/Graphics/Renderer/Bloom.cpp
+        src/Graphics/Renderer/CameraEffects.cpp
         src/Graphics/Renderer/Bounce2D.cpp
         src/Graphics/Renderer/FontLibrary.cpp
         src/Graphics/Renderer/FrameCapture.cpp
@@ -239,6 +240,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/DebugLines.h
             include/Meow2/Graphics/Renderer/AutoExposure.h
             include/Meow2/Graphics/Renderer/Bloom.h
+            include/Meow2/Graphics/Renderer/CameraEffects.h
             include/Meow2/Graphics/Renderer/Bounce2D.h
             include/Meow2/Graphics/Renderer/DepthPositionView.h
             include/Meow2/Graphics/Renderer/FrameResources.h

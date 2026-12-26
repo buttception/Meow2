@@ -189,7 +189,7 @@ TEST_F(SceneFileTest, EntitiesSortedAndOneBlockEach)
     }
     ASSERT_EQ(ids.size(), 2U);
     EXPECT_TRUE(std::ranges::is_sorted(ids)) << "IDs grow with creation time, so the text sorts the same way";
-    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 10\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
+    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 11\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
               std::string::npos)
         << text;
     EXPECT_NE(text.find("[entity.LocalTransform]\nposition = [1.5, 0.0, 0.25]\nrotation = [0.0, 0.0, 0.0, 1.0]\n"
@@ -396,7 +396,7 @@ TEST_F(SceneFileTest, TwoDSceneSetting)
     Scene::setEnvironment(*original.scene, environment);
     const std::string text = write(original);
     EXPECT_NE(text.find("mode = \"2d\""), std::string::npos) << text;
-    EXPECT_NE(text.find("Environment = 10"), std::string::npos) << text;
+    EXPECT_NE(text.find("Environment = 11"), std::string::npos) << text;
 
     const std::unique_ptr<World> loaded = load(text);
     EXPECT_TRUE(Scene::is2D(*loaded->scene));
@@ -455,6 +455,22 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     environment.fogSky = 0.5F;
     environment.lightShafts = false;
     environment.fogDistance = 100.0F;
+    environment.contrast = 1.2F;
+    environment.saturation = 0.5F;
+    environment.temperature = 0.3F;
+    environment.tint = -0.2F;
+    environment.shadowTint = Math::Color{0.8F, 0.9F, 1.1F, 1.0F};
+    environment.midtoneTint = Math::Color{1.0F, 0.9F, 1.0F, 1.0F};
+    environment.highlightTint = Math::Color{1.2F, 1.0F, 0.8F, 1.0F};
+    environment.vignette = 0.4F;
+    environment.filmGrain = 0.2F;
+    environment.colorFringing = 0.1F;
+    environment.depthOfField = true;
+    environment.focusDistance = 4.0F;
+    environment.focusRange = 1.0F;
+    environment.focusBlur = 2.0F;
+    environment.motionBlur = true;
+    environment.motionBlurAmount = 0.8F;
     Scene::setEnvironment(*original.scene, environment);
     const std::string text = write(original);
     EXPECT_NE(text.find("type = \"spot\""), std::string::npos) << text;
@@ -502,6 +518,23 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).fogSky, 0.5F);
     EXPECT_FALSE(Scene::environment(*loaded->scene).lightShafts);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).fogDistance, 100.0F);
+    const Scene::Environment look = Scene::environment(*loaded->scene);
+    EXPECT_FLOAT_EQ(look.contrast, 1.2F);
+    EXPECT_FLOAT_EQ(look.saturation, 0.5F);
+    EXPECT_FLOAT_EQ(look.temperature, 0.3F);
+    EXPECT_FLOAT_EQ(look.tint, -0.2F);
+    EXPECT_FLOAT_EQ(look.shadowTint.b, 1.1F);
+    EXPECT_FLOAT_EQ(look.midtoneTint.g, 0.9F);
+    EXPECT_FLOAT_EQ(look.highlightTint.r, 1.2F);
+    EXPECT_FLOAT_EQ(look.vignette, 0.4F);
+    EXPECT_FLOAT_EQ(look.filmGrain, 0.2F);
+    EXPECT_FLOAT_EQ(look.colorFringing, 0.1F);
+    EXPECT_TRUE(look.depthOfField);
+    EXPECT_FLOAT_EQ(look.focusDistance, 4.0F);
+    EXPECT_FLOAT_EQ(look.focusRange, 1.0F);
+    EXPECT_FLOAT_EQ(look.focusBlur, 2.0F);
+    EXPECT_TRUE(look.motionBlur);
+    EXPECT_FLOAT_EQ(look.motionBlurAmount, 0.8F);
     EXPECT_TRUE(Scene::environment(*loaded->scene).autoExposure);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).autoExposureMax, 4.0F);
 
@@ -528,7 +561,7 @@ TEST_F(SceneFileTest, OldLightsCastNoShadowsAndTheSunStaysSharp)
         ASSERT_NE(at, std::string::npos) << from << " in\n" << text;
         text.replace(at, from.size(), to);
     };
-    replace("Environment = 10", "Environment = 3");
+    replace("Environment = 11", "Environment = 3");
     replace("Light = 4", "Light = 1");
     // Every line of a field that came later, whatever its value.
     for (const std::string_view field : {"limitLayers",
@@ -558,7 +591,23 @@ TEST_F(SceneFileTest, OldLightsCastNoShadowsAndTheSunStaysSharp)
                                          "fogAnisotropy",
                                          "fogSky",
                                          "lightShafts",
-                                         "fogDistance"})
+                                         "fogDistance",
+                                         "contrast",
+                                         "saturation",
+                                         "temperature",
+                                         "tint",
+                                         "shadowTint",
+                                         "midtoneTint",
+                                         "highlightTint",
+                                         "vignette",
+                                         "filmGrain",
+                                         "colorFringing",
+                                         "depthOfField",
+                                         "focusDistance",
+                                         "focusRange",
+                                         "focusBlur",
+                                         "motionBlur",
+                                         "motionBlurAmount"})
     {
         const std::size_t at = text.find(std::format("\n{} = ", field));
         ASSERT_NE(at, std::string::npos) << field;
@@ -588,6 +637,21 @@ TEST_F(SceneFileTest, OlderScenesAreNotLitAndDoNotGlow)
     const Scene::Environment environment = Scene::environment(*old->scene);
     EXPECT_FALSE(environment.bloom);
     EXPECT_FLOAT_EQ(environment.ambient.r, 1.0F);
+}
+
+// #339: a scene from before colour grading and camera effects keeps its look.
+TEST_F(SceneFileTest, OlderScenesHaveNoCameraEffects)
+{
+    const std::unique_ptr<World> old = load("format = \"meow2.scene\"\nversion = 1\n[components]\nEnvironment = 10\n"
+                                            "[settings.Environment]\nfogDistance = 50.0\n");
+    const Scene::Environment environment = Scene::environment(*old->scene);
+    EXPECT_FLOAT_EQ(environment.fogDistance, 50.0F);
+    EXPECT_FLOAT_EQ(environment.contrast, 1.0F);
+    EXPECT_FLOAT_EQ(environment.saturation, 1.0F);
+    EXPECT_FLOAT_EQ(environment.highlightTint.g, 1.0F);
+    EXPECT_FLOAT_EQ(environment.vignette, 0.0F);
+    EXPECT_FALSE(environment.depthOfField);
+    EXPECT_FALSE(environment.motionBlur);
 }
 
 // #308: a 2D scene from before bounced light keeps its look.

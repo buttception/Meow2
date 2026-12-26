@@ -98,6 +98,24 @@ struct Environment
     bool lightShafts = true;    ///< Lamps light the fog and shadows show in it, as beams; without, it's evenly lit and
                                 ///< costs next to nothing.
     float fogDistance = 64.0F;  ///< How far away lamps and shadows show in it, in metres. Nearer is finer.
+    float contrast = 1.0F;      ///< Below 1 brings dark and bright closer together, above 1 apart; 0 to 3.
+    float saturation = 1.0F;    ///< How strong colours are: 0 is black and white, 1 leaves them, up to 3.
+    float temperature = 0.0F;   ///< Warmer (orange, up to 1) or colder (blue, down to -1).
+    float tint = 0.0F;          ///< Towards magenta (up to 1) or green (down to -1).
+    Math::Color shadowTint{1.0F, 1.0F, 1.0F, 1.0F};    ///< Multiplies the dark parts, linear; white leaves them.
+    Math::Color midtoneTint{1.0F, 1.0F, 1.0F, 1.0F};   ///< Likewise, what's neither dark nor bright.
+    Math::Color highlightTint{1.0F, 1.0F, 1.0F, 1.0F}; ///< Likewise, the bright parts.
+    float vignette = 0.0F;                             ///< How much darker the corners are: 0 not at all, 1 black.
+    float filmGrain = 0.0F;                            ///< How grainy the picture is, 0 to 1.
+    float colorFringing = 0.0F;  ///< How far red and blue drift apart towards the corners, as in a cheap lens, 0 to 1.
+    bool depthOfField = false;   ///< 3D: only one distance is sharp, as in a photo; perspective cameras only.
+    float focusDistance = 10.0F; ///< That distance from the camera, in metres; above 0.
+    float focusRange = 2.0F;     ///< How deep the zone around it is that's sharp too, in metres.
+    float focusBlur = 1.0F;      ///< How blurred the far distance is: the blur's radius in percent of the picture's
+                                 ///< height, 0 to 5.
+    bool motionBlur = false;     ///< 3D: what moves fast smears, the camera's turning included.
+    float motionBlurAmount = 0.5F; ///< How long the smears are: 1 is a film camera (1/48 s), up to 2. The same at any
+                                   ///< frame rate.
 };
 
 /// @brief The unit direction towards the sun.
