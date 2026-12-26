@@ -54,7 +54,7 @@ A character costs twice: its pose (sampling the animation, moving its joints), a
 
 ## Measured
 
-An RTX 4080, optimised build, no frame limit, two 1280 × 720 viewports, milliseconds per frame (median). The crowd is `Scenes/LevelsOfDetail.m2scene` in the test project: 400 DamagedHelmets and 500 walking characters in rows, 150 m deep.
+An RTX 4080, optimised build, no frame limit, two 1280 × 720 viewports, milliseconds per frame (median). The crowd is `Scenes/Performance/LevelsOfDetail.m2scene` in the test project: 400 DamagedHelmets and 500 walking characters in rows, 150 m deep.
 
 | | Mesh shaders: off → on | Indirect path: off → on |
 |---|---|---|

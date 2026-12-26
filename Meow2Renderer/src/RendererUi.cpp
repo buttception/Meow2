@@ -263,6 +263,13 @@ StatsActions drawStatsWindow(const StatsInfo& info, const UiFonts& fonts, SunCon
         ImGui::Checkbox("RAY-TRACED SHADOWS", &sun->environment.rayTracedShadows);
         ImGui::Checkbox("AMBIENT OCCLUSION", &sun->environment.ambientOcclusion);
         ImGui::Checkbox("SCREEN REFLECTIONS", &sun->environment.screenReflections);
+        ImGui::Checkbox("FOG", &sun->environment.fog);
+        if (sun->environment.fog)
+        {
+            ImGui::SliderFloat("FOG DENSITY", &sun->environment.fogDensity, 0.0F, 1.0F, "%.3f",
+                               ImGuiSliderFlags_Logarithmic);
+            ImGui::Checkbox("LIGHT SHAFTS", &sun->environment.lightShafts);
+        }
         ImGui::SliderFloat("INTENSITY", &sun->intensity, 0.1F, 20.0F, "%.1f", ImGuiSliderFlags_Logarithmic);
         ImGui::SliderFloat("EXPOSURE", &sun->exposure, 0.1F, 8.0F, "%.2f", ImGuiSliderFlags_Logarithmic);
         ImGui::Checkbox("AUTO EXPOSURE", &sun->environment.autoExposure);

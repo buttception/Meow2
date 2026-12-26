@@ -82,6 +82,22 @@ struct Environment
     bool screenReflections = false;   ///< 3D: polished surfaces reflect what's in the picture; what isn't in it comes
                                       ///< from the sky and the bounced light, as without this.
     float reflectionRoughness = 0.5F; ///< The roughness from which surfaces don't, 0..1. Lower is cheaper.
+    bool fog = false; ///< 3D: haze between the camera and what it sees, lit by the sun, the sky and the lamps.
+    Math::Color fogColor{1.0F, 1.0F, 1.0F,
+                         1.0F};                  ///< How much of the light that hits it it passes on, linear: tints it.
+    Math::Color fogGlow{0.0F, 0.0F, 0.0F, 1.0F}; ///< Light of its own, linear, as a nebula has: what very deep fog
+                                                 ///< shows without any other light.
+    float fogDensity =
+        0.02F;               ///< How thick it is, per metre: 0.02 hides about two thirds of what's 50 m away. 0 and up.
+    float fogHeight = 0.0F;  ///< The height (Y, in metres) up to which it's that thick.
+    float fogFalloff = 0.0F; ///< How fast it thins out above that, per metre: 0.2 leaves a third 5 m higher. 0: the
+                             ///< same at every height.
+    float fogAnisotropy = 0.5F; ///< How much brighter it is when looking towards a light, 0 (the same from everywhere)
+                                ///< to 0.9 (a tight glow); below 0, looking away from it.
+    float fogSky = 1.0F;        ///< How much of it covers the empty sky, 0 (none) to 1.
+    bool lightShafts = true;    ///< Lamps light the fog and shadows show in it, as beams; without, it's evenly lit and
+                                ///< costs next to nothing.
+    float fogDistance = 64.0F;  ///< How far away lamps and shadows show in it, in metres. Nearer is finer.
 };
 
 /// @brief The unit direction towards the sun.

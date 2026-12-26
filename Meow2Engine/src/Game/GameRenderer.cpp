@@ -503,6 +503,7 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
                                     .probeShader = shaderId("01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
                                     .occlusionShader = shaderId("01a1b5e2-3c27-8000-80a4-7b19d2e6c068"),
                                     .screenSpaceShader = shaderId("01a1b5e2-3c29-8000-80a4-7b19d2e6c06a"),
+                                    .fogShader = shaderId("01a1b5e2-3c2a-8000-80a4-7b19d2e6c06b"),
                                     .instanceCapacity = m_desc.instanceCapacity,
                                     .colorFormat = c_sceneFormat});
     if (!scene)
@@ -515,6 +516,7 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
     (*scene)->setShadows({.enabled = true, .cascades = {.count = 4, .resolution = 1024}});
     (*scene)->setRayShadows(m_rayShadows);
     (*scene)->setScreenSpace(m_screenSpace);
+    (*scene)->setFog(m_fog);
     (*scene)->setBouncedLight(m_bouncedLight, m_bounceIntensity);
     (*scene)->setBouncedLightSettings(m_bounceSettings);
     (*scene)->setLighting({.sunDirection = m_sunDirection,
@@ -571,6 +573,8 @@ void GameRenderer::setEnvironment(const Scene::Environment& environment)
     m_scene->setRayShadows(m_rayShadows);
     m_screenSpace = Renderer::screenSpaceSettings(environment);
     m_scene->setScreenSpace(m_screenSpace);
+    m_fog = Renderer::fogSettings(environment);
+    m_scene->setFog(m_fog);
     m_twoD = environment.mode == Scene::SceneMode::TwoD;
     m_bouncedLight = environment.bouncedLight && !m_twoD; // 2D scenes have their own (LightOccluders2D.h)
     m_bounceIntensity = std::isfinite(environment.bounceIntensity) ? std::max(environment.bounceIntensity, 0.0F) : 0.0F;

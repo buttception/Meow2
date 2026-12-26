@@ -45,5 +45,7 @@ struct Light
     bool limitLayers = false; ///< 2D: light only sprites with a sorting layer from firstLayer to lastLayer.
     std::int32_t firstLayer = 0; ///< The lowest sorting layer it lights, with limitLayers.
     std::int32_t lastLayer = 0;  ///< The highest sorting layer it lights, with limitLayers.
+    float fogStrength = 1.0F;    ///< 3D: how brightly its beam shows in fog (Environment::fog with lightShafts); 1 is
+                                 ///< realistic, 0 not at all.
 };
 } // namespace Meow2::Scene

@@ -13,6 +13,7 @@
 #include "Common.hlsli"
 #include "DebugColors.hlsli"
 #include "Deform.hlsli" // csDeform
+#include "Fog.hlsli"
 #include "Lighting.hlsli" // shading, shared with Deferred.hlsl
 #include "Occlusion.hlsli"
 #include "Vertices.hlsli"
@@ -756,6 +757,9 @@ void applyCoating(MaterialCoating coating, float2 uv, float3 meshNormal, float3 
 /// Whether psMain draws glass. Only psGlass and psGlassMotion set it, so the compiler drops all of glass elsewhere.
 static bool g_glass = false;
 
+/// Whether this surface is mixed with what's behind it: drawn after the fog pass, so it fogs itself.
+static bool g_blended = false;
+
 /// A smooth lookup of one level: a cubic B-spline from four bilinear samples (Sigg and Hadwiger 2005). Bilinear alone
 /// would show the small levels' texels as squares.
 float3 smoothLevel(Texture2D<float4> picture, SamplerState clamped, float2 uv, float2 levelSize, float level)
@@ -969,6 +973,7 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
         }
         coating = material.coating;
         glassRecord = material.glass;
+        g_blended = (material.flags & MEOW2_MATERIAL_BLEND) != 0;
         if ((material.flags & MEOW2_MATERIAL_BLEND) == 0 || (material.flags & MEOW2_MATERIAL_IGNORE_ALPHA) != 0)
         {
             baseColor.a = 1.0;
@@ -1166,7 +1171,14 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
             glass.thickness * (scales.x + scales.y + scales.z) / 3.0 *
             sampleMaterial(glass.thicknessTexture, glass.thicknessSampler,
                            transformUv(glass.thicknessUv0, glass.thicknessUv1, input.uv), float4(1, 1, 1, 1)).g;
-        float3 seen = color + lightThrough(frame, surface, terms, glass, input.position.z, thickness);
+        // The picture behind has the fog in front of it already; the glass's own light doesn't.
+        float3 own = color;
+        if (fogIndex(frame) != 0)
+        {
+            const FogSeen fog = fogInFrontOf(frame, input.worldPosition);
+            own = color * fog.through + fog.light * ((1.0 - surface.transmission) * frame.sunColor.w);
+        }
+        float3 seen = own + lightThrough(frame, surface, terms, glass, input.position.z, thickness);
         if (baseColor.a < 1.0 && uint(frame.skyColor.w) != 0)
         {
             // Blended glass: it replaces what's behind it in the target, so it's mixed here.
@@ -1174,6 +1186,11 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
             seen = lerp(picture.Load(int3(surface.pixel, 0)).rgb, seen, baseColor.a);
         }
         return float4(seen, 1.0);
+    }
+    if (g_blended && fogIndex(frame) != 0)
+    {
+        const FogSeen fog = fogInFrontOf(frame, input.worldPosition);
+        return float4(color * fog.through + fog.light * frame.sunColor.w, baseColor.a);
     }
     return float4(color, baseColor.a);
 #endif

@@ -423,6 +423,11 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
         return Unexpected<Error>{made.error()};
     }
 
+    if (Result<void> made = scene->createFogPipelines(); !made)
+    {
+        return Unexpected<Error>{made.error()};
+    }
+
     if (Result<void> made = scene->createGlassPipelines(); !made)
     {
         return Unexpected<Error>{made.error()};
@@ -551,7 +556,7 @@ Result<void> GpuScene::createViewBuffers(Rhi::IRhiDevice& device, View& view)
               // The sun's shadow: its constants, a cull record per cascade and caster set.
               makeBuffer(device, view.shadowConstantBuffers[slot], sizeof(Shader::ShadowConstants),
                          Rhi::RhiMemory::Upload, "Shadow constants"),
-              makeBuffer(device, view.lightBuffers[slot], MEOW2_LIGHT_BIN_OFFSET + sizeof(LightGrid::bins),
+              makeBuffer(device, view.lightBuffers[slot], MEOW2_LIGHT_FOG_OFFSET + MEOW2_MAX_LIGHTS * sizeof(float),
                          Rhi::RhiMemory::Upload, "Lights"),
               makeBuffer(device, view.shadowCullBuffers[slot], sizeof(Shader::CullConstants) * 2 * c_maxShadowCascades,
                          Rhi::RhiMemory::Upload, "Shadow cull constants")})
@@ -632,6 +637,7 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
     destroyRayShadows(device, view.rays);           // likewise
     destroyScreenSpace(device, view.screen);        // likewise
     destroyGlass(device, view.glass);               // likewise
+    destroyFog(device, view.fog);                   // likewise
     destroyProbes(device, view.probes);             // made again, and filled again, when bounced light is on
     destroyOcclusion(device, view.occlusion);
     // The new buffers and the next depth target start with no contents.
@@ -1551,6 +1557,8 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
     view.projection = frame.projection;
     view.jittered = frame.jitter.x != 0.0F || frame.jitter.y != 0.0F;
     view.camera = frame.cameraPosition;
+    view.fog.view = frame.view;
+    constants.cameraPosition.w = 0.0F; // no fog, until addPasses() draws some
     constants.previousViewProjectionRelative = view.hasPrevious ? view.previousRelative : view.relative;
     constants.previousCameraPosition = view.hasPrevious ? view.previousCamera : view.camera;
     writeShadows(view, frameSlot, sun, constants);    // the cascades, and where lighting finds them
@@ -1670,6 +1678,7 @@ void GpuScene::writeLights(View& view, std::uint32_t frameSlot, const Math::Frus
     std::byte* const mapped = device.mappedMemory(view.lightBuffers[frameSlot]).data();
     std::memcpy(mapped, view.lightGrid.lights.data(), count * sizeof(Shader::LightData));
     std::memcpy(mapped + MEOW2_LIGHT_BIN_OFFSET, view.lightGrid.bins.data(), sizeof(view.lightGrid.bins));
+    std::memcpy(mapped + MEOW2_LIGHT_FOG_OFFSET, view.lightGrid.fogStrengths.data(), count * sizeof(float));
     constants.lightBuffer = device.bindlessIndex(view.lightBuffers[frameSlot]);
     constants.lightCount = count;
     constants.lightTiles = device.bindlessIndex(view.lightTileBuffer);
@@ -1911,6 +1920,28 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
     {
         colorResource = graph.import(color, ResourceState::Undefined, "Scene colour");
     }
+    // What lighting anything needs: shadow maps, the lights of each tile, the probes.
+    const auto shadingReads = [&]
+    {
+        std::vector<GraphAccess> accesses;
+        if (view.frameShadows)
+        {
+            for (std::uint32_t i = 0; i < view.cascades.settings().count; ++i)
+            {
+                accesses.push_back({view.shadowResources[i], ResourceState::ShaderRead});
+            }
+        }
+        if (view.frameLights)
+        {
+            accesses.push_back({view.lightTileResource, ResourceState::ShaderRead});
+        }
+        if (view.lightShadows.frame)
+        {
+            accesses.push_back({view.lightShadows.shadowResource, ResourceState::ShaderRead});
+        }
+        addProbeReads(view, accesses);
+        return accesses;
+    };
     const auto targets = [&](bool lists, bool withColor = true)
     {
         std::vector<GraphAccess> accesses = instanceReads();
@@ -1935,23 +1966,9 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         {
             accesses.push_back({colorResource, ResourceState::ColorTarget});
         }
-        if (view.frameShadows)
-        {
-            // Everything that shades reads the sun's shadow maps (harmless for the G-buffer pass, which doesn't).
-            for (std::uint32_t i = 0; i < view.cascades.settings().count; ++i)
-            {
-                accesses.push_back({view.shadowResources[i], ResourceState::ShaderRead});
-            }
-        }
-        if (view.frameLights)
-        {
-            accesses.push_back({view.lightTileResource, ResourceState::ShaderRead});
-        }
-        if (view.lightShadows.frame)
-        {
-            accesses.push_back({view.lightShadows.shadowResource, ResourceState::ShaderRead});
-        }
-        addProbeReads(view, accesses);
+        // Everything that shades reads the shadow maps (harmless for the G-buffer pass, which doesn't).
+        const std::vector<GraphAccess> reads = shadingReads();
+        accesses.insert(accesses.end(), reads.begin(), reads.end());
         return accesses;
     };
     // Starts drawing into the targets: cleared for the first pass, kept for the others.
@@ -2086,22 +2103,8 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         lightingPush.userData = device.bindlessIndex(view.deferredInputs[frameSlot]);
         std::vector<GraphAccess> lightingAccesses{{view.depthResource, ResourceState::ShaderRead},
                                                   {colorResource, ResourceState::ColorTarget}};
-        if (view.frameShadows)
-        {
-            for (std::uint32_t i = 0; i < view.cascades.settings().count; ++i)
-            {
-                lightingAccesses.push_back({view.shadowResources[i], ResourceState::ShaderRead});
-            }
-        }
-        if (view.frameLights)
-        {
-            lightingAccesses.push_back({view.lightTileResource, ResourceState::ShaderRead});
-        }
-        if (view.lightShadows.frame)
-        {
-            lightingAccesses.push_back({view.lightShadows.shadowResource, ResourceState::ShaderRead});
-        }
-        addProbeReads(view, lightingAccesses);
+        const std::vector<GraphAccess> reads = shadingReads();
+        lightingAccesses.insert(lightingAccesses.end(), reads.begin(), reads.end());
         for (const GraphResource resource : view.gBufferResources)
         {
             lightingAccesses.push_back({resource, ResourceState::ShaderRead});
@@ -2214,6 +2217,12 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         addKeepPicturePass(view, graph, frameSlot, color, colorResource);
     }
 
+    // Over the picture and its reflections' copy, under what's blended: that fogs itself, being nearer.
+    if (swapchain == nullptr)
+    {
+        addFogPasses(view, graph, frameSlot, color, colorResource, depth, push, shadingReads());
+    }
+
     // Blended draws are recorded directly, one per instance, in this frame's order.
     std::vector<BlendDraw> blended = blendDraws(view);
     view.blendDraws.clear(); // for overlay passes this frame
@@ -2233,6 +2242,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         {
             accesses.push_back({view.glass.picture.resource, ResourceState::ShaderRead});
         }
+        addFogReads(view, accesses);
         graph.addPass(
             {.name = name,
              .accesses = std::move(accesses),
@@ -2577,6 +2587,7 @@ void GpuScene::endFrame(const RenderGraph& graph)
         view.hasPrevious = true;
         endRayShadows(view.rays, graph);
         endScreenSpace(view.screen, graph);
+        endFog(view.fog, graph);
         if (view.glass.frame)
         {
             view.glass.picture.state = graph.finalState(view.glass.picture.resource);

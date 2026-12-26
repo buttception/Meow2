@@ -74,6 +74,7 @@ void buildLightGrid(std::span<const LightDesc> lights, const Math::Mat4& view, c
     };
     grid.lights.clear();
     grid.sources.clear();
+    grid.fogStrengths.clear();
     grid.bins.fill(MEOW2_LIGHT_BIN_EMPTY);
     grid.binScale = 0.0F;
     grid.dropped = 0;
@@ -115,12 +116,15 @@ void buildLightGrid(std::span<const LightDesc> lights, const Math::Mat4& view, c
         const Math::Sphere bounds = lightBounds(lights[light.index]);
         grid.lights.push_back(lightData(lights[light.index]));
         grid.sources.push_back(light.index);
+        const float inFog = lights[light.index].fogStrength;
+        grid.fogStrengths.push_back(std::isfinite(inFog) ? std::max(inFog, 0.0F) : 1.0F);
         farthest = std::max(farthest, light.depth + bounds.radius);
     }
     if (farthest <= 0.0F)
     {
         grid.lights.clear(); // all behind the camera
         grid.sources.clear();
+        grid.fogStrengths.clear();
         return;
     }
     constexpr auto c_bins = static_cast<float>(MEOW2_LIGHT_BINS);

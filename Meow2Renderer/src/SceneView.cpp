@@ -131,6 +131,7 @@ Result<std::unique_ptr<SceneView>> SceneView::openScene(const SceneViewDeps& dep
                                     .probeShader = deps.probeShader,
                                     .occlusionShader = deps.occlusionShader,
                                     .screenSpaceShader = deps.screenSpaceShader,
+                                    .fogShader = deps.fogShader,
                                     .instanceCapacity = std::max(instances, 1U),
                                     .colorFormat = deps.colorFormat});
     if (!gpu)
@@ -389,6 +390,7 @@ Result<std::unique_ptr<SceneView>> SceneView::openModel(const SceneViewDeps& dep
                                     .probeShader = deps.probeShader,
                                     .occlusionShader = deps.occlusionShader,
                                     .screenSpaceShader = deps.screenSpaceShader,
+                                    .fogShader = deps.fogShader,
                                     .instanceCapacity = std::max(parts, 1U),
                                     .colorFormat = deps.colorFormat});
     if (!gpu)
@@ -522,6 +524,7 @@ Result<std::unique_ptr<SceneView>> SceneView::cubeGrid(const SceneViewDeps& deps
                                     .probeShader = deps.probeShader,
                                     .occlusionShader = deps.occlusionShader,
                                     .screenSpaceShader = deps.screenSpaceShader,
+                                    .fogShader = deps.fogShader,
                                     .instanceCapacity = count,
                                     .colorFormat = deps.colorFormat});
     if (!gpu)

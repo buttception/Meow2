@@ -112,6 +112,7 @@ struct GpuSceneDesc
     AssetId occlusionShader{}; ///< `shaders/DepthPyramid.hlsl`: occlusion culling (setOcclusionCulling()); unset: none.
     AssetId screenSpaceShader{}; ///< `shaders/ScreenSpace.hlsl`: ambient occlusion and reflections of the picture
                                  ///< (setScreenSpace()); unset: none.
+    AssetId fogShader{};         ///< `shaders/Fog.hlsl`: fog and light shafts (setFog()); unset: none.
     std::uint32_t instanceCapacity = 1;                   ///< Most instances; > 0.
     Rhi::RhiFormat colorFormat = Rhi::RhiFormat::Unknown; ///< Format of the colour target.
 };
@@ -130,6 +131,26 @@ struct ScreenSpaceSettings
 /// @param environment The scene's environment.
 /// @return The settings; everything off for a 2D scene.
 [[nodiscard]] ScreenSpaceSettings screenSpaceSettings(const Scene::Environment& environment);
+
+/// @brief Fog and the light that shows in it. Plain data.
+struct FogSettings
+{
+    bool enabled = false;                ///< Whether there's any.
+    Math::Color color{1.0F, 1.0F, 1.0F}; ///< How much of the light that hits it goes on, linear.
+    Math::Color glow{0.0F, 0.0F, 0.0F};  ///< Light of its own, linear.
+    float density = 0.02F;               ///< How thick it is, per metre.
+    float height = 0.0F;                 ///< The height (Y) up to which it's that thick.
+    float falloff = 0.0F;                ///< How fast it thins out above that, per metre.
+    float anisotropy = 0.5F;             ///< How much brighter it is when looking towards a light, -0.9..0.9.
+    float sky = 1.0F;                    ///< How much of it covers the empty sky, 0..1.
+    bool shafts = true;                  ///< Lamps light it and shadows show in it; without, it's evenly lit.
+    float distance = 64.0F;              ///< How far away they do, in metres of view depth.
+};
+
+/// @brief A scene's fog, with values that make no sense brought into range.
+/// @param environment The scene's environment.
+/// @return The settings; off for a 2D scene.
+[[nodiscard]] FogSettings fogSettings(const Scene::Environment& environment);
 
 /// @brief How the sun's shadow is drawn. Plain data.
 struct SunShadowSettings
@@ -629,6 +650,16 @@ public:
         m_screenSpaceSettings = settings;
     }
 
+    /// @brief Sets the fog between the camera and what it sees. Off by default.
+    ///
+    /// In deferred and forward shading, on blended surfaces too, with GpuSceneDesc::fogShader. Views drawn straight to
+    /// a swapchain and debug views have none.
+    /// @param settings The fog.
+    void setFog(const FogSettings& settings)
+    {
+        m_fogSettings = settings;
+    }
+
     /// @brief Whether reflections of the picture can be traced: the GPU's shaders can read storage textures and
     ///        GpuSceneDesc::screenSpaceShader was given.
     /// @return True if ScreenSpaceSettings::reflections has an effect in deferred shading.
@@ -1046,6 +1077,23 @@ private:
         bool frame = false;       ///< The frame being built copies the picture.
     };
 
+    /// @brief One view's fog (GpuSceneFog.cpp). Made when a view first draws fog, released once it's off.
+    struct Fog
+    {
+        std::array<TrackedTexture, 2> cells{}; ///< The light and density of each cell, this frame's and the last's.
+        TrackedTexture integrated{};           ///< Summed up from the camera outwards.
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> constants{}; ///< FogConstants.
+        std::uint32_t width = 0;                                             ///< Cells across.
+        std::uint32_t height = 0;                                            ///< Cells down.
+        std::uint32_t current = 0;                                           ///< Which of `cells` this frame fills.
+        std::uint32_t frameNumber = 0; ///< Frames since the average started: moves the samples within the cells.
+        bool history = false;          ///< The other one of `cells` holds the last frame.
+        bool frameGrid = false;        ///< The frame being built fills the grid.
+        float distance = 0.0F;         ///< How far the grid reached in the last frame.
+        Math::Mat4 view{};             ///< The last setView()'s view matrix.
+        Math::Vec3 lastForward{};      ///< The way the camera looked in the last frame.
+    };
+
     /// @brief One blended or glass instance to draw. Plain data.
     struct BlendDraw
     {
@@ -1242,6 +1290,7 @@ private:
         RayShadows rays;                ///< Its ray-traced shadows.
         Glass glass;                    ///< What its glass shows.
         ScreenSpace screen;             ///< Its ambient occlusion and reflections.
+        Fog fog;                        ///< Its fog.
         bool jittered = false;          ///< Its last setView() shifted the camera within a pixel.
         Probes probes;                  ///< Its bounced light.
         bool showProbes = false;        ///< The debug view that draws them is on.
@@ -1348,6 +1397,25 @@ private:
     [[nodiscard]] bool ensureScreenSampler();
     /// @brief Takes over the states the frame left them in.
     static void endScreenSpace(ScreenSpace& screen, const RenderGraph& graph);
+
+    /// @brief Makes the fog's pipelines, if the shader was given.
+    [[nodiscard]] Result<void> createFogPipelines();
+    /// @brief Makes a view's fog buffers and, with a grid, its textures; releases them without.
+    /// @return False when out of GPU memory: the frame then has no fog.
+    [[nodiscard]] bool ensureFog(Rhi::IRhiDevice& device, View& view, bool grid, std::uint32_t width);
+    /// @brief Destroys a view's fog textures and buffers.
+    static void destroyFog(Rhi::IRhiDevice& device, Fog& fog);
+    /// @brief Adds the passes that light the fog and put it over the picture, after everything opaque and the sky, and
+    ///        tells the view's shaders where to find it for what's drawn later. Nothing if fog is off.
+    /// @param push    The view's push constants: its frame and instance buffers.
+    /// @param reads   What shading reads: shadow maps, light tiles, probes.
+    void addFogPasses(View& view, RenderGraph& graph, std::uint32_t frameSlot, Rhi::TextureHandle color,
+                      GraphResource colorResource, Rhi::TextureHandle depth, const Shader::PushConstants& push,
+                      std::vector<GraphAccess> reads);
+    /// @brief Lets a pass that's added later read the frame's fog.
+    static void addFogReads(const View& view, std::vector<GraphAccess>& accesses);
+    /// @brief Takes over the states the frame left the fog's textures in, and keeps this frame's for the next.
+    static void endFog(Fog& fog, const RenderGraph& graph);
 
     /// @brief Makes the pipelines glass is drawn with.
     [[nodiscard]] Result<void> createGlassPipelines();
@@ -1715,6 +1783,15 @@ private:
         std::optional<PipelineId> keep;    ///< csKeepPicture.
         std::optional<PipelineId> behind;  ///< csPictureBehind; ditto.
     };
+    /// @brief Fog.hlsl's pipelines.
+    struct FogPipelines
+    {
+        PipelineId scatter;   ///< csScatter.
+        PipelineId integrate; ///< csIntegrate.
+        PipelineId apply;     ///< vsFullscreen and psFog.
+    };
+    std::optional<FogPipelines> m_fogPipelines;                 ///< Only with GpuSceneDesc::fogShader.
+    FogSettings m_fogSettings{};                                ///< setFog().
     std::optional<ScreenSpacePipelines> m_screenSpacePipelines; ///< Only with GpuSceneDesc::screenSpaceShader.
     ScreenSpaceSettings m_screenSpaceSettings{};                ///< setScreenSpace().
     Rhi::SamplerHandle m_screenSampler;                         ///< Linear, clamped.
