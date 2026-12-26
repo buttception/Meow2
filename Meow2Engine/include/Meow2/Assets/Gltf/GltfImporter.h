@@ -61,7 +61,7 @@ struct ImportedTexture
     Math::Vec2 scale{1.0F, 1.0F};  ///< KHR_texture_transform: multiplies the UV first.
 };
 
-/// @brief A material's metallic-roughness parameters (glTF core). Plain data.
+/// @brief A material's metallic-roughness parameters (glTF core) and its coatings (extensions). Plain data.
 ///
 /// Factors multiply the textures.
 struct ImportedMaterial
@@ -76,11 +76,26 @@ struct ImportedMaterial
     float normalScale = 1.0F;                            ///< Scales the normal map's X and Y.
     ImportedTexture occlusion{};                         ///< Linear: occlusion in R.
     float occlusionStrength = 1.0F;                      ///< 0..1.
-    Math::Color emissiveFactor{0.0F, 0.0F, 0.0F, 1.0F};  ///< Linear RGB; alpha unused.
+    Math::Color emissiveFactor{0.0F, 0.0F, 0.0F, 1.0F};  ///< Linear RGB, times KHR_materials_emissive_strength.
     ImportedTexture emissive{};                          ///< sRGB emissive colour.
     AlphaMode alphaMode = AlphaMode::Opaque;             ///< How alpha is used.
     float alphaCutoff = 0.5F;                            ///< For AlphaMode::Mask.
     bool doubleSided = false;                            ///< Draw back faces too.
+    float clearCoat = 0.0F;                              ///< KHR_materials_clearcoat: 0..1.
+    ImportedTexture clearCoatTexture{};                  ///< Linear: the coat's strength in R.
+    float clearCoatRoughness = 0.0F;                     ///< 0..1.
+    ImportedTexture clearCoatRoughnessTexture{};         ///< Linear: the coat's roughness in G.
+    ImportedTexture clearCoatNormal{};                   ///< The coat's own tangent-space normal map.
+    float clearCoatNormalScale = 1.0F;                   ///< Scales the coat's normal map's X and Y.
+    Math::Color sheenColor{0.0F, 0.0F, 0.0F, 1.0F};      ///< KHR_materials_sheen: linear RGB.
+    ImportedTexture sheenColorTexture{};                 ///< sRGB colour.
+    float sheenRoughness = 0.0F;                         ///< 0..1.
+    ImportedTexture sheenRoughnessTexture{};             ///< The sheen's roughness in A.
+    float specular = 1.0F;                               ///< KHR_materials_specular: 0..1.
+    ImportedTexture specularTexture{};                   ///< The strength in A.
+    Math::Color specularColor{1.0F, 1.0F, 1.0F, 1.0F};   ///< Linear RGB.
+    ImportedTexture specularColorTexture{};              ///< sRGB colour.
+    float ior = 1.5F;                                    ///< KHR_materials_ior: 1 or more.
 };
 
 /// @brief The joints that move a vertex, and how much each does. Plain data.

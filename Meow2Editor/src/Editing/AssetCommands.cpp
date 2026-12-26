@@ -696,7 +696,9 @@ void AssetCommands::registerCommands()
          .description =
              u"Sets one value of a material (and makes an instance override it). Values: colours as [r, g, b, "
              u"a] in linear light, numbers, textures by ID or path (\"\" for none), alpha as \"opaque\", "
-             u"\"mask\" or \"blend\". Undoable."_s,
+             u"\"mask\" or \"blend\". Beyond the basic values there are a clear coat (clearCoat, as on car paint), "
+             u"a sheen (sheenColor, as on cloth), and the strength of non-metals' reflections (specular, ior). "
+             u"Undoable."_s,
          .parameters = objectSchema(
              {{.name = u"material"_s, .schema = assetParameter(u"The material."_s), .required = true},
               {.name = u"param"_s,

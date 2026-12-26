@@ -382,6 +382,56 @@ TEST_F(MaterialEditor, EditsSaveAndUndo)
         m_commands.execute(u"material.set", {{u"material"_s, id}, {u"param"_s, u"alpha"_s}, {u"value"_s, u"glass"_s}}));
 }
 
+// #331, T8: the window shows and edits coatings; the preview shows them; out-of-range values are refused.
+TEST_F(MaterialEditor, EditsCoatings)
+{
+    const QString id = ok(u"material.create", {{u"path"_s, u"Assets/Paint.m2material"_s}}).value(u"id").toString();
+    Meow2::Editor::MaterialEditorDock editor{m_commands, u"Assets/Paint.m2material"_s,
+                                             [this] { return m_assetCommands.revision(); }, m_log};
+    const auto numberOf = [&editor](MaterialParam param)
+    {
+        return static_cast<QDoubleSpinBox&>(editor.editorOf(param)).value();
+    };
+    EXPECT_DOUBLE_EQ(numberOf(MaterialParam::ClearCoat), 0.0);
+    EXPECT_DOUBLE_EQ(numberOf(MaterialParam::Specular), 1.0);
+    EXPECT_DOUBLE_EQ(numberOf(MaterialParam::Ior), 1.5);
+    const auto preview = [&]
+    {
+        return ok(u"material.preview", {{u"material"_s, id}, {u"size"_s, 64}});
+    };
+    editor.setValue(MaterialParam::BaseColor, QJsonArray{0.05, 0.05, 0.05, 1.0});
+    QJsonObject before = preview();
+
+    const std::array<std::pair<MaterialParam, QJsonValue>, 4> edits{
+        {{MaterialParam::ClearCoat, 1.0},
+         {MaterialParam::SheenColor, QJsonArray{0.0, 0.0, 1.0, 1.0}},
+         {MaterialParam::Specular, 0.0},
+         {MaterialParam::Ior, 2.4}}};
+    for (const auto& [param, value] : edits)
+    {
+        const QString name = QString::fromUtf8(Meow2::Assets::materialParams()[static_cast<std::size_t>(param)].name);
+        if (param == MaterialParam::Ior)
+        {
+            editor.setValue(MaterialParam::Specular, 1.0); // or there'd be nothing for it to change
+            before = preview();
+        }
+        editor.setValue(param, value);
+        EXPECT_EQ(ok(u"material.get", {{u"material"_s, id}}).value(u"values").toObject().value(name).isUndefined(),
+                  false);
+        EXPECT_NE(preview(), before) << name.toStdString() << " shows in the preview";
+        before = preview();
+    }
+    EXPECT_DOUBLE_EQ(numberOf(MaterialParam::ClearCoat), 1.0);
+    EXPECT_NEAR(numberOf(MaterialParam::Ior), 2.4, 1e-6);
+    ok(u"edit.undo");
+    editor.refresh();
+    EXPECT_DOUBLE_EQ(numberOf(MaterialParam::Ior), 1.5);
+
+    EXPECT_FALSE(m_commands.execute(u"material.set", {{u"material"_s, id}, {u"param"_s, u"ior"_s}, {u"value"_s, 0.5}}));
+    EXPECT_FALSE(
+        m_commands.execute(u"material.set", {{u"material"_s, id}, {u"param"_s, u"clearCoat"_s}, {u"value"_s, 1.5}}));
+}
+
 // T10: the window makes materials and instances in the project, and opens a window per asset, once.
 TEST_F(AssetsDockMaterials, CreateMaterialAndInstance)
 {

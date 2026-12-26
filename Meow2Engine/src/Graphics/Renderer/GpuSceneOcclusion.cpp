@@ -120,13 +120,13 @@ void GpuScene::beginOcclusion(View& view, RenderGraph& graph, std::uint32_t fram
         Shader::CullConstants& first = records[MEOW2_CULL_RECORD_FIRST];
         first.occlusionViewProjection = occlusion.relative;
         first.occlusionCamera = occlusion.camera;
-        first.flags = MEOW2_CULL_COUNT | (occlusion.filled ? MEOW2_CULL_TEST_DEPTH : 0U) |
-                      (occlusion.second ? MEOW2_CULL_REMEMBER : 0U);
+        first.flags |= MEOW2_CULL_COUNT | (occlusion.filled ? MEOW2_CULL_TEST_DEPTH : 0U) |
+                       (occlusion.second ? MEOW2_CULL_REMEMBER : 0U);
         Shader::CullConstants& second = records[MEOW2_CULL_RECORD_SECOND];
         second.occlusionViewProjection = view.drawnRelative; // the pyramid is this frame's by then
         second.occlusionCamera = view.camera;
-        second.flags = MEOW2_CULL_TEST_DEPTH | MEOW2_CULL_RETRY;
-        second.listBase = MEOW2_DRAW_LIST_COUNT;
+        second.flags |= MEOW2_CULL_TEST_DEPTH | MEOW2_CULL_RETRY;
+        second.listBase = MEOW2_DRAW_LIST_SLOTS;
     }
     std::memcpy(device.mappedMemory(view.cullBuffers[frameSlot]).data(), records.data(), sizeof(records));
 }

@@ -652,6 +652,51 @@ TEST_F(GltfImporterTest, ReadsTextureTransforms)
     EXPECT_FLOAT_EQ(none.offset.x, 0.0F);
 }
 
+// #331, T1: clear coat, sheen, specular, index of refraction and emissive strength; required ones cause no warning.
+TEST_F(GltfImporterTest, ImportsCoatings)
+{
+    std::string json = attributeJson(dataUri(attributeBuffer()), flatNormalUri(), R"(, "TEXCOORD_0": 5)");
+    const std::string_view materials = R"("materials": [)";
+    json.replace(json.find(materials), materials.size(), R"("materials": [
+    {"name": "Paint", "emissiveFactor": [1, 0.5, 0], "extensions": {
+      "KHR_materials_clearcoat": {"clearcoatFactor": 0.8, "clearcoatTexture": {"index": 0},
+        "clearcoatRoughnessFactor": 0.1, "clearcoatNormalTexture": {"index": 0, "scale": 0.25}},
+      "KHR_materials_sheen": {"sheenColorFactor": [0.1, 0.2, 0.3], "sheenRoughnessFactor": 0.4},
+      "KHR_materials_specular": {"specularFactor": 0.5, "specularColorFactor": [1, 0.9, 0.8]},
+      "KHR_materials_ior": {"ior": 1.33},
+      "KHR_materials_emissive_strength": {"emissiveStrength": 4}}},
+    {"name": "Mirror", "extensions": {"KHR_materials_ior": {"ior": 0}}}, )");
+    json.replace(json.find(R"("asset")"), 0,
+                 R"("extensionsRequired": ["KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_specular",)"
+                 R"( "KHR_materials_ior", "KHR_materials_emissive_strength"], )");
+    write("coatings.gltf", json);
+
+    const Result<ImportedModel> model = import("coatings.gltf");
+
+    ASSERT_TRUE(model) << model.error().message;
+    EXPECT_TRUE(model->warnings.empty()) << model->warnings.front();
+    ASSERT_EQ(model->materials.size(), 3U);
+    const ImportedMaterial& paint = model->materials[0];
+    EXPECT_FLOAT_EQ(paint.clearCoat, 0.8F);
+    EXPECT_EQ(paint.clearCoatTexture.image, 0);
+    EXPECT_FLOAT_EQ(paint.clearCoatRoughness, 0.1F);
+    EXPECT_EQ(paint.clearCoatRoughnessTexture.image, -1);
+    EXPECT_EQ(paint.clearCoatNormal.image, 0);
+    EXPECT_FLOAT_EQ(paint.clearCoatNormalScale, 0.25F);
+    EXPECT_FLOAT_EQ(paint.sheenColor.b, 0.3F);
+    EXPECT_FLOAT_EQ(paint.sheenRoughness, 0.4F);
+    EXPECT_FLOAT_EQ(paint.specular, 0.5F);
+    EXPECT_FLOAT_EQ(paint.specularColor.g, 0.9F);
+    EXPECT_FLOAT_EQ(paint.ior, 1.33F);
+    EXPECT_FLOAT_EQ(paint.emissiveFactor.r, 4.0F) << "the strength multiplies the colour";
+    EXPECT_FLOAT_EQ(paint.emissiveFactor.g, 2.0F);
+    EXPECT_GT(model->materials[1].ior, 100.0F) << "0 asks for full reflections";
+    const ImportedMaterial& plain = model->materials[2];
+    EXPECT_FLOAT_EQ(plain.clearCoat, 0.0F);
+    EXPECT_FLOAT_EQ(plain.specular, 1.0F);
+    EXPECT_FLOAT_EQ(plain.ior, 1.5F);
+}
+
 TEST_F(GltfImporterTest, GeneratesTangentsFromUvs)
 {
     write("attributes.gltf",

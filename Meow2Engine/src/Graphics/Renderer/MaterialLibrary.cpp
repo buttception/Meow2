@@ -83,7 +83,22 @@ Result<MaterialDesc> MaterialLibrary::build(AssetId material, Entry& entry)
                       .alphaMask = values->alpha == Assets::MaterialAlpha::Mask,
                       .alphaCutoff = values->alphaCutoff,
                       .blend = values->alpha == Assets::MaterialAlpha::Blend,
-                      .doubleSided = values->doubleSided};
+                      .doubleSided = values->doubleSided,
+                      .clearCoat = values->clearCoat,
+                      .clearCoatTexture = slot(values->clearCoatTexture),
+                      .clearCoatRoughness = values->clearCoatRoughness,
+                      .clearCoatRoughnessTexture = slot(values->clearCoatRoughnessTexture),
+                      .clearCoatNormal = slot(values->clearCoatNormalTexture),
+                      .clearCoatNormalScale = values->clearCoatNormalScale,
+                      .sheenColor = values->sheenColor,
+                      .sheenColorTexture = slot(values->sheenColorTexture),
+                      .sheenRoughness = values->sheenRoughness,
+                      .sheenRoughnessTexture = slot(values->sheenRoughnessTexture),
+                      .specular = values->specular,
+                      .specularTexture = slot(values->specularTexture),
+                      .specularColor = values->specularColor,
+                      .specularColorTexture = slot(values->specularColorTexture),
+                      .ior = values->ior};
     if (!failed)
     {
         // The material still draws, without the texture that couldn't be loaded; the caller reports why.

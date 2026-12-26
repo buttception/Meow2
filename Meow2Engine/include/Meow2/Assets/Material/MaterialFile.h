@@ -51,26 +51,60 @@ struct MaterialParameters
     MaterialAlpha alpha = MaterialAlpha::Opaque;   ///< How alpha is used.
     float alphaCutoff = 0.5F;                      ///< MaterialAlpha::Mask: pixels below it are discarded.
     bool doubleSided = false;                      ///< Both sides drawn, each lit from its own side.
+
+    // Coatings and reflections (glTF's KHR_materials_clearcoat, _sheen, _specular and _ior). The defaults change
+    // nothing.
+    float clearCoat = 0.0F;          ///< 0..1: a thin clear layer on top (car paint, varnish); multiplies its texture.
+    AssetId clearCoatTexture{};      ///< Linear texture: the coat's strength in R.
+    float clearCoatRoughness = 0.0F; ///< 0..1: how blurred the coat's reflections are; multiplies its texture.
+    AssetId clearCoatRoughnessTexture{};            ///< Linear texture: the coat's roughness in G.
+    AssetId clearCoatNormalTexture{};               ///< The coat's own normal map, +Y up; none: the coat is smooth.
+    float clearCoatNormalScale = 1.0F;              ///< Scales the coat's normal map's X and Y.
+    Math::Color sheenColor{0.0F, 0.0F, 0.0F, 1.0F}; ///< Linear RGB: the soft glow at the edges of cloth; black: none.
+    AssetId sheenColorTexture{};                    ///< sRGB colour texture; multiplies `sheenColor`.
+    float sheenRoughness = 0.0F;                    ///< 0..1: how far from the edges the sheen spreads.
+    AssetId sheenRoughnessTexture{};                ///< The sheen's roughness in A (it can share the colour's texture).
+    float specular = 1.0F;     ///< 0..1: how strongly non-metals reflect; 0 for none. Metals ignore it.
+    AssetId specularTexture{}; ///< The reflection strength in A (it can share the colour's texture).
+    Math::Color specularColor{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear RGB: tints non-metals' reflections seen face on.
+    AssetId specularColorTexture{};                    ///< sRGB colour texture; multiplies `specularColor`.
+    float ior =
+        1.5F; ///< Index of refraction, 1 or more: water 1.33, most things 1.5, diamond 2.4. Higher reflects more.
 };
 
 /// @brief One value of MaterialParameters, for overrides and editors.
 enum class MaterialParam : std::uint8_t
 {
-    BaseColor,                ///< MaterialParameters::baseColor.
-    BaseColorTexture,         ///< MaterialParameters::baseColorTexture.
-    Metallic,                 ///< MaterialParameters::metallic.
-    Roughness,                ///< MaterialParameters::roughness.
-    MetallicRoughnessTexture, ///< MaterialParameters::metallicRoughnessTexture.
-    NormalTexture,            ///< MaterialParameters::normalTexture.
-    NormalScale,              ///< MaterialParameters::normalScale.
-    OcclusionTexture,         ///< MaterialParameters::occlusionTexture.
-    OcclusionStrength,        ///< MaterialParameters::occlusionStrength.
-    Emissive,                 ///< MaterialParameters::emissive.
-    EmissiveTexture,          ///< MaterialParameters::emissiveTexture.
-    Alpha,                    ///< MaterialParameters::alpha.
-    AlphaCutoff,              ///< MaterialParameters::alphaCutoff.
-    DoubleSided,              ///< MaterialParameters::doubleSided.
-    Count,                    ///< The number of values, not one of them.
+    BaseColor,                 ///< MaterialParameters::baseColor.
+    BaseColorTexture,          ///< MaterialParameters::baseColorTexture.
+    Metallic,                  ///< MaterialParameters::metallic.
+    Roughness,                 ///< MaterialParameters::roughness.
+    MetallicRoughnessTexture,  ///< MaterialParameters::metallicRoughnessTexture.
+    NormalTexture,             ///< MaterialParameters::normalTexture.
+    NormalScale,               ///< MaterialParameters::normalScale.
+    OcclusionTexture,          ///< MaterialParameters::occlusionTexture.
+    OcclusionStrength,         ///< MaterialParameters::occlusionStrength.
+    Emissive,                  ///< MaterialParameters::emissive.
+    EmissiveTexture,           ///< MaterialParameters::emissiveTexture.
+    Alpha,                     ///< MaterialParameters::alpha.
+    AlphaCutoff,               ///< MaterialParameters::alphaCutoff.
+    DoubleSided,               ///< MaterialParameters::doubleSided.
+    ClearCoat,                 ///< MaterialParameters::clearCoat.
+    ClearCoatTexture,          ///< MaterialParameters::clearCoatTexture.
+    ClearCoatRoughness,        ///< MaterialParameters::clearCoatRoughness.
+    ClearCoatRoughnessTexture, ///< MaterialParameters::clearCoatRoughnessTexture.
+    ClearCoatNormalTexture,    ///< MaterialParameters::clearCoatNormalTexture.
+    ClearCoatNormalScale,      ///< MaterialParameters::clearCoatNormalScale.
+    SheenColor,                ///< MaterialParameters::sheenColor.
+    SheenColorTexture,         ///< MaterialParameters::sheenColorTexture.
+    SheenRoughness,            ///< MaterialParameters::sheenRoughness.
+    SheenRoughnessTexture,     ///< MaterialParameters::sheenRoughnessTexture.
+    Specular,                  ///< MaterialParameters::specular.
+    SpecularTexture,           ///< MaterialParameters::specularTexture.
+    SpecularColor,             ///< MaterialParameters::specularColor.
+    SpecularColorTexture,      ///< MaterialParameters::specularColorTexture.
+    Ior,                       ///< MaterialParameters::ior.
+    Count,                     ///< The number of values, not one of them.
 };
 
 /// @brief How a MaterialParam's value is stored and edited.
@@ -103,7 +137,7 @@ struct MaterialFile
 {
     AssetId parent{};             ///< The parent material's ID; the invalid ID for a material that isn't an instance.
     MaterialParameters values{};  ///< The values; only the overridden ones mean anything.
-    std::uint32_t overridden = 0; ///< Bit `1 << MaterialParam`: which values this file sets.
+    std::uint64_t overridden = 0; ///< Bit `1 << MaterialParam`: which values this file sets.
 };
 
 /// @brief Whether a material file sets a value.
@@ -170,9 +204,9 @@ using MaterialValue = std::variant<Math::Color, float, AssetId, bool, MaterialAl
 /// @param values The values.
 /// @param param  Which.
 /// @param value  The value.
-/// @return Nothing, or ErrorCode::InvalidArgument when the value's kind isn't the parameter's, or a number that must
-/// lie
-///         in 0..1 doesn't, or a colour channel is negative or not finite.
+/// @return Nothing, or ErrorCode::InvalidArgument when the value's kind isn't the parameter's, or a number is out of
+/// its
+///         range (most lie in 0..1, `ior` starts at 1), or a colour channel is negative or not finite.
 [[nodiscard]] Result<void> setMaterialValue(MaterialParameters& values, MaterialParam param,
                                             const MaterialValue& value);
 

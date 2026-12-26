@@ -22,7 +22,27 @@ struct Surface
     float3 normal;    ///< Unit shading normal, facing the viewer's side.
     float3 position;  ///< In the instances' space (camera relative).
     uint2 pixel;      ///< The pixel it's seen at: picks the tile its point and spot lights are listed in.
+    // What a coated material changes (MaterialCoating); clearCoating() sets what every other surface has.
+    float3 f0;            ///< What a non-metal reflects head on: 0.04.
+    float f90;            ///< And at grazing angles: 1.
+    float coat;           ///< A clear layer on top, 0..1.
+    float coatRoughness;  ///< Its perceptual roughness, 0.045..1.
+    float3 coatNormal;    ///< Its unit normal.
+    float3 sheenColor;    ///< The light fibres standing up from the surface scatter; black: none.
+    float sheenRoughness; ///< How spread out: 0.1..1.
 };
+
+/// Makes a surface plain: no coat, no sheen, the usual reflections. The compiler then drops all of their maths.
+void clearCoating(inout Surface surface)
+{
+    surface.f0 = float3(0.04, 0.04, 0.04);
+    surface.f90 = 1.0;
+    surface.coat = 0.0;
+    surface.coatRoughness = 0.045;
+    surface.coatNormal = surface.normal;
+    surface.sheenColor = 0.0;
+    surface.sheenRoughness = 1.0;
+}
 
 /// The parts of a pixel's light, before exposure; the sum (plus emissive) is its colour. Debug views show them apart.
 struct LightTerms
@@ -42,6 +62,9 @@ struct LightTerms
     float nDotH;           ///< Normal · half vector.
     float vDotH;           ///< View · half vector.
     float alpha;           ///< roughness².
+    float f90;             ///< What the surface reflects at grazing angles.
+    float underCoat;       ///< How much light gets through the clear coat, there and back; 1 without one.
+    float underSheen;      ///< How much the sheen leaves for what's under it; 1 without one.
 };
 
 /// GGX (Trowbridge-Reitz) normal distribution: how many microfacets face along the half vector.
@@ -62,20 +85,41 @@ float visibilitySmithGgx(float nDotL, float nDotV, float alpha)
 }
 
 /// Schlick's Fresnel: reflectance rises towards 1 at grazing angles.
-float3 fresnelSchlick(float3 f0, float vDotH)
+float3 fresnelSchlick(float3 f0, float f90, float vDotH)
 {
-    return f0 + (1.0 - f0) * pow(1.0 - vDotH, 5.0);
+    return f0 + (f90 - f0) * pow(1.0 - vDotH, 5.0);
+}
+
+/// The sheen's highlight (KHR_materials_sheen): Charlie's distribution of fibres, brightest at a right angle to the
+/// normal, with Ashikhmin's simple visibility.
+float sheenLobe(float nDotL, float nDotV, float nDotH, float roughness)
+{
+    const float inverse = 1.0 / (roughness * roughness);
+    const float sine2 = max(1.0 - nDotH * nDotH, 1e-4);
+    const float distribution = (2.0 + inverse) * pow(sine2, inverse * 0.5) / (2.0 * c_pi);
+    return distribution / (4.0 * max(nDotL + nDotV - nDotL * nDotV, 1e-4));
+}
+
+/// How much of the light from all around a white sheen reflects towards the viewer: a fit of sheenLobe() summed over the
+/// hemisphere, within 0.035 of it for roughness 0.1..1.
+float sheenAlbedo(float nDotV, float roughness)
+{
+    const float4 powers = float4(1.0, roughness, roughness * roughness, 1.0 / roughness);
+    const float constant = dot(powers, float4(0.3748, -1.8260, 0.8463, 0.0955));
+    const float slope = dot(powers, float4(0.1328, -1.2813, 0.7503, -1.2200));
+    const float curve = dot(powers, float4(-0.2764, 2.0918, -1.3521, -0.2155));
+    return min(exp(constant + slope * nDotV + curve * nDotV * nDotV), 1.0);
 }
 
 /// Karis' analytic fit of the split-sum environment BRDF, for the ambient specular without a lookup texture.
-float3 environmentBrdf(float3 f0, float nDotV, float roughness)
+float3 environmentBrdf(float3 f0, float f90, float nDotV, float roughness)
 {
     const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
     const float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
     const float4 r = roughness * c0 + c1;
     const float a004 = min(r.x * r.x, exp2(-9.28 * nDotV)) * r.x + r.y;
     const float2 scaleBias = float2(-1.04, 1.04) * a004 + r.zw;
-    return f0 * scaleBias.x + scaleBias.y;
+    return f0 * scaleBias.x + f90 * scaleBias.y;
 }
 
 /// Irradiance from the sky in a normal's direction: its 9 spherical-harmonic coefficients (already convolved with
@@ -105,6 +149,18 @@ float3 skyDiffuseTowards(FrameConstants frame, float3 normal)
 {
     return frame.environmentMap != 0 ? skyIrradiance(frame.irradianceBuffer, normal) / c_pi
                                      : lerp(frame.groundColor.rgb, frame.skyColor.rgb, normal.y * 0.5 + 0.5);
+}
+
+/// The light the sky sends from one direction, blurred for a surface's roughness; a sky and a ground colour without one.
+float3 skyReflection(FrameConstants frame, float3 direction, float roughness)
+{
+    if (frame.environmentMap == 0)
+    {
+        return lerp(frame.groundColor.rgb, frame.skyColor.rgb, direction.y * 0.5 + 0.5);
+    }
+    Texture2D<float4> environment = ResourceDescriptorHeap[frame.environmentMap];
+    const float lod = roughness * float(frame.environmentLevels - 1);
+    return environment.SampleLevel(heapSampler(frame.environmentSampler), octahedralUv(direction), lod).rgb;
 }
 
 /// How much of a cascade's map at a point is lit (1) or in shadow (0), filtered over the texels around it.
@@ -246,6 +302,37 @@ float lightFalloff(float distance2, float range)
     return window * window / max(distance2, 1e-4); // closer than 1 cm counts as 1 cm: no infinite light
 }
 
+/// Whether anything lies on top of a surface: a clear coat or a sheen.
+bool hasLayers(Surface surface)
+{
+    return surface.coat > 0.0 || any(surface.sheenColor > 0.0);
+}
+
+/// The part of the light arriving from one direction that a surface's layers reflect to the viewer (their N · L is
+/// included).
+float3 layerReflection(Surface surface, LightTerms terms, float3 direction)
+{
+    const float3 halfway = normalize(terms.view + direction);
+    float3 reflected = 0.0;
+    if (any(surface.sheenColor > 0.0))
+    {
+        const float nDotL = saturate(dot(surface.normal, direction));
+        reflected = surface.sheenColor * terms.underCoat * nDotL *
+                    sheenLobe(nDotL, terms.nDotV, saturate(dot(surface.normal, halfway)), surface.sheenRoughness);
+    }
+    if (surface.coat > 0.0)
+    {
+        const float alpha = surface.coatRoughness * surface.coatRoughness;
+        const float nDotL = saturate(dot(surface.coatNormal, direction));
+        const float nDotV = max(dot(surface.coatNormal, terms.view), 1e-4);
+        reflected += surface.coat * nDotL *
+                     fresnelSchlick(float3(0.04, 0.04, 0.04), 1.0, saturate(dot(terms.view, halfway))) *
+                     distributionGgx(saturate(dot(surface.coatNormal, halfway)), alpha) *
+                     visibilitySmithGgx(nDotL, nDotV, alpha);
+    }
+    return reflected;
+}
+
 /// Adds the point and spot lights that reach a surface: the sun's maths, each with its own direction and falloff.
 void addLocalLights(FrameConstants frame, Surface surface, float3 diffuseColor, float3 f0, inout LightTerms terms)
 {
@@ -274,7 +361,12 @@ void addLocalLights(FrameConstants frame, Surface surface, float3 diffuseColor, 
             const float distance2 = dot(toLight, toLight);
             const float3 direction = toLight / sqrt(max(distance2, 1e-8));
             const float nDotL = saturate(dot(surface.normal, direction));
-            float brightness = lightFalloff(distance2, light.position.w) * nDotL;
+            float reach = nDotL;
+            if (surface.coat > 0.0)
+            {
+                reach = max(reach, saturate(dot(surface.coatNormal, direction))); // the coat may face it more
+            }
+            float brightness = lightFalloff(distance2, light.position.w) * reach;
             if (light.direction.w > -1.5)
             {
                 const float cone =
@@ -292,8 +384,14 @@ void addLocalLights(FrameConstants frame, Surface surface, float3 diffuseColor, 
             }
             const float3 halfway = normalize(terms.view + direction);
             const float nDotH = saturate(dot(surface.normal, halfway));
-            const float3 fresnel = fresnelSchlick(f0, saturate(dot(terms.view, halfway)));
-            const float3 arriving = light.color.rgb * brightness;
+            const float3 fresnel = fresnelSchlick(f0, terms.f90, saturate(dot(terms.view, halfway)));
+            float3 arriving = light.color.rgb * brightness;
+            if (hasLayers(surface))
+            {
+                const float3 straight = arriving / reach; // as if it came straight down
+                terms.localSpecular += layerReflection(surface, terms, direction) * straight;
+                arriving = straight * nDotL * terms.underCoat * terms.underSheen;
+            }
             terms.localDiffuse += (1.0 - fresnel) * diffuseColor / c_pi * arriving;
             terms.localSpecular += fresnel * distributionGgx(nDotH, terms.alpha) *
                                    visibilitySmithGgx(nDotL, terms.nDotV, terms.alpha) * arriving;
@@ -315,13 +413,14 @@ float3 sunlight(FrameConstants frame)
 }
 
 /// Lights a surface: Cook-Torrance, Lambert diffuse for the light that enters the surface, GGX specular for what
-/// reflects off it. Metals have no diffuse and tint their reflection; dielectrics reflect 4 % at normal incidence.
+/// reflects off it. Metals have no diffuse and tint their reflection; dielectrics reflect 4 % at normal incidence, unless
+/// a coating says otherwise. A sheen and then a clear coat lie on top: what they reflect is taken from what's under them.
 LightTerms lightSurface(FrameConstants frame, Surface surface)
 {
     LightTerms terms;
     terms.alpha = surface.roughness * surface.roughness;
     const float3 diffuseColor = surface.baseColor * (1.0 - surface.metallic);
-    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), surface.baseColor, surface.metallic);
+    const float3 f0 = lerp(surface.f0, surface.baseColor, surface.metallic);
     const float3 normal = surface.normal;
 
     terms.view = normalize(frame.cameraPosition.xyz - surface.position);
@@ -332,32 +431,50 @@ LightTerms lightSurface(FrameConstants frame, Surface surface)
     terms.nDotH = saturate(dot(normal, halfway));
     terms.vDotH = saturate(dot(terms.view, halfway));
 
-    const float3 fresnel = fresnelSchlick(f0, terms.vDotH);
+    terms.f90 = lerp(surface.f90, 1.0, surface.metallic);
+    terms.underCoat = 1.0;
+    terms.underSheen = 1.0;
+    float3 coatReflectance = 0.0;
+    float coatNDotV = 1.0;
+    if (surface.coat > 0.0)
+    {
+        coatNDotV = max(dot(surface.coatNormal, terms.view), 1e-4);
+        coatReflectance = surface.coat * fresnelSchlick(float3(0.04, 0.04, 0.04), 1.0, coatNDotV);
+        terms.underCoat = 1.0 - coatReflectance.x;
+    }
+    const float strongestSheen = max(surface.sheenColor.r, max(surface.sheenColor.g, surface.sheenColor.b));
+    float sheenReflectance = 0.0;
+    if (strongestSheen > 0.0)
+    {
+        sheenReflectance = sheenAlbedo(terms.nDotV, surface.sheenRoughness);
+        terms.underSheen = 1.0 - min(strongestSheen, 1.0) * sheenReflectance;
+    }
+    const float through = terms.underCoat * terms.underSheen;
+
+    const float3 fresnel = fresnelSchlick(f0, terms.f90, terms.vDotH);
     const float3 specular =
         fresnel * distributionGgx(terms.nDotH, terms.alpha) * visibilitySmithGgx(terms.nDotL, terms.nDotV, terms.alpha);
     const float3 diffuse = (1.0 - fresnel) * diffuseColor / c_pi;
     terms.sun = sunlight(frame) * sunShadow(frame, surface.position, normal, surface.pixel); // the sun's cascaded shadow maps
-    terms.sunDiffuse = diffuse * terms.sun * terms.nDotL;
-    terms.sunSpecular = specular * terms.sun * terms.nDotL;
+    terms.sunDiffuse = diffuse * terms.sun * terms.nDotL * through;
+    terms.sunSpecular = specular * terms.sun * terms.nDotL * through;
+    if (hasLayers(surface))
+    {
+        terms.sunSpecular += layerReflection(surface, terms, light) * terms.sun;
+    }
     addLocalLights(frame, surface, diffuseColor, f0, terms);
 
     // Ambient light from the surroundings. With a sky: image-based lighting, the split-sum approximation (Karis 2013)
     // - diffuse from the sky's spherical harmonics, specular from its environment map blurred for this roughness,
     // weighted by the analytic environment BRDF. Without one: a sky colour above and a ground colour below.
     const float3 reflected = reflect(-terms.view, normal);
-    float3 specularAmbient;
+    float3 specularAmbient = skyReflection(frame, reflected, surface.roughness);
+    float3 coatAmbient = 0.0;
+    if (surface.coat > 0.0)
+    {
+        coatAmbient = skyReflection(frame, reflect(-terms.view, surface.coatNormal), surface.coatRoughness);
+    }
     terms.skyDiffuse = skyDiffuseTowards(frame, normal);
-    if (frame.environmentMap != 0)
-    {
-        Texture2D<float4> environment = ResourceDescriptorHeap[frame.environmentMap];
-        const float lod = surface.roughness * float(frame.environmentLevels - 1);
-        specularAmbient = environment.SampleLevel(heapSampler(frame.environmentSampler),
-                                                  octahedralUv(reflected), lod).rgb;
-    }
-    else
-    {
-        specularAmbient = lerp(frame.groundColor.rgb, frame.skyColor.rgb, reflected.y * 0.5 + 0.5);
-    }
     terms.bounced = 0.0;
     if (frame.probes != 0)
     {
@@ -374,10 +491,21 @@ LightTerms lightSurface(FrameConstants frame, Surface surface)
         const float rough = smoothstep(0.4, 0.9, surface.roughness);
         specularAmbient = specularAmbient * (1.0 - probes.amount + probes.amount * open * (1.0 - rough)) +
                           probes.reflected * rough;
+        // The coat faces nearly the same way, so what the probes say about the surface under it serves for both.
+        const float coatRough = smoothstep(0.4, 0.9, surface.coatRoughness);
+        coatAmbient = coatAmbient * (1.0 - probes.amount + probes.amount * open * (1.0 - coatRough)) +
+                      probes.reflected * coatRough;
     }
-    terms.ambientDiffuse = diffuseColor * terms.skyDiffuse * surface.occlusion;
+    terms.ambientDiffuse = diffuseColor * terms.skyDiffuse * surface.occlusion * through;
     terms.ambientSpecular =
-        environmentBrdf(f0, terms.nDotV, surface.roughness) * specularAmbient * surface.occlusion;
+        environmentBrdf(f0, terms.f90, terms.nDotV, surface.roughness) * specularAmbient * surface.occlusion * through;
+    if (hasLayers(surface))
+    {
+        terms.ambientSpecular +=
+            (surface.sheenColor * sheenReflectance * terms.skyDiffuse * terms.underCoat +
+             surface.coat * environmentBrdf(float3(0.04, 0.04, 0.04), 1.0, coatNDotV, surface.coatRoughness) * coatAmbient) *
+            surface.occlusion;
+    }
     return terms;
 }
 
@@ -385,7 +513,7 @@ LightTerms lightSurface(FrameConstants frame, Surface surface)
 float3 sumLight(FrameConstants frame, Surface surface, LightTerms terms)
 {
     const float3 color = terms.sunDiffuse + terms.sunSpecular + terms.ambientDiffuse + terms.ambientSpecular +
-                         surface.emissive + terms.localDiffuse + terms.localSpecular;
+                         surface.emissive * terms.underCoat + terms.localDiffuse + terms.localSpecular;
     return color * frame.sunColor.w;
 }
 

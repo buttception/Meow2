@@ -81,6 +81,7 @@ typedef uint Meow2CheckInstanceUpdate[sizeof(InstanceUpdate) == 112 ? 1 : -1];
 typedef uint Meow2CheckIndirectDraw[sizeof(IndirectDraw) == 32 ? 1 : -1];
 typedef uint Meow2CheckPackedVertex[sizeof(PackedVertex) == 24 ? 1 : -1];
 typedef uint Meow2CheckMaterialData[sizeof(MaterialData) == 272 ? 1 : -1];
+typedef uint Meow2CheckMaterialCoating[sizeof(MaterialCoating) == 336 ? 1 : -1];
 typedef uint Meow2CheckUiDraw[sizeof(UiDraw) == 32 ? 1 : -1];
 typedef uint Meow2CheckDebugDisplay[sizeof(DebugDisplay) == 32 ? 1 : -1];
 typedef uint Meow2CheckMeshDraw[sizeof(MeshDraw) == 144 ? 1 : -1];

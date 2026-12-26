@@ -6,6 +6,7 @@
 #include "Assets/LibraryMemory.h"
 #include "Meow2/Core/Jobs/JobSystem.h"
 #include "Meow2/Core/Memory/MemTag.h"
+#include "Meow2/Math/Scalar.h"
 
 #include <cgltf.h>
 #include <DirectXMath.h>
@@ -32,6 +33,11 @@ namespace
 /// @brief Extensions a file may require that the importer can't honour: their data is unreadable without them.
 constexpr std::array<std::string_view, 4> c_unsupportedRequired{"KHR_draco_mesh_compression", "EXT_meshopt_compression",
                                                                 "KHR_texture_basisu", "EXT_texture_webp"};
+
+/// @brief Extensions a file may require that the importer reads: nothing to warn about.
+constexpr std::array<std::string_view, 6> c_imported{
+    "KHR_lights_punctual", "KHR_materials_clearcoat", "KHR_materials_emissive_strength",
+    "KHR_materials_ior",   "KHR_materials_sheen",     "KHR_materials_specular"};
 
 void* cgltfAllocate(void* /*user*/, cgltf_size size)
 {
@@ -714,6 +720,9 @@ std::optional<ImportedAnimation> importAnimation(const cgltf_animation& animatio
     return out;
 }
 
+/// @brief The index of refraction standing in for KHR_materials_ior's special 0: reflects 99.6 % face on.
+constexpr float c_fullReflectionIor = 1000.0F;
+
 /// @brief Fills a material from cgltf's.
 ImportedMaterial importMaterial(const cgltf_material& material, const cgltf_data& data,
                                 std::vector<std::string>& warnings)
@@ -771,6 +780,46 @@ ImportedMaterial importMaterial(const cgltf_material& material, const cgltf_data
                                                                     : AlphaMode::Opaque;
     out.alphaCutoff = material.alpha_cutoff;
     out.doubleSided = material.double_sided != 0;
+    if (material.has_emissive_strength)
+    {
+        // The emissive colour may already be brighter than 1, so the strength needs no value of its own.
+        const float strength = std::max(material.emissive_strength.emissive_strength, 0.0F);
+        out.emissiveFactor.r *= strength;
+        out.emissiveFactor.g *= strength;
+        out.emissiveFactor.b *= strength;
+    }
+    if (material.has_clearcoat)
+    {
+        const cgltf_clearcoat& coat = material.clearcoat;
+        out.clearCoat = Math::saturate(coat.clearcoat_factor);
+        out.clearCoatTexture = textureOf(coat.clearcoat_texture, "clear coat");
+        out.clearCoatRoughness = Math::saturate(coat.clearcoat_roughness_factor);
+        out.clearCoatRoughnessTexture = textureOf(coat.clearcoat_roughness_texture, "clear coat roughness");
+        out.clearCoatNormal = textureOf(coat.clearcoat_normal_texture, "clear coat normal");
+        out.clearCoatNormalScale = coat.clearcoat_normal_texture.scale;
+    }
+    if (material.has_sheen)
+    {
+        const cgltf_sheen& sheen = material.sheen;
+        out.sheenColor = {sheen.sheen_color_factor[0], sheen.sheen_color_factor[1], sheen.sheen_color_factor[2], 1.0F};
+        out.sheenColorTexture = textureOf(sheen.sheen_color_texture, "sheen colour");
+        out.sheenRoughness = Math::saturate(sheen.sheen_roughness_factor);
+        out.sheenRoughnessTexture = textureOf(sheen.sheen_roughness_texture, "sheen roughness");
+    }
+    if (material.has_specular)
+    {
+        const cgltf_specular& specular = material.specular;
+        out.specular = Math::saturate(specular.specular_factor);
+        out.specularTexture = textureOf(specular.specular_texture, "specular");
+        out.specularColor = {specular.specular_color_factor[0], specular.specular_color_factor[1],
+                             specular.specular_color_factor[2], 1.0F};
+        out.specularColorTexture = textureOf(specular.specular_color_texture, "specular colour");
+    }
+    if (material.has_ior)
+    {
+        // 0 is the extension's way of asking for full reflections (files converted from specular-glossiness).
+        out.ior = material.ior.ior <= 0.0F ? c_fullReflectionIor : std::max(material.ior.ior, 1.0F);
+    }
     return out;
 }
 } // namespace
@@ -822,9 +871,9 @@ Result<ImportedModel> importGltf(const FileSystem::FileSystem& files, std::strin
     ImportedModel model;
     for (std::size_t i = 0; i < data->extensions_required_count; ++i)
     {
-        if (std::string_view{data->extensions_required[i]} == "KHR_lights_punctual")
+        if (std::ranges::find(c_imported, std::string_view{data->extensions_required[i]}) != c_imported.end())
         {
-            continue; // imported below
+            continue;
         }
         model.warnings.push_back(std::format("requires {}, which is ignored", data->extensions_required[i]));
     }

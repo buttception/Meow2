@@ -75,6 +75,51 @@ void visitValue(Values& values, MaterialParam param, Function&& function)
         case MaterialParam::DoubleSided:
             function(values.doubleSided);
             return;
+        case MaterialParam::ClearCoat:
+            function(values.clearCoat);
+            return;
+        case MaterialParam::ClearCoatTexture:
+            function(values.clearCoatTexture);
+            return;
+        case MaterialParam::ClearCoatRoughness:
+            function(values.clearCoatRoughness);
+            return;
+        case MaterialParam::ClearCoatRoughnessTexture:
+            function(values.clearCoatRoughnessTexture);
+            return;
+        case MaterialParam::ClearCoatNormalTexture:
+            function(values.clearCoatNormalTexture);
+            return;
+        case MaterialParam::ClearCoatNormalScale:
+            function(values.clearCoatNormalScale);
+            return;
+        case MaterialParam::SheenColor:
+            function(values.sheenColor);
+            return;
+        case MaterialParam::SheenColorTexture:
+            function(values.sheenColorTexture);
+            return;
+        case MaterialParam::SheenRoughness:
+            function(values.sheenRoughness);
+            return;
+        case MaterialParam::SheenRoughnessTexture:
+            function(values.sheenRoughnessTexture);
+            return;
+        case MaterialParam::Specular:
+            function(values.specular);
+            return;
+        case MaterialParam::SpecularTexture:
+            function(values.specularTexture);
+            return;
+        case MaterialParam::SpecularColor:
+            function(values.specularColor);
+            return;
+        case MaterialParam::SpecularColorTexture:
+            function(values.specularColorTexture);
+            return;
+        case MaterialParam::Ior:
+            function(values.ior);
+            return;
         case MaterialParam::Count:
             return;
     }
@@ -95,7 +140,27 @@ std::vector<MaterialParam> allParams()
 bool isUnitRange(MaterialParam param)
 {
     return param == MaterialParam::Metallic || param == MaterialParam::Roughness ||
-           param == MaterialParam::OcclusionStrength || param == MaterialParam::AlphaCutoff;
+           param == MaterialParam::OcclusionStrength || param == MaterialParam::AlphaCutoff ||
+           param == MaterialParam::ClearCoat || param == MaterialParam::ClearCoatRoughness ||
+           param == MaterialParam::SheenRoughness || param == MaterialParam::Specular;
+}
+
+/// @brief What's wrong with a number for `param`, or empty when it's in range.
+std::string_view rangeProblem(MaterialParam param, float value)
+{
+    if (!std::isfinite(value))
+    {
+        return "expected a number";
+    }
+    if (isUnitRange(param) && (value < 0.0F || value > 1.0F))
+    {
+        return "expected a number from 0 to 1";
+    }
+    if (param == MaterialParam::Ior && value < 1.0F)
+    {
+        return "expected a number of 1 or more"; // light is never faster than in a vacuum
+    }
+    return {};
 }
 
 /// @brief A float as TOML: the shortest text that reads back as the same float, always with a decimal point, so the
@@ -159,11 +224,12 @@ Result<void> readValue(const toml::node& node, MaterialParam param, MaterialPara
                    else if constexpr (std::is_same_v<Value, float>)
                    {
                        const std::optional<float> number = readFloat(node);
-                       if (!number || (isUnitRange(param) && (*number < 0.0F || *number > 1.0F)))
+                       const std::string_view problem =
+                           number ? rangeProblem(param, *number)
+                                  : (isUnitRange(param) ? "expected a number from 0 to 1" : "expected a number");
+                       if (!problem.empty())
                        {
-                           result = materialError(path, info.name,
-                                                  isUnitRange(param) ? "expected a number from 0 to 1"
-                                                                     : "expected a number");
+                           result = materialError(path, info.name, problem);
                            return;
                        }
                        value = *number;
@@ -267,25 +333,41 @@ const std::array<MaterialParamInfo, static_cast<std::size_t>(MaterialParam::Coun
         {"alpha", MaterialValueKind::Alpha},
         {"alphaCutoff", MaterialValueKind::Float},
         {"doubleSided", MaterialValueKind::Bool},
+        {"clearCoat", MaterialValueKind::Float},
+        {"clearCoatTexture", MaterialValueKind::Texture},
+        {"clearCoatRoughness", MaterialValueKind::Float},
+        {"clearCoatRoughnessTexture", MaterialValueKind::Texture},
+        {"clearCoatNormalTexture", MaterialValueKind::Texture},
+        {"clearCoatNormalScale", MaterialValueKind::Float},
+        {"sheenColor", MaterialValueKind::Color},
+        {"sheenColorTexture", MaterialValueKind::Texture},
+        {"sheenRoughness", MaterialValueKind::Float},
+        {"sheenRoughnessTexture", MaterialValueKind::Texture},
+        {"specular", MaterialValueKind::Float},
+        {"specularTexture", MaterialValueKind::Texture},
+        {"specularColor", MaterialValueKind::Color},
+        {"specularColorTexture", MaterialValueKind::Texture},
+        {"ior", MaterialValueKind::Float},
     }};
     return c_params;
 }
 
 bool isOverridden(const MaterialFile& file, MaterialParam param)
 {
-    return (file.overridden & (1U << static_cast<std::uint32_t>(param))) != 0;
+    return (file.overridden & (std::uint64_t{1} << static_cast<std::uint32_t>(param))) != 0;
 }
 
 void setOverridden(MaterialFile& file, MaterialParam param, bool override)
 {
-    const std::uint32_t bit = 1U << static_cast<std::uint32_t>(param);
+    const std::uint64_t bit = std::uint64_t{1} << static_cast<std::uint32_t>(param);
     file.overridden = override ? (file.overridden | bit) : (file.overridden & ~bit);
 }
 
 MaterialFile newMaterial()
 {
     MaterialFile file;
-    file.overridden = (1U << static_cast<std::uint32_t>(MaterialParam::Count)) - 1U;
+    static_assert(static_cast<std::size_t>(MaterialParam::Count) < 64, "MaterialFile::overridden has a bit for each");
+    file.overridden = (std::uint64_t{1} << static_cast<std::uint32_t>(MaterialParam::Count)) - 1U;
     return file;
 }
 
@@ -476,12 +558,12 @@ Result<void> setMaterialValue(MaterialParameters& values, MaterialParam param, c
                    }
                    if constexpr (std::is_same_v<Member, float>)
                    {
-                       if (!std::isfinite(*given) || (isUnitRange(param) && (*given < 0.0F || *given > 1.0F)))
+                       if (const std::string_view problem = rangeProblem(param, *given); !problem.empty())
                        {
                            result = fail(ErrorCode::InvalidArgument,
-                                         std::format("{}: {} is out of range{}",
+                                         std::format("{}: {} is out of range: {}",
                                                      materialParams()[static_cast<std::size_t>(param)].name, *given,
-                                                     isUnitRange(param) ? " (0 to 1)" : ""));
+                                                     problem));
                            return;
                        }
                    }

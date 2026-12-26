@@ -427,7 +427,8 @@ void GpuScene::recordLightShadow(const View& view, Rhi::IRhiCommandList& list, c
     casters.hasMeshLists = false;
     Shader::PushConstants castPush = push;
     castPush.frameBuffer = push.frameBuffer | (draw.record << 16U); // which FrameConstants in the buffer
-    recordLists(view, list, casters, castPush, view.shadowDrawBuffer, view.shadowCountBuffer);
+    recordLists(view, list, casters, castPush, view.shadowDrawBuffer, view.shadowCountBuffer,
+                {.first = 0, .count = MEOW2_DRAW_LIST_COUNT});
     list.endRendering();
     list.barrier(view.shadowCountBuffer, ResourceState::IndirectArgs, ResourceState::ShaderWrite);
     list.barrier(view.shadowDrawBuffer, ResourceState::IndirectArgs, ResourceState::ShaderWrite);

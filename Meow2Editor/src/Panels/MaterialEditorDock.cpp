@@ -30,9 +30,55 @@ constexpr int c_previewSize = 200;
 
 /// @brief Each value's name for people, by MaterialParam.
 constexpr std::array<const char*, static_cast<std::size_t>(Assets::MaterialParam::Count)> c_labels{
-    "Base colour",     "Base colour texture", "Metallic",  "Roughness", "Metal/rough texture", "Normal map",
-    "Normal strength", "Occlusion texture",   "Occlusion", "Emissive",  "Emissive texture",    "Alpha",
-    "Alpha cutoff",    "Double-sided"};
+    "Base colour",
+    "Base colour texture",
+    "Metallic",
+    "Roughness",
+    "Metal/rough texture",
+    "Normal map",
+    "Normal strength",
+    "Occlusion texture",
+    "Occlusion",
+    "Emissive",
+    "Emissive texture",
+    "Alpha",
+    "Alpha cutoff",
+    "Double-sided",
+    "Clear coat",
+    "Coat texture",
+    "Coat roughness",
+    "Coat roughness texture",
+    "Coat normal map",
+    "Coat normal strength",
+    "Sheen",
+    "Sheen texture",
+    "Sheen roughness",
+    "Sheen roughness texture",
+    "Specular",
+    "Specular texture",
+    "Specular colour",
+    "Specular colour texture",
+    "Index of refraction"};
+
+/// @brief What a value does, where its name doesn't say it; empty for the others.
+QString tipOf(Assets::MaterialParam param)
+{
+    switch (param)
+    {
+        case Assets::MaterialParam::ClearCoat:
+            return u"A thin clear layer on top, as on car paint or varnished wood"_s;
+        case Assets::MaterialParam::SheenColor:
+            return u"The soft glow at the edges of cloth and velvet; black for none"_s;
+        case Assets::MaterialParam::Specular:
+            return u"How strongly it reflects; metals ignore it"_s;
+        case Assets::MaterialParam::SpecularColor:
+            return u"Tints reflections seen face on; metals ignore it"_s;
+        case Assets::MaterialParam::Ior:
+            return u"How much it bends light, so how much it reflects: water 1.33, most things 1.5, diamond 2.4"_s;
+        default:
+            return {};
+    }
+}
 
 /// @brief Linear 0..1 to an sRGB-encoded 0..255 channel, for swatches.
 int srgbByte(double linear)
@@ -125,6 +171,7 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                     }
                 });
         row.label = new QLabel(QString::fromLatin1(c_labels[i]), content);
+        row.label->setToolTip(tipOf(param));
         switch (info.kind)
         {
             case Assets::MaterialValueKind::Color:
@@ -181,8 +228,16 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
             case Assets::MaterialValueKind::Float:
             {
                 auto* number = new QDoubleSpinBox(content);
-                const bool unit = param != Assets::MaterialParam::NormalScale;
-                number->setRange(0.0, unit ? 1.0 : 10.0);
+                const bool scale =
+                    param == Assets::MaterialParam::NormalScale || param == Assets::MaterialParam::ClearCoatNormalScale;
+                if (param == Assets::MaterialParam::Ior)
+                {
+                    number->setRange(1.0, 1000.0); // models can ask for full reflections with a very high one
+                }
+                else
+                {
+                    number->setRange(0.0, scale ? 10.0 : 1.0);
+                }
                 number->setSingleStep(0.05);
                 number->setDecimals(3);
                 connect(number, &QDoubleSpinBox::editingFinished, this,
@@ -231,7 +286,12 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                 break;
             }
         }
-        const int line = static_cast<int>(i);
+        const bool coating = param >= Assets::MaterialParam::ClearCoat;
+        if (param == Assets::MaterialParam::ClearCoat)
+        {
+            grid->addWidget(new QLabel(u"<b>Coatings and reflections</b>"_s, content), static_cast<int>(i), 0, 1, 3);
+        }
+        const int line = static_cast<int>(i) + (coating ? 1 : 0); // under the heading
         grid->addWidget(row.overrideBox, line, 0);
         grid->addWidget(row.label, line, 1);
         if (row.extra != nullptr)

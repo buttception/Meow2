@@ -117,6 +117,14 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
             want(material.normal, Assets::TextureKind::NormalMap);
             want(material.occlusion, Assets::TextureKind::Data);
             want(material.emissive, Assets::TextureKind::Color);
+            want(material.clearCoatTexture, Assets::TextureKind::Data);
+            want(material.clearCoatRoughnessTexture, Assets::TextureKind::Data);
+            want(material.clearCoatNormal, Assets::TextureKind::NormalMap);
+            // Strengths in alpha are linear in an sRGB texture too, so a texture shared with the colour is cooked once.
+            want(material.sheenColorTexture, Assets::TextureKind::Color);
+            want(material.sheenRoughnessTexture, Assets::TextureKind::Color);
+            want(material.specularTexture, Assets::TextureKind::Color);
+            want(material.specularColorTexture, Assets::TextureKind::Color);
         }
         const Jobs::Job cookAll = cooking.jobs->parallelFor(
             static_cast<std::uint32_t>(wanted.size()), 1,
@@ -207,22 +215,37 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
     std::vector<std::uint32_t> materialOf;
     for (const Assets::ImportedMaterial& material : model.materials)
     {
-        Result<std::uint32_t> added =
-            scene.addMaterial({.baseColorFactor = material.baseColorFactor,
-                               .baseColor = slot(material.baseColor, Assets::TextureKind::Color),
-                               .metallic = material.metallicFactor,
-                               .roughness = material.roughnessFactor,
-                               .metallicRoughness = slot(material.metallicRoughness, Assets::TextureKind::Data),
-                               .normal = slot(material.normal, Assets::TextureKind::NormalMap),
-                               .normalScale = material.normalScale,
-                               .occlusion = slot(material.occlusion, Assets::TextureKind::Data),
-                               .occlusionStrength = material.occlusionStrength,
-                               .emissiveFactor = material.emissiveFactor,
-                               .emissive = slot(material.emissive, Assets::TextureKind::Color),
-                               .alphaMask = material.alphaMode == Assets::AlphaMode::Mask,
-                               .alphaCutoff = material.alphaCutoff,
-                               .blend = material.alphaMode == Assets::AlphaMode::Blend,
-                               .doubleSided = material.doubleSided});
+        Result<std::uint32_t> added = scene.addMaterial(
+            {.baseColorFactor = material.baseColorFactor,
+             .baseColor = slot(material.baseColor, Assets::TextureKind::Color),
+             .metallic = material.metallicFactor,
+             .roughness = material.roughnessFactor,
+             .metallicRoughness = slot(material.metallicRoughness, Assets::TextureKind::Data),
+             .normal = slot(material.normal, Assets::TextureKind::NormalMap),
+             .normalScale = material.normalScale,
+             .occlusion = slot(material.occlusion, Assets::TextureKind::Data),
+             .occlusionStrength = material.occlusionStrength,
+             .emissiveFactor = material.emissiveFactor,
+             .emissive = slot(material.emissive, Assets::TextureKind::Color),
+             .alphaMask = material.alphaMode == Assets::AlphaMode::Mask,
+             .alphaCutoff = material.alphaCutoff,
+             .blend = material.alphaMode == Assets::AlphaMode::Blend,
+             .doubleSided = material.doubleSided,
+             .clearCoat = material.clearCoat,
+             .clearCoatTexture = slot(material.clearCoatTexture, Assets::TextureKind::Data),
+             .clearCoatRoughness = material.clearCoatRoughness,
+             .clearCoatRoughnessTexture = slot(material.clearCoatRoughnessTexture, Assets::TextureKind::Data),
+             .clearCoatNormal = slot(material.clearCoatNormal, Assets::TextureKind::NormalMap),
+             .clearCoatNormalScale = material.clearCoatNormalScale,
+             .sheenColor = material.sheenColor,
+             .sheenColorTexture = slot(material.sheenColorTexture, Assets::TextureKind::Color),
+             .sheenRoughness = material.sheenRoughness,
+             .sheenRoughnessTexture = slot(material.sheenRoughnessTexture, Assets::TextureKind::Color),
+             .specular = material.specular,
+             .specularTexture = slot(material.specularTexture, Assets::TextureKind::Color),
+             .specularColor = material.specularColor,
+             .specularColorTexture = slot(material.specularColorTexture, Assets::TextureKind::Color),
+             .ior = material.ior});
         if (!added)
         {
             return Unexpected<Error>{added.error()};

@@ -64,6 +64,14 @@ struct DrawPipelines
     bool hasMeshLists = false;                                 ///< Whether `meshLists` were built.
 };
 
+/// @brief Consecutive draw lists (MEOW2_DRAW_LIST_*, with MEOW2_DRAW_LIST_COATED added for coated materials). Plain
+/// data.
+struct DrawListRange
+{
+    std::uint32_t first = 0;                     ///< The first.
+    std::uint32_t count = MEOW2_DRAW_LIST_COUNT; ///< How many.
+};
+
 /// @brief What the meshlet path drew, for statistics. Plain data.
 struct MeshletStats
 {
@@ -245,6 +253,22 @@ struct MaterialDesc
     float alphaCutoff = 0.5F;                            ///< For `alphaMask`.
     bool blend = false;                                  ///< Blended over what's behind, sorted, no depth writes.
     bool doubleSided = false;                            ///< Both sides drawn, each lit from its own side.
+    // Coatings (glTF's KHR_materials_clearcoat, _sheen, _specular, _ior). The defaults draw, and cost, as without them.
+    float clearCoat = 0.0F;                            ///< 0..1: a clear layer on top; multiplies the texture's R.
+    MaterialTexture clearCoatTexture{};                ///< Linear texture.
+    float clearCoatRoughness = 0.0F;                   ///< 0..1; multiplies the texture's G.
+    MaterialTexture clearCoatRoughnessTexture{};       ///< Linear texture.
+    MaterialTexture clearCoatNormal{};                 ///< The coat's own normal map; none: the mesh's normal.
+    float clearCoatNormalScale = 1.0F;                 ///< Scales the coat's normal map's X and Y.
+    Math::Color sheenColor{0.0F, 0.0F, 0.0F, 1.0F};    ///< Linear RGB; multiplies the texture; black: no sheen.
+    MaterialTexture sheenColorTexture{};               ///< sRGB texture.
+    float sheenRoughness = 0.0F;                       ///< 0..1; multiplies the texture's A.
+    MaterialTexture sheenRoughnessTexture{};           ///< Any texture with alpha.
+    float specular = 1.0F;                             ///< 0..1: non-metals' reflections; multiplies the texture's A.
+    MaterialTexture specularTexture{};                 ///< Any texture with alpha.
+    Math::Color specularColor{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear RGB: tints them; multiplies the texture.
+    MaterialTexture specularColorTexture{};            ///< sRGB texture.
+    float ior = 1.5F;                                  ///< Index of refraction, 1 or more.
 };
 
 /// @brief One instance to draw: a mesh with a material at a place in the world. Plain data.
@@ -1085,6 +1109,7 @@ private:
         bool drawn = false;                    ///< addPasses() ran for it in the frame being built (endFrame() resets).
         bool frameUsesMeshlets = false;        ///< The path its last addPasses() chose, for overlay passes.
         bool frameDeferred = false;            ///< Whether its last addPasses() drew deferred.
+        DrawListRange frameLists{};            ///< The lists its last addPasses() filled.
         bool frameShadows = false;             ///< Whether its last setView() set up the sun's shadow.
         MeshletStats meshletStats{};           ///< What it drew on the meshlet path.
         std::vector<std::uint32_t> blendOrder; ///< Blended slots, farthest first.
@@ -1399,12 +1424,13 @@ private:
     /// @return An error from building one.
     [[nodiscard]] Result<void> addMeshPipelines(const DrawPipelineOptions& options, DrawPipelines& out);
 
-    /// @brief Records the draws of the three lists, inside beginRendering(): one mesh dispatch per list on the meshlet
+    /// @brief Records the draws of some lists, inside beginRendering(): one mesh dispatch per list on the meshlet
     ///        path (`pipelines.hasMeshLists`, from the view's task arguments), one indirect draw call per list from
     ///        `draws` and `counts` on the other. `record` (MEOW2_CULL_RECORD_*) says which culling filled them.
+    ///        `push.instance` is 0 or MEOW2_COATED_PASS.
     void recordLists(const View& view, Rhi::IRhiCommandList& list, const DrawPipelines& pipelines,
                      const Shader::PushConstants& push, Rhi::BufferHandle draws, Rhi::BufferHandle counts,
-                     std::uint32_t record = MEOW2_CULL_RECORD_FIRST) const;
+                     DrawListRange lists, std::uint32_t record = MEOW2_CULL_RECORD_FIRST) const;
 
     /// @brief Makes occlusion culling's buffers, if they aren't already there for this depth target.
     /// @return False when there's no memory or shaders can't read the depth (the frame then draws without).
@@ -1518,6 +1544,7 @@ private:
     bool m_skyPass = true;                           ///< Whether the sky's pass is added (setSkyPass()).
     bool m_deferred = false;                         ///< setDeferred().
     std::optional<DrawPipelines> m_gBufferPipelines; ///< GBUFFER = 1, into the G-buffer's formats.
+    std::optional<DrawPipelines> m_coatedPipelines;  ///< Forward shading at the G-buffer's depth, for coated materials.
     std::optional<PipelineId> m_lightingPipeline;    ///< Deferred.hlsl's psLighting.
     Rhi::BufferHandle m_materialBuffer;
     SunShadowSettings m_shadowSettings{};
@@ -1576,6 +1603,7 @@ private:
     bool m_raySceneReady = false;       ///< This frame may trace against it.
     bool m_raySceneAdded = false;       ///< This frame's graph has its passes.
     Math::Sphere m_casters{};           ///< Around every instance.
+    bool m_hasCoated = false;           ///< Whether any opaque instance has a coated material.
     bool m_hasMovable = false;          ///< Whether any instance is MEOW2_INSTANCE_MOVABLE.
     DeviceUser m_deviceUser;            ///< Last: stops its callbacks before the members they use go away.
 };

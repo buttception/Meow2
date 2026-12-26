@@ -86,6 +86,12 @@ std::array<float, 4> sample(const QImage* image, float u, float v)
             static_cast<float>(qBlue(pixel)) / 255.0F, static_cast<float>(qAlpha(pixel)) / 255.0F};
 }
 
+/// @brief How much light a clear coat reflects at an angle to its surface (Schlick, 4 % face on).
+float coatFresnel(float cosine)
+{
+    return 0.04F + 0.96F * std::pow(1.0F - cosine, 5.0F);
+}
+
 /// @brief The checkerboard behind the sphere and through transparent materials, linear.
 V3 background(int x, int y)
 {
@@ -107,6 +113,14 @@ QImage renderMaterialPreview(const Assets::MaterialParameters& material, const P
     const QImage* normalTexture = find(material.normalTexture);
     const QImage* occlusionTexture = find(material.occlusionTexture);
     const QImage* emissiveTexture = find(material.emissiveTexture);
+    const QImage* coatTexture = find(material.clearCoatTexture);
+    const QImage* coatRoughnessTexture = find(material.clearCoatRoughnessTexture);
+    const QImage* sheenTexture = find(material.sheenColorTexture);
+    const QImage* sheenRoughnessTexture = find(material.sheenRoughnessTexture);
+    const QImage* specularTexture = find(material.specularTexture);
+    const QImage* specularColorTexture = find(material.specularColorTexture);
+    const float bend = (material.ior - 1.0F) / (material.ior + 1.0F);
+    const float headOn = bend * bend; // what a non-metal reflects face on
 
     const V3 light = normalize({-0.55F, 0.65F, 0.55F}); // the sun: upper left, in front
     const float sun = 3.0F;                             // its brightness
@@ -159,9 +173,16 @@ QImage renderMaterialPreview(const Assets::MaterialParameters& material, const P
                 const V3 half = normalize(light + view);
                 const float nDotH = std::max(0.0F, dot(n, half));
                 const float vDotH = std::max(0.0F, dot(view, half));
-                const V3 f0 = V3{0.04F, 0.04F, 0.04F} * (1.0F - metallic) + albedo * metallic;
+                const float strength = material.specular * sample(specularTexture, u, v)[3];
+                const std::array<float, 4> tint = sample(specularColorTexture, u, v);
+                const V3 reflects = V3{std::min(1.0F, headOn * material.specularColor.r * toLinear(tint[0])),
+                                       std::min(1.0F, headOn * material.specularColor.g * toLinear(tint[1])),
+                                       std::min(1.0F, headOn * material.specularColor.b * toLinear(tint[2]))} *
+                                    strength;
+                const V3 f0 = reflects * (1.0F - metallic) + albedo * metallic;
+                const float f90 = strength * (1.0F - metallic) + metallic;
                 const float fresnelWeight = std::pow(1.0F - vDotH, 5.0F);
-                const V3 fresnel = f0 + (V3{1.0F, 1.0F, 1.0F} + f0 * -1.0F) * fresnelWeight;
+                const V3 fresnel = f0 + (V3{f90, f90, f90} + f0 * -1.0F) * fresnelWeight;
                 const float a = roughness * roughness;
                 const float a2 = a * a;
                 const float d = nDotH * nDotH * (a2 - 1.0F) + 1.0F;
@@ -175,7 +196,40 @@ QImage renderMaterialPreview(const Assets::MaterialParameters& material, const P
                 const std::array<float, 4> glow = sample(emissiveTexture, u, v);
                 const V3 emissive = V3{material.emissive.r, material.emissive.g, material.emissive.b} *
                                     V3{toLinear(glow[0]), toLinear(glow[1]), toLinear(glow[2])};
-                const V3 lit = direct + ambient + emissive;
+                V3 lit = direct + ambient;
+
+                // A sheen, then a clear coat, each taking what it reflects from what's under it.
+                const std::array<float, 4> fibres = sample(sheenTexture, u, v);
+                const V3 sheen = V3{material.sheenColor.r, material.sheenColor.g, material.sheenColor.b} *
+                                 V3{toLinear(fibres[0]), toLinear(fibres[1]), toLinear(fibres[2])};
+                const float strongest = std::max({sheen.x, sheen.y, sheen.z});
+                if (strongest > 0.0F)
+                {
+                    const float spread =
+                        std::clamp(material.sheenRoughness * sample(sheenRoughnessTexture, u, v)[3], 0.1F, 1.0F);
+                    const float sine = std::sqrt(std::max(0.0F, 1.0F - nDotH * nDotH));
+                    const float lobe = (2.0F + 1.0F / spread) * std::pow(sine, 1.0F / spread) / (2.0F * c_pi) /
+                                       (4.0F * std::max(1e-4F, nDotL + nDotV - nDotL * nDotV));
+                    const float edge = std::pow(1.0F - nDotV, 2.0F) * 0.5F; // roughly what comes from all around
+                    lit = lit * (1.0F - std::min(1.0F, strongest) * edge) +
+                          sheen * (lobe * sun * nDotL + edge * sky * occlusion);
+                }
+                lit = lit + emissive;
+                const float coat = material.clearCoat * sample(coatTexture, u, v)[0];
+                if (coat > 0.0F)
+                {
+                    const float rough =
+                        std::clamp(material.clearCoatRoughness * sample(coatRoughnessTexture, u, v)[1], 0.045F, 1.0F);
+                    const float coatNDotL = std::max(0.0F, dot(normal, light)); // smooth: the sphere's own normal
+                    const float coatNDotV = std::max(1e-4F, dot(normal, view));
+                    const float coatNDotH = std::max(0.0F, dot(normal, half));
+                    const float c2 = rough * rough * rough * rough;
+                    const float cd = coatNDotH * coatNDotH * (c2 - 1.0F) + 1.0F;
+                    const float highlight = c2 / (c_pi * cd * cd) * coatFresnel(vDotH) * 0.25F * sun * coatNDotL;
+                    const float mirrored = coatFresnel(coatNDotV);
+                    const float shine = coat * (highlight + mirrored * sky * occlusion);
+                    lit = lit * (1.0F - coat * mirrored) + V3{shine, shine, shine};
+                }
 
                 switch (material.alpha)
                 {

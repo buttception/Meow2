@@ -187,6 +187,27 @@ Lights:
 
 The result is scaled by `exposure` (fixed or [automatic](Lights.md#automatic-exposure)), then goes through **Khronos PBR Neutral** tone mapping. That curve keeps colours as authored up to about 0.8 and rolls brighter light off to white, so a red material stays the red its author picked; ACES and other filmic curves shift hues. The swapchain's sRGB view does the final encoding.
 
+### Coatings: clear coat, sheen and reflection strength
+
+Some materials ([Materials → Coatings](Materials.md#coatings-and-reflections)) have layers on top of the usual surface. Light meets the layers from the top down, and **what a layer reflects can't reach the ones under it**; without that rule a coated white wall would send back more light than falls on it.
+
+1. **Clear coat:** a second GGX lobe with its own roughness and normal, reflecting 4 % face on and more at grazing angles. Everything under it, glow included, is dimmed by `1 − coat × Fresnel(N · V)`.
+2. **Sheen:** the "Charlie" distribution, which is brightest where the half vector lies *flat* on the surface, the opposite of GGX: fibres standing up catch light from the side. The surface under it is dimmed by `1 − strongest channel × E`, where E is how much of the light from all around a white sheen sends to the eye. Others read E from a table; `sheenAlbedo()` is a fit of 12 numbers, within 0.035 of the integral for roughness 0.1..1, so no table has to be made or bound.
+3. **The surface**, whose reflectance face on is `((ior − 1) / (ior + 1))²` × `specularColor` × `specular` instead of a fixed 4 %.
+
+All of it is in `shaders/Lighting.hlsli`, for the sun, point and spot lights, and the sky. `clearCoating()` gives a `Surface` the plain values; where the compiler sees them it drops the extra maths.
+
+**Where they're shaded.** The G-buffer has no room for a coat, a second normal and a sheen, and widening it would cost every pixel of every scene. So coated surfaces go through the G-buffer like any other, and after **Lighting** a **Coated** pass draws them again with the forward shader, at the same depth (`GREATER_EQUAL`, no depth writes), over their lit pixels:
+
+- Only the pixels where a coated surface is in front are shaded twice, and **the pass isn't there when nothing in the scene is coated**.
+- Depth, motion vectors, ray-traced shadows and bounced light see one ordinary surface. The pass reads the same ray-traced shadows as deferred lighting (their index is in `FrameConstants::jitter.w`), since they were traced for these pixels.
+- The shader's position is `precise`: two variants of a shader may otherwise compute depths that differ in the last bit, and the second draw would fail the depth test in specks.
+- Forward shading, blended surfaces and the debug views evaluate coatings where they draw.
+
+**On the GPU**, a coated material has a `MaterialCoating` record after the array of `MaterialData`, and `MaterialData::coating` is its offset (0: none), so plain materials stay the same size and never read it.
+
+**Limits:** bounced light (the probes) sees the surface without its coatings, and the sun's part of a coat uses the shadow found for the surface under it.
+
 ### Normal maps and tangents
 
 A normal map stores directions in *tangent space*: X along the texture's U, Y along the bitangent, Z out of the surface. To use one, every vertex needs a tangent (and the bitangent's sign, ±1: whether the UVs are mirrored).
@@ -207,6 +228,8 @@ A negative scale (a mirrored node) reverses the triangles' winding on screen, so
 | `MEOW2_DRAW_LIST_DOUBLE_SIDED` | nothing | double-sided materials |
 
 Each list has room for every instance, because which list an instance lands in isn't known in advance. They're drawn by three `drawIndirectCount()` calls, with offsets into one draw buffer and one count buffer.
+
+With deferred shading and coated materials in the scene, culling sorts those into three more lists of the same kinds (`MEOW2_DRAW_LIST_COATED` added), so the Coated pass can draw them alone.
 
 In the shaders:
 - **Normals** go through the inverse transpose of the world matrix, built from cross products of its rows, so non-uniform scale doesn't tilt them. The determinant's sign keeps a mirrored normal pointing outwards.
@@ -332,6 +355,11 @@ The sun casts **cascaded shadow maps** (`GpuScene::setShadows()`, `shaders/Shado
 |---|---|
 | `Visual.Backends/DeferredTest.GBufferHoldsTheSurface/*` | on the Box sample, the G-buffer holds its red albedo, a unit normal, metallic 0 and roughness 1, and stays empty in the background |
 | `Visual.Backends/DeferredTest.PositionFromDepthLiesOnTheSurface/*` | every position rebuilt from depth lies on the Box's surface (within 5 mm) |
+| `RhiGpu*.GpuSceneTest.ClearCoatReflectsTheSun` | a coat over a rough dark surface has a highlight, a rough coat no sharp one; forward and deferred |
+| `RhiGpu*.GpuSceneTest.SheenBrightensTheEdges` | a red sheen brightens a sphere's edge much more than its middle, and adds no blue |
+| `RhiGpu*.GpuSceneTest.SpecularChangesReflections` | a black surface with no specular is black, a higher index of refraction reflects more, a tint tints; metals ignore them |
+| `RhiGpu*.GpuSceneTest.CoatedMatchesOnEveryPath` | coated spheres and quads (mirrored, double-sided, cut out, hidden) look the same forward and deferred, on both draw paths, with and without occlusion culling |
+| `RhiGpu*.GpuSceneTest.PlainScenesHaveNoCoatedPass` | the Coated pass comes and goes with the last coated material |
 | `Visual.Samples/GoldenImageTest.MatchesGolden/*`, `*_forward` | the 25 samples match the same goldens deferred and forward |
 | `Renderer.ShadowCascades.*` | splits rise from the near plane to the shadow distance; every corner of every slice lies in its cascade's box, wherever the camera looks; small camera moves keep a cascade, large ones move it by whole texels, a new sun moves all |
 | `RhiGpu*.GpuSceneTest.BoxShadowsTheGround` | a box over a slab, sun nearly overhead: the slab under the box is darker than beside it, forward and deferred |

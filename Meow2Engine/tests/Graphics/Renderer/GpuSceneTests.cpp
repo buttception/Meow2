@@ -51,6 +51,7 @@
 #include <filesystem>
 #include <format>
 #include <memory>
+#include <numeric>
 #include <span>
 #include <string>
 #include <utility>
@@ -208,7 +209,7 @@ protected:
     {
         const bool meshlets = m_scene->usesMeshlets();
         const std::uint64_t countBytes =
-            meshlets ? MEOW2_TASK_COUNT_SIZE * sizeof(std::uint32_t) : MEOW2_DRAW_LIST_COUNT * sizeof(std::uint32_t);
+            meshlets ? MEOW2_TASK_COUNT_SIZE * sizeof(std::uint32_t) : MEOW2_DRAW_LIST_SLOTS * sizeof(std::uint32_t);
         Result<Rhi::BufferHandle> readback =
             m_render->device().createBuffer({.size = countBytes, .memory = Rhi::RhiMemory::Readback});
         EXPECT_TRUE(readback);
@@ -273,11 +274,11 @@ protected:
             m_render->device().destroy(*readback);
             return m_lastMeshletCounts[MEOW2_TASK_COUNT_MESHLETS];
         }
-        std::array<std::uint32_t, MEOW2_DRAW_LIST_COUNT> counts{};
+        std::array<std::uint32_t, MEOW2_DRAW_LIST_SLOTS> counts{};
         std::memcpy(counts.data(), m_render->device().mappedMemory(*readback).data(), countBytes);
         m_render->device().destroy(*readback);
         m_lastCounts = counts;
-        return counts[0] + counts[1] + counts[2];
+        return std::accumulate(counts.begin(), counts.end(), 0U);
     }
 
     /// @brief Runs frames until the GPU's statistics of an identical one are back: the first may have no depth to test
@@ -357,7 +358,7 @@ protected:
     std::unique_ptr<GpuScene> m_scene;
     std::unique_ptr<OffscreenTarget> m_target;
     Rhi::TextureHandle m_depth;
-    std::array<std::uint32_t, MEOW2_DRAW_LIST_COUNT> m_lastCounts{}; ///< Per list, from the last runFrame().
+    std::array<std::uint32_t, MEOW2_DRAW_LIST_SLOTS> m_lastCounts{}; ///< Per list, from the last runFrame().
     /// @brief The last runFrame()'s passes: name, and whether it was skipped.
     std::vector<std::pair<std::string, bool>> m_lastPasses;
 };
@@ -1519,6 +1520,230 @@ TEST_F(GpuSceneTest, LocalLightsForwardMatchesDeferred)
     }
     EXPECT_GT(changed, forward.size() / 50) << "the lights show";
     EXPECT_LT(different, forward.size() / 1000) << "the same picture either way (but for the G-buffer's rounding)";
+}
+
+// #331, T3: a clear coat over a rough, dark surface reflects the sun as varnish does; its roughness spreads it out.
+TEST_F(GpuSceneTest, ClearCoatReflectsTheSun)
+{
+    m_withDeferred = true;
+    makeScene(4);
+    m_scene->setLighting({.sunDirection = {0.0F, 0.0F, -1.0F}}); // behind the camera: the quad mirrors it at its middle
+    const Result<std::uint32_t> quad = m_scene->addMesh(makeQuad());
+    const MaterialDesc plain{.baseColorFactor = {0.05F, 0.05F, 0.05F, 1.0F}, .metallic = 0.0F, .roughness = 1.0F};
+    MaterialDesc coated = plain;
+    coated.clearCoat = 1.0F;
+    coated.clearCoatRoughness = 0.3F;
+    MaterialDesc dull = coated;
+    dull.clearCoatRoughness = 1.0F;
+    ASSERT_TRUE(quad);
+    for (const bool deferred : {false, true})
+    {
+        SCOPED_TRACE(deferred ? "deferred" : "forward");
+        m_scene->setDeferred(deferred);
+        std::vector<int> middle;
+        for (const MaterialDesc& desc : {plain, coated, dull})
+        {
+            const Result<std::uint32_t> material = m_scene->addMaterial(desc);
+            ASSERT_TRUE(material);
+            m_scene->setInstances(std::vector<InstanceDesc>{instanceOf(at({0.0F, 0.0F, 3.0F}), *quad, *material)});
+            Math::Frustum frustum{};
+            EXPECT_EQ(runFrame(frustum), 1U);
+            middle.push_back(brightness(pixelAt(c_size / 2, c_size / 2)));
+        }
+        EXPECT_GT(middle[1], middle[0] + 60) << "the coat's highlight";
+        EXPECT_GT(middle[1], middle[2] + 60) << "a rough coat has no sharp one";
+    }
+}
+
+// #331, T4: a sheen lights a sphere's edges, not its middle.
+TEST_F(GpuSceneTest, SheenBrightensTheEdges)
+{
+    m_withDeferred = true;
+    makeScene(4);
+    m_scene->setLighting({.sunDirection = {0.0F, 0.0F, -1.0F}});
+    const Result<std::uint32_t> sphere = m_scene->addMesh(makeSphere(32, 64));
+    MaterialDesc cloth{.baseColorFactor = {0.02F, 0.02F, 0.02F, 1.0F}, .metallic = 0.0F, .roughness = 1.0F};
+    const Result<std::uint32_t> plain = m_scene->addMaterial(cloth);
+    cloth.sheenColor = {1.0F, 0.0F, 0.0F, 1.0F};
+    cloth.sheenRoughness = 0.4F;
+    const Result<std::uint32_t> sheen = m_scene->addMaterial(cloth);
+    ASSERT_TRUE(sphere && plain && sheen);
+    for (const bool deferred : {false, true})
+    {
+        SCOPED_TRACE(deferred ? "deferred" : "forward");
+        m_scene->setDeferred(deferred);
+        std::array<std::array<std::uint8_t, 4>, 2> centre{};
+        std::array<std::array<std::uint8_t, 4>, 2> edge{};
+        for (const std::size_t i : {std::size_t{0}, std::size_t{1}})
+        {
+            m_scene->setInstances(
+                std::vector<InstanceDesc>{instanceOf(at({0.0F, 0.0F, 3.0F}), *sphere, i == 0 ? *plain : *sheen)});
+            Math::Frustum frustum{};
+            EXPECT_EQ(runFrame(frustum), 1U);
+            centre[i] = pixelAt(c_size / 2, c_size / 2);
+            // The last pixel of the sphere on the middle row, a little inside its outline.
+            std::uint32_t x = c_size - 1;
+            while (x > 0 && brightness(pixelAt(x, c_size / 2)) == 0)
+            {
+                --x;
+            }
+            edge[i] = pixelAt(x - 1, c_size / 2);
+        }
+        const int edgeGain = edge[1][0] - edge[0][0];
+        const int centreGain = centre[1][0] - centre[0][0];
+        EXPECT_GT(edgeGain, 20);
+        EXPECT_GT(edgeGain, centreGain * 2) << "centre " << centreGain;
+        EXPECT_LE(edge[1][2], edge[0][2] + 1) << "a red sheen adds no blue";
+    }
+}
+
+// #331, T5: the strength of a non-metal's reflections and its index of refraction; metals ignore both.
+TEST_F(GpuSceneTest, SpecularChangesReflections)
+{
+    m_withDeferred = true;
+    makeScene(4);
+    m_scene->setLighting({.sunDirection = {0.0F, 0.0F, -1.0F}});
+    const Result<std::uint32_t> quad = m_scene->addMesh(makeQuad());
+    ASSERT_TRUE(quad);
+    const auto middleOf = [&](const MaterialDesc& desc)
+    {
+        const Result<std::uint32_t> material = m_scene->addMaterial(desc);
+        EXPECT_TRUE(material);
+        m_scene->setInstances(std::vector<InstanceDesc>{instanceOf(at({0.0F, 0.0F, 3.0F}), *quad, *material)});
+        Math::Frustum frustum{};
+        EXPECT_EQ(runFrame(frustum), 1U);
+        return pixelAt(c_size / 2, c_size / 2);
+    };
+    for (const bool deferred : {false, true})
+    {
+        SCOPED_TRACE(deferred ? "deferred" : "forward");
+        m_scene->setDeferred(deferred);
+        MaterialDesc desc{.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .roughness = 0.5F};
+        const int usual = brightness(middleOf(desc));
+        desc.ior = 1.8F;
+        const int strong = brightness(middleOf(desc));
+        desc.ior = 1.5F;
+        desc.specularColor = {1.0F, 0.0F, 0.0F, 1.0F};
+        const std::array<std::uint8_t, 4> red = middleOf(desc);
+        desc.specular = 0.0F;
+        const int none = brightness(middleOf(desc));
+        EXPECT_GT(usual, 10);
+        EXPECT_GT(strong, usual + 10) << "bends light more, reflects more";
+        EXPECT_GT(red[0], red[2] + 3) << "tinted";
+        EXPECT_EQ(none, 0) << "a black surface that reflects nothing";
+
+        MaterialDesc metal{.baseColorFactor = {0.5F, 0.4F, 0.3F, 1.0F}, .metallic = 1.0F, .roughness = 0.5F};
+        const int before = brightness(middleOf(metal));
+        metal.specular = 0.0F;
+        metal.ior = 2.0F;
+        EXPECT_NEAR(brightness(middleOf(metal)), before, 3) << "metals reflect their own colour";
+    }
+}
+
+// #331, T6: coated materials look the same however they're drawn: cut out, mirrored, double-sided and hidden behind
+// others, with deferred and forward shading, on both draw paths, with and without occlusion culling.
+TEST_F(GpuSceneTest, CoatedMatchesOnEveryPath)
+{
+    m_withDeferred = true;
+    m_meshlets = true;
+    makeScene(16);
+    const Result<std::uint32_t> sphere = m_scene->addMesh(makeSphere(24, 48));
+    const Result<std::uint32_t> quad = m_scene->addMesh(makeQuad());
+    MaterialDesc desc{.baseColorFactor = {0.6F, 0.1F, 0.1F, 1.0F}, .metallic = 0.0F, .roughness = 0.6F};
+    const Result<std::uint32_t> plain = m_scene->addMaterial(desc);
+    desc.clearCoat = 1.0F;
+    desc.clearCoatRoughness = 0.2F;
+    const Result<std::uint32_t> coated = m_scene->addMaterial(desc);
+    desc.sheenColor = {0.3F, 0.3F, 0.9F, 1.0F};
+    desc.sheenRoughness = 0.5F;
+    desc.doubleSided = true;
+    const Result<std::uint32_t> twoSided = m_scene->addMaterial(desc);
+    Assets::Image holes{.width = 2, .height = 1, .pixels = std::vector<std::byte>(8, std::byte{255})};
+    holes.pixels[7] = std::byte{0}; // see-through on the right
+    const Result<std::uint32_t> texture = m_scene->addTexture(holes, true);
+    ASSERT_TRUE(texture);
+    desc.baseColor = {.texture = static_cast<std::int32_t>(*texture)};
+    desc.alphaMask = true;
+    const Result<std::uint32_t> cutOut = m_scene->addMaterial(desc);
+    ASSERT_TRUE(sphere && quad && plain && coated && twoSided && cutOut);
+
+    Math::Transform turned = at({-1.3F, 0.4F, 5.0F});
+    turned.rotation = Math::fromAxisAngle(Math::Vec3{0.3F, 1.0F, 0.0F}, 0.8F);
+    Math::Transform mirrored = at({1.3F, -0.4F, 5.0F});
+    mirrored.scale = {-1.0F, 1.0F, 1.0F};
+    Math::Transform behind = at({0.0F, 1.6F, 6.0F});
+    behind.rotation = Math::fromAxisAngle(Math::c_up, Math::c_pi);
+    m_scene->setInstances(std::vector<InstanceDesc>{
+        instanceOf(turned, *sphere, *coated), instanceOf(mirrored, *sphere, *coated),
+        instanceOf(behind, *quad, *twoSided), instanceOf(at({0.0F, -1.6F, 4.5F}), *quad, *cutOut),
+        instanceOf(at({0.0F, 0.0F, 9.0F}), *sphere, *coated), instanceOf(at({0.4F, 0.2F, 6.5F}), *sphere, *plain),
+        instanceOf(at({-1.3F, 0.4F, 12.0F}), *sphere, *coated)}); // hidden behind the first
+    m_scene->setLights(scatteredLights(40));
+
+    m_scene->setDeferred(false);
+    m_scene->setMeshlets(false);
+    m_scene->setOcclusionCulling(OcclusionCulling::Off);
+    Math::Frustum frustum{};
+    EXPECT_EQ(runFrame(frustum), 7U);
+    const std::vector<std::uint8_t> reference = image();
+    for (const bool deferred : {false, true})
+    {
+        for (const bool meshlets : {false, true})
+        {
+            if (meshlets && !m_scene->meshletsAvailable())
+            {
+                continue;
+            }
+            for (const OcclusionCulling culling : {OcclusionCulling::Off, OcclusionCulling::On})
+            {
+                SCOPED_TRACE(std::format("deferred {}, meshlets {}, occlusion culling {}", deferred, meshlets,
+                                         culling == OcclusionCulling::On));
+                m_scene->setDeferred(deferred);
+                m_scene->setMeshlets(meshlets);
+                m_scene->setOcclusionCulling(culling);
+                (void)occlusionAfter(frustum);
+                // The G-buffer rounds the plain surfaces' colours and normals a little; nothing may differ by much.
+                EXPECT_LE(differentPixels(reference, image(), 3), std::size_t{4});
+                EXPECT_EQ(differentPixels(reference, image(), 24), 0U);
+            }
+        }
+    }
+}
+
+// #331, T7: the extra pass is there only while something that's drawn is coated.
+TEST_F(GpuSceneTest, PlainScenesHaveNoCoatedPass)
+{
+    m_withDeferred = true;
+    makeScene(4);
+    m_scene->setDeferred(true);
+    const auto hasPass = [this]
+    {
+        return std::ranges::any_of(m_lastPasses, [](const auto& pass) { return pass.first == "Coated"; });
+    };
+    MaterialDesc desc{.metallic = 0.0F};
+    const Result<std::uint32_t> material = m_scene->addMaterial(desc);
+    ASSERT_TRUE(material);
+    m_scene->setInstances(std::vector<InstanceDesc>{instanceAt({0.0F, 0.0F, 4.0F}, *material)});
+    Math::Frustum frustum{};
+    EXPECT_EQ(runFrame(frustum), 1U);
+    ASSERT_TRUE(m_scene->drewDeferred());
+    EXPECT_FALSE(hasPass());
+
+    desc.clearCoat = 0.5F;
+    ASSERT_TRUE(m_scene->setMaterial(*material, desc));
+    EXPECT_EQ(runFrame(frustum), 1U);
+    EXPECT_TRUE(hasPass());
+    EXPECT_EQ(m_lastCounts[MEOW2_DRAW_LIST_COATED + MEOW2_DRAW_LIST_BACK], 1U) << "in a list of its own";
+
+    m_scene->setDeferred(false);
+    EXPECT_EQ(runFrame(frustum), 1U);
+    EXPECT_FALSE(hasPass()) << "forward shading does it where it's drawn";
+    m_scene->setDeferred(true);
+
+    desc.clearCoat = 0.0F;
+    ASSERT_TRUE(m_scene->setMaterial(*material, desc));
+    EXPECT_EQ(runFrame(frustum), 1U);
+    EXPECT_FALSE(hasPass());
 }
 
 // #300: a point light lights what's near and not what's past its range; a spot lights inside its cone only.
