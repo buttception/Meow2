@@ -88,7 +88,7 @@ commands.execute(u"scene.rename", {{u"entity"_s, id}, {u"name"_s, u"Lamp"_s}});
 
 ## Windows
 
-Everything inside the main window is a dock, the scene and the game view too, so each can be moved, stacked, floated and closed. There's no central widget: the docks fill the window.
+Everything inside the main window is a dock, the scene and the game view too, so each can be moved, stacked, floated and closed. The docks fill the window; the central widget is an empty one with no width, there because without one Qt lets the bottom docks be dragged taller but never shorter.
 
 - **First layout** (Unity's, owner request): Hierarchy on the left, Scene and Game as tabs in the middle, Inspector on the right at full height, Assets and Console as tabs along the bottom. Scene settings, Debug and Tile palette (tabs beside the Inspector) and Stats, Render graph and Audio (tabs beside the Console) start closed and open in their place.
 - **Close** a window with the cross on its tab or title. **Open** it again from **Windows** on the toolbar or the Window menu: `view.showPanel {panel, visible}`. `view.panels` says which are open. An open window keeps its place when it's closed.
@@ -116,6 +116,7 @@ Edit → Settings…: one field per editor setting. A change runs `settings.set`
 |---|---|---|---|
 | `editor.undoLimit` | 200 | 10–10000 | applies at once |
 | `editor.gameRenderScale` | 100 | 25–100 (%) | applies at once; also the Game dock's drop-down |
+| `editor.gameAspectRatio` | free | free, 1:1, 5:4, 4:3, 3:2, 16:10, 16:9, 21:9, 9:16 | applies at once; also the Game dock's drop-down |
 | `editor.gameUpscaling` | off | off, taa, fsr | applies at once; also the Game dock's drop-down ([Upscaling](Upscaling.md)) |
 | `editor.gameUpscalingQuality` | quality | native, quality, balanced, performance, ultraPerformance | ditto; decides the scene's size while upscaling is on |
 | `editor.gameUpscalingSharpness` | 0 | 0–100 (%) | FSR's sharpening |
@@ -253,6 +254,7 @@ The **editor viewport** (the Scene dock, in the middle) shows the scene through 
 - **The view-axis gizmo** (top-right corner of the editor viewport): the world's axes as the camera sees them, a coloured ball at each positive end (X red, Y green, Z blue) and a dim one at each negative end. Click a ball to look from that side (`viewport.viewFrom`): +X looks along −X at what the camera looks at, from as far away; ±Y look straight down or up (just short of it, at the rigs' pitch limit).
 
   The rigs are the engine's ([Math → Camera rigs](Math.md#camera-rigs)), shared with Meow2Renderer. Switching between them never jumps: the fly camera starts where the orbit was, and the orbit picks up around the point ahead of where the flight ended.
+- **Aspect ratio** (the Game dock's first drop-down: Free, 1:1, 5:4, 4:3, 3:2, 16:10, 16:9, 21:9, 9:16; `editor.gameAspectRatio`): Free fills the window and changes shape with it. The others keep their shape, as large as fits, with black bars around (`AspectFrame`). The viewport widget itself gets that size, so the camera, the game UI, the pointer and screenshots all follow with nothing to know about it. The UI view's page has the same shape, also while the Game window is behind another tab.
 - **Render scale** (the Game dock's drop-down: 100, 75, 50, 25 %; `editor.gameRenderScale`): the game view's scene is drawn at that share of the viewport's size and scaled up by the tone-map pass, which samples the smaller image with linear filtering. At 50 % that's a quarter of the pixels to shade. The editor viewport always draws at full size.
 - **Upscaling** (two drop-downs beside it: the method, and how large the scene is drawn): rebuilds the full size from several frames, with smooth edges, by AMD's FSR or the engine's own filter ([Upscaling](Upscaling.md)). While it's on, the render scale is greyed out.
 - **A viewport that can't be seen draws nothing:** a hidden dock, a tab behind another, or a zero size. `ViewportController` checks each widget every frame (`isVisible()` and a non-empty visible region) before the renderer culls or draws anything for it.
@@ -354,6 +356,7 @@ The engine's `InputSystem` is fed by `QtInputSource`, an event filter on both vi
 | `viewport.focus` | action | `id` (optional) | Frames an entity and everything under it; without `id` the selection, or the whole scene (F, a double-click in the Hierarchy). |
 | `viewport.viewFrom` | action | `side` (`+x`, `-x`, `+y`, `-y`, `+z`, `-z`) | Looks from that side at what the camera looks at (the view-axis gizmo). |
 | `viewport.setCameraMode` | action | `mode` (`orbit`, `fly`) | The editor camera's mode (View menu). |
+| `viewport.setAspectRatio` | action | `ratio` (`free`, `16:9`, …) | The game view's shape; saved as `editor.gameAspectRatio`. |
 | `viewport.setRenderScale` | action | `percent` (25–100) | The game view's render scale; saved as `editor.gameRenderScale`. |
 | `viewport.setUpscaling` | action | `method` (`off`, `taa`, `fsr`), `quality`, `sharpness` (0–100), each optional | The game view's [upscaling](Upscaling.md); saved as `editor.gameUpscaling…`. Returns the settings and what's `running`. |
 | `viewport.setGizmo` | action | `mode` (`translate`, `rotate`, `scale`), `space` (`world`, `local`), `snap` (each optional) | The gizmo's mode, axes and snapping (toolbar, W/E/R). |
@@ -476,6 +479,8 @@ The `Editor.*` tests run on Qt's **offscreen** platform, so they need no desktop
 - `Editor.SceneEditorTest.EnvironmentIsASceneSetting`, `Editor.MainWindowTest.SceneSettingsDockAndAssetIcons`: settings commands with undo, not a component; the dock edits through them; the asset icons by file type, built in. `Editor.SceneDocumentTest.ProjectsHaveAssetsAndScenes`, `ChangedModelsReload`: the project layout; a model changed on disk reloads under the same mesh IDs, a broken save keeps the old one.
 - `Editor.SceneEditorTest.SetTransformCommand`: only the given parts change; previews aren't recorded; the last step undoes back to `from` in one step; quaternions normalised; wrong shapes refused. `Editor.ViewportCommandsTest.GizmoCommand`: `viewport. `Editor.ViewportCommandsTest.GizmoKeysStepAsideWhileFlying`: the toolbar items take no key, and W/E/R are off while the camera flies. `Editor.InspectorDockTest.MeshAndEntityFieldsShowNames`: mesh and parent fields are drop-downs of names (repeated names told apart), picking one sets the ID, undo restores it.setGizmo` and `viewport.info`, bad values refused, the toolbar follows and runs it. `Editor.MainWindowTest.DockTabsOnTop`. `Editor.MainWindowTest.TabbedDocksHideTheirTitle`: a dock tabbed with another loses its title bar, gets it back when the other tab closes or it's split off. `Editor.MainWindowTest.DockTitlesWaitForTheMouse`: while a mouse button is held, a dock's title bar stays as it is; it changes after the release. `Editor.WheelGuardTest.WheelEditsOnlyFocusedFields`: the wheel over an unfocused spin box or drop-down leaves its value and scrolls the panel; focused, it edits.
 - `Editor.ViewportCommandsTest.*`: `viewport.setRenderScale` saves the setting and updates the drop-down, out-of-range values are refused, `viewport.setCameraMode` and `viewport.info`; the test scene has a main camera.
+- `Editor.ViewportCommandsTest.FixesTheAspectRatio`: every shape fits its window, centred, also after a resize and as the UI view's page; unknown ones are refused; the drop-down runs the command.
+- `Editor.MainWindowTest.BottomWindowsShrink`, `OldLayoutsShrinkToo`: the line above the bottom docks moves both ways with the mouse, and the empty central widget takes no room.
 - `Editor.MainWindowTest.LayoutRoundTrips`: the dock layout saved in `editor.layout` is restored by the next window.
 - `EditorGpu.EditorRendererTest.TwoViewportsAndRenderScale` (label `gpu`): an editor and a game viewport drawn offscreen in one frame, both filled; at 50 % the game scene is half size and still fills its viewport; a hidden viewport isn't drawn.
 - `EditorGpu.EditorRendererTest.DrawsLines`: lines given to the editor viewport change its image along them, the game view not at all, and go when cleared.

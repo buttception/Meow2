@@ -78,6 +78,8 @@ struct ViewportControllerDeps
 /// - `viewport.setCameraMode {mode}`: `orbit` or `fly`;
 /// - `viewport.setRenderScale {percent}`: the game viewport's render scale, 25..100, saved as
 ///   `editor.gameRenderScale`;
+/// - `viewport.setAspectRatio {ratio}`: the game viewport's shape (`free`, `16:9`, …), saved as
+///   `editor.gameAspectRatio`;
 /// - `viewport.setUpscaling {method, quality, sharpness}`: the game viewport's temporal anti-aliasing and upscaling
 ///   (each optional), saved as `editor.gameUpscaling*`; it replaces the render scale while it's on;
 /// - `viewport.viewFrom {side}`: looks from +x, -x, +y, -y, +z or -z (the view-axis gizmo in the top-right corner);
@@ -184,6 +186,10 @@ public:
     {
         return m_scene2D;
     }
+
+    /// @brief The game viewport's aspect ratio, from the settings.
+    /// @return `free`, or a name like `16:9` (c_gameAspectRatios).
+    [[nodiscard]] QString aspectRatio() const;
 
     /// @brief The game viewport's render scale, from the settings.
     /// @return 25 to 100.

@@ -35,6 +35,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Coated materials: a clear coat for car paint and varnish, a sheen for cloth and velvet, and the strength, tint and index of refraction of a non-metal's reflections, each with textures. They come in with glTF models (stronger glowing materials too) and are edited in the material window, material files and over MCP. Scenes without them look and cost the same. (#332)
 - Ambient occlusion: turn it on in Scene settings and corners, creases and the ground under things darken softly, with a radius and a strength. (#334)
 - Screen reflections: turn them on in Scene settings and polished floors, metal and car paint mirror what's in the picture, blurrier the rougher they are; what isn't in it comes from the sky as before. Both effects are for 3D scenes and off by default. (#334)
+- Editor: give the Game window a fixed shape (1:1, 4:3, 16:9, 21:9, 9:16 and more) with the Aspect drop-down, with black bars around it, or leave it Free to fill the window. Over MCP: `viewport.setAspectRatio`. (#334)
 
 ### Changed
 - Crowds of animated characters: spawning hundreds at once no longer freezes the game (500 took 1.4 seconds, now 2 milliseconds), and animating them takes a fifth of the time on a CPU with many cores. (#317)
@@ -43,6 +44,8 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Editor: the first layout is like Unity's: Hierarchy left, Scene and Game as tabs in the middle, Inspector right, Assets and Console below, the other windows closed until opened. Play shows the game view and Stop the scene again. Layouts saved before this are replaced by it. (#303)
 
 ### Fixed
+- Bounced light no longer leaves black patches beside low blocks, at the foot of walls and in the cracks between things, with ray tracing or without. (#334)
+- Editor: the windows at the bottom can be dragged shorter again, not only taller. (#334)
 - Ray-traced shadows reach clear-coated surfaces on D3D12 too on GPUs without mesh shaders. (#334)
 - Importing a model that requires texture transforms no longer warns that they're ignored: they were applied all along. (#332)
 - Gizmos, selected icons, light ranges, collider lines, sprites and a 2D scene's background were darker the higher a scene's exposure was (dark orange instead of orange in new scenes, darker still with automatic exposure in a dim one); now they keep their colours. (#303)

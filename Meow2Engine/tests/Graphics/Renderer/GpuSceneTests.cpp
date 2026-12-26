@@ -2568,6 +2568,7 @@ protected:
 
     void runClosedRoomIsDark();                     ///< The test of that name, with ray queries or through voxels.
     void runThinWallKeepsLightOut();                ///< The test of that name, with ray queries or through voxels.
+    void runLowBlocksLeaveNoBlackPatches();         ///< The test of that name, with ray queries or through voxels.
     void runRedWallTintsTheFloor();                 ///< The test of that name, with ray queries or through voxels.
     void runGlowingMaterialLightsItsSurroundings(); ///< The test of that name, with ray queries or through voxels.
     void runSunThroughAnOpening();                  ///< The test of that name, with ray queries or through voxels.
@@ -2683,6 +2684,50 @@ TEST_F(BouncedLightTest, ThinWallKeepsLightOut)
 TEST_F(VoxelBouncedLightTest, ThinWallKeepsLightOut)
 {
     runThinWallKeepsLightOut();
+}
+
+// Under an open sky nothing beside low blocks is black (owner report): with the floor at height 0 a layer of probes
+// stands exactly on it, inside the blocks or in the cracks between them.
+void BouncedLightTest::runLowBlocksLeaveNoBlackPatches()
+{
+    makeProbeScene(8);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    skyOnly();
+    std::vector<InstanceDesc> blocks{box({-30.0F, -1.0F, -30.0F}, {30.0F, 0.0F, 30.0F}, m_white)};
+    for (const float height : {0.1F, 0.2F, 0.35F, 0.6F})
+    {
+        const float left = -2.6F + 1.3F * static_cast<float>(blocks.size() - 1); // 15 cm apart
+        blocks.push_back(box({left, 0.0F, 2.2F}, {left + 1.15F, height, 3.6F}, m_white));
+    }
+    m_scene->setInstances(blocks);
+    showBounced();
+    m_cameraRotation = Math::fromEuler({Math::toRadians(50.0F), 0.0F, 0.0F}); // the horizon isn't in the picture
+    for (const Math::Vec3& camera : {Math::Vec3{0.0F, 2.6F, 0.4F}, Math::Vec3{0.9F, 1.9F, 1.3F}})
+    {
+        SCOPED_TRACE(std::format("from {}, {}, {}", camera.x, camera.y, camera.z));
+        m_cameraPosition = camera;
+        runFrames(c_settled);
+        const std::vector<std::uint8_t> pixels = image();
+        std::size_t dark = 0;
+        for (std::size_t i = 0; i < pixels.size(); i += 4)
+        {
+            dark += pixels[i + 1] < 25 ? 1 : 0; // a tenth of the sky's light
+        }
+        EXPECT_LT(dark, 40U) << "of " << pixels.size() / 4 << " pixels";
+    }
+}
+
+TEST_F(BouncedLightTest, LowBlocksLeaveNoBlackPatches)
+{
+    runLowBlocksLeaveNoBlackPatches();
+}
+
+TEST_F(VoxelBouncedLightTest, LowBlocksLeaveNoBlackPatches)
+{
+    runLowBlocksLeaveNoBlackPatches();
 }
 
 // A lit red wall reddens the white floor beside it.

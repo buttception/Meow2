@@ -23,6 +23,12 @@ enum class SettingType
     Choice   ///< One of a few names; a drop-down.
 };
 
+/// @brief `editor.gameAspectRatio`: the game viewport's shape.
+inline constexpr const char* c_gameAspectRatioKey = "editor.gameAspectRatio";
+/// @brief Its choices: `free` fills the window, the others are width:height.
+inline constexpr const char* c_gameAspectRatios[] = {"free",  "1:1",  "5:4",  "4:3", "3:2",
+                                                     "16:10", "16:9", "21:9", "9:16"};
+
 /// @brief `editor.gameUpscaling`: what smooths and upscales the game viewport.
 inline constexpr const char* c_gameUpscalingKey = "editor.gameUpscaling";
 /// @brief `editor.gameUpscalingQuality`: how large its scene is drawn then.

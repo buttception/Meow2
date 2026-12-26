@@ -167,7 +167,13 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
 {
     m_viewport->setObjectName(u"EditorViewport"_s);
     // The editor viewport is a dock like every other window (owner request): it can be closed, moved, and share its
-    // place with the game view as a tab. The docks fill the window, so there's no central widget.
+    // place with the game view as a tab. The docks fill the window, so the central widget is an empty one with no
+    // width. It has to be there: without one Qt takes the row above the bottom docks for full already, and the bottom
+    // docks could be dragged taller but never shorter (owner report 2026-12-26).
+    auto* const middle = new QWidget(this);
+    middle->setObjectName(u"EmptyMiddle"_s);
+    middle->setMaximumWidth(0);
+    setCentralWidget(middle);
     m_sceneDock->setObjectName(u"SceneDock"_s);
     m_sceneDock->setWidget(m_viewport);
     // The bottom docks run under the left and middle ones; the right side has the window's full height, as in Unity.
@@ -299,6 +305,12 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                                                 .sounds = deps.sounds,
                                                 .projectLanguage = [this] { return m_document.projectLanguage(); },
                                                 .navigation = deps.navigation});
+    connect(&m_gameDock->aspectRatioBox(), &QComboBox::activated, this,
+            [this](int index)
+            {
+                run(u"viewport.setAspectRatio"_s,
+                    {{u"ratio"_s, m_gameDock->aspectRatioBox().itemData(index).toString()}});
+            });
     connect(
         &m_gameDock->renderScaleBox(), &QComboBox::activated, this, [this](int index)
         { run(u"viewport.setRenderScale"_s, {{u"percent"_s, m_gameDock->renderScaleBox().itemData(index).toInt()}}); });
@@ -401,7 +413,7 @@ void EditorMainWindow::applyDefaultLayout()
             }
         }
     }
-    // The middle is in the left area, beside the Hierarchy: without a central widget the areas fill the window.
+    // The middle is in the left area, beside the Hierarchy: the central widget is empty and has no width.
     addDockWidget(Qt::LeftDockWidgetArea, m_hierarchyDock);
     splitDockWidget(m_hierarchyDock, m_sceneDock, Qt::Horizontal);
     addDockWidget(Qt::RightDockWidgetArea, m_inspectorDock);
@@ -616,6 +628,7 @@ void EditorMainWindow::refreshActions()
     {
         key->setEnabled(!flying);
     }
+    m_gameDock->showAspectRatio(m_viewports->aspectRatio());
     m_gameDock->showRenderScale(m_viewports->renderScalePercent());
     const Renderer::UpscalingSettings upscaling = m_viewports->upscaling();
     const std::string_view method = Renderer::upscalingMethodName(upscaling.method);

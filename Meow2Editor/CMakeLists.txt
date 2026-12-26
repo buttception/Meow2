@@ -153,6 +153,8 @@ add_library(Meow2EditorCore STATIC
     src/Project/SceneDocument.h
     src/ViewportWidget.cpp
     src/ViewportWidget.h
+    src/Viewports/AspectFrame.cpp
+    src/Viewports/AspectFrame.h
     src/Viewports/CaptureTools.cpp
     src/Viewports/CaptureTools.h
     src/Viewports/DebugTools.cpp
