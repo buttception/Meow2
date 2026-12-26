@@ -652,7 +652,8 @@ TEST_F(GltfImporterTest, ReadsTextureTransforms)
     EXPECT_FLOAT_EQ(none.offset.x, 0.0F);
 }
 
-// #331, T1: clear coat, sheen, specular, index of refraction and emissive strength; required ones cause no warning.
+// #331, T1: clear coat, sheen, specular, index of refraction and emissive strength; extensions we read cause no
+// warning when a file requires them, texture transforms included.
 TEST_F(GltfImporterTest, ImportsCoatings)
 {
     std::string json = attributeJson(dataUri(attributeBuffer()), flatNormalUri(), R"(, "TEXCOORD_0": 5)");
@@ -668,7 +669,7 @@ TEST_F(GltfImporterTest, ImportsCoatings)
     {"name": "Mirror", "extensions": {"KHR_materials_ior": {"ior": 0}}}, )");
     json.replace(json.find(R"("asset")"), 0,
                  R"("extensionsRequired": ["KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_specular",)"
-                 R"( "KHR_materials_ior", "KHR_materials_emissive_strength"], )");
+                 R"( "KHR_materials_ior", "KHR_materials_emissive_strength", "KHR_texture_transform"], )");
     write("coatings.gltf", json);
 
     const Result<ImportedModel> model = import("coatings.gltf");

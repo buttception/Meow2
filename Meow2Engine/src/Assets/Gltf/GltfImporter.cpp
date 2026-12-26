@@ -35,9 +35,10 @@ constexpr std::array<std::string_view, 4> c_unsupportedRequired{"KHR_draco_mesh_
                                                                 "KHR_texture_basisu", "EXT_texture_webp"};
 
 /// @brief Extensions a file may require that the importer reads: nothing to warn about.
-constexpr std::array<std::string_view, 6> c_imported{
-    "KHR_lights_punctual", "KHR_materials_clearcoat", "KHR_materials_emissive_strength",
-    "KHR_materials_ior",   "KHR_materials_sheen",     "KHR_materials_specular"};
+constexpr std::array<std::string_view, 7> c_imported{
+    "KHR_lights_punctual",  "KHR_materials_clearcoat", "KHR_materials_emissive_strength",
+    "KHR_materials_ior",    "KHR_materials_sheen",     "KHR_materials_specular",
+    "KHR_texture_transform"};
 
 void* cgltfAllocate(void* /*user*/, cgltf_size size)
 {

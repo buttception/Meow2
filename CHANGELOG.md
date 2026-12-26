@@ -41,6 +41,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Editor: the first layout is like Unity's: Hierarchy left, Scene and Game as tabs in the middle, Inspector right, Assets and Console below, the other windows closed until opened. Play shows the game view and Stop the scene again. Layouts saved before this are replaced by it. (#303)
 
 ### Fixed
+- Importing a model that requires texture transforms no longer warns that they're ignored: they were applied all along. (#332)
 - Gizmos, selected icons, light ranges, collider lines, sprites and a 2D scene's background were darker the higher a scene's exposure was (dark orange instead of orange in new scenes, darker still with automatic exposure in a dim one); now they keep their colours. (#303)
 - A mesh given to an entity after its scene was opened, in the Inspector, by a script or over MCP, stayed invisible until the scene was opened again if nothing else used its model; now its model is loaded right away. (#303)
 - The Inspector flickered, lost its focus and jumped to the top at every edit, because all its fields were made again; now only the fields that changed are, and Scene settings stays as it is when an entity changes. (#315)
