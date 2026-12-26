@@ -53,10 +53,10 @@ struct FocusSettings
 /// @brief What to do to a picture. Without any, it stays as it is. Plain data.
 struct CameraEffectsSettings
 {
-    std::optional<GradingSettings> grading; ///< Colour grading.
-    std::optional<LensSettings> lens;       ///< Vignette, grain and fringing.
-    std::optional<FocusSettings> focus;     ///< Depth of field.
-    std::optional<float> motionBlur;        ///< Motion blur: how long the shutter is open, in 1/48 s; above 0, to 2.
+    std::optional<GradingSettings> grading{}; ///< Colour grading.
+    std::optional<LensSettings> lens{};       ///< Vignette, grain and fringing.
+    std::optional<FocusSettings> focus{};     ///< Depth of field.
+    std::optional<float> motionBlur{};        ///< Motion blur: how long the shutter is open, in 1/48 s; above 0, to 2.
 };
 
 /// @brief A scene's grading and camera effects.
