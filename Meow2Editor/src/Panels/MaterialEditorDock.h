@@ -19,6 +19,7 @@
 #include <unordered_map>
 
 class QCheckBox;
+class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
 class QWidget;
@@ -107,6 +108,17 @@ private:
     void fillTextureLists();
     /// @brief Redraws the preview from the shown values.
     void drawPreview();
+    /// @brief drawPreview() with the textures already read: quick enough for every move of a drag.
+    void renderPreview();
+    /// @brief Lets a value's number be dragged by its box or its name. The preview follows; the material's file is
+    ///        written once, at the release, so a drag doesn't write it at every move.
+    /// @param param The value.
+    /// @param box   Its number box.
+    /// @param step  Value per pixel.
+    /// @param show  Puts the box's number into m_values, for the preview.
+    /// @param save  Saves the box's number.
+    void scrubValue(Assets::MaterialParam param, QDoubleSpinBox& box, double step, std::function<void()> show,
+                    std::function<void()> save);
     /// @brief Runs material.inherit for a value.
     void inherit(Assets::MaterialParam param);
     /// @brief The picture of a texture for the preview (cached).
@@ -117,6 +129,7 @@ private:
     std::function<std::uint64_t()> m_revision;
     Log::Logger& m_log;
     std::uint64_t m_shownRevision = ~std::uint64_t{0}; ///< The revision last shown.
+    bool m_scrubbing = false;                          ///< A number is pressed or dragged: refresh() waits.
     bool m_updating = false;                           ///< Set while the widgets change from code, not the user.
     Assets::MaterialParameters m_values;               ///< As drawn: the resolved values.
     QJsonObject m_shown;                               ///< The last material.get answer.

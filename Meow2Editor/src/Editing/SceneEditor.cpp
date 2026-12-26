@@ -1302,7 +1302,9 @@ void SceneEditor::registerCommands()
             return CommandOutcome{.result = settings};
         });
     add({.name = u"scene.setSetting"_s,
-         .description = u"Sets one field of a scene setting, e.g. setting Environment, field sunElevation, value 40."_s,
+         .description = u"Sets one field of a scene setting, e.g. setting Environment, field sunElevation, value 40. "
+                        u"preview: apply without recording an undo step (while dragging a value). from: the value "
+                        u"undo goes back to (where a drag began); by default the one before this call."_s,
          .parameters = objectSchema(
              {{.name = u"setting"_s,
                .schema = propertySchema(
@@ -1310,7 +1312,9 @@ void SceneEditor::registerCommands()
                    u"The setting: Environment, Navigation, MasterBus, MusicBus, EffectsBus, UiBus or VoiceBus."_s),
                .required = true},
               {.name = u"field"_s, .schema = propertySchema(u"string"_s, u"The field's name."_s), .required = true},
-              {.name = u"value"_s, .schema = propertySchema(QString{}, u"The new value."_s), .required = true}})},
+              {.name = u"value"_s, .schema = propertySchema(QString{}, u"The new value."_s), .required = true},
+              {.name = u"preview"_s, .schema = propertySchema(u"boolean"_s, u"Apply without an undo step."_s)},
+              {.name = u"from"_s, .schema = propertySchema(QString{}, u"What undo restores, shaped as value."_s)}})},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
             const std::string settingName = parameters.value(u"setting").toString().toStdString();
@@ -1333,9 +1337,20 @@ void SceneEditor::registerCommands()
                             std::format("{}.{}: {}", settingName, fieldName, value.error().message));
             }
             const Scene::FieldDesc* fieldDesc = &*field;
-            const Scene::FieldValue before =
+            Scene::FieldValue before =
                 fieldDesc->get(Scene::settingValue(*desc, m_deps.world.scene()), m_deps.world.scene());
-            const auto setValue = [this, desc, fieldDesc](const Scene::FieldValue& to) -> Result<void>
+            if (parameters.contains(u"from"))
+            {
+                Result<Scene::FieldValue> from = fromJson(parameters.value(u"from"), field->type);
+                if (!from)
+                {
+                    return fail(ErrorCode::InvalidArgument,
+                                std::format("{}.{}: from: {}", settingName, fieldName, from.error().message));
+                }
+                before = std::move(*from);
+            }
+            // `announce`: as in component.setField, not for previews, or the dock would rebuild under the mouse.
+            const auto setValue = [this, desc, fieldDesc](const Scene::FieldValue& to, bool announce) -> Result<void>
             {
                 // The scene's own value from here on (made with the defaults if it had none), so files keep it.
                 if (Result<void> set = fieldDesc->set(desc->settingOf(m_deps.world.scene()), to, m_deps.world.scene());
@@ -1343,23 +1358,31 @@ void SceneEditor::registerCommands()
                 {
                     return set;
                 }
-                m_deps.world.markChanged();
+                if (announce)
+                {
+                    m_deps.world.markChanged();
+                }
                 return {};
             };
-            if (Result<void> set = setValue(*value); !set)
+            const bool preview = parameters.value(u"preview").toBool();
+            if (Result<void> set = setValue(*value, !preview); !set)
             {
                 return fail(ErrorCode::InvalidArgument,
                             std::format("{}.{}: {}", settingName, fieldName, set.error().message));
+            }
+            if (preview)
+            {
+                return CommandOutcome{};
             }
             const Scene::FieldValue after = *value;
             return CommandOutcome{
                 .result = {},
                 .undoStep = UndoStep{.label = QString::fromStdString(std::format("Set {}.{}", settingName, fieldName)),
-                                     .undo = [setValue, before] { static_cast<void>(setValue(before)); },
+                                     .undo = [setValue, before] { static_cast<void>(setValue(before, true)); },
                                      .redo =
                                          [setValue, after]
                                      {
-                                         static_cast<void>(setValue(after));
+                                         static_cast<void>(setValue(after, true));
                                      }}};
         });
 }

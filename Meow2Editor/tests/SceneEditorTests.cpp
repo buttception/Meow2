@@ -348,9 +348,24 @@ TEST_F(SceneEditorTest, EnvironmentIsASceneSetting)
     EXPECT_GT(m_world.revision(), revision) << "the docks and the viewports follow";
     ASSERT_TRUE(m_commands.execute(u"edit.undo"));
     EXPECT_FLOAT_EQ(Meow2::Scene::environment(m_world.scene()).sunElevation, 55.0F);
+    // A drag: previews record nothing and don't rebuild the docks; the last value undoes to where it began.
+    const std::uint64_t settled = m_world.revision();
+    const qsizetype steps = m_history.undoLabels().size();
+    ok(m_commands, u"scene.setSetting",
+       {{u"setting"_s, u"Environment"_s}, {u"field"_s, u"sunElevation"_s}, {u"value"_s, 20.0}, {u"preview"_s, true}});
+    EXPECT_FLOAT_EQ(Meow2::Scene::environment(m_world.scene()).sunElevation, 20.0F);
+    EXPECT_EQ(m_world.revision(), settled);
+    EXPECT_EQ(m_history.undoLabels().size(), steps);
+    ok(m_commands, u"scene.setSetting",
+       {{u"setting"_s, u"Environment"_s}, {u"field"_s, u"sunElevation"_s}, {u"value"_s, 30.0}, {u"from"_s, 55.0}});
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    EXPECT_FLOAT_EQ(Meow2::Scene::environment(m_world.scene()).sunElevation, 55.0F);
     EXPECT_FALSE(m_commands.execute(
         u"scene.setSetting",
         {{u"setting"_s, u"Environment"_s}, {u"field"_s, u"sunElevation"_s}, {u"value"_s, u"high"_s}}));
+    EXPECT_FALSE(m_commands.execute(
+        u"scene.setSetting",
+        {{u"setting"_s, u"Environment"_s}, {u"field"_s, u"sunElevation"_s}, {u"value"_s, 1.0}, {u"from"_s, u"low"_s}}));
     EXPECT_FALSE(m_commands.execute(u"scene.setSetting",
                                     {{u"setting"_s, u"Weather"_s}, {u"field"_s, u"rain"_s}, {u"value"_s, 1.0}}));
 }

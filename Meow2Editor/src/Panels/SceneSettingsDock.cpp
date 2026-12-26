@@ -5,8 +5,10 @@
 
 #include "Panels/FieldWidgets.h"
 #include "Panels/FittingScrollArea.h"
+#include "Panels/NumberScrub.h"
 
 #include <memory>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
@@ -67,6 +69,14 @@ void SceneSettingsDock::run(const QString& command, const QJsonObject& parameter
 
 void SceneSettingsDock::refresh()
 {
+    if (m_scrubbing)
+    {
+        if ((QApplication::mouseButtons() & Qt::LeftButton) != 0)
+        {
+            return; // a number is being dragged: the fields stay until the release
+        }
+        m_scrubbing = false; // the button is up: the drag ended, here or elsewhere
+    }
     if (m_world.revision() == m_shownRevision)
     {
         return;
@@ -121,21 +131,47 @@ void SceneSettingsDock::build()
             const QString type = field.value(u"type").toString();
             const QJsonValue value = current.value(fieldName);
             const QString objectName = name + u'.' + fieldName;
+            // Dragging a number: previews without an undo step, then one step back to where the drag began.
+            const auto send = [this, name, fieldName](const QJsonValue& now, const QJsonValue& from, bool preview)
+            {
+                QJsonObject parameters{{u"setting"_s, name}, {u"field"_s, fieldName}, {u"value"_s, now}};
+                if (preview)
+                {
+                    parameters.insert(u"preview", true);
+                }
+                else
+                {
+                    parameters.insert(u"from", from);
+                }
+                run(u"scene.setSetting"_s, parameters);
+            };
             if (type == u"float"_s)
             {
                 QDoubleSpinBox* box = numberBox(value.toDouble(), content);
                 box->setObjectName(objectName);
+                auto last = std::make_shared<double>(box->value()); // what was last sent, shared with the drag
                 connect(box, &QDoubleSpinBox::editingFinished, this,
-                        [this, box, name, fieldName, before = box->value()]() mutable
+                        [this, box, name, fieldName, last]
                         {
-                            if (box->value() != before)
+                            if (box->value() != *last)
                             {
-                                before = box->value(); // Enter then focus leaving records one step
+                                *last = box->value(); // Enter then focus leaving records one step
                                 run(u"scene.setSetting"_s,
                                     {{u"setting"_s, name}, {u"field"_s, fieldName}, {u"value"_s, box->value()}});
                             }
                         });
-                form->addRow(labelFor(fieldName), box);
+                auto* label = new QLabel(labelFor(fieldName), content);
+                scrubBox(*box, c_numberScrubStep,
+                         {.value = [box] { return QJsonValue{box->value()}; },
+                          .send =
+                              [send, box, last](const QJsonValue& now, const QJsonValue& from, bool preview)
+                          {
+                              *last = preview ? *last : box->value();
+                              send(now, from, preview);
+                          },
+                          .busy = &m_scrubbing})
+                    .addHandle(*label);
+                form->addRow(label, box);
             }
             else if (type == u"color"_s)
             {
@@ -144,10 +180,12 @@ void SceneSettingsDock::build()
                 rowLayout->setContentsMargins(0, 0, 0, 0);
                 const QJsonArray numbers = value.toArray();
                 std::vector<QDoubleSpinBox*> boxes;
+                std::vector<QLabel*> axes;
                 const QStringList letters{u"R"_s, u"G"_s, u"B"_s, u"A"_s};
                 for (qsizetype i = 0; i < 4; ++i)
                 {
-                    rowLayout->addWidget(axisLabel(letters.at(i), row));
+                    axes.push_back(axisLabel(letters.at(i), row));
+                    rowLayout->addWidget(axes.back());
                     QDoubleSpinBox* box = numberBox(numbers.at(i).toDouble(1.0), row);
                     box->setObjectName(objectName + u'.' + QString::number(i));
                     box->setRange(0.0, 1e6); // linear colour: 0 up, HDR above 1
@@ -155,24 +193,41 @@ void SceneSettingsDock::build()
                     boxes.push_back(box);
                 }
                 auto last = std::make_shared<QJsonArray>(numbers);
-                const auto commit = [this, boxes, name, fieldName, last]
+                const auto rowValue = [boxes]
                 {
                     QJsonArray now;
                     for (const QDoubleSpinBox* box : boxes)
                     {
                         now.append(box->value());
                     }
+                    return now;
+                };
+                const auto commit = [this, rowValue, name, fieldName, last]
+                {
+                    const QJsonArray now = rowValue();
                     if (now != *last)
                     {
                         *last = now;
                         run(u"scene.setSetting"_s, {{u"setting"_s, name}, {u"field"_s, fieldName}, {u"value"_s, now}});
                     }
                 };
-                for (QDoubleSpinBox* box : boxes)
+                const ScrubField dragged{
+                    .value = [rowValue] { return QJsonValue{rowValue()}; },
+                    .send =
+                        [send, rowValue, last](const QJsonValue& now, const QJsonValue& from, bool preview)
+                    {
+                        *last = preview ? *last : rowValue();
+                        send(now, from, preview);
+                    },
+                    .busy = &m_scrubbing};
+                for (std::size_t i = 0; i < boxes.size(); ++i)
                 {
-                    connect(box, &QDoubleSpinBox::editingFinished, this, commit);
+                    connect(boxes[i], &QDoubleSpinBox::editingFinished, this, commit);
+                    scrubBox(*boxes[i], c_colorScrubStep, dragged).addHandle(*axes[i]);
                 }
-                form->addRow(labelFor(fieldName), row);
+                auto* label = new QLabel(labelFor(fieldName), content);
+                scrubRow(*row, boxes, *label, c_colorScrubStep, dragged);
+                form->addRow(label, row);
             }
             else if (type == u"bool"_s)
             {

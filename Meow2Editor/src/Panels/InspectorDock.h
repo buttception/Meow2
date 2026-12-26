@@ -24,8 +24,8 @@
 #include <QStringList>
 #include <vector>
 
-class QAbstractSpinBox;
 class QFormLayout;
+class QLabel;
 class QVBoxLayout;
 class QWidget;
 
@@ -95,14 +95,6 @@ private:
     /// @param preview   Apply without an undo step (during a drag).
     void setField(const QString& component, const QString& field, const QJsonValue& value,
                   const QJsonValue& from = QJsonValue{QJsonValue::Undefined}, bool preview = false);
-    /// @brief Lets a number box be dragged to change it (NumberScrub): each move previews `value()`, the release
-    ///        commits it with the value at the press as `from`, so one drag is one undo step.
-    /// @param box   The box.
-    /// @param step  Value per pixel.
-    /// @param value The field's value as the box (or its row) shows it now.
-    /// @param send  Sends a field value: (value, from, preview).
-    void addScrub(QAbstractSpinBox& box, double step, std::function<QJsonValue()> value,
-                  std::function<void(const QJsonValue&, const QJsonValue&, bool)> send);
     /// @brief One field's row: what it shows and what that depends on, so refresh() replaces it only when needed.
     struct FieldRow
     {
@@ -127,8 +119,14 @@ private:
     /// @return Equal lists mean the editor would offer the same.
     [[nodiscard]] QStringList sourcesOf(const QString& component, const QJsonObject& description) const;
     /// @brief The editor for one field.
+    /// @param component The component's name.
+    /// @param field     The field, as `component.list` describes it.
+    /// @param value     Its value.
+    /// @param parent    The editor's parent.
+    /// @param nameLabel The label with the field's name: numbers are changed by dragging it (NumberScrub).
+    /// @return The editor.
     [[nodiscard]] QWidget* fieldEditor(const QString& component, const QJsonObject& field, const QJsonValue& value,
-                                       QWidget* parent);
+                                       QWidget* parent, QLabel& nameLabel);
     /// @brief A list of animations (AnimationBlend): a drop-down per entry, which also removes it, and one that adds.
     /// @param component  The component's name.
     /// @param fieldName  The list's.
@@ -153,7 +151,8 @@ private:
     std::optional<EntityId> m_shown;                   ///< The entity the editors are for.
     std::uint64_t m_shownRevision = ~std::uint64_t{0}; ///< The world revision they show.
     bool m_built = false;                              ///< build() ran at least once.
-    bool m_scrubbing = false; ///< A number is being dragged: refresh() waits, so the box isn't rebuilt under the mouse.
+    bool m_scrubbing =
+        false; ///< A number is pressed or dragged: refresh() waits, so the box isn't rebuilt under the mouse.
     /// @brief Euler angles (degrees) the user typed, by "<entity> <component>.<field>", kept while they still give
     ///        the stored rotation.
     std::map<QString, Math::Vec3> m_typedAngles;

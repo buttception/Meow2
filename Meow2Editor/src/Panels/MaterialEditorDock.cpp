@@ -4,9 +4,11 @@
 #include "Panels/MaterialEditorDock.h"
 
 #include "Editing/MaterialPreview.h"
+#include "Panels/NumberScrub.h"
 
 #include <algorithm>
 #include <cmath>
+#include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -17,6 +19,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 
 namespace Meow2::Editor
@@ -253,21 +256,36 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                     brightness->setSingleStep(0.5);
                     brightness->setPrefix(u"× "_s);
                     brightness->setToolTip(u"Brightness: light can be brighter than white"_s);
+                    // The colour with the box's brightness; white if it had none.
+                    const auto scaled = [this, brightness]
+                    {
+                        const Rgba now = rgbaOf(m_shown.value(u"values").toObject().value(u"emissive"));
+                        const double old = std::max({now.r, now.g, now.b});
+                        const double scale = old > 0.0 ? brightness->value() / old : 0.0;
+                        return old > 0.0
+                                   ? QJsonArray{now.r * scale, now.g * scale, now.b * scale, now.a}
+                                   : QJsonArray{brightness->value(), brightness->value(), brightness->value(), 1.0};
+                    };
+                    const auto save = [this, scaled]
+                    {
+                        setValue(Assets::MaterialParam::Emissive, scaled());
+                    };
                     connect(brightness, &QDoubleSpinBox::editingFinished, this,
-                            [this, brightness]
+                            [this, save]
                             {
-                                if (m_updating)
+                                if (!m_updating)
                                 {
-                                    return;
+                                    save();
                                 }
-                                const Rgba now = rgbaOf(m_shown.value(u"values").toObject().value(u"emissive"));
-                                const double old = std::max({now.r, now.g, now.b});
-                                const double scale = old > 0.0 ? brightness->value() / old : 0.0;
-                                setValue(Assets::MaterialParam::Emissive,
-                                         old > 0.0 ? QJsonArray{now.r * scale, now.g * scale, now.b * scale, now.a}
-                                                   : QJsonArray{brightness->value(), brightness->value(),
-                                                                brightness->value(), 1.0});
                             });
+                    scrubValue(
+                        param, *brightness, c_numberScrubStep,
+                        [this, scaled]
+                        {
+                            static_cast<void>(Assets::setMaterialValue(m_values, Assets::MaterialParam::Emissive,
+                                                                       colorOf(QJsonValue{scaled()})));
+                        },
+                        save);
                     row.extra = brightness;
                 }
                 break;
@@ -286,6 +304,14 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                                 setValue(param, number->value());
                             }
                         });
+                scrubValue(
+                    param, *number, largest(param) > 1.0 ? c_numberScrubStep : c_colorScrubStep, // 0..1: finer
+                    [this, param, number]
+                    {
+                        static_cast<void>(
+                            Assets::setMaterialValue(m_values, param, static_cast<float>(number->value())));
+                    },
+                    [this, param, number] { setValue(param, number->value()); });
                 row.editor = number;
                 break;
             }
@@ -353,8 +379,51 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
     load();
 }
 
+void MaterialEditorDock::scrubValue(Assets::MaterialParam param, QDoubleSpinBox& box, double step,
+                                    std::function<void()> show, std::function<void()> save)
+{
+    QDoubleSpinBox* number = &box;
+    auto* scrub = new NumberScrub( // owned by the box (its Qt parent)
+        box, step,
+        {.value = [number] { return number->value(); },
+         .set =
+             [number](double value)
+         {
+             const QSignalBlocker quiet{number};
+             number->setValue(value);
+         },
+         .begin = {},
+         .preview =
+             [this, show = std::move(show)]
+         {
+             show();
+             renderPreview();
+         },
+         .commit =
+             [this, save = std::move(save)]
+         {
+             m_scrubbing = false;
+             save();
+         },
+         .cancel = [this] { m_scrubbing = false; },
+         .press =
+             [this]
+         {
+             m_scrubbing = true;
+         }});
+    scrub->addHandle(*m_rows[static_cast<std::size_t>(param)].label);
+}
+
 void MaterialEditorDock::refresh()
 {
+    if (m_scrubbing)
+    {
+        if ((QApplication::mouseButtons() & Qt::LeftButton) != 0)
+        {
+            return; // a number is being dragged: it isn't put back under the mouse
+        }
+        m_scrubbing = false; // the button is up: the drag ended, here or elsewhere
+    }
     const std::uint64_t revision = m_revision ? m_revision() : 0;
     if (revision != m_shownRevision)
     {
@@ -428,6 +497,10 @@ void MaterialEditorDock::load()
             row.extra->setEnabled(own || !instance);
         }
         row.label->setEnabled(own);
+        if (info.kind == Assets::MaterialValueKind::Float || row.extra != nullptr)
+        {
+            row.label->setCursor(own ? Qt::SizeHorCursor : Qt::ArrowCursor); // a parent's value can't be dragged
+        }
         switch (info.kind)
         {
             case Assets::MaterialValueKind::Color:
@@ -520,6 +593,11 @@ const QImage* MaterialEditorDock::textureImage(AssetId texture)
 void MaterialEditorDock::drawPreview()
 {
     m_textures.clear(); // a texture's settings may have changed (normal map, data)
+    renderPreview();
+}
+
+void MaterialEditorDock::renderPreview()
+{
     m_preview =
         renderMaterialPreview(m_values, [this](AssetId texture) { return textureImage(texture); }, c_previewSize);
     m_previewLabel->setPixmap(QPixmap::fromImage(m_preview));
