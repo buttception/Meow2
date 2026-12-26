@@ -50,6 +50,7 @@ private:
     const GameWorld& m_world;
     Log::Logger& m_log;
     std::uint64_t m_shownRevision = ~std::uint64_t{0}; ///< The world revision the fields show.
+    bool m_scrubbing = false; ///< A number is pressed or dragged: refresh() waits, so it isn't rebuilt under the mouse.
     QJsonValue m_shownSettings{QJsonValue::Undefined}; ///< `scene.settings` as the fields show it.
 };
 } // namespace Meow2::Editor

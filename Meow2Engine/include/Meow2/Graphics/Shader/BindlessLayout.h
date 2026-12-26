@@ -59,6 +59,8 @@ static_assert(sizeof(LightData) == 80);
 static_assert(sizeof(LightShadowHeader) == 16);
 static_assert(sizeof(LightShadowFace) == 48);
 static_assert(MEOW2_LIGHT_BIN_OFFSET == MEOW2_MAX_LIGHTS * sizeof(LightData));
+static_assert(MEOW2_LIGHT_FOG_OFFSET == MEOW2_LIGHT_BIN_OFFSET + MEOW2_LIGHT_BINS * sizeof(uint));
+static_assert(sizeof(FogConstants) == 272);
 static_assert(sizeof(ShadowCascadeData) == 80);
 static_assert(sizeof(ShadowConstants) == 352);
 static_assert(sizeof(InstanceData) == 80);

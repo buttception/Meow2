@@ -30,6 +30,7 @@ struct LightDesc
     float outerAngle = 0.5F;                   ///< Spot: radians from the axis to the cone's edge, below π / 2.
     bool castShadows = false;                  ///< Whether what it shines on casts shadows.
     float size = 0.0F;                         ///< Metres: the lamp's radius, which softens its shadows; 0: sharp.
+    float fogStrength = 1.0F;                  ///< How brightly it shows in fog; 1 is realistic, 0 not at all.
     std::uint64_t key = 0; ///< Names it from frame to frame, so its shadow maps are kept; 0: its place in the list.
 };
 
@@ -38,6 +39,7 @@ struct LightGrid
 {
     std::vector<Shader::LightData> lights{};            ///< The lights in view, nearest first by view depth.
     std::vector<std::uint32_t> sources{};               ///< Each one's index in the list it was picked from.
+    std::vector<float> fogStrengths{};                  ///< How brightly each one shows in fog.
     std::array<std::uint32_t, MEOW2_LIGHT_BINS> bins{}; ///< Per slice of view depth: the first and last light that
                                                         ///< reach it (low and high 16 bits).
     float binScale = 0.0F;                              ///< Bins per metre of view depth.

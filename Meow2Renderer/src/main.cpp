@@ -506,6 +506,7 @@ int main(int argc, char** argv)
                                               .probeShader = assetId("01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
                                               .occlusionShader = assetId("01a1b5e2-3c27-8000-80a4-7b19d2e6c068"),
                                               .screenSpaceShader = assetId("01a1b5e2-3c29-8000-80a4-7b19d2e6c06a"),
+                                              .fogShader = assetId("01a1b5e2-3c2a-8000-80a4-7b19d2e6c06b"),
                                               .colorFormat = c_sceneFormat,
                                               .sky = sky.get(),
                                               .textures = {.compress = compressTextures,
@@ -1019,6 +1020,7 @@ int main(int argc, char** argv)
                     Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_shadowsSetting)); // the lamps' too
                 view->gpu().setRayShadows(sun.environment.rayTracedShadows);
                 view->gpu().setScreenSpace(Meow2::Renderer::screenSpaceSettings(sun.environment));
+                view->gpu().setFog(Meow2::Renderer::fogSettings(sun.environment));
                 view->gpu().setBouncedLight(sun.environment.bouncedLight, sun.environment.bounceIntensity);
                 view->gpu().setBouncedLightSettings(Meow2::Renderer::bouncedLightSettings(
                     sun.environment.bounceQuality, sun.environment.bounceTracing));

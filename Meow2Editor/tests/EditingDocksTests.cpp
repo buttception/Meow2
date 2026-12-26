@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCompleter>
@@ -598,6 +599,93 @@ TEST_F(InspectorDockTest, InspectorScrubsPosition)
     EXPECT_FLOAT_EQ(x(), 2.0F);
 }
 
+// Owner request: a field's name drags its number too (a vector's name all of them, an axis letter its own), showing the
+// left-right cursor; a click goes to the number; Escape works wherever the focus is.
+TEST_F(InspectorDockTest, NamesDragTheirNumbers)
+{
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    const QString id = create(m_commands, u"Crate"_s);
+    ASSERT_TRUE(m_commands.execute(u"component.add", {{u"id"_s, id}, {u"component"_s, u"Light"_s}}));
+    ASSERT_TRUE(m_commands.execute(u"selection.set", {{u"ids"_s, QJsonArray{id}}}));
+    window.tick();
+    const entt::entity crate = *m_world.scene().find(Meow2::EntityId{*Meow2::Uuid::parse(id.toStdString())});
+    const auto transform = [this, crate]
+    {
+        return m_world.scene().registry().get<Meow2::Scene::LocalTransform>(crate).value;
+    };
+    const auto labelNamed = [&window](const QString& text) -> QLabel*
+    {
+        for (QLabel* label : window.inspectorDock().findChildren<QLabel*>())
+        {
+            if (label->text() == text)
+            {
+                return label;
+            }
+        }
+        return nullptr;
+    };
+    const auto drag = [](QWidget& handle, int pixels)
+    {
+        sendMouse(handle, QEvent::MouseButtonPress, 10);
+        sendMouse(handle, QEvent::MouseMove, 10 + pixels);
+        sendMouse(handle, QEvent::MouseButtonRelease, 10 + pixels);
+    };
+
+    // A single number.
+    QLabel* range = labelNamed(u"range"_s);
+    ASSERT_NE(range, nullptr);
+    EXPECT_EQ(range->cursor().shape(), Qt::SizeHorCursor);
+    const float before = m_world.scene().registry().get<Meow2::Scene::Light>(crate).range;
+    const qsizetype steps = m_history.undoLabels().size();
+    drag(*range, 50);
+    EXPECT_NEAR(m_world.scene().registry().get<Meow2::Scene::Light>(crate).range, before + 1.0F, 1e-4F);
+    EXPECT_EQ(m_history.undoLabels().size(), steps + 1) << "one step";
+    window.tick(); // the field is made anew under the same name...
+    ASSERT_EQ(labelNamed(u"range"_s), range);
+    drag(*range, 50); // ...which drags the new one
+    EXPECT_NEAR(m_world.scene().registry().get<Meow2::Scene::Light>(crate).range, before + 2.0F, 1e-4F);
+
+    // A vector's name moves every number by the same amount; the first letter only X.
+    QLabel* scale = labelNamed(u"scale"_s);
+    ASSERT_NE(scale, nullptr);
+    drag(*scale, 50);
+    EXPECT_FLOAT_EQ(transform().scale.x, 2.0F);
+    EXPECT_FLOAT_EQ(transform().scale.y, 2.0F);
+    EXPECT_FLOAT_EQ(transform().scale.z, 2.0F);
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    EXPECT_FLOAT_EQ(transform().scale.y, 1.0F);
+    window.tick();
+    QLabel* letter = labelNamed(u"X"_s);
+    ASSERT_NE(letter, nullptr);
+    const Meow2::Math::Vec3 start = transform().position;
+    drag(*letter, 100);
+    EXPECT_FLOAT_EQ(transform().position.x, start.x + 2.0F);
+    EXPECT_FLOAT_EQ(transform().position.y, start.y);
+
+    // Escape, sent to something else that has the focus: back to the start, nothing recorded.
+    window.tick();
+    const qsizetype recorded = m_history.undoLabels().size();
+    sendMouse(*scale, QEvent::MouseButtonPress, 10);
+    sendMouse(*scale, QEvent::MouseMove, 60);
+    EXPECT_FLOAT_EQ(transform().scale.z, 2.0F);
+    QKeyEvent escape{QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier};
+    QCoreApplication::sendEvent(&window, &escape);
+    EXPECT_FLOAT_EQ(transform().scale.z, 1.0F);
+    sendMouse(*scale, QEvent::MouseButtonRelease, 60);
+    EXPECT_EQ(m_history.undoLabels().size(), recorded);
+    EXPECT_EQ(QApplication::overrideCursor(), nullptr) << "the cursor is back";
+
+    // A click changes nothing.
+    drag(*scale, 0);
+    EXPECT_FLOAT_EQ(transform().scale.x, 1.0F);
+    EXPECT_EQ(m_history.undoLabels().size(), recorded);
+
+    // Names of other fields aren't handles.
+    QLabel* type = labelNamed(u"type"_s);
+    ASSERT_NE(type, nullptr);
+    EXPECT_NE(type->cursor().shape(), Qt::SizeHorCursor);
+}
+
 // #278 T14: the Script component's properties show each script's properties with their defaults; an edit becomes a
 //           "name=value" entry (shown bold, with a reset button), the reset removes it, and flags are check boxes.
 TEST_F(InspectorDockTest, ScriptProperties)
@@ -640,6 +728,26 @@ TEST_F(InspectorDockTest, ScriptProperties)
     ASSERT_NE(speed, nullptr);
     EXPECT_EQ(speed->text(), u"2"_s) << "the default";
     EXPECT_EQ(window.inspectorDock().findChild<QToolButton*>(u"Script.properties.speed.Reset"_s), nullptr);
+    // Dragged by its name: whole numbers for a whole default, one step, and Escape leaves no override behind.
+    QLabel* name = nullptr;
+    for (QLabel* label : window.inspectorDock().findChildren<QLabel*>())
+    {
+        name = label->text() == u"speed"_s ? label : name;
+    }
+    ASSERT_NE(name, nullptr);
+    sendMouse(*name, QEvent::MouseButtonPress, 10);
+    sendMouse(*name, QEvent::MouseMove, 40);
+    EXPECT_EQ(properties(), std::vector<std::string>{"speed=5"}) << "live: 30 pixels, one per 10";
+    QKeyEvent escape{QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier};
+    QCoreApplication::sendEvent(name, &escape);
+    EXPECT_TRUE(properties().empty());
+    sendMouse(*name, QEvent::MouseButtonPress, 10);
+    sendMouse(*name, QEvent::MouseMove, 40);
+    sendMouse(*name, QEvent::MouseButtonRelease, 40);
+    EXPECT_EQ(properties(), std::vector<std::string>{"speed=5"});
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    EXPECT_TRUE(properties().empty());
+
     speed->setText(u"5.5"_s);
     emit speed->editingFinished();
     EXPECT_EQ(properties(), std::vector<std::string>{"speed=5.5"});

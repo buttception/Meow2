@@ -129,6 +129,7 @@ protected:
                               .probeShader = optional(m_withRays, "01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
                               .occlusionShader = optional(true, "01a1b5e2-3c27-8000-80a4-7b19d2e6c068"),
                               .screenSpaceShader = optional(true, "01a1b5e2-3c29-8000-80a4-7b19d2e6c06a"),
+                              .fogShader = optional(true, "01a1b5e2-3c2a-8000-80a4-7b19d2e6c06b"),
                               .instanceCapacity = capacity,
                               .colorFormat = OffscreenTarget::format()});
         ASSERT_TRUE(scene) << scene.error().message;
@@ -185,7 +186,7 @@ protected:
         Math::Transform camera;
         camera.rotation = m_cameraRotation;
         camera.position = m_cameraPosition;
-        const Math::CameraMatrices matrices = Math::cameraMatrices(camera, Math::CameraLens{}, 1.0F);
+        const Math::CameraMatrices matrices = Math::cameraMatrices(camera, m_lens, 1.0F);
         frustum = m_cullFrustum.value_or(Math::frustumFromCamera(matrices)); // a frozen one, or the camera's
         Shader::FrameConstants frame{};
         frame.debugView = m_debugView;
@@ -349,6 +350,7 @@ protected:
     std::optional<Math::Frustum> m_cullFrustum; ///< Culls with this instead of the camera's (frozen culling).
     Math::Vec3 m_cameraPosition{};              ///< Where the camera is.
     Math::Quat m_cameraRotation{};              ///< The camera at the origin; identity looks down +Z.
+    Math::CameraLens m_lens{};                  ///< And what it sees with.
     std::optional<DrawPipelines> m_overlay;     ///< Drawn over the scene after its passes.
     Math::Color m_clear{.a = 1.0F};             ///< The colour the scene clears to.
     Log::LogSystem m_logSystem;
@@ -4897,5 +4899,327 @@ TEST_F(GpuSceneTest, ScreenSpaceSettingsAreSane)
     environment.mode = Scene::SceneMode::TwoD;
     EXPECT_FALSE(screenSpaceSettings(environment).occlusion);
     EXPECT_FALSE(screenSpaceSettings(environment).reflections);
+}
+
+namespace
+{
+/// @brief A dark, empty scene with fog in it: nothing shines but what a test adds.
+class FogTest : public GpuSceneTest
+{
+protected:
+    void SetUp() override
+    {
+        GpuSceneTest::SetUp();
+        m_withDeferred = true;
+        m_withShadows = true;
+        makeScene(16);
+        dark();
+        const Result<std::uint32_t> quad = m_scene->addMesh(makeQuad());
+        ASSERT_TRUE(quad);
+        m_quad = *quad;
+        m_glowing = material({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                              .metallic = 0.0F,
+                              .emissiveFactor = {0.4F, 0.4F, 0.4F, 1.0F},
+                              .specular = 0.0F});
+    }
+
+    /// @brief No sun and no sky.
+    void dark()
+    {
+        m_scene->setLighting(
+            {.sunIntensity = 0.0F, .skyColor = {0.0F, 0.0F, 0.0F, 1.0F}, .groundColor = {0.0F, 0.0F, 0.0F, 1.0F}});
+    }
+
+    /// @brief Adds a material.
+    std::uint32_t material(const MaterialDesc& desc)
+    {
+        return m_scene->addMaterial(desc).value_or(0);
+    }
+
+    /// @brief A wall across the whole view, some metres ahead.
+    [[nodiscard]] InstanceDesc wall(float distance, std::uint32_t of) const
+    {
+        Math::Transform transform = at({0.0F, 0.0F, distance});
+        transform.scale = {4.0F * distance, 4.0F * distance, 1.0F};
+        return instanceOf(transform, m_quad, of);
+    }
+
+    /// @brief Draws instances in fog that no earlier frame has left anything of.
+    std::array<std::uint8_t, 4> draw(const FogSettings& fog, const std::vector<InstanceDesc>& instances = {},
+                                     int frames = 1)
+    {
+        m_scene->setInstances(instances);
+        Math::Frustum frustum{};
+        m_scene->setFog({});
+        (void)runFrame(frustum);
+        m_scene->setFog(fog);
+        for (int i = 0; i < frames; ++i)
+        {
+            (void)runFrame(frustum);
+        }
+        return pixelAt(c_size / 2, c_size / 2);
+    }
+
+    /// @brief How many passes of a name the last frame had.
+    [[nodiscard]] std::ptrdiff_t passes(std::string_view name) const
+    {
+        return std::ranges::count(m_lastPasses, name, &std::pair<std::string, bool>::first);
+    }
+
+    /// @brief The largest difference between two pictures, in a channel.
+    static int difference(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b)
+    {
+        int most = 0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+        {
+            most = std::max(most, std::abs(int{a[i]} - int{b[i]}));
+        }
+        return most;
+    }
+
+    std::uint32_t m_quad = 0;    ///< makeQuad().
+    std::uint32_t m_glowing = 0; ///< A grey glow, whatever the light.
+};
+} // namespace
+
+// #337, T1: the farther something is, the less of it comes through, in both shading paths, with and without the grid.
+TEST_F(FogTest, HidesWhatIsFar)
+{
+    for (const bool deferred : {false, true})
+    {
+        for (const bool shafts : {false, true})
+        {
+            SCOPED_TRACE(std::string{deferred ? "deferred" : "forward"} + (shafts ? ", grid" : ", formula"));
+            m_scene->setDeferred(deferred);
+            const FogSettings fog{.enabled = true, .density = 0.1F, .shafts = shafts};
+            const int bare = brightness(draw({}, {wall(3.0F, m_glowing)}));
+            const int near = brightness(draw(fog, {wall(3.0F, m_glowing)}));
+            EXPECT_EQ(passes("Fog"), 1);
+            EXPECT_EQ(passes("Light the fog"), shafts ? 1 : 0);
+            const int far = brightness(draw(fog, {wall(20.0F, m_glowing)}));
+            EXPECT_LT(near, bare - 10);
+            EXPECT_LT(far, near - 60);
+            EXPECT_GT(far, 0);
+        }
+    }
+}
+
+// #337, T2: fog lies up to a height and thins out above it: looking down one sees more of it than looking up.
+TEST_F(FogTest, LiesLow)
+{
+    for (const bool shafts : {false, true})
+    {
+        SCOPED_TRACE(shafts ? "grid" : "formula");
+        const FogSettings fog{.enabled = true,
+                              .glow = {0.3F, 0.3F, 0.3F, 1.0F},
+                              .density = 0.2F,
+                              .height = -1.0F,
+                              .falloff = 2.0F,
+                              .shafts = shafts};
+        (void)draw(fog);
+        const int above = brightness(pixelAt(c_size / 2, 4));
+        const int below = brightness(pixelAt(c_size / 2, c_size - 5));
+        EXPECT_GT(below, above + 100);
+    }
+}
+
+// #337, T3: a lamp's beam shows in the air, as brightly as its strength in fog says.
+TEST_F(FogTest, LampShinesInIt)
+{
+    LightDesc lamp{.spot = true,
+                   .position = {0.0F, 3.0F, 6.0F},
+                   .direction = {0.0F, -1.0F, 0.0F},
+                   .intensity = 1000.0F,
+                   .range = 10.0F,
+                   .innerAngle = 0.15F,
+                   .outerAngle = 0.2F};
+    const FogSettings fog{.enabled = true, .density = 0.05F, .distance = 16.0F};
+    for (const float strength : {1.0F, 0.0F})
+    {
+        lamp.fogStrength = strength;
+        m_scene->setLights(std::vector<LightDesc>{lamp});
+        const int beam = brightness(draw(fog));
+        const int beside = brightness(pixelAt(4, c_size / 2));
+        EXPECT_LT(beside, 6);
+        if (strength > 0.0F)
+        {
+            EXPECT_GT(beam, 60);
+        }
+        else
+        {
+            EXPECT_LT(beam, 6);
+        }
+    }
+}
+
+// #337, T4: what keeps the sun off the ground keeps it off the air too, so shadows show as shafts.
+TEST_F(FogTest, ShadowsCutShafts)
+{
+    m_scene->setLighting({.sunDirection = {0.0F, 1.0F, 0.0F},
+                          .sunIntensity = 6.0F,
+                          .skyColor = {0.0F, 0.0F, 0.0F, 1.0F},
+                          .groundColor = {0.0F, 0.0F, 0.0F, 1.0F}});
+    m_scene->setShadows({.cascades = {.count = 4, .resolution = 1024}, .maxDistance = 40.0F});
+    const FogSettings fog{.enabled = true, .density = 0.1F, .distance = 30.0F};
+    const std::vector<InstanceDesc> roof{placed({10.0F, 6.0F, 10.0F}, {20.0F, 0.2F, 18.0F})}; // over the right half
+    for (const int frames : {1, 12})
+    {
+        SCOPED_TRACE(frames);
+        (void)draw(fog, roof, frames);
+        const int open = brightness(pixelAt(c_size / 4, c_size / 2));
+        const int covered = brightness(pixelAt(c_size * 3 / 4, c_size / 2));
+        EXPECT_GT(open, 60);
+        EXPECT_LT(covered * 10, open * 7);
+    }
+}
+
+// #337, T5: where there's nothing to tell them apart (no lamps or shadows), the grid and the formula that goes on
+// behind it show the same fog, for perspective and orthographic cameras.
+TEST_F(FogTest, GridAndFormulaAgree)
+{
+    m_cameraPosition = {5.0F, 1.0F, -3.0F};
+    m_cameraRotation = Math::lookRotation({0.3F, -0.2F, 1.0F});
+    for (const bool orthographic : {false, true})
+    {
+        SCOPED_TRACE(orthographic ? "orthographic" : "perspective");
+        m_lens.type = orthographic ? Math::ProjectionType::Orthographic : Math::ProjectionType::Perspective;
+        m_scene->setLighting({.sunDirection = {0.2F, 0.3F, 0.9F}});
+        FogSettings fog{.enabled = true, .density = 0.08F, .height = 0.0F, .falloff = 0.3F, .shafts = false};
+        (void)draw(fog);
+        const std::vector<std::uint8_t> formula = image();
+        EXPECT_GT(brightness(pixelAt(c_size / 2, c_size / 2)), 60);
+        for (const float distance : {8.0F, 64.0F})
+        {
+            fog.shafts = true;
+            fog.distance = distance;
+            (void)draw(fog);
+            EXPECT_LE(difference(formula, image()), 6) << distance;
+        }
+    }
+}
+
+// #337, T6: what's drawn after the fog, blended surfaces and glass, sits in it like everything else.
+TEST_F(FogTest, BlendedSurfacesFade)
+{
+    const FogSettings fog{.enabled = true, .glow = {0.3F, 0.2F, 0.1F, 1.0F}, .density = 0.1F};
+    MaterialDesc desc{.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .specular = 0.0F};
+    const std::uint32_t solid = material(desc);
+    desc.blend = true;
+    const std::uint32_t blended = material(desc);
+    const std::uint32_t glass = material({.metallic = 0.0F, .roughness = 0.0F, .specular = 0.0F, .transmission = 1.0F});
+    for (const bool deferred : {false, true})
+    {
+        SCOPED_TRACE(deferred ? "deferred" : "forward");
+        m_scene->setDeferred(deferred);
+        const std::array<std::uint8_t, 4> expected = draw(fog, {wall(5.0F, solid)});
+        ASSERT_GT(brightness(expected), 40);
+        const std::array<std::uint8_t, 4> seen = draw(fog, {wall(9.0F, m_glowing), wall(5.0F, blended)});
+        const std::array<std::uint8_t, 4> bare = draw(fog, {wall(9.0F, m_glowing)});
+        const std::array<std::uint8_t, 4> through = draw(fog, {wall(9.0F, m_glowing), wall(5.0F, glass)});
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            EXPECT_NEAR(seen[i], expected[i], 3);
+            EXPECT_NEAR(through[i], bare[i], 4) << "clear glass changes nothing";
+        }
+    }
+}
+
+// #337, T7: off, or with no density, there's no pass and nothing of it is left.
+TEST_F(FogTest, OffChangesNothing)
+{
+    Math::Frustum frustum{};
+    m_scene->setInstances(std::vector<InstanceDesc>{wall(5.0F, m_glowing)});
+    (void)runFrame(frustum);
+    const std::vector<std::uint8_t> before = image();
+    (void)draw({.enabled = true, .density = 0.2F}, {wall(5.0F, m_glowing)}, 3);
+    EXPECT_GT(difference(before, image()), 20);
+    m_scene->setFog({.enabled = true, .density = 0.0F});
+    (void)runFrame(frustum);
+    EXPECT_EQ(passes("Fog"), 0);
+    EXPECT_EQ(image(), before);
+}
+
+// #337, T8: how much of the empty sky it covers is a setting, and so a space scene keeps its stars.
+TEST_F(FogTest, SkyCoverage)
+{
+    m_clear = {0.0F, 0.0F, 1.0F, 1.0F};
+    FogSettings fog{.enabled = true, .glow = {1.0F, 0.0F, 0.0F, 1.0F}, .density = 0.05F, .sky = 0.0F};
+    const std::array<std::uint8_t, 4> bare = draw({});
+    EXPECT_EQ(draw(fog), bare);
+    fog.sky = 1.0F;
+    const std::array<std::uint8_t, 4> covered = draw(fog);
+    EXPECT_GT(covered[0], 200);
+    EXPECT_LT(covered[2], 10);
+}
+
+// Whoever draws may leave the frame's size out (the golden tests do).
+TEST_F(FogTest, NeedsNoViewportSize)
+{
+    const FogSettings fog{
+        .enabled = true, .glow = {0.2F, 0.2F, 0.2F, 1.0F}, .density = 0.1F, .height = -0.5F, .falloff = 1.0F};
+    (void)draw(fog, {wall(6.0F, m_glowing)});
+    const std::vector<std::uint8_t> with = image();
+    m_withViewport = false;
+    (void)draw(fog, {wall(6.0F, m_glowing)});
+    EXPECT_LE(difference(with, image()), 1);
+}
+
+// The average over frames follows the camera: after it has moved, the fog is what a fresh start shows.
+TEST_F(FogTest, FollowsTheCamera)
+{
+    const FogSettings fog{
+        .enabled = true, .glow = {0.3F, 0.3F, 0.3F, 1.0F}, .density = 0.2F, .height = -1.0F, .falloff = 1.0F};
+    (void)draw(fog, {}, 4);
+    Math::Frustum frustum{};
+    for (int i = 1; i <= 8; ++i)
+    {
+        m_cameraPosition = {0.0F, 0.1F * static_cast<float>(i), 0.0F};
+        m_cameraRotation = Math::fromAxisAngle({1.0F, 0.0F, 0.0F}, 0.02F * static_cast<float>(i));
+        (void)runFrame(frustum);
+    }
+    const std::vector<std::uint8_t> moved = image();
+    (void)draw(fog);
+    EXPECT_LE(difference(moved, image()), 8);
+}
+
+// #337, T12: the sun outside a closed room doesn't light the air in it, though the grid's cells reach through its
+// walls.
+TEST_F(FogTest, WallsKeepTheSunOut)
+{
+    m_scene->setLighting({.sunDirection = {0.5F, 0.6F, 0.4F},
+                          .sunIntensity = 100.0F,
+                          .skyColor = {0.0F, 0.0F, 0.0F, 1.0F},
+                          .groundColor = {0.0F, 0.0F, 0.0F, 1.0F}});
+    m_scene->setShadows({.cascades = {.count = 4, .resolution = 2048}, .maxDistance = 40.0F});
+    const std::vector<InstanceDesc> room{
+        placed({-3.0F, 0.0F, 8.0F}, {0.3F, 6.3F, 24.0F}), placed({3.0F, 0.0F, 8.0F}, {0.3F, 6.3F, 24.0F}),
+        placed({0.0F, -3.0F, 8.0F}, {6.3F, 0.3F, 24.0F}), placed({0.0F, 3.0F, 8.0F}, {6.3F, 0.3F, 24.0F}),
+        placed({0.0F, 0.0F, -4.0F}, {6.3F, 6.3F, 0.3F}),  placed({0.0F, 0.0F, 20.0F}, {6.3F, 6.3F, 0.3F})};
+    (void)draw({}, room);
+    const std::vector<std::uint8_t> bare = image();
+    (void)draw({.enabled = true, .density = 0.1F, .distance = 36.0F}, room, 16);
+    EXPECT_LE(difference(bare, image()), 4);
+}
+
+// #337, T9: a scene's settings, with nonsense brought into range; 2D scenes have none.
+TEST(FogSettingsTest, AreSane)
+{
+    Scene::Environment environment;
+    EXPECT_FALSE(fogSettings(environment).enabled);
+    environment.fog = true;
+    environment.fogDensity = -1.0F;
+    environment.fogAnisotropy = 1.0F; // a division by zero looking into the light
+    environment.fogDistance = 0.0F;
+    environment.fogFalloff = std::numeric_limits<float>::quiet_NaN();
+    environment.fogSky = 3.0F;
+    const FogSettings settings = fogSettings(environment);
+    EXPECT_TRUE(settings.enabled && settings.shafts);
+    EXPECT_FLOAT_EQ(settings.density, 0.0F);
+    EXPECT_FLOAT_EQ(settings.anisotropy, 0.9F);
+    EXPECT_FLOAT_EQ(settings.distance, 1.0F);
+    EXPECT_FLOAT_EQ(settings.falloff, 0.0F);
+    EXPECT_FLOAT_EQ(settings.sky, 1.0F);
+    environment.mode = Scene::SceneMode::TwoD;
+    EXPECT_FALSE(fogSettings(environment).enabled);
 }
 } // namespace Meow2::Renderer

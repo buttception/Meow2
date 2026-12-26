@@ -33,7 +33,8 @@ struct FrameConstants
     MEOW2_MATRIX(view);           ///< World (camera-relative) → view space.
     MEOW2_MATRIX(projection);     ///< View → clip space, reversed Z.
     MEOW2_MATRIX(viewProjection); ///< view × projection.
-    float4 cameraPosition;   ///< xyz: the camera in the instances' space (0 when they're camera relative); w: unused.
+    float4 cameraPosition;   ///< xyz: the camera in the instances' space (0 when they're camera relative); w: heap
+                             ///< index (a whole number) of the FogConstants, set by GpuScene::addPasses(); 0: no fog.
     float4 viewport;         ///< xy: size in pixels; zw: 1 / size.
     uint materialBuffer;     ///< Heap index of the MaterialData array; set by GpuScene.
     uint materialCount;      ///< Materials in it. An instance with a higher index gets a colour from its index.
@@ -99,6 +100,37 @@ struct TemporalConstants
     uint firstFrame;     ///< 1: there's no last frame.
 };
 
+#define MEOW2_FOG_SLICES 64u ///< Slices of the fog's grid, from the camera to its far end.
+#define MEOW2_FOG_TILES 8u   ///< They lie side by side in a texture, this many each way.
+
+/// What Fog.hlsl and the surfaces drawn after it need, once per view and frame. A point of the grid, relative to the
+/// camera: origin + originX * x + originY * y + (direction + directionX * x + directionY * y) * depth, with x and y in
+/// clip space and the depth along the view. It holds for perspective and orthographic cameras.
+struct FogConstants
+{
+    float4 origin;     ///< xyz: see above; w: the view depth the grid reaches, 0: there's no grid, only the formula.
+    float4 originX;    ///< xyz.
+    float4 originY;    ///< xyz.
+    float4 direction;  ///< xyz.
+    float4 directionX; ///< xyz.
+    float4 directionY; ///< xyz.
+    float4 color;      ///< rgb: how much of the light that hits it goes on; w: density per metre.
+    float4 glow;       ///< rgb: its own light; w: anisotropy.
+    float4 shape;      ///< x: the height it's that thick up to; y: how fast it thins out above; z: how much of it covers
+                       ///< the sky; w: where in its cell this frame samples, 0..1.
+    MEOW2_MATRIX(previous); ///< Relative to the last frame's camera → its clip space.
+    float4 previousCamera;  ///< xyz: where it was, in the instances' space.
+    float4 previousForward; ///< xyz: the way it looked.
+    uint gridWidth;     ///< Cells across.
+    uint gridHeight;    ///< Cells down.
+    uint scattering;    ///< Heap index of this frame's cells.
+    uint history;       ///< The last frame's; 0: none.
+    uint integrated;    ///< The cells summed up from the camera.
+    uint linearSampler; ///< Sampler heap index: linear, clamped.
+    uint sceneDepth;    ///< The picture's depth buffer.
+    uint padding;       ///< Unused.
+};
+
 /// Point and spot lights: each frame the CPU drops the ones out of view and sorts the rest by view depth, csCullLights
 /// marks in every screen tile the lights that touch it (a bit each), and the CPU notes for every slice of view depth
 /// (bin) the first and last light that reach into it. A pixel is lit by the lights in both its tile's bits and its bin's
@@ -107,6 +139,7 @@ struct TemporalConstants
 #define MEOW2_LIGHT_TILE_SIZE 16u    ///< A tile's width and height in pixels.
 #define MEOW2_LIGHT_BINS 1024u       ///< Depth bins, equal slices from the camera to the farthest light's reach.
 #define MEOW2_LIGHT_BIN_OFFSET 81920u ///< Where the bins start in the light buffer: after MEOW2_MAX_LIGHTS LightData.
+#define MEOW2_LIGHT_FOG_OFFSET 86016u ///< Where each light's strength in fog (a float) starts: after the bins.
 #define MEOW2_EXPOSURE_BINS 256 ///< Automatic exposure: counts in the luminance histogram (AutoExposure.hlsl).
 #define MEOW2_LIGHT_BIN_EMPTY 0x0000FFFFu ///< A bin no light reaches: first (low 16 bits) after last (high 16).
 

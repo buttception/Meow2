@@ -1,0 +1,17 @@
+id = "01a1b5e2-3c2a-8000-80a4-7b19d2e6c06b"
+
+[[entry]]
+name = "csScatter"
+stage = "compute"
+
+[[entry]]
+name = "csIntegrate"
+stage = "compute"
+
+[[entry]]
+name = "vsFullscreen"
+stage = "vertex"
+
+[[entry]]
+name = "psFog"
+stage = "pixel"

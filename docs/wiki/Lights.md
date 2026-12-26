@@ -15,6 +15,7 @@ In the editor, Edit → Create light → Point light or Spot light. A new one ap
 | `innerAngle`, `outerAngle` | 20, 30 | Spot only: degrees from the axis where full brightness ends, and where the cone ends |
 | `enabled` | on | Off, it lights nothing and costs nothing |
 | `castShadows` | off (on for a new spot) | Meshes block its light |
+| `fogStrength` | 1 | How brightly its beam shows in [fog](Fog.md); 0 not at all |
 | `size` | 0.05 | The lamp's radius in metres. The larger, the softer its shadows get away from what casts them; 0 is sharp everywhere |
 
 - **In the viewport** a light has an icon, filled while it's on; click it to select. Selected, a point light shows its range and a spot its cone.

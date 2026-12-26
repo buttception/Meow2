@@ -189,7 +189,7 @@ TEST_F(SceneFileTest, EntitiesSortedAndOneBlockEach)
     }
     ASSERT_EQ(ids.size(), 2U);
     EXPECT_TRUE(std::ranges::is_sorted(ids)) << "IDs grow with creation time, so the text sorts the same way";
-    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 9\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
+    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 10\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
               std::string::npos)
         << text;
     EXPECT_NE(text.find("[entity.LocalTransform]\nposition = [1.5, 0.0, 0.25]\nrotation = [0.0, 0.0, 0.0, 1.0]\n"
@@ -396,7 +396,7 @@ TEST_F(SceneFileTest, TwoDSceneSetting)
     Scene::setEnvironment(*original.scene, environment);
     const std::string text = write(original);
     EXPECT_NE(text.find("mode = \"2d\""), std::string::npos) << text;
-    EXPECT_NE(text.find("Environment = 9"), std::string::npos) << text;
+    EXPECT_NE(text.find("Environment = 10"), std::string::npos) << text;
 
     const std::unique_ptr<World> loaded = load(text);
     EXPECT_TRUE(Scene::is2D(*loaded->scene));
@@ -425,7 +425,8 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
                                                                         .size = 0.25F,
                                                                         .limitLayers = true,
                                                                         .firstLayer = -3,
-                                                                        .lastLayer = 4});
+                                                                        .lastLayer = 4,
+                                                                        .fogStrength = 0.5F});
     const EntityId id = original.scene->idOf(lamp);
     Scene::Environment environment;
     environment.autoExposure = true;
@@ -444,6 +445,16 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     environment.occlusionStrength = 1.5F;
     environment.screenReflections = true;
     environment.reflectionRoughness = 0.25F;
+    environment.fog = true;
+    environment.fogColor = {0.5F, 0.25F, 1.0F, 1.0F};
+    environment.fogGlow = {0.0F, 0.125F, 0.0F, 1.0F};
+    environment.fogDensity = 0.05F;
+    environment.fogHeight = -2.0F;
+    environment.fogFalloff = 0.3F;
+    environment.fogAnisotropy = -0.25F;
+    environment.fogSky = 0.5F;
+    environment.lightShafts = false;
+    environment.fogDistance = 100.0F;
     Scene::setEnvironment(*original.scene, environment);
     const std::string text = write(original);
     EXPECT_NE(text.find("type = \"spot\""), std::string::npos) << text;
@@ -464,6 +475,7 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     EXPECT_TRUE(light.limitLayers);
     EXPECT_EQ(light.firstLayer, -3);
     EXPECT_EQ(light.lastLayer, 4);
+    EXPECT_FLOAT_EQ(light.fogStrength, 0.5F);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).sunSize, 2.0F);
     EXPECT_TRUE(Scene::environment(*loaded->scene).bloom);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).bloomThreshold, 1.5F);
@@ -480,6 +492,16 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).occlusionStrength, 1.5F);
     EXPECT_TRUE(Scene::environment(*loaded->scene).screenReflections);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).reflectionRoughness, 0.25F);
+    EXPECT_TRUE(Scene::environment(*loaded->scene).fog);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).fogColor.g, 0.25F);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).fogGlow.g, 0.125F);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).fogDensity, 0.05F);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).fogHeight, -2.0F);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).fogFalloff, 0.3F);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).fogAnisotropy, -0.25F);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).fogSky, 0.5F);
+    EXPECT_FALSE(Scene::environment(*loaded->scene).lightShafts);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).fogDistance, 100.0F);
     EXPECT_TRUE(Scene::environment(*loaded->scene).autoExposure);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).autoExposureMax, 4.0F);
 
@@ -506,13 +528,37 @@ TEST_F(SceneFileTest, OldLightsCastNoShadowsAndTheSunStaysSharp)
         ASSERT_NE(at, std::string::npos) << from << " in\n" << text;
         text.replace(at, from.size(), to);
     };
-    replace("Environment = 9", "Environment = 3");
-    replace("Light = 3", "Light = 1");
+    replace("Environment = 10", "Environment = 3");
+    replace("Light = 4", "Light = 1");
     // Every line of a field that came later, whatever its value.
-    for (const std::string_view field :
-         {"limitLayers", "firstLayer", "lastLayer", "ambient", "bloom", "bloomIntensity", "bloomThreshold",
-          "bloomSpread", "bouncedLight", "bounceIntensity", "bounceQuality", "bounceTracing", "ambientOcclusion",
-          "occlusionRadius", "occlusionStrength", "screenReflections", "reflectionRoughness"})
+    for (const std::string_view field : {"limitLayers",
+                                         "firstLayer",
+                                         "lastLayer",
+                                         "ambient",
+                                         "bloom",
+                                         "bloomIntensity",
+                                         "bloomThreshold",
+                                         "bloomSpread",
+                                         "bouncedLight",
+                                         "bounceIntensity",
+                                         "bounceQuality",
+                                         "bounceTracing",
+                                         "ambientOcclusion",
+                                         "occlusionRadius",
+                                         "occlusionStrength",
+                                         "screenReflections",
+                                         "reflectionRoughness",
+                                         "fogStrength",
+                                         "fog",
+                                         "fogColor",
+                                         "fogGlow",
+                                         "fogDensity",
+                                         "fogHeight",
+                                         "fogFalloff",
+                                         "fogAnisotropy",
+                                         "fogSky",
+                                         "lightShafts",
+                                         "fogDistance"})
     {
         const std::size_t at = text.find(std::format("\n{} = ", field));
         ASSERT_NE(at, std::string::npos) << field;
@@ -572,6 +618,18 @@ TEST_F(SceneFileTest, OlderScenesHaveNoScreenSpaceEffects)
     EXPECT_FALSE(environment.ambientOcclusion);
     EXPECT_FALSE(environment.screenReflections);
     EXPECT_FLOAT_EQ(environment.occlusionRadius, 1.0F);
+    EXPECT_FLOAT_EQ(environment.exposure, 2.0F);
+}
+
+// #337: a scene from before fog has none, and its lights would show in it once it's turned on.
+TEST_F(SceneFileTest, OlderScenesHaveNoFog)
+{
+    const std::unique_ptr<World> old = load("format = \"meow2.scene\"\nversion = 1\n[components]\nEnvironment = 9\n"
+                                            "[settings.Environment]\nexposure = 2.0\n");
+    const Scene::Environment environment = Scene::environment(*old->scene);
+    EXPECT_FALSE(environment.fog);
+    EXPECT_TRUE(environment.lightShafts);
+    EXPECT_FLOAT_EQ(environment.fogDensity, 0.02F);
     EXPECT_FLOAT_EQ(environment.exposure, 2.0F);
 }
 

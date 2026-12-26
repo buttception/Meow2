@@ -328,6 +328,38 @@ TEST_F(MaterialEditor, EditsSaveAndUndo)
     EXPECT_GT(qBlue(centre), qRed(centre)) << "the preview is blue now";
     EXPECT_NE(blue, before);
 
+    // Dragging a value's name: the preview follows, the file changes once at the release.
+    QLabel* name = nullptr;
+    for (QLabel* label : editor.findChildren<QLabel*>())
+    {
+        name = label->text() == u"Roughness"_s ? label : name;
+    }
+    ASSERT_NE(name, nullptr);
+    EXPECT_EQ(name->cursor().shape(), Qt::SizeHorCursor);
+    const auto roughness = [&]
+    {
+        return ok(u"material.get", {{u"material"_s, id}}).value(u"values").toObject().value(u"roughness").toDouble();
+    };
+    const auto mouse = [name](QEvent::Type type, double x)
+    {
+        QMouseEvent event{type,
+                          QPointF(x, 5.0),
+                          name->mapToGlobal(QPointF(x, 5.0)),
+                          Qt::LeftButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,
+                          Qt::NoModifier};
+        QCoreApplication::sendEvent(name, &event);
+    };
+    mouse(QEvent::MouseButtonPress, 10.0);
+    mouse(QEvent::MouseMove, 110.0);
+    EXPECT_NE(editor.preview(), blue) << "live";
+    EXPECT_NEAR(roughness(), 0.1, 1e-6) << "not saved yet";
+    mouse(QEvent::MouseButtonRelease, 110.0);
+    EXPECT_NEAR(roughness(), 0.6, 1e-6) << "100 pixels × 0.005";
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    EXPECT_NEAR(roughness(), 0.1, 1e-6);
+    editor.refresh();
+
     ok(u"edit.undo");
     editor.refresh();
     EXPECT_DOUBLE_EQ(static_cast<QDoubleSpinBox&>(editor.editorOf(MaterialParam::Roughness)).value(), 0.5)

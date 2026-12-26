@@ -18,6 +18,7 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileInfo>
+#include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
@@ -513,6 +514,30 @@ TEST_F(MainWindowTest, SceneSettingsDockAndAssetIcons)
     EXPECT_FLOAT_EQ(Meow2::Scene::environment(m_world.scene()).sunElevation, 50.0F);
     EXPECT_TRUE(m_history.canUndo()) << "an undoable step";
     ASSERT_NE(dock->findChild<QDoubleSpinBox*>(u"Environment.sunColor.2"_s), nullptr) << "colours as four boxes";
+
+    // Dragging a setting's name changes it, in one step.
+    window.tick();
+    QLabel* name = nullptr;
+    for (QLabel* label : dock->findChildren<QLabel*>())
+    {
+        name = label->text() == u"Sun elevation"_s ? label : name;
+    }
+    ASSERT_NE(name, nullptr);
+    EXPECT_EQ(name->cursor().shape(), Qt::SizeHorCursor);
+    for (const auto& [type, x] : {std::pair{QEvent::MouseButtonPress, 10}, std::pair{QEvent::MouseMove, 110},
+                                  std::pair{QEvent::MouseButtonRelease, 110}})
+    {
+        QMouseEvent event{type,
+                          QPointF(x, 5),
+                          name->mapToGlobal(QPointF(x, 5)),
+                          Qt::LeftButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,
+                          Qt::NoModifier};
+        QCoreApplication::sendEvent(name, &event);
+    }
+    EXPECT_FLOAT_EQ(Meow2::Scene::environment(m_world.scene()).sunElevation, 52.0F) << "100 pixels × 0.02";
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    EXPECT_FLOAT_EQ(Meow2::Scene::environment(m_world.scene()).sunElevation, 50.0F);
 
     EXPECT_EQ(Meow2::Editor::assetIconName(QFileInfo{u"Level.m2scene"_s}), u"Scene"_s);
     EXPECT_EQ(Meow2::Editor::assetIconName(QFileInfo{u"Sponza.GLTF"_s}), u"Mesh"_s);

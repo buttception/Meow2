@@ -381,6 +381,7 @@ void gatherLights(Scene::Scene& scene, std::vector<LightDesc>& out)
                        .outerAngle = Math::toRadians(light.outerAngle),
                        .castShadows = light.castShadows,
                        .size = light.size,
+                       .fogStrength = light.fogStrength,
                        .key = static_cast<std::uint64_t>(entt::to_integral(entity)) + 1}; // 0 means no name
         if (desc.spot)
         {

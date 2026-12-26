@@ -41,10 +41,10 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
-#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -57,13 +57,6 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
-// How much a pixel of dragging a number box changes it (NumberScrub; Shift × 10, Alt × 0.1): a 100-pixel drag moves
-// a position 2 m, turns 50°, changes an int by 10 and a colour channel by 0.5.
-constexpr double c_numberStep = 0.02; ///< Floats and vectors (metres, mostly).
-constexpr double c_angleStep = 0.5;   ///< Rotations, in degrees.
-constexpr double c_intStep = 0.1;     ///< Whole numbers: one every 10 pixels.
-constexpr double c_colorStep = 0.005; ///< Colour channels (0..1, HDR above).
-
 /// @brief The kind of asset a source file is, as FieldDesc::assetKind names them ("texture", "sound", ...); "" for
 ///        others (models are listed by their meshes). Sound groups are sounds too: they play wherever a sound does.
 QString assetKindOf(const std::string& path)
@@ -182,54 +175,6 @@ void InspectorDock::setField(const QString& component, const QString& field, con
     }
 }
 
-void InspectorDock::addScrub(QAbstractSpinBox& box, double step, std::function<QJsonValue()> value,
-                             std::function<void(const QJsonValue&, const QJsonValue&, bool)> send)
-{
-    QAbstractSpinBox* spin = &box;
-    auto start = std::make_shared<QJsonValue>(); // the field's value when the drag began: what undo restores
-    new NumberScrub(                             // owned by the box (its Qt parent)
-        box, step,
-        {.value =
-             [spin]
-         {
-             const auto* doubles = qobject_cast<const QDoubleSpinBox*>(spin);
-             return doubles != nullptr ? doubles->value()
-                                       : static_cast<double>(qobject_cast<const QSpinBox*>(spin)->value());
-         },
-         .set =
-             [spin](double number)
-         {
-             // Without the box's own signals: the scrub sends the change itself.
-             const QSignalBlocker quiet{spin};
-             if (auto* doubles = qobject_cast<QDoubleSpinBox*>(spin))
-             {
-                 doubles->setValue(number);
-             }
-             else if (auto* ints = qobject_cast<QSpinBox*>(spin))
-             {
-                 ints->setValue(static_cast<int>(number));
-             }
-         },
-         .begin =
-             [this, value, start]
-         {
-             m_scrubbing = true;
-             *start = value();
-         },
-         .preview = [value, send] { send(value(), QJsonValue{QJsonValue::Undefined}, true); },
-         .commit =
-             [this, value, send, start]
-         {
-             m_scrubbing = false;
-             send(value(), *start, false);
-         },
-         .cancel =
-             [this]
-         {
-             m_scrubbing = false;
-         }});
-}
-
 void InspectorDock::refresh()
 {
     if (m_scrubbing)
@@ -291,7 +236,8 @@ bool InspectorDock::updateFields()
         QWidget* focused = QApplication::focusWidget();
         const QString focusedName =
             focused != nullptr && (focused == old || old->isAncestorOf(focused)) ? focused->objectName() : QString{};
-        QWidget* editor = fieldEditor(row.component, row.description, value, old->parentWidget());
+        auto* label = qobject_cast<QLabel*>(row.form->labelForField(old));
+        QWidget* editor = fieldEditor(row.component, row.description, value, old->parentWidget(), *label);
         // In the old one's place for Tab too: a new widget is otherwise last in the window.
         QWidget* previous = old;
         QList<QWidget*> stops = editor->findChildren<QWidget*>();
@@ -304,7 +250,6 @@ bool InspectorDock::updateFields()
                 previous = stop;
             }
         }
-        auto* label = qobject_cast<QLabel*>(row.form->labelForField(old));
         // Going away takes the focus, which would send a half-typed text as an edit.
         old->blockSignals(true);
         for (QWidget* child : old->findChildren<QWidget*>())
@@ -313,10 +258,7 @@ bool InspectorDock::updateFields()
         }
         delete row.form->replaceWidget(old, editor);
         delete old;
-        if (label != nullptr)
-        {
-            label->setBuddy(editor);
-        }
+        label->setBuddy(editor);
         editor->show();
         if (!focusedName.isEmpty())
         {
@@ -542,8 +484,10 @@ void InspectorDock::buildContent()
         {
             const QJsonObject description = field.toObject();
             const QString fieldName = description.value(u"name").toString();
-            QWidget* editor = fieldEditor(componentName, description, values.value(fieldName), body);
-            form->addRow(fieldName, editor);
+            auto* label = new QLabel(fieldName, body);
+            QWidget* editor = fieldEditor(componentName, description, values.value(fieldName), body, *label);
+            label->setBuddy(editor);
+            form->addRow(label, editor);
             m_rows.push_back({.component = componentName,
                               .description = description,
                               .value = values.value(fieldName),
@@ -645,7 +589,7 @@ bool InspectorDock::eventFilter(QObject* watched, QEvent* event)
 }
 
 QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject& field, const QJsonValue& value,
-                                    QWidget* parent)
+                                    QWidget* parent, QLabel& nameLabel)
 {
     const QString fieldName = field.value(u"name").toString();
     const QString type = field.value(u"type").toString();
@@ -681,13 +625,17 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                         setField(component, fieldName, box->value());
                     }
                 });
-        addScrub(
-            *box, c_intStep, [box] { return QJsonValue{box->value()}; },
-            [this, box, component, fieldName, last](const QJsonValue& now, const QJsonValue& from, bool preview)
-            {
-                *last = preview ? *last : box->value();
-                setField(component, fieldName, now, from, preview);
-            });
+        scrubBox(
+            *box, c_intScrubStep,
+            {.value = [box] { return QJsonValue{box->value()}; },
+             .send =
+                 [this, box, component, fieldName, last](const QJsonValue& now, const QJsonValue& from, bool preview)
+             {
+                 *last = preview ? *last : box->value();
+                 setField(component, fieldName, now, from, preview);
+             },
+             .busy = &m_scrubbing})
+            .addHandle(nameLabel);
         return box;
     }
     if (type == u"float"_s)
@@ -704,13 +652,17 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                         setField(component, fieldName, box->value());
                     }
                 });
-        addScrub(
-            *box, c_numberStep, [box] { return QJsonValue{box->value()}; },
-            [this, box, component, fieldName, last](const QJsonValue& now, const QJsonValue& from, bool preview)
-            {
-                *last = preview ? *last : box->value();
-                setField(component, fieldName, now, from, preview);
-            });
+        scrubBox(
+            *box, c_numberScrubStep,
+            {.value = [box] { return QJsonValue{box->value()}; },
+             .send =
+                 [this, box, component, fieldName, last](const QJsonValue& now, const QJsonValue& from, bool preview)
+             {
+                 *last = preview ? *last : box->value();
+                 setField(component, fieldName, now, from, preview);
+             },
+             .busy = &m_scrubbing})
+            .addHandle(nameLabel);
         return box;
     }
     if (type == u"enum"_s)
@@ -766,14 +718,19 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
             }
         }
         std::vector<QDoubleSpinBox*> boxes;
+        std::vector<QLabel*> axes; // per box; null past the letters
         const QStringList letters =
             type == u"color"_s ? QStringList{u"R"_s, u"G"_s, u"B"_s, u"A"_s} : QStringList{u"X"_s, u"Y"_s, u"Z"_s};
         for (std::size_t i = 0; i < shown.size(); ++i)
         {
-            if (i < static_cast<std::size_t>(letters.size()))
+            QLabel* axis = i < static_cast<std::size_t>(letters.size())
+                               ? axisLabel(letters.at(static_cast<qsizetype>(i)), row)
+                               : nullptr;
+            if (axis != nullptr)
             {
-                layout->addWidget(axisLabel(letters.at(static_cast<qsizetype>(i)), row));
+                layout->addWidget(axis);
             }
+            axes.push_back(axis);
             QDoubleSpinBox* box = numberBox(shown[i], row);
             box->setObjectName(objectName + u'.' + QString::number(i));
             if (type == u"color"_s)
@@ -826,18 +783,28 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
             *last = now;
             setField(component, fieldName, rowValue());
         };
-        const double step = type == u"quat"_s ? c_angleStep : type == u"color"_s ? c_colorStep : c_numberStep;
-        for (QDoubleSpinBox* box : boxes)
+        const double step = type == u"quat"_s    ? c_angleScrubStep
+                            : type == u"color"_s ? c_colorScrubStep
+                                                 : c_numberScrubStep;
+        const ScrubField dragged{.value = rowValue,
+                                 .send =
+                                     [this, boxValues, component, fieldName, last](const QJsonValue& now,
+                                                                                   const QJsonValue& from, bool preview)
+                                 {
+                                     *last = preview ? *last : boxValues();
+                                     setField(component, fieldName, now, from, preview);
+                                 },
+                                 .busy = &m_scrubbing};
+        for (std::size_t i = 0; i < boxes.size(); ++i)
         {
-            connect(box, &QDoubleSpinBox::editingFinished, this, commit);
-            addScrub(*box, step, rowValue,
-                     [this, boxValues, component, fieldName, last](const QJsonValue& now, const QJsonValue& from,
-                                                                   bool preview)
-                     {
-                         *last = preview ? *last : boxValues();
-                         setField(component, fieldName, now, from, preview);
-                     });
+            connect(boxes[i], &QDoubleSpinBox::editingFinished, this, commit);
+            NumberScrub& scrub = scrubBox(*boxes[i], step, dragged);
+            if (axes[i] != nullptr)
+            {
+                scrub.addHandle(*axes[i]);
+            }
         }
+        scrubRow(*row, boxes, nameLabel, step, dragged);
         return row;
     }
     if (type == u"asset"_s || type == u"entity"_s)
@@ -1150,7 +1117,9 @@ QWidget* InspectorDock::scriptProperties(const QJsonArray& entries, const QStrin
         }
     }
     // Writes one property's override (nothing: back to the default), keeping the other entries and their order.
-    const auto write = [this, entries, nameOf](const QString& name, const std::optional<QString>& value)
+    const auto write = [this, entries, nameOf](const QString& name, const std::optional<QString>& value,
+                                               const QJsonValue& from = QJsonValue{QJsonValue::Undefined},
+                                               bool preview = false)
     {
         QJsonArray next;
         bool placed = false;
@@ -1171,7 +1140,7 @@ QWidget* InspectorDock::scriptProperties(const QJsonArray& entries, const QStrin
         {
             next.append(name + u'=' + *value);
         }
-        setField(u"Script"_s, u"properties"_s, next);
+        setField(u"Script"_s, u"properties"_s, next, from, preview);
     };
     const auto resetButton = [this, &objectName, write](QWidget* row, const QString& name, const QString& tip)
     {
@@ -1240,6 +1209,7 @@ QWidget* InspectorDock::scriptProperties(const QJsonArray& entries, const QStrin
             layout->setContentsMargins(0, 0, 0, 0);
             layout->setSpacing(2);
             QWidget* editor = nullptr;
+            auto* label = new QLabel(name, box);
             if (property.value(u"kind").toString() == u"bool"_s)
             {
                 auto* check = new QCheckBox(row);
@@ -1253,21 +1223,57 @@ QWidget* InspectorDock::scriptProperties(const QJsonArray& entries, const QStrin
                 // Text for every other kind: numbers, texts and lists read the same way the scene file holds them.
                 auto* edit = new QLineEdit(shown, row);
                 edit->setPlaceholderText(fallback);
+                auto before = std::make_shared<QString>(shown); // what was last sent, shared with the drag
                 connect(edit, &QLineEdit::editingFinished, this,
-                        [write, edit, name, before = shown]() mutable
+                        [write, edit, name, before]
                         {
-                            if (edit->text() != before)
+                            if (edit->text() != *before)
                             {
-                                before = edit->text();
+                                *before = edit->text();
                                 write(name, edit->text());
                             }
                         });
+                bool isNumber = false;
+                static_cast<void>(shown.trimmed().toDouble(&isNumber));
+                const QString kind = property.value(u"kind").toString();
+                const bool whole = kind == u"int"_s;
+                if ((kind == u"number"_s || whole) && isNumber)
+                {
+                    // Dragged by its name, as the engine's own numbers are.
+                    auto* scrub = new NumberScrub( // owned by the text field
+                        *edit, whole ? c_intScrubStep : c_numberScrubStep, whole ? 0 : 3,
+                        {.value = [edit] { return edit->text().trimmed().toDouble(); },
+                         .set = [edit](double number)
+                         { edit->setText(QString::number(number, 'f', QLocale::FloatingPointShortest)); },
+                         .begin = {},
+                         .preview = [write, edit, name]
+                         { write(name, edit->text(), QJsonValue{QJsonValue::Undefined}, true); },
+                         .commit =
+                             [this, write, edit, name, before, entries]
+                         {
+                             m_scrubbing = false;
+                             *before = edit->text();
+                             write(name, edit->text(), entries);
+                         },
+                         .cancel =
+                             [this, entries]
+                         {
+                             // The override may not have been there: the entries as they were.
+                             m_scrubbing = false;
+                             setField(u"Script"_s, u"properties"_s, entries, QJsonValue{QJsonValue::Undefined}, true);
+                         },
+                         .press =
+                             [this]
+                         {
+                             m_scrubbing = true;
+                         }});
+                    scrub->addHandle(*label);
+                }
                 editor = edit;
             }
             editor->setObjectName(objectName + u'.' + name);
             editor->setToolTip(u"%1, default %2"_s.arg(property.value(u"kind").toString(), fallback));
             layout->addWidget(editor, 1);
-            auto* label = new QLabel(name, box);
             if (overridden)
             {
                 label->setStyleSheet(u"font-weight: 600;"_s); // set on this entity, as a prefab override would be

@@ -404,6 +404,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
   - ✅ **PR 1 Coatings** — #331 / PR #332: clear coat, sheen, reflection strength and tint, index of refraction, stronger glow; in models, material files, the material editor and MCP
   - ✅ **PR 2 Glass and liquids** — #335 / PR #336: see-through, frosted and tinted glass that bends what is behind it and deepens in colour with its thickness; in models, material files, the material editor and MCP
 - ✅ **Ambient occlusion and screen-space reflections** (owner request 2026-12-26, before glass) — #333 / PR #334: corners and contacts darken, and polished surfaces reflect what is on screen; both scene settings, off by default
+- ✅ **Fog and light shafts** (owner decision 2026-12-26) — #337 / PR #338: distance and height fog lit by the sun, the sky and the lamps, with their beams where shadows cut them; a scene setting, off by default
 - **Virtual texturing** (megatexture-style), only if a game needs it (owner question 2026-11-29): huge unique textures split into tiles and streamed in at the detail the camera needs, through a feedback pass, a page table and a tile cache; for 3D terrain and large hand-painted 2D worlds. 2D level streaming (M9) comes first
 - ✅ Occlusion culling (two phases against a depth pyramid, per object and per meshlet), and crowds of animated characters measured and made faster: #316
 - ✅ Levels of detail (owner request): simpler meshes picked by their error on screen, and characters posed less often when small or unseen: #318
@@ -525,3 +526,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-26 — M17 Gameplay foundations added from the owner's game design; it starts once the graphics in M14 are done (owner decision).
 - 2026-12-26 — M14: ambient occlusion and screen-space reflections (#333 / PR #334), ahead of glass (owner request).
 - 2026-12-26 — M14: glass and liquids (#335 / PR #336), the second PR of material extras.
+- 2026-12-26 — M14: fog and light shafts (#337 / PR #338).

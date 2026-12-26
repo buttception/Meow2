@@ -323,7 +323,7 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Camera>("farZ", [](Camera& c) -> auto& { return c.lens.farZ; }),
          field<Camera>("main", [](Camera& c) -> auto& { return c.main; })}));
     ComponentDesc lightDesc =
-        component<Light>("Light", 3,
+        component<Light>("Light", 4,
                          {field<Light>("type", [](Light& c) -> auto& { return c.type; }),
                           field<Light>("color", [](Light& c) -> auto& { return c.color; }),
                           field<Light>("intensity", [](Light& c) -> auto& { return c.intensity; }),
@@ -335,7 +335,8 @@ void registerSceneComponents(ComponentRegistry& registry)
                           field<Light>("size", [](Light& c) -> auto& { return c.size; }),
                           field<Light>("limitLayers", [](Light& c) -> auto& { return c.limitLayers; }),
                           field<Light>("firstLayer", [](Light& c) -> auto& { return c.firstLayer; }),
-                          field<Light>("lastLayer", [](Light& c) -> auto& { return c.lastLayer; })});
+                          field<Light>("lastLayer", [](Light& c) -> auto& { return c.lastLayer; }),
+                          field<Light>("fogStrength", [](Light& c) -> auto& { return c.fogStrength; })});
     // Version 2 added shadows, off in older files so they look as they did; an older build drops them.
     lightDesc.migrations.push_back({.from = 1,
                                     .up =
@@ -373,11 +374,20 @@ void registerSceneComponents(ComponentRegistry& registry)
                                             table.insert_or_assign("enabled", false);
                                         }
                                     }});
+    // Version 4 added fog, in which every light shows; an older build drops it.
+    lightDesc.migrations.push_back(
+        {.from = 3,
+         .up = [](FieldTable& table) { table.emplace("fogStrength", Detail::floatToDouble(Light{}.fogStrength)); },
+         .down =
+             [](FieldTable& table)
+         {
+             table.erase("fogStrength");
+         }});
     registry.add(std::move(lightDesc));
     // A scene setting (in the registry's context, Environment.h), described here like a component so files, the
     // Scene settings dock and agents read and write its fields the same way.
     ComponentDesc environmentDesc = component<Environment>(
-        "Environment", 9,
+        "Environment", 10,
         {field<Environment>("sunElevation", [](Environment& c) -> auto& { return c.sunElevation; }),
          field<Environment>("sunAzimuth", [](Environment& c) -> auto& { return c.sunAzimuth; }),
          field<Environment>("sunColor", [](Environment& c) -> auto& { return c.sunColor; }),
@@ -405,7 +415,17 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Environment>("occlusionRadius", [](Environment& c) -> auto& { return c.occlusionRadius; }),
          field<Environment>("occlusionStrength", [](Environment& c) -> auto& { return c.occlusionStrength; }),
          field<Environment>("screenReflections", [](Environment& c) -> auto& { return c.screenReflections; }),
-         field<Environment>("reflectionRoughness", [](Environment& c) -> auto& { return c.reflectionRoughness; })});
+         field<Environment>("reflectionRoughness", [](Environment& c) -> auto& { return c.reflectionRoughness; }),
+         field<Environment>("fog", [](Environment& c) -> auto& { return c.fog; }),
+         field<Environment>("fogColor", [](Environment& c) -> auto& { return c.fogColor; }),
+         field<Environment>("fogGlow", [](Environment& c) -> auto& { return c.fogGlow; }),
+         field<Environment>("fogDensity", [](Environment& c) -> auto& { return c.fogDensity; }),
+         field<Environment>("fogHeight", [](Environment& c) -> auto& { return c.fogHeight; }),
+         field<Environment>("fogFalloff", [](Environment& c) -> auto& { return c.fogFalloff; }),
+         field<Environment>("fogAnisotropy", [](Environment& c) -> auto& { return c.fogAnisotropy; }),
+         field<Environment>("fogSky", [](Environment& c) -> auto& { return c.fogSky; }),
+         field<Environment>("lightShafts", [](Environment& c) -> auto& { return c.lightShafts; }),
+         field<Environment>("fogDistance", [](Environment& c) -> auto& { return c.fogDistance; })});
     // Version 2 added 2D scenes (`mode`, `background`): an older file is a 3D scene; an older build drops them, and
     // sees a 2D scene as a 3D one.
     environmentDesc.migrations.push_back({.from = 1,
@@ -533,6 +553,20 @@ void registerSceneComponents(ComponentRegistry& registry)
                  table.erase(name);
              }
          }});
+    // Version 10 added fog, off in older files so they look as they did; an older build drops it. Fields a file doesn't
+    // have keep their defaults, so only the switch needs saying.
+    environmentDesc.migrations.push_back({.from = 9,
+                                          .up = [](FieldTable& table) { table.emplace("fog", false); },
+                                          .down =
+                                              [](FieldTable& table)
+                                          {
+                                              for (const char* name : {"fog", "fogColor", "fogGlow", "fogDensity",
+                                                                       "fogHeight", "fogFalloff", "fogAnisotropy",
+                                                                       "fogSky", "lightShafts", "fogDistance"})
+                                              {
+                                                  table.erase(name);
+                                              }
+                                          }});
     environmentDesc.setting = true;
     environmentDesc.settingOf = [](Scene& scene) -> void*
     {
