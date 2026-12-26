@@ -8,6 +8,10 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-26
+
+M14 and M15, advanced rendering and game AI: lamps, soft and ray-traced shadows, bounced light, glass, fog and camera effects; animated characters that find their way and decide what to do. There is no 0.15: two milestones close together, and the version follows the later one.
+
 ### Added
 - Point and spot lights: Edit → Create light, or the `Light` component on any entity, with a colour, brightness, range and cone angles. Up to 1024 in view at a low cost: the screen is cut into tiles, and each tile is lit only by the lights that reach it, for solid and see-through surfaces alike. They show in the editor, exported games and Meow2Renderer, have icons that show their reach when selected, and come in with glTF files (`KHR_lights_punctual`). Lua and C# scripts can change them; agents use `light.create`. They don't cast shadows yet. (#301)
 - Automatic exposure: the picture adapts to how bright the scene is, like an eye walking from daylight into a cellar. Turn it on in Scene settings, with limits, speeds and a compensation; existing scenes keep their fixed exposure. (#301)

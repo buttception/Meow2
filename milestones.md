@@ -68,7 +68,7 @@ Rough order: asserts → logging → crash dumps → config → clock → memory
 
 **Done when:** an app logs to file and console, writes a `.dmp` on a forced crash in every config, reports leaks by tag at exit, runs jobs on all cores visible in Tracy, and the ASan/UBSan/TSan CI jobs are green.
 
-**Released as `v0.2.1`.** `v0.2.0` was tagged on the merge of PR #79 (with the owner's go-ahead), but its release run stopped on a workflow bug after building the zip (#84), so the first GitHub Release is the patch `v0.2.1` from `release/0.2` (same engine). Crash dumps are Windows-only for now (Linux with M15). "Jobs visible in Tracy" needs the Tracy viewer, which the owner checks once by connecting it to a Debug build.
+**Released as `v0.2.1`.** `v0.2.0` was tagged on the merge of PR #79 (with the owner's go-ahead), but its release run stopped on a workflow bug after building the zip (#84), so the first GitHub Release is the patch `v0.2.1` from `release/0.2` (same engine). Crash dumps are Windows-only for now (Linux with M16). "Jobs visible in Tracy" needs the Tracy viewer, which the owner checks once by connecting it to a Debug build.
 
 ## M2 — Platform & scene foundation ✅
 **Goal:** a window on screen, a real game loop and input, shared by Renderer and Player (the editor feeds the same input system from Qt in M7), plus the IDs and the entity/component store everything after it builds on.
@@ -375,9 +375,9 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - ✅ **PR 3 Export** — #296 / PR #297: File → Export game… and `project.export`: a folder with `Meow2Player` renamed to the game, the package, the runtime DLLs and, for C# games, .NET (without Roslyn), built in the background and swapped in whole; the best player of the editor's version is shipped, with a warning for a Debug one; `Meow2Packer --export`; the Player's clipboard
 - ✅ **PR 4 Installer and close** — #298 / PR #299: an optional `.msi` built with WiX 7 (owner-approved 2026-12-18) with every export: per user, shortcuts, updates through a game ID kept in the project file; the C++ runtime stays beside the game instead of `vc_redist` (owner decision 2026-12-18); closing PR bumps the version to **0.14.0**
 
-**Released as `v0.14.0`** once PR #299 is merged and tagged (with the owner's go-ahead). Not in M13: exporting for other platforms (M15), code signing, an icon per game, a setup wizard.
+**Released as `v0.14.0`** once PR #299 is merged and tagged (with the owner's go-ahead). Not in M13: exporting for other platforms (M16), code signing, an icon per game, a setup wizard.
 
-## M14 — Advanced rendering 🟨
+## M14 — Advanced rendering ✅
 **Goal:** what comes after PBR, once the editor is up (owner decision 2026-11-07).
 **Depends on:** M6, M7
 
@@ -411,7 +411,9 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - ✅ Levels of detail (owner request): simpler meshes picked by their error on screen, and characters posed less often when small or unseen: #318
 - HDR output, async compute, ray tracing (PIX and Nsight for the ray-tracing pipeline)
 
-## M15 — Game AI 🟨
+**Released as `v0.16.0`**, together with M15, once PR #342 is merged and tagged (with the owner's go-ahead). The entries without ✅ and those marked "Later" aren't done: they wait until a game needs them (DLSS, HDR output, compressed models and textures, Live2D-style animation, the animation state machine, inferred mobility, virtual texturing).
+
+## M15 — Game AI ✅
 **Goal:** characters that find their way and decide what to do, and an editor that shows why they did it (owner request 2026-12-25).
 **Depends on:** M7, M8, M10; the animation blending in M14 so they walk well
 
@@ -419,6 +421,8 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - ✅ **PR 2 Behaviour tree editor** — #327 / PR #328: in the style of the tool shown for *The Division* (owner request): the tree is edited as a graph, and while the game runs the branches the selected character goes through light up, with the result of each node
 - ✅ **PR 3 Navigation** — #329 / PR #330 (owner decisions 2026-12-25: Recast Navigation v1.6.0, 3D and top-down 2D): the walkable surface built from the scene's static colliders for an agent's size, slope and step height, saved beside the scene, drawn in the viewport and rebuilt where the level changes; path finding and a `NavAgent` that steers around others; links for jumps and doors; from scripts and MCP
 - Later: several agent sizes in one scene, areas that cost more to cross, platformer navigation
+
+**Released as `v0.16.0`**, together with M14 (PR #342); 0.15 is skipped, since a version is its milestone's number plus one.
 
 ## M16 — Platforms ⬜
 **Goal:** Linux and Android.
@@ -529,3 +533,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-26 — M14: glass and liquids (#335 / PR #336), the second PR of material extras.
 - 2026-12-26 — M14: fog and light shafts (#337 / PR #338).
 - 2026-12-26 — M14: colour grading and camera effects (#339 / PR #340).
+- 2026-12-26 — M14 and M15 done (0.16.0, #341 / PR #342); M17 Gameplay foundations is next.
