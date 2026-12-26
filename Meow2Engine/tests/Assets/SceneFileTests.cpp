@@ -174,6 +174,16 @@ TEST_F(SceneFileTest, RoundTripIsIdentical)
     EXPECT_FALSE(Scene::findEnvironment(scene)) << "not on an entity";
 }
 
+// #343 T6: only a file with prefab copies needs the newer layout, so older builds still read the others.
+TEST_F(SceneFileTest, ScenesWithoutCopiesStayVersion1)
+{
+    World original{m_ids, m_jobs, m_registry};
+    buildScene(original);
+    const std::string text = write(original);
+    EXPECT_NE(text.find("\nversion = 1\n"), std::string::npos) << text.substr(0, 200);
+    EXPECT_EQ(text.find("prefab"), std::string::npos);
+}
+
 TEST_F(SceneFileTest, EntitiesSortedAndOneBlockEach)
 {
     World world{m_ids, m_jobs, m_registry};
@@ -312,7 +322,7 @@ TEST_F(SceneFileTest, BadInputIsAnError)
         return readScene(text, *world.scene, *world.hierarchy, m_registry, "bad.m2scene");
     };
 
-    EXPECT_EQ(read("format = \"meow2.scene\"\nversion = 2\n").error().code, ErrorCode::Unsupported);
+    EXPECT_EQ(read("format = \"meow2.scene\"\nversion = 3\n").error().code, ErrorCode::Unsupported);
     EXPECT_EQ(read("format = \"meow2.scene\"\nversion = [").error().code, ErrorCode::ParseError);
     EXPECT_EQ(read("version = 1\n").error().code, ErrorCode::ParseError) << "not a scene";
     EXPECT_EQ(read("format = \"meow2.scene\"\nversion = 1\n[[entity]]\nid = \"nope\"\n").error().code,

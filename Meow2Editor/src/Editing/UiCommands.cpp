@@ -460,7 +460,7 @@ void SceneEditor::registerUiCommands()
                 }
             }
             m_deps.world.markChanged();
-            auto made = std::make_shared<std::vector<EntitySnapshot>>(snapshot(first));
+            auto made = std::make_shared<std::vector<Scene::EntityRecord>>(snapshot(first));
             const QString label = u"Create UI "_s + kind;
             return CommandOutcome{.result = QJsonObject{{u"id"_s, idText(scene.idOf(element))},
                                                         {u"canvas"_s, idText(scene.idOf(canvas))}},

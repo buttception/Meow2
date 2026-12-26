@@ -8,6 +8,14 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+- Prefabs: save an entity with everything under it as an asset (`.m2prefab`), place copies that may differ from it, and change the prefab once to have the others follow. Right-click an entity → Create prefab, and drag a prefab into the Hierarchy to place it; the Inspector shows what a copy changed, with Apply and Revert. Prefabs can hold other prefabs. Agents use `prefab.*`. (#344)
+- A prefab editor: double-click a prefab to open it on its own, edit it like a small scene, and go back to the scene, where its copies have followed. (#344)
+- Scripts spawn prefabs while the game runs: `scene.spawn(prefab, options)` in Lua, `Scene.Spawn` in C#, with their physics, sounds and scripts, and `scene.preload` to load one ahead of time. (#344)
+
+### Fixed
+- Entities a script destroys no longer leave an invisible collider behind, and what rested on them falls even if it was asleep. (#344)
+
 ## [0.16.0] — 2026-12-26
 
 M14 and M15, advanced rendering and game AI: lamps, soft and ray-traced shadows, bounced light, glass, fog and camera effects; animated characters that find their way and decide what to do. There is no 0.15: two milestones close together, and the version follows the later one.

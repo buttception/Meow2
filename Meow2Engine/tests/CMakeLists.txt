@@ -217,6 +217,7 @@ meow2_add_test_suite(
         Assets/GltfImporterTests.cpp
         Assets/ImageTests.cpp
         Assets/MaterialFileTests.cpp
+        Assets/PrefabTests.cpp
         Assets/SceneFileTests.cpp
         Assets/ShaderAssetTests.cpp
         Assets/ShaderMetaTests.cpp

@@ -431,12 +431,12 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - Linux (X11/Wayland) build + CI
 - Android (NDK, GameActivity, APK packaging)
 
-## M17 — Gameplay foundations ⬜
+## M17 — Gameplay foundations 🟨
 **Goal:** what a real 3D action game needs besides graphics, found by checking the owner's game design (a space combat roguelike, 2026-12-26) against the engine.
 **Depends on:** M14 (owner decision 2026-12-26: all graphics first), M10, M12, M15. Comes before M16, whose number stays because code and docs refer to it.
 
 - **Gameplay basics**, which most games need:
-  - Prefabs: an entity with its children saved as an asset, with overrides per copy; spawned from scripts, with pooling for what comes and goes often (missiles, effects)
+  - ✅ **PR 1 Prefabs** — #343 / PR #344: an entity with its children saved as an asset, with overrides per copy and prefabs inside prefabs; a prefab editor (owner request); spawned from scripts (no pools: measured, not needed)
   - Changing scenes from scripts, with values kept between them, and a loading screen
   - Save data: a script API that writes named saves to the player's folder, versioned and written whole
   - Input for scripts: mouse movement and capture, gamepads and rumble, and named actions ("Fire" = left button or right trigger) that players can rebind
@@ -534,3 +534,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-26 — M14: fog and light shafts (#337 / PR #338).
 - 2026-12-26 — M14: colour grading and camera effects (#339 / PR #340).
 - 2026-12-26 — M14 and M15 done (0.16.0, #341 / PR #342); M17 Gameplay foundations is next.
+- 2026-12-26 — M17 started: prefabs, with an editor of their own (owner request) and spawning from scripts (#343 / PR #344).

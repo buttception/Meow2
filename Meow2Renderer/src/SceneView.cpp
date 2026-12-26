@@ -45,6 +45,8 @@ std::filesystem::path findSampleFile(const std::filesystem::path& sampleRoot, co
 SceneView::SceneView(const SceneViewDeps& deps, std::string name)
     : m_deps(deps)
     , m_name(std::move(name))
+    , m_prefabs(std::make_unique<Assets::PrefabLibrary>(Assets::PrefabLibraryDeps{
+          .assets = deps.assets, .components = deps.components, .ids = deps.ids, .jobs = deps.jobs, .log = deps.log}))
     , m_world(std::make_unique<Scene::Scene>(deps.ids, Memory::globalTracker(), deps.jobs.threadCount()))
     , m_hierarchy(std::make_unique<Scene::TransformHierarchy>(*m_world, deps.jobs))
 {
@@ -106,7 +108,7 @@ Result<std::unique_ptr<SceneView>> SceneView::openScene(const SceneViewDeps& dep
     auto view = std::make_unique<SceneView>(deps, file.filename().string());
     const std::string path = *mount + "/" + file.filename().string();
     Result<Assets::SceneReadReport> read =
-        Assets::loadScene(deps.files, path, *view->m_world, *view->m_hierarchy, deps.components);
+        Assets::loadScene(deps.files, path, *view->m_world, *view->m_hierarchy, deps.components, view->m_prefabs.get());
     if (!read)
     {
         return Unexpected<Error>{read.error()};
@@ -311,7 +313,9 @@ Result<std::filesystem::path> SceneView::saveScene(const Scene::Environment& env
                     m_saveProblem.empty() ? std::string{"this scene can't be saved"} : m_saveProblem);
     }
     Scene::setEnvironment(*m_world, environment); // saved as the file's [settings.Environment]
-    if (Result<void> saved = Assets::saveScene(m_deps.files, m_saveVirtualPath, *m_world, m_deps.components); !saved)
+    if (Result<void> saved = Assets::saveScene(m_deps.files, m_saveVirtualPath, *m_world, m_deps.components,
+                                               {.componentVersions = {}, .prefabs = m_prefabs.get()});
+        !saved)
     {
         return Unexpected<Error>{saved.error()};
     }

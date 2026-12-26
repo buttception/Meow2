@@ -17,8 +17,10 @@
 #include <array>
 #include <format>
 #include <map>
+#include <span>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 
 namespace Meow2::Scripting
 {
@@ -153,6 +155,7 @@ struct ScriptScene::Impl
         context.animation = deps.animation;
         context.ai = deps.ai;
         context.navigation = deps.navigation;
+        context.prefabs = deps.prefabs;
     }
 
     /// @brief Logs a problem and adds it to a report.
@@ -378,7 +381,8 @@ struct ScriptScene::Impl
     }
 
     /// @brief Reports overrides of an entity that none of its loaded scripts has, or that aren't `name=value`.
-    void checkProperties(entt::entity entity, std::vector<std::string>& report)
+    /// @param first Where its instances may start in `instances`.
+    void checkProperties(entt::entity entity, std::size_t first, std::vector<std::string>& report)
     {
         const auto* script = deps.scene.registry().try_get<Script>(entity);
         if (script == nullptr)
@@ -387,7 +391,7 @@ struct ScriptScene::Impl
         }
         bool allLoaded = true;
         std::vector<const Instance*> own;
-        for (const Instance& instance : instances)
+        for (const Instance& instance : std::span<const Instance>{instances}.subspan(first))
         {
             if (instance.entity == entity)
             {
@@ -535,12 +539,115 @@ struct ScriptScene::Impl
         instance.handle = 0;
     }
 
+    /// @brief A script's record, read and loaded the first time it's needed (what goes wrong is reported then, once).
+    ScriptFile& require(AssetId id, std::vector<std::string>& report)
+    {
+        auto [found, added] = scripts.try_emplace(id);
+        ScriptFile& record = found->second;
+        if (!added)
+        {
+            return record;
+        }
+        record.path = id.uuid().toString();
+        Result<ScriptSource> source =
+            deps.sourceOf ? deps.sourceOf(id) : Result<ScriptSource>{fail(ErrorCode::Unsupported)};
+        if (!source)
+        {
+            record.readError = source.error().message;
+            this->report(report, std::format("Script {} can't be read: {}", record.path, record.readError));
+            return record;
+        }
+        record.path = std::move(source->path);
+        record.text = std::move(source->text);
+        record.image = std::move(source->image);
+        record.language = scriptLanguageOf(record.path);
+        if (!record.language)
+        {
+            this->report(report, std::format("{}: no scripting language runs this kind of file", record.path));
+        }
+        else if (Result<void> loaded = loadScript(id, record); !loaded)
+        {
+            this->report(report, loaded.error().message);
+        }
+        else
+        {
+            record.loaded = true;
+        }
+        return record;
+    }
+
+    /// @brief Makes the instances of entities' scripts, all of them before the first `onStart`.
+    /// @pre No script function is running: `instances` may move, and a script may be loaded.
+    void addInstances(std::span<const entt::entity> entities, std::vector<std::string>& report)
+    {
+        const std::size_t first = instances.size();
+        for (const entt::entity entity : entities)
+        {
+            for (const AssetId id : deps.scene.registry().get<Script>(entity).scripts)
+            {
+                if (id.isValid()) // not an empty slot in the list
+                {
+                    instances.push_back(Instance{.entity = entity, .script = id, .record = &require(id, report)});
+                }
+            }
+        }
+        indexed = false;
+        const std::size_t end = instances.size();
+        for (std::size_t i = first; i < end; ++i)
+        {
+            if (make(instances[i]))
+            {
+                applyProperties(instances[i], report);
+            }
+        }
+        for (const entt::entity entity : entities)
+        {
+            checkProperties(entity, first, report);
+        }
+        for (std::size_t i = first; i < end; ++i)
+        {
+            // An earlier onStart may have destroyed it; the next phase then drops it.
+            if (instances[i].handle == 0 || !deps.scene.contains(instances[i].entity))
+            {
+                continue;
+            }
+            if (Result<void> started = call(instances[i], ScriptPhase::Start); !started)
+            {
+                report.push_back(std::format("{} (in onStart)", started.error().message));
+            }
+        }
+    }
+
+    /// @brief Makes what add() and preload() asked for. What an onStart asks for waits for the next call, so a prefab
+    ///        that spawns itself fills the scene step by step instead of never coming back.
+    /// @pre No script function is running.
+    void flush()
+    {
+        if (waitingScripts.empty() && waitingEntities.empty())
+        {
+            return;
+        }
+        std::vector<std::string> ignored; // logged and kept for errors() already
+        for (const AssetId id : std::exchange(waitingScripts, {}))
+        {
+            static_cast<void>(require(id, ignored));
+        }
+        std::vector<entt::entity> entities = std::exchange(waitingEntities, {});
+        const Scene::Scene::Registry& registry = deps.scene.registry();
+        std::erase_if(entities, [&registry](entt::entity entity)
+                      { return !registry.valid(entity) || !registry.all_of<Script>(entity); });
+        context.delta = 0.0F;
+        context.seconds = seconds;
+        addInstances(entities, ignored);
+    }
+
     /// @brief One update phase for every running instance; instances of destroyed entities get `onDestroy` and go.
     void runPhase(ScriptPhase phase, float delta)
     {
+        flush();
         context.delta = delta;
         context.seconds = seconds;
-        // By index: scripts may create entities, but nothing adds instances while a phase runs.
+        // By index: scripts may create entities, but add() waits, so nothing adds instances while a phase runs.
         for (std::size_t i = 0; i < instances.size(); ++i)
         {
             Instance& instance = instances[i];
@@ -567,6 +674,7 @@ struct ScriptScene::Impl
         {
             indexed = false;
         }
+        flush();
     }
 
     ScriptSceneDeps deps;
@@ -580,6 +688,8 @@ struct ScriptScene::Impl
     double seconds = 0.0;                  ///< Played since build().
     std::vector<std::string> errors;       ///< The latest errors, oldest first (errors()).
     std::unordered_map<entt::entity, std::vector<std::size_t>> byEntityIndex; ///< instancesByEntity().
+    std::vector<entt::entity> waitingEntities;                                ///< From add(), until flush().
+    std::vector<AssetId> waitingScripts;                                      ///< From preload(), until flush().
     bool indexed = false; ///< Whether `byEntityIndex` matches `instances`.
 };
 
@@ -621,75 +731,20 @@ std::vector<std::string> ScriptScene::build()
     };
     std::ranges::sort(entities, [&](entt::entity a, entt::entity b) { return key(a) < key(b); });
 
-    for (const entt::entity entity : entities)
-    {
-        for (const AssetId id : registry.get<Script>(entity).scripts)
-        {
-            if (!id.isValid())
-            {
-                continue; // an empty slot in the list
-            }
-            auto [found, added] = impl.scripts.try_emplace(id);
-            ScriptFile& record = found->second;
-            if (added)
-            {
-                record.path = id.uuid().toString();
-                Result<ScriptSource> source =
-                    impl.deps.sourceOf ? impl.deps.sourceOf(id) : Result<ScriptSource>{fail(ErrorCode::Unsupported)};
-                if (!source)
-                {
-                    record.readError = source.error().message;
-                    impl.report(report, std::format("Script {} can't be read: {}", record.path, record.readError));
-                }
-                else
-                {
-                    record.path = std::move(source->path);
-                    record.text = std::move(source->text);
-                    record.image = std::move(source->image);
-                    record.language = scriptLanguageOf(record.path);
-                    if (!record.language)
-                    {
-                        impl.report(report,
-                                    std::format("{}: no scripting language runs this kind of file", record.path));
-                    }
-                    else if (Result<void> loaded = impl.loadScript(id, record); !loaded)
-                    {
-                        impl.report(report, loaded.error().message);
-                    }
-                    else
-                    {
-                        record.loaded = true;
-                    }
-                }
-            }
-            impl.instances.push_back(Instance{.entity = entity, .script = id, .record = &record});
-        }
-    }
-    impl.indexed = false;
-    for (Instance& instance : impl.instances)
-    {
-        if (impl.make(instance))
-        {
-            impl.applyProperties(instance, report);
-        }
-    }
-    for (const entt::entity entity : entities)
-    {
-        impl.checkProperties(entity, report);
-    }
     impl.context.delta = 0.0F;
     impl.context.seconds = 0.0;
-    for (Instance& instance : impl.instances)
-    {
-        if (instance.handle != 0)
-        {
-            if (Result<void> started = impl.call(instance, ScriptPhase::Start); !started)
-            {
-                report.push_back(std::format("{} (in onStart)", started.error().message));
-            }
-        }
-    }
+    impl.addInstances(entities, report);
     return report;
+}
+
+void ScriptScene::add(std::span<const entt::entity> entities)
+{
+    m_impl->waitingEntities.insert(m_impl->waitingEntities.end(), entities.begin(), entities.end());
+}
+
+void ScriptScene::preload(std::span<const AssetId> scripts)
+{
+    m_impl->waitingScripts.insert(m_impl->waitingScripts.end(), scripts.begin(), scripts.end());
 }
 
 void ScriptScene::fixedUpdate(float seconds)
@@ -756,6 +811,7 @@ void ScriptScene::dispatchAnimationEvents(std::span<const Animation::AnimationEv
 void ScriptScene::dispatchPhysicsEvents()
 {
     Impl& impl = *m_impl;
+    impl.flush(); // what a behaviour tree spawned hears of its first touch
     const ScriptPhysics& physics = impl.deps.physics;
     if (impl.instances.empty() || (physics.world == nullptr && physics.world2D == nullptr))
     {
@@ -986,6 +1042,8 @@ void ScriptScene::shutdown()
         impl.release(instance);
     }
     impl.instances.clear();
+    impl.waitingEntities.clear();
+    impl.waitingScripts.clear();
     impl.indexed = false;
 }
 

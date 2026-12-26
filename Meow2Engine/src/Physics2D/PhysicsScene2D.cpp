@@ -107,6 +107,31 @@ void registerPhysics2DComponents(Scene::ComponentRegistry& registry)
 
 namespace
 {
+/// @brief The entities with a component: all of them, or those among `only`. Transient ones are left out: they have no
+///        ID to order them by.
+template <class Component>
+std::vector<entt::entity> entitiesWith(const Scene::Scene::Registry& registry,
+                                       const std::unordered_set<entt::entity>* only)
+{
+    std::vector<entt::entity> found;
+    const auto take = [&](entt::entity entity)
+    {
+        if (registry.all_of<Component, Scene::IdComponent>(entity))
+        {
+            found.push_back(entity);
+        }
+    };
+    if (only != nullptr)
+    {
+        std::ranges::for_each(*only, take); // a few entities: not worth looking through the whole scene for
+    }
+    else
+    {
+        std::ranges::for_each(registry.view<Component>(), take);
+    }
+    return found;
+}
+
 /// @brief An entity's place in the plane, from its world matrix. Plain data.
 struct Pose
 {
@@ -362,9 +387,9 @@ void PhysicsScene2D::clear()
         m_deps.world.destroyCharacter(character.id);
     }
     m_characters.clear();
-    for (const JointId joint : m_joints)
+    for (const MadeJoint& joint : m_joints)
     {
-        m_deps.world.destroyJoint(joint); // before the bodies; ignored if one already went
+        m_deps.world.destroyJoint(joint.id); // before the bodies; ignored if one already went
     }
     m_joints.clear();
     for (const Body& body : m_bodies)
@@ -372,12 +397,65 @@ void PhysicsScene2D::clear()
         static_cast<void>(m_deps.world.destroyBody(body.id));
     }
     m_bodies.clear();
+    m_bodyOf.clear();
+}
+
+void PhysicsScene2D::forgetDestroyed()
+{
+    const auto& registry = m_deps.scene.registry();
+    const auto gone = [&registry](const auto& made)
+    {
+        return !registry.valid(made.entity);
+    };
+    std::erase_if(m_characters,
+                  [&](const Character& character)
+                  {
+                      if (!gone(character))
+                      {
+                          return false;
+                      }
+                      m_deps.world.destroyCharacter(character.id);
+                      return true;
+                  });
+    std::erase_if(m_joints,
+                  [&](const MadeJoint& joint)
+                  {
+                      if (!gone(joint))
+                      {
+                          return false;
+                      }
+                      m_deps.world.destroyJoint(joint.id); // ignored if one of its bodies took it along
+                      return true;
+                  });
+    // The rest keep their order: the world's results depend on it.
+    std::erase_if(m_bodies,
+                  [&](const Body& body)
+                  {
+                      if (!gone(body))
+                      {
+                          return false;
+                      }
+                      static_cast<void>(m_deps.world.destroyBody(body.id));
+                      m_bodyOf.erase(body.entity);
+                      return true;
+                  });
 }
 
 std::vector<std::string> PhysicsScene2D::build()
 {
     clear();
     m_deps.transforms.update(); // world transforms as they are now
+    return make(nullptr);
+}
+
+std::vector<std::string> PhysicsScene2D::add(std::span<const entt::entity> entities)
+{
+    const std::unordered_set<entt::entity> added{entities.begin(), entities.end()};
+    return make(&added);
+}
+
+std::vector<std::string> PhysicsScene2D::make(const std::unordered_set<entt::entity>* entities)
+{
     Scene::Scene& scene = m_deps.scene;
     const auto& registry = scene.registry();
     std::vector<std::string> warnings;
@@ -390,7 +468,7 @@ std::vector<std::string> PhysicsScene2D::build()
     // Which Collider2Ds make each RigidBody2D's body, and which stand alone: sorted by EntityId, so bodies are made in
     // the same order on every run (the world's results depend on it).
     std::vector<std::pair<Uuid, entt::entity>> colliders;
-    for (const entt::entity entity : registry.view<Collider2D>())
+    for (const entt::entity entity : entitiesWith<Collider2D>(registry, entities))
     {
         colliders.emplace_back(scene.idOf(entity).uuid(), entity);
     }
@@ -401,6 +479,14 @@ std::vector<std::string> PhysicsScene2D::build()
     {
         if (const std::optional<entt::entity> owner = bodyOwner(scene, entity))
         {
+            if (entities != nullptr && !entities->contains(*owner))
+            {
+                warnings.push_back(
+                    std::format("{}: its Collider2D can't join the RigidBody2D above it, which has its body "
+                                "already; skipped",
+                                nameOf(entity)));
+                continue;
+            }
             auto& [ownerEntity, parts] = bodies[scene.idOf(*owner).uuid()];
             ownerEntity = *owner;
             parts.push_back(entity);
@@ -410,7 +496,7 @@ std::vector<std::string> PhysicsScene2D::build()
             statics.push_back(entity);
         }
     }
-    for (const entt::entity entity : registry.view<RigidBody2D>())
+    for (const entt::entity entity : entitiesWith<RigidBody2D>(registry, entities))
     {
         if (!bodies.contains(scene.idOf(entity).uuid()))
         {
@@ -454,6 +540,7 @@ std::vector<std::string> PhysicsScene2D::build()
             return;
         }
         m_bodies.push_back(Body{.entity = entity, .id = *made, .motion = motion});
+        m_bodyOf.try_emplace(entity, *made);
     };
     const auto surfaceDesc = [](const Collider2D& surface, const Pose& pose, ShapeDesc shape)
     {
@@ -577,8 +664,8 @@ std::vector<std::string> PhysicsScene2D::build()
         desc.continuous = rigidBody.continuous;
         addBody(entity, std::move(desc));
     }
-    buildJoints(warnings); // after the bodies they hold
-    buildCharacters(warnings);
+    buildJoints(entities, warnings); // after the bodies they hold
+    buildCharacters(entities, warnings);
     for (const std::string& warning : warnings)
     {
         MEOW2_LOG_WARN(m_deps.log, "Physics 2D: {}", warning);
@@ -590,6 +677,7 @@ void PhysicsScene2D::step(float seconds)
 {
     Scene::Scene& scene = m_deps.scene;
     auto& registry = scene.registry();
+    forgetDestroyed();
     m_deps.transforms.update();
     // Kinematic bodies go where their entities are now, over this step (so they push what's in the way).
     for (const Body& body : m_bodies)
@@ -653,8 +741,8 @@ void PhysicsScene2D::writeBack(entt::entity entity, Math::Vec2 position, float a
 
 std::optional<BodyId> PhysicsScene2D::bodyOf(entt::entity entity) const
 {
-    const auto found = std::ranges::find(m_bodies, entity, &Body::entity);
-    return found != m_bodies.end() ? std::optional<BodyId>{found->id} : std::nullopt;
+    const auto found = m_bodyOf.find(entity);
+    return found != m_bodyOf.end() ? std::optional<BodyId>{found->second} : std::nullopt;
 }
 
 namespace
@@ -667,7 +755,7 @@ Math::Vec2 worldPoint(const Pose& pose, float x, float y)
 }
 } // namespace
 
-void PhysicsScene2D::buildJoints(std::vector<std::string>& warnings)
+void PhysicsScene2D::buildJoints(const std::unordered_set<entt::entity>* entities, std::vector<std::string>& warnings)
 {
     const Scene::Scene& scene = m_deps.scene;
     const auto& registry = scene.registry();
@@ -688,7 +776,7 @@ void PhysicsScene2D::buildJoints(std::vector<std::string>& warnings)
     };
     // In EntityId order, like the bodies, so every run makes the same joints in the same order.
     std::vector<std::pair<Uuid, entt::entity>> sorted;
-    for (const entt::entity entity : registry.view<Joint2D>())
+    for (const entt::entity entity : entitiesWith<Joint2D>(registry, entities))
     {
         sorted.emplace_back(scene.idOf(entity).uuid(), entity);
     }
@@ -758,16 +846,17 @@ void PhysicsScene2D::buildJoints(std::vector<std::string>& warnings)
             warnings.push_back(std::format("{}: no joint: {}", nameOf(entity), made.error().message));
             continue;
         }
-        m_joints.push_back(*made);
+        m_joints.push_back(MadeJoint{.entity = entity, .id = *made});
     }
 }
 
-void PhysicsScene2D::buildCharacters(std::vector<std::string>& warnings)
+void PhysicsScene2D::buildCharacters(const std::unordered_set<entt::entity>* entities,
+                                     std::vector<std::string>& warnings)
 {
     const Scene::Scene& scene = m_deps.scene;
     const auto& registry = scene.registry();
     std::vector<std::pair<Uuid, entt::entity>> sorted;
-    for (const entt::entity entity : registry.view<CharacterController2D>())
+    for (const entt::entity entity : entitiesWith<CharacterController2D>(registry, entities))
     {
         sorted.emplace_back(scene.idOf(entity).uuid(), entity);
     }

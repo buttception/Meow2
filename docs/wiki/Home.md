@@ -66,6 +66,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Scene (entities and components on EnTT, command buffers) | [Scene](Scene.md) | ✅ M2 |
 | Shaders (HLSL through DXC) | [Shaders](Shaders.md) | ✅ M4 |
 | Assets (stable IDs, `.meta` sidecars, loading) | [Assets](Assets.md) | ✅ M4 |
+| Prefabs (`.m2prefab`: copies that follow, overrides, the prefab editor, spawning from scripts) | [Prefabs](Prefabs.md) | ✅ M17 |
 | Scene files (`.m2scene`: merging, versions, migrations, unknown components kept), component field descriptors | [SceneFiles](SceneFiles.md) | ✅ M7 |
 | glTF import (`.gltf`/`.glb`, images, sample fetch) | [Gltf](Gltf.md) | ✅ M6 |
 | Materials and textures (`.m2material` files and instances, texture import settings, slot overrides, the material editor and texture viewer) | [Materials](Materials.md) | ✅ M14 (pulled forward) |

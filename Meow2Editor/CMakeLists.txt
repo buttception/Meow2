@@ -70,6 +70,8 @@ add_library(Meow2EditorCore STATIC
     src/Editing/NavigationLines.h
     src/Editing/PlayMode.cpp
     src/Editing/PlayMode.h
+    src/Editing/PrefabCommands.cpp
+    src/Editing/PrefabCommands.h
     src/Editing/RectTool.cpp
     src/Editing/RectTool.h
     src/Editing/SceneEditor.cpp

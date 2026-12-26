@@ -12,7 +12,10 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Meow2::Physics2D
@@ -69,7 +72,9 @@ struct PhysicsScene2DDeps
 ///   world's, they walk at their move speed times setCharacterInput()'s, fall with the world's gravity (stopping on
 ///   the ground, riding along with what they stand on), jump at their jump speed, and write their feet's position
 ///   back (the angle kept).
-/// - It builds once: the editor builds on Play and throws everything away on Stop.
+/// - Entities made after build() join with add(); those destroyed lose their bodies, joints and characters in the next
+///   step. Other changes to the components wait for the next build: the editor builds on Play and throws everything
+///   away on Stop.
 /// @par Thread safety
 /// Not thread-safe: the thread that owns the scene (the main thread, in fixedUpdate).
 /// @par Lifetime
@@ -91,6 +96,14 @@ public:
     ///        and a character for every CharacterController2D (destroying any made before).
     /// @return What was skipped and why, one line each; empty when everything was built.
     std::vector<std::string> build();
+
+    /// @brief Creates the bodies, joints and characters of entities made after build(), where they are now. The others
+    ///        aren't touched.
+    /// @param entities New entities, whole trees with their world transforms in place
+    ///                 (TransformHierarchy::placeNew()): a Collider2D under a RigidBody2D that isn't among them is
+    ///                 skipped.
+    /// @return What was skipped and why, one line each, as build() does.
+    std::vector<std::string> add(std::span<const entt::entity> entities);
 
     /// @brief One fixed step (see the class description).
     /// @param seconds The step, > 0.
@@ -153,6 +166,13 @@ private:
         MotionType motion = MotionType::Static;
     };
 
+    /// @brief One joint and the entity whose component made it. Plain data.
+    struct MadeJoint
+    {
+        entt::entity entity = entt::null; ///< The Joint2D's entity.
+        JointId id{};                     ///< In the world.
+    };
+
     /// @brief One character and the entity it moves. Plain data.
     struct Character
     {
@@ -167,10 +187,14 @@ private:
 
     /// @brief Destroys every character, joint and body.
     void clear();
+    /// @brief Destroys the bodies, joints and characters whose entities are gone.
+    void forgetDestroyed();
+    /// @brief Makes what `entities` need, or every entity of the scene when it's null.
+    std::vector<std::string> make(const std::unordered_set<entt::entity>* entities);
     /// @brief Builds the Joint2D components (after the bodies), adding what couldn't be built to `warnings`.
-    void buildJoints(std::vector<std::string>& warnings);
+    void buildJoints(const std::unordered_set<entt::entity>* entities, std::vector<std::string>& warnings);
     /// @brief Builds the CharacterController2D components, adding what couldn't be built to `warnings`.
-    void buildCharacters(std::vector<std::string>& warnings);
+    void buildCharacters(const std::unordered_set<entt::entity>* entities, std::vector<std::string>& warnings);
     /// @brief Moves the characters for one step.
     void stepCharacters(float seconds);
 
@@ -179,7 +203,8 @@ private:
 
     PhysicsScene2DDeps m_deps;
     std::vector<Body> m_bodies;
-    std::vector<JointId> m_joints;       ///< Made by build().
-    std::vector<Character> m_characters; ///< Made by build().
+    std::unordered_map<entt::entity, BodyId> m_bodyOf; ///< The first body of each entity in `m_bodies`.
+    std::vector<MadeJoint> m_joints;
+    std::vector<Character> m_characters;
 };
 } // namespace Meow2::Physics2D

@@ -225,6 +225,15 @@ public:
     /// @return True if it opened.
     bool openScene(const QString& path);
 
+    /// @brief Opens a prefab on its own (`prefab.open`), asking about unsaved changes first.
+    /// @param path The `.m2prefab`, relative to the project folder.
+    /// @return False if the user cancelled or it failed.
+    bool openPrefab(const QString& path);
+
+    /// @brief Leaves the prefab that's open (`prefab.close`), asking about unsaved changes first.
+    /// @return False if the user cancelled or it failed.
+    bool closePrefab();
+
     /// @brief Saves the scene (File → Save): to its file, or to one picked in a dialog when it's untitled.
     /// @return True if it was saved.
     bool saveScene();
@@ -287,6 +296,8 @@ private:
 
     /// @brief What a double-click in the Assets dock does with a file: opens a scene, imports a model.
     void activateAsset(const QString& nativePath);
+    /// @brief The Hierarchy's right-click menu: rename, duplicate, delete, and what prefabs offer.
+    void showEntityMenu(const QString& id, bool inPrefab, const QPoint& at);
     /// @brief The Assets dock's right-click menu: create a material, an instance of the one clicked, open.
     void showAssetMenu(const QString& nativePath, const QPoint& at);
 
@@ -350,6 +361,7 @@ private:
     EditorSettings& m_settings;
     std::unique_ptr<ViewportController> m_viewports;     ///< After the widgets it drives.
     std::unique_ptr<PlayMode> m_playMode;                ///< Play and Stop; goes before the viewports.
+    QAction* m_closePrefabAction = nullptr;              ///< Back to the scene; shown while a prefab is open.
     QAction* m_playAction = nullptr;                     ///< Play / Stop (Ctrl+P), checked while playing.
     QAction* m_pauseAction = nullptr;                    ///< Pause (Ctrl+Shift+P), checked while paused.
     QAction* m_sceneAction = nullptr;                    ///< Checked while the Scene dock is shown.

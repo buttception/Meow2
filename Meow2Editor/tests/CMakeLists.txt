@@ -23,6 +23,7 @@ meow2_add_test_suite(
         McpTests.cpp
         NavigationCommandsTests.cpp
         PlayModeTests.cpp
+        PrefabCommandsTests.cpp
         QtInputSourceTests.cpp
         QtTestApplication.h
         RectToolTests.cpp

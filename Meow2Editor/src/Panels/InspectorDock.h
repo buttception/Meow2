@@ -113,6 +113,12 @@ private:
     /// @brief Replaces the editors of the fields that changed, leaving the others, the focus and the scrolling alone.
     /// @return False if more than values changed (components came or went, the name): build() is needed.
     [[nodiscard]] bool updateFields();
+    /// @brief The bar of an entity that's part of a prefab's copy: the prefab's name, Open, Apply and Revert.
+    /// @param id The entity's ID.
+    void addPrefabBar(const QString& id);
+    /// @brief Shows which fields and components of a copy differ from its prefab: bold names, with Revert in their
+    ///        right-click menu.
+    void showPrefabDifferences();
     /// @brief What a field's editor shows besides its value: the names a drop-down offers, a script's properties.
     /// @param component   The component's name.
     /// @param description The field, as `component.list` describes it.
@@ -156,10 +162,11 @@ private:
     /// @brief Euler angles (degrees) the user typed, by "<entity> <component>.<field>", kept while they still give
     ///        the stored rotation.
     std::map<QString, Math::Vec3> m_typedAngles;
-    std::vector<FieldRow> m_rows; ///< The fields shown.
-    QJsonObject m_outline;        ///< What the shown entity has besides field values (outlineOf()).
-    QSet<QString> m_edited;       ///< Fields ("<component>.<field>") edited here since the last refresh: shown again
-                                  ///< even if the value is the old one, as a refused or rounded entry would stay.
-    QSet<QString> m_folded;       ///< Component types folded shut, kept across rebuilds.
+    std::vector<FieldRow> m_rows;        ///< The fields shown.
+    std::map<QString, QLabel*> m_titles; ///< The component cards' titles, by component.
+    QJsonObject m_outline;               ///< What the shown entity has besides field values (outlineOf()).
+    QSet<QString> m_edited; ///< Fields ("<component>.<field>") edited here since the last refresh: shown again
+                            ///< even if the value is the old one, as a refused or rounded entry would stay.
+    QSet<QString> m_folded; ///< Component types folded shut, kept across rebuilds.
 };
 } // namespace Meow2::Editor

@@ -226,6 +226,23 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     m_assetsDock->setProject(QString::fromStdString(m_document.projectFolder().string()));
     m_assetsDock->onActivate([this](const QString& path) { activateAsset(path); });
     m_assetsDock->onMenu([this](const QString& path, const QPoint& at) { showAssetMenu(path, at); });
+    m_hierarchyDock->onMenu([this](const QString& id, bool inPrefab, const QPoint& at)
+                            { showEntityMenu(id, inPrefab, at); });
+    m_hierarchyDock->onFilesDropped(
+        [this](const QStringList& files, const QString& parent)
+        {
+            for (const QString& file : files)
+            {
+                if (const QString path = m_document.projectPath(file.toStdWString()); !path.isEmpty())
+                {
+                    tryRun(u"prefab.place"_s, {{u"prefab"_s, path}, {u"parent"_s, parent}});
+                }
+                else
+                {
+                    MEOW2_LOG_WARN(m_log, "{} is outside the project folder", file.toStdString());
+                }
+            }
+        });
     m_assetCommands = deps.assets;
     // How the window asks; tests replace both (setUnsavedPrompt(), setSaveAsPrompt()).
     m_askUnsaved = [this]
@@ -604,7 +621,9 @@ void EditorMainWindow::refreshActions()
     m_renderGraphAction->setChecked(m_renderGraphDock->isVisible());
     // The title names the scene's file, with a * while it has unsaved changes.
     const QString name = m_document.scenePath().isEmpty() ? u"Untitled"_s : m_document.scenePath();
-    const QString title = name + (m_document.hasUnsavedChanges() ? u"*"_s : QString{}) + u" — Meow2Editor"_s;
+    const QString title = (m_document.editingPrefab() ? u"Prefab: "_s : QString{}) + name +
+                          (m_document.hasUnsavedChanges() ? u"*"_s : QString{}) + u" — Meow2Editor"_s;
+    m_closePrefabAction->setVisible(m_document.editingPrefab());
     if (windowTitle() != title)
     {
         setWindowTitle(title);
@@ -741,6 +760,9 @@ void EditorMainWindow::createMenusAndToolbar(NavigationCommands* navigation)
                     tryRun(u"scene.saveAs"_s, {{u"path"_s, path}});
                 }
             });
+    m_closePrefabAction = new QAction(u"← Back to the scene"_s, this);
+    m_closePrefabAction->setToolTip(u"Close the prefab and go back to what was open before"_s);
+    connect(m_closePrefabAction, &QAction::triggered, this, [this] { closePrefab(); });
     auto* newProject = new QAction(u"New project…"_s, this);
     connect(newProject, &QAction::triggered, this,
             [this]
@@ -1101,6 +1123,7 @@ void EditorMainWindow::createMenusAndToolbar(NavigationCommands* navigation)
     toolbar->addAction(m_view2DAction);
     toolbar->addAction(m_uiViewAction);
     toolbar->addSeparator();
+    toolbar->addAction(m_closePrefabAction);
     toolbar->addAction(m_playAction);
     toolbar->addAction(m_pauseAction);
     toolbar->addSeparator();
@@ -1326,6 +1349,16 @@ bool EditorMainWindow::openScene(const QString& path)
     return !path.isEmpty() && resolveUnsaved() && tryRun(u"scene.open"_s, {{u"path"_s, path}, {u"discard"_s, true}});
 }
 
+bool EditorMainWindow::openPrefab(const QString& path)
+{
+    return resolveUnsaved() && tryRun(u"prefab.open"_s, {{u"path"_s, path}, {u"discard"_s, true}});
+}
+
+bool EditorMainWindow::closePrefab()
+{
+    return resolveUnsaved() && tryRun(u"prefab.close"_s, {{u"discard"_s, true}});
+}
+
 bool EditorMainWindow::saveScene()
 {
     if (!m_document.scenePath().isEmpty())
@@ -1346,6 +1379,10 @@ void EditorMainWindow::activateAsset(const QString& nativePath)
     if (path.endsWith(u".m2scene"_s, Qt::CaseInsensitive))
     {
         openScene(path);
+    }
+    else if (path.endsWith(u".m2prefab"_s, Qt::CaseInsensitive))
+    {
+        openPrefab(path);
     }
     else if (path.endsWith(u".gltf"_s, Qt::CaseInsensitive) || path.endsWith(u".glb"_s, Qt::CaseInsensitive))
     {
@@ -1461,6 +1498,68 @@ QDockWidget* EditorMainWindow::openAssetEditor(const QString& path)
     return editor;
 }
 
+void EditorMainWindow::showEntityMenu(const QString& id, bool inPrefab, const QPoint& at)
+{
+    QMenu menu(this);
+    const auto add = [&](const QString& text, const QString& command, const QJsonObject& parameters)
+    {
+        connect(menu.addAction(text), &QAction::triggered, this,
+                [this, command, parameters] { tryRun(command, parameters); });
+    };
+    const QJsonObject entity{{u"id"_s, id}};
+    add(u"Create child"_s, u"entity.create"_s, {{u"name"_s, u"Entity"_s}, {u"parent"_s, id}});
+    add(u"Duplicate"_s, u"entity.duplicate"_s, entity);
+    add(u"Delete"_s, u"entity.delete"_s, entity);
+    menu.addSeparator();
+    if (inPrefab)
+    {
+        const Result<QJsonValue> info = m_commands.execute(u"prefab.info", entity);
+        const QString path = info ? info->toObject().value(u"path").toString() : QString{};
+        if (!path.isEmpty())
+        {
+            connect(menu.addAction(u"Open prefab"_s), &QAction::triggered, this, [this, path] { openPrefab(path); });
+            add(u"Apply changes to prefab"_s, u"prefab.apply"_s, entity);
+            // The whole copy, whichever of its entities was clicked.
+            add(u"Revert to prefab"_s, u"prefab.revert"_s, {{u"id"_s, info->toObject().value(u"root")}});
+            add(u"Unpack prefab"_s, u"prefab.unpack"_s, entity);
+        }
+    }
+    else
+    {
+        connect(menu.addAction(u"Create prefab"_s), &QAction::triggered, this,
+                [this, id]
+                {
+                    // Named after the entity, in Assets/Prefabs; characters file names can't have become underscores.
+                    const Result<QJsonValue> read = m_commands.execute(u"entity.get", {{u"id"_s, id}});
+                    QString name = read ? read->toObject().value(u"name").toString().trimmed() : QString{};
+                    for (QChar& character : name)
+                    {
+                        if (u"<>:\"/\\|?*"_s.contains(character) || character < u' ')
+                        {
+                            character = u'_';
+                        }
+                    }
+                    if (name.isEmpty())
+                    {
+                        name = u"Prefab"_s;
+                    }
+                    QString path;
+                    for (int n = 1; path.isEmpty(); ++n)
+                    {
+                        const QString candidate =
+                            u"Assets/Prefabs/%1%2.m2prefab"_s.arg(name, n == 1 ? QString{} : QString::number(n));
+                        if (!QFileInfo::exists(QString::fromStdWString(
+                                (m_document.projectFolder() / candidate.toStdWString()).wstring())))
+                        {
+                            path = candidate;
+                        }
+                    }
+                    tryRun(u"prefab.create"_s, {{u"id"_s, id}, {u"path"_s, path}});
+                });
+    }
+    menu.exec(at);
+}
+
 void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at)
 {
     const QString path = m_document.projectPath(nativePath.toStdWString());
@@ -1494,6 +1593,11 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
     {
         createInstance = menu.addAction(u"Create material instance"_s);
     }
+    QAction* place = nullptr;
+    if (path.endsWith(u".m2prefab"_s, Qt::CaseInsensitive))
+    {
+        place = menu.addAction(u"Place in the scene"_s);
+    }
     QAction* open = nullptr;
     if (!info.isDir() && !path.isEmpty())
     {
@@ -1502,6 +1606,11 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
     QAction* chosen = menu.exec(at);
     if (chosen == nullptr)
     {
+        return;
+    }
+    if (chosen == place)
+    {
+        tryRun(u"prefab.place"_s, {{u"prefab"_s, path}});
         return;
     }
     if (chosen == open)

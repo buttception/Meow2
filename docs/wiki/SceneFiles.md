@@ -44,6 +44,7 @@ mesh = "019a7c2e-41cf-8000-8141-77e0b2a4c3d9"
 - **`[components]`** lists each component used in the file once, with its version (scene settings too).
 - **`[settings.<Setting>]`**: the scene's settings, one table each (today `Environment`: the sun and the exposure). See [Scene settings](#scene-settings).
 - **`[[entity]]`** blocks, one per saved entity: its `id` (an `EntityId`, [Ids](Ids.md)), its `name`, then a table per component, `[entity.<Component>]`, with its fields.
+- **Copies of [prefabs](Prefabs.md#the-file)** are a block with `prefab` and only what differs from it; a file that has any is `version = 2`.
 - **References** are IDs as text: a mesh is its mesh `AssetId`, a parent is the parent's `EntityId`. `""` means none.
 - **Transient entities** (no `EntityId`: runtime helpers) aren't saved; a reference to one is saved as `""`.
 
