@@ -568,8 +568,8 @@ struct ScreenSpaceConstants
     uint picture;        ///< The last frame's lit picture, before exposure.
     uint pictureLevels;  ///< Its levels.
     uint linearSampler;  ///< Linear, clamped.
-    uint padding0;       ///< Unused.
-    uint padding1;       ///< Unused.
+    uint tracedReflections; ///< What the mirror rays found, times how sure that is, before the blur, with mips.
+    uint reflectionWidths;  ///< x: 1 / how far to blur it, in pixels; y: 1 where a surface reflects; with mips.
 };
 
 /// Ray-traced shadows (shaders/RayShadows.hlsl): the sun in slot 0, then the local lights that matter most on screen.

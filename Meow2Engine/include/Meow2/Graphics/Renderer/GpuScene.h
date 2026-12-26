@@ -1014,6 +1014,8 @@ private:
         TrackedTexture roughOcclusion{}; ///< At half size, before smoothing.
         TrackedTexture occlusion{};      ///< What lighting reads.
         TrackedTexture depthPyramid{};   ///< The nearest depths.
+        TrackedTexture traced{};         ///< What the mirror rays found, before the blur, with mips.
+        TrackedTexture widths{};         ///< 1 / how far to blur it, with mips.
         TrackedTexture reflections{};    ///< What lighting reads.
         TrackedTexture picture{};        ///< The last frame's lit picture, before exposure, with mips.
         std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> constants{}; ///< ScreenSpaceConstants.
@@ -1655,8 +1657,10 @@ private:
     {
         PipelineId occlusion;              ///< csOcclusion.
         PipelineId smoothOcclusion;        ///< csSmoothOcclusion.
-        std::optional<PipelineId> nearest; ///< csNearestDepth; this and the next two with storage reads only.
+        std::optional<PipelineId> nearest; ///< csNearestDepth; this and the next four with storage reads only.
         std::optional<PipelineId> reflect; ///< csReflect.
+        std::optional<PipelineId> shrink;  ///< csShrinkReflections.
+        std::optional<PipelineId> blur;    ///< csBlurReflections.
         std::optional<PipelineId> keep;    ///< csKeepPicture.
     };
     std::optional<ScreenSpacePipelines> m_screenSpacePipelines; ///< Only with GpuSceneDesc::screenSpaceShader.

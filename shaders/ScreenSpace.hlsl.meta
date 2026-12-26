@@ -17,5 +17,13 @@ name = "csReflect"
 stage = "compute"
 
 [[entry]]
+name = "csShrinkReflections"
+stage = "compute"
+
+[[entry]]
+name = "csBlurReflections"
+stage = "compute"
+
+[[entry]]
 name = "csKeepPicture"
 stage = "compute"

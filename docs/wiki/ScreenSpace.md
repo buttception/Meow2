@@ -63,12 +63,13 @@ A mirror ray is followed over the depth buffer until it goes behind something. W
 | Pass | What it does |
 |---|---|
 | **Nearest depth** | a pyramid of the depth, each level half as large, holding the depth nearest to the camera |
-| **Reflections** | one ray per polished pixel; writes the light it found and how sure it is |
+| **Reflections** | one ray per polished pixel; writes the light it found, how sure it is, and how far to blur it, then smaller levels of all that |
+| **Blur reflections** | blurs what the rays found, as far as each surface's roughness spreads it |
 | **Keep picture** | after the sky, before blended surfaces: copies the lit picture for the next frame, without its exposure, with ever blurrier smaller levels |
 
 - **Skipping empty space.** While the ray is in front of the nearest depth of a 32 × 32 block, it can't hit anything in it, so it crosses the block in one step. Near a surface it goes down to single pixels. Most rays need a few dozen steps for the whole screen.
 - **Where the hit was before.** The camera or the object may have moved since the last frame. The G-buffer's motion vectors say from where, so reflections don't trail behind.
-- **Rough surfaces** blur what they reflect, more with distance. The ray stays a single one, and a blurrier level of the kept picture is read. The usual alternative is several random rays and a denoiser: closer to the truth, but noisy, slower, and it needs a history of its own. Ours has no noise and works without temporal anti-aliasing.
+- **Rough surfaces** blur what they reflect, more with distance, so what touches the floor is sharp there and its far end is soft. The ray stays a single one, and the **finished reflection** is blurred, so outlines soften together with what's inside them. Each pixel gathers 32 samples from a disc as wide as its own blur; a sample counts only within its own width too (but at least a quarter of the disc, or too few samples would be left and show as streaks), so a far, blurry reflection hardly smears over a near, sharp one. Samples on another surface, or where the surface has turned, don't count. On bumpy and curved surfaces few would be left, so there the ray reads a blurrier level of the kept picture instead. The usual alternative is several random rays and a denoiser: closer to the truth, but noisy, slower, and it needs a history of its own. Ours has no noise and works without temporal anti-aliasing.
 - **How thick is it?** The depth buffer knows only fronts. A ray that passes more than 30 cm behind one is taken to go on behind the object rather than to hit it.
 - **When nothing is found**, or it isn't certain (the edge of the picture, the back of something, a surface near the roughness limit), the reflection blends into what it was without the setting: the sky, or the [bounced light](BouncedLight.md).
 - **Clear coats** ([coatings](Rendering.md#coatings-clear-coat-sheen-and-reflection-strength)) are what mirrors on car paint, not the paint. The G-buffer's unused alpha channels hold the coat's normal and roughness, so the ray is the coat's, and the Coated pass reads the result. The layer under it keeps the sky.
@@ -95,6 +96,8 @@ GPU time on an RTX 4080 at 3840 × 2160 (Vulkan, RelWithDebInfo), as the [perfor
 | Reflections | 1.1 ms | 2.0 ms |
 | Keep picture | 0.5 ms | not among the largest shown |
 
+Those were measured before the blur of the finished reflection was added. With the shiny floor filling most of the picture, a costly case, one reading while the GPU was nearly free gave 2.3 ms for Reflections (now with its smaller levels) and 2.9 ms for **Blur reflections**, beside 0.9 ms for ambient occlusion. Mirrors and matte surfaces skip the blur.
+
 The whole frame of the first went from 9.8 to 11.5 ms. In Sponza, where much is close to the camera, ambient occlusion took 1.7 ms and smoothing 1.0 ms, and with both effects the frame went from 14.8 to about 18 ms. At 1080p there are a quarter of the pixels, so expect roughly a quarter of the time. Reflections cost only where surfaces are polished enough; a lower `reflectionRoughness` leaves more out. [Upscaling](Upscaling.md) makes both cheaper, since they work at the render size.
 
 ## Limits
@@ -102,7 +105,7 @@ The whole frame of the first went from 9.8 to 11.5 ms. In Sponza, where much is 
 - Only what's in the picture is known. Reflections of things off screen, or hidden behind others, come from the sky and the bounced light instead, and fade in and out at the edges as the camera turns. Tracing real rays would fix that; it's a possible later step.
 - Blended (see-through) surfaces neither show up in reflections nor have any.
 - The first frame, and the first after a resize, has no reflections.
-- On rough metal, what's reflected is blurred inside but keeps a crisp outline, because one ray either hits or misses.
+- On curved and bumpy rough surfaces, what's reflected is blurred inside but keeps a crisp outline, because one ray either hits or misses, and there are no neighbours on the same plane to blur with.
 - Where a ray passes just behind an object, what's there isn't in the picture, so a hairline of sky can show beside a reflected edge.
 - Thin things look 30 cm thick to a ray, so a pole can leave a wide reflection.
 - Reflections in reflections come one frame later each, which nobody sees.
@@ -113,6 +116,7 @@ The whole frame of the first went from 9.8 to 11.5 ms. In Sponza, where much is 
 |---|---|
 | `RhiGpu*.GpuSceneTest.OcclusionDarkensCorners` | the ground beside a box is darker, open ground isn't, strength works, no pattern is left |
 | `RhiGpu*.GpuSceneTest.ReflectionsShowTheScene` | a polished floor mirrors a glowing box from the second frame on, a rough one doesn't; again after a resize |
+| `RhiGpu*.GpuSceneTest.RoughReflectionsHaveSoftOutlines` | on a slightly rough floor, a reflection's outline is soft far from the floor and sharp where the box stands, and the wall behind doesn't show inside it |
 | `RhiGpu*.GpuSceneTest.CoatsReflectTheScene` | a clear coat over rough black mirrors it too |
 | `RhiGpu*.GpuSceneTest.ScreenSpaceOffChangesNothing` | off: the same picture to the bit, and no passes; forward ignores the settings |
 | `RhiGpu*.GpuSceneTest.ScreenSpaceSettingsAreSane` | values out of range, 2D scenes |

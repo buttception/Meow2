@@ -30,6 +30,9 @@ constexpr std::uint32_t c_pyramidLevels = 6;
 /// @brief Most levels of the kept picture: the last one's texels cover 64 pixels, wider than any reflection's blur.
 constexpr std::uint32_t c_mostPictureLevels = 7;
 
+/// @brief Most levels of the traced reflections, enough for the widest blur's samples to touch (ScreenSpace.hlsl).
+constexpr std::uint32_t c_mostTracedLevels = 6;
+
 /// @brief How thick surfaces count as, in metres: a ray that passes farther behind one goes on.
 constexpr float c_thickness = 0.3F;
 
@@ -106,9 +109,12 @@ Result<void> GpuScene::createScreenSpacePipelines()
     }
     if (m_device.device().adapter().storageReads)
     {
-        for (const auto& [pipeline, entry, name] : {std::tuple{&made.nearest, "csNearestDepth", "Nearest depth"},
-                                                    std::tuple{&made.reflect, "csReflect", "Reflections"},
-                                                    std::tuple{&made.keep, "csKeepPicture", "Keep picture"}})
+        for (const auto& [pipeline, entry, name] :
+             {std::tuple{&made.nearest, "csNearestDepth", "Nearest depth"},
+              std::tuple{&made.reflect, "csReflect", "Reflections"},
+              std::tuple{&made.shrink, "csShrinkReflections", "Shrink reflections"},
+              std::tuple{&made.blur, "csBlurReflections", "Blur reflections"},
+              std::tuple{&made.keep, "csKeepPicture", "Keep picture"}})
         {
             if (Result<void> added = add(pipeline->emplace(), entry, name); !added)
             {
@@ -128,8 +134,8 @@ bool GpuScene::screenReflectionsSupported() const
 
 void GpuScene::destroyScreenSpace(Rhi::IRhiDevice& device, ScreenSpace& screen)
 {
-    for (TrackedTexture* texture :
-         {&screen.roughOcclusion, &screen.occlusion, &screen.depthPyramid, &screen.reflections, &screen.picture})
+    for (TrackedTexture* texture : {&screen.roughOcclusion, &screen.occlusion, &screen.depthPyramid, &screen.traced,
+                                    &screen.widths, &screen.reflections, &screen.picture})
     {
         device.destroy(texture->texture); // deferred until the GPU is done with it
     }
@@ -158,6 +164,8 @@ bool GpuScene::ensureScreenSpace(Rhi::IRhiDevice& device, View& view, bool occlu
     if (!reflections)
     {
         drop(device, screen.depthPyramid);
+        drop(device, screen.traced);
+        drop(device, screen.widths);
         drop(device, screen.reflections);
         drop(device, screen.picture);
         screen.history = false;
@@ -225,10 +233,13 @@ bool GpuScene::ensureScreenSpace(Rhi::IRhiDevice& device, View& view, bool occlu
         {
             return (pixels + c_covers - 1) / c_covers * c_covers / 2;
         };
-        const auto levels =
-            std::min(static_cast<std::uint32_t>(std::bit_width(std::max(width, height))), c_mostPictureLevels);
+        const auto allLevels = static_cast<std::uint32_t>(std::bit_width(std::max(width, height)));
+        const std::uint32_t levels = std::min(allLevels, c_mostPictureLevels);
+        const std::uint32_t tracedLevels = std::min(allLevels, c_mostTracedLevels);
         if (!texture(screen.depthPyramid, pyramidSize(width), pyramidSize(height), Rhi::RhiFormat::R32Float,
                      c_pyramidLevels, "Nearest depth") ||
+            !texture(screen.traced, width, height, Rhi::RhiFormat::Rgba16Float, tracedLevels, "Traced reflections") ||
+            !texture(screen.widths, width, height, Rhi::RhiFormat::Rg16Float, tracedLevels, "Reflection widths") ||
             !texture(screen.reflections, width, height, Rhi::RhiFormat::Rgba16Float, 1, "Reflections") ||
             !texture(screen.picture, width, height, Rhi::RhiFormat::Rgba16Float, levels, "Kept picture"))
         {
@@ -305,6 +316,8 @@ void GpuScene::addScreenSpacePasses(View& view, RenderGraph& graph, std::uint32_
         constants.pyramidHeight = pyramid.height;
         constants.picture = device.bindlessIndex(screen.picture.texture);
         constants.pictureLevels = device.textureInfo(screen.picture.texture).mipLevels;
+        constants.tracedReflections = device.bindlessIndex(screen.traced.texture);
+        constants.reflectionWidths = device.bindlessIndex(screen.widths.texture);
     }
     std::memcpy(device.mappedMemory(screen.constants[frameSlot]).data(), &constants, sizeof(constants));
 
@@ -351,6 +364,8 @@ void GpuScene::addScreenSpacePasses(View& view, RenderGraph& graph, std::uint32_
     screen.picture.resource = graph.import(screen.picture.texture, screen.picture.state, "Kept picture");
     screen.depthPyramid.resource =
         graph.import(screen.depthPyramid.texture, screen.depthPyramid.state, "Nearest depth");
+    screen.traced.resource = graph.import(screen.traced.texture, screen.traced.state, "Traced reflections");
+    screen.widths.resource = graph.import(screen.widths.texture, screen.widths.state, "Reflection widths");
     screen.reflections.resource = graph.import(screen.reflections.texture, screen.reflections.state, "Reflections");
     if (!screen.history)
     {
@@ -386,13 +401,55 @@ void GpuScene::addScreenSpacePasses(View& view, RenderGraph& graph, std::uint32_
     std::vector<GraphAccess> accesses{readDepth,
                                       {screen.depthPyramid.resource, ResourceState::ShaderRead},
                                       {screen.picture.resource, ResourceState::ShaderRead},
-                                      {screen.reflections.resource, ResourceState::ShaderWrite}};
+                                      {screen.traced.resource, ResourceState::ShaderWrite},
+                                      {screen.widths.resource, ResourceState::ShaderWrite}};
+    std::vector<GraphAccess> blurAccesses{readDepth,
+                                          {screen.traced.resource, ResourceState::ShaderRead},
+                                          {screen.widths.resource, ResourceState::ShaderRead},
+                                          {screen.reflections.resource, ResourceState::ShaderWrite}};
     for (const GraphResource resource : view.gBufferResources)
     {
         accesses.push_back({resource, ResourceState::ShaderRead});
+        blurAccesses.push_back({resource, ResourceState::ShaderRead});
     }
-    addPass("Reflections", *m_screenSpacePipelines->reflect, screen.reflections.texture, screen.width, screen.height,
-            std::move(accesses));
+    // The passes write the light and its widths together: two heap indices of 16 bits in one constant.
+    const std::uint32_t tracedLevels = device.textureInfo(screen.traced.texture).mipLevels;
+    std::array<std::uint32_t, c_mostTracedLevels> pairs{};
+    for (std::uint32_t level = 0; level < tracedLevels; ++level)
+    {
+        pairs[level] = device.bindlessStorageIndex(screen.traced.texture, level) |
+                       device.bindlessStorageIndex(screen.widths.texture, level) << 16U;
+    }
+    graph.addPass({.name = "Reflections",
+                   .accesses = std::move(accesses),
+                   .record =
+                       [this, push, pairs, tracedLevels, traced = screen.traced.texture, widths = screen.widths.texture,
+                        wide = screen.width, high = screen.height](Rhi::IRhiCommandList& list)
+                   {
+                       list.setPipeline(m_pipelines.get(*m_screenSpacePipelines->reflect));
+                       for (std::uint32_t level = 0; level < tracedLevels; ++level)
+                       {
+                           Shader::PushConstants own = push;
+                           own.instance = level;
+                           own.instanceBuffer = pairs[level];
+                           if (level > 0) // each level reads the one before
+                           {
+                               own.frameBuffer = pairs[level - 1];
+                               list.barrier(traced, ResourceState::ShaderWrite, ResourceState::ShaderWrite);
+                               list.barrier(widths, ResourceState::ShaderWrite, ResourceState::ShaderWrite);
+                           }
+                           if (level == 1)
+                           {
+                               list.setPipeline(m_pipelines.get(*m_screenSpacePipelines->shrink));
+                           }
+                           list.setPushConstants(own);
+                           list.dispatch(groupsFor(std::max(wide >> level, 1U)),
+                                         groupsFor(std::max(high >> level, 1U)));
+                       }
+                   },
+                   .small = true});
+    addPass("Blur reflections", *m_screenSpacePipelines->blur, screen.reflections.texture, screen.width, screen.height,
+            std::move(blurAccesses));
     inputs.reflections = device.bindlessIndex(screen.reflections.texture);
     results.push_back({screen.reflections.resource, ResourceState::ShaderRead});
 }
@@ -451,7 +508,8 @@ void GpuScene::endScreenSpace(ScreenSpace& screen, const RenderGraph& graph)
     }
     if (screen.frameReflections)
     {
-        for (TrackedTexture* texture : {&screen.depthPyramid, &screen.reflections, &screen.picture})
+        for (TrackedTexture* texture :
+             {&screen.depthPyramid, &screen.traced, &screen.widths, &screen.reflections, &screen.picture})
         {
             texture->state = graph.finalState(texture->resource);
         }

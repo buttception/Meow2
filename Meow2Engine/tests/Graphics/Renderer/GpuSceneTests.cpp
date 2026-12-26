@@ -4418,6 +4418,59 @@ TEST_F(GpuSceneTest, ReflectionsShowTheScene)
     EXPECT_EQ(red(before), 0) << "off again";
 }
 
+// #334: a slightly rough floor blurs a reflection's outline as much as its inside, more the farther up the thing is
+// that's mirrored; where it touches the floor it stays sharp (owner report: a crisp outline around a blurred cube).
+TEST_F(GpuSceneTest, RoughReflectionsHaveSoftOutlines)
+{
+    m_withDeferred = true;
+    m_size = 512;
+    makeScene(3);
+    if (!m_scene->screenReflectionsSupported())
+    {
+        GTEST_SKIP() << "this GPU's shaders can't read storage textures";
+    }
+    m_scene->setDeferred(true);
+    m_cameraRotation = c_lookingDown;
+    m_scene->setLighting({.sunIntensity = 0.0F, .skyColor = {}, .groundColor = {}});
+    const Result<std::uint32_t> ground =
+        m_scene->addMaterial({.baseColorFactor = {1.0F, 1.0F, 1.0F, 1.0F}, .metallic = 1.0F, .roughness = 0.28F});
+    const Result<std::uint32_t> red = m_scene->addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .emissiveFactor = {0.6F, 0.0F, 0.0F, 1.0F}});
+    const Result<std::uint32_t> blue = m_scene->addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .emissiveFactor = {0.0F, 0.0F, 0.6F, 1.0F}});
+    ASSERT_TRUE(ground && red && blue);
+    std::vector<InstanceDesc> instances = glowingBoxOn(*ground, *red);
+    instances.push_back(placed({0.0F, 0.0F, 8.0F}, {12.0F, 6.0F, 0.1F})); // a wall behind the box
+    instances.back().material = *blue;
+    m_scene->setInstances(instances);
+    m_scene->setScreenSpace({.reflections = true});
+    Math::Frustum frustum{};
+    static_cast<void>(runFrame(frustum));
+    static_cast<void>(runFrame(frustum));
+
+    // The floor that mirrors a height on the box's front, and how fast red ends beside it: the steepest step between
+    // two pixels, as a share of the red inside.
+    const auto across = [this](float height)
+    {
+        constexpr float c_eye = -c_groundTop;
+        const float z = 4.5F * c_eye / (c_eye + height);
+        const auto middle = pixelOf({0.0F, c_groundTop, z}, m_size);
+        const auto outside = pixelOf({z / 4.5F, c_groundTop, z}, m_size); // the box ends halfway there
+        const auto inside = pixelAt(middle[0], middle[1]);
+        EXPECT_GT(int{inside[0]}, 100) << height;
+        EXPECT_LT(int{inside[2]}, int{inside[0]} / 5) << "the wall behind the box stays out of its middle: " << height;
+        EXPECT_LT(int{pixelAt(outside[0], outside[1])[0]}, int{inside[0]} / 5) << height;
+        int steepest = 0;
+        for (std::uint32_t x = middle[0]; x < outside[0]; ++x)
+        {
+            steepest = std::max(steepest, int{pixelAt(x, middle[1])[0]} - int{pixelAt(x + 1, middle[1])[0]});
+        }
+        return static_cast<float>(steepest) / static_cast<float>(inside[0]);
+    };
+    EXPECT_GT(across(0.05F), 0.4F) << "sharp where the box stands";
+    EXPECT_LT(across(0.7F), 0.25F) << "soft far from the floor";
+}
+
 // #333, T4: a clear coat over something rough and black mirrors the scene, with the coat's own normal and roughness.
 TEST_F(GpuSceneTest, CoatsReflectTheScene)
 {
@@ -4465,7 +4518,7 @@ TEST_F(GpuSceneTest, ScreenSpaceOffChangesNothing)
                                      {
                                          return pass.first == "Ambient occlusion" || pass.first == "Smooth occlusion" ||
                                                 pass.first == "Nearest depth" || pass.first == "Reflections" ||
-                                                pass.first == "Keep picture";
+                                                pass.first == "Blur reflections" || pass.first == "Keep picture";
                                      });
     };
     Math::Frustum frustum{};
@@ -4475,7 +4528,7 @@ TEST_F(GpuSceneTest, ScreenSpaceOffChangesNothing)
     m_scene->setScreenSpace({.occlusion = true, .reflections = true});
     static_cast<void>(runFrame(frustum));
     static_cast<void>(runFrame(frustum));
-    EXPECT_EQ(passes(), m_scene->screenReflectionsSupported() ? 5 : 2);
+    EXPECT_EQ(passes(), m_scene->screenReflectionsSupported() ? 6 : 2);
     EXPECT_NE(image(), before);
     m_scene->setDeferred(false);
     static_cast<void>(runFrame(frustum));

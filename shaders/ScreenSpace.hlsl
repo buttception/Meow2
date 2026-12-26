@@ -18,6 +18,8 @@ static const float c_widestShare = 0.2; // the farthest a sample is from its pix
 
 static const uint c_mostSteps = 96;   // cells a reflected ray visits before it gives up
 static const float c_farthest = 500.0; // metres a reflected ray goes
+static const float c_widestBlur = 0.06; // the farthest a rough surface blurs a reflection, as a share of the picture's height
+static const uint c_blurTaps = 32;      // samples of that blur
 
 ScreenSpaceConstants screenSpace()
 {
@@ -319,9 +321,49 @@ bool traceScreen(ScreenSpaceConstants constants, float3 origin, float3 direction
     return false;
 }
 
-/// What each polished pixel reflects of the picture: rgb the light, before exposure, a how sure it is (0 leaves the sky
-/// and the bounced light). One mirror ray a pixel, and rougher surfaces read a blurrier level of the last frame's picture
-/// the farther the ray went, so there's no noise to take out.
+/// What a pixel mirrors with: the topmost layer's normal and roughness, which is a clear coat's where there is one.
+/// @return False on the sky, and on surfaces too rough to reflect the picture.
+bool polishedAt(ScreenSpaceConstants constants, int2 at, out float depth, out float3 normal, out float roughness)
+{
+    normal = 0.0;
+    roughness = 1.0;
+    const Texture2D<float> depths = ResourceDescriptorHeap[constants.depth];
+    depth = depths.Load(int3(at, 0));
+    if (depth <= 0.0)
+    {
+        return false;
+    }
+    const Texture2D<float4> normals = ResourceDescriptorHeap[constants.normal];
+    const Texture2D<float4> materials = ResourceDescriptorHeap[constants.material];
+    const Texture2D<float4> albedo = ResourceDescriptorHeap[constants.albedo];
+    const float4 stored = normals.Load(int3(at, 0));
+    const float4 material = materials.Load(int3(at, 0));
+    normal = normalize(stored.xyz);
+    roughness = material.g;
+    if (albedo.Load(int3(at, 0)).a < 0.5) // a clear coat, which mirrors more than what's under it
+    {
+        const Texture2D<float4> emissive = ResourceDescriptorHeap[constants.emissive];
+        normal = octahedralDirection(float2(stored.a, emissive.Load(int3(at, 0)).a));
+        roughness = material.a;
+    }
+    return roughness < constants.reflection.x;
+}
+
+/// How much a neighbour's reflection says about a pixel's own: 1 on the same flat surface; 0 on another one, or where
+/// the surface has turned by more than the roughness blurs over.
+float sameMirror(float3 position, float3 normal, float roughness, float3 otherPosition, float3 otherNormal)
+{
+    const float3 offset = otherPosition - position;
+    const float slope = abs(dot(offset, normal)) / max(length(offset), 1e-6);
+    const float turn = 2.0 * roughness * roughness + 0.02; // radians
+    return saturate(2.0 - slope * 10.0) * saturate(2.0 - (1.0 - dot(normal, otherNormal)) * 4.0 / (turn * turn));
+}
+
+/// What each polished pixel reflects of the picture: rgb the light, before exposure, times a, how sure it is (0 leaves
+/// the sky and the bounced light). One mirror ray a pixel. A second texture gets 1 / how far a rough surface blurs that,
+/// in pixels, for csBlurReflections (the inverse, so where its levels average near and far, the near, sharp one counts
+/// more): on a flat surface the finished reflection is blurred, outlines and all. A bumpy or curved one has no
+/// neighbours to blur with, so it reads a blurrier level of the last frame's picture instead.
 [numthreads(8, 8, 1)]
 void csReflect(uint3 id : SV_DispatchThreadID)
 {
@@ -330,29 +372,14 @@ void csReflect(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    RWTexture2D<float4> output = ResourceDescriptorHeap[g_push.instanceBuffer];
+    RWTexture2D<float4> output = ResourceDescriptorHeap[g_push.instanceBuffer & 0xFFFFu];
+    RWTexture2D<float2> widths = ResourceDescriptorHeap[g_push.instanceBuffer >> 16];
     output[id.xy] = 0.0;
-    const Texture2D<float> depths = ResourceDescriptorHeap[constants.depth];
-    const float depth = depths.Load(int3(id.xy, 0));
-    if (depth <= 0.0)
-    {
-        return;
-    }
-    const Texture2D<float4> normals = ResourceDescriptorHeap[constants.normal];
-    const Texture2D<float4> materials = ResourceDescriptorHeap[constants.material];
-    const Texture2D<float4> albedo = ResourceDescriptorHeap[constants.albedo];
-    const float4 stored = normals.Load(int3(id.xy, 0));
-    const float4 material = materials.Load(int3(id.xy, 0));
-    float3 normal = normalize(stored.xyz);
-    float roughness = material.g;
-    if (albedo.Load(int3(id.xy, 0)).a < 0.5) // a clear coat, which mirrors more than what's under it
-    {
-        const Texture2D<float4> emissive = ResourceDescriptorHeap[constants.emissive];
-        normal = octahedralDirection(float2(stored.a, emissive.Load(int3(id.xy, 0)).a));
-        roughness = material.a;
-    }
-    const float limit = constants.reflection.x;
-    if (roughness >= limit)
+    widths[id.xy] = 0.0;
+    float depth;
+    float3 normal;
+    float roughness;
+    if (!polishedAt(constants, int2(id.xy), depth, normal, roughness))
     {
         return;
     }
@@ -363,32 +390,168 @@ void csReflect(uint3 id : SV_DispatchThreadID)
     const float z = viewDepth(constants, depth);
     uint2 hit;
     // Starts a little off the surface, or a flat one would hit itself through rounding.
-    if (!traceScreen(constants, position + normal * (0.001 + z * 0.0005), direction, hit))
+    const bool found = traceScreen(constants, position + normal * (0.001 + z * 0.0005), direction, hit);
+    const float2 hitPixel = float2(hit) + 0.5;
+    const Texture2D<float> depths = ResourceDescriptorHeap[constants.depth];
+    const float travelled =
+        found ? length(positionAt(constants, hitPixel, depths.Load(int3(hit, 0))) - position) : c_farthest;
+
+    // The cone a rough surface gathers light from is about roughness² wide per metre. A flat mirror shows what it hit as
+    // far behind it as the ray went.
+    const float width = min(roughness * roughness * travelled * pixelsPerMetre(constants, z + travelled),
+                            c_widestBlur * constants.size.y);
+    float flatness = 1.0;
+    if (width > 1.0)
+    {
+        float sum = 0.0;
+        float count = 0.0;
+        for (uint i = 0; i < 4; ++i)
+        {
+            const float2 way = float2((i & 1) != 0 ? 0.0 : 1.0, (i & 1) != 0 ? 1.0 : 0.0) * (i < 2 ? 1.0 : -1.0);
+            const int2 at = int2(pixel + way * max(width * 0.5, 1.0));
+            float otherDepth;
+            float3 otherNormal;
+            float otherRoughness;
+            if (any(at < 0) || any(at >= int2(constants.size.xy)) ||
+                !polishedAt(constants, at, otherDepth, otherNormal, otherRoughness))
+            {
+                continue;
+            }
+            const float3 there = positionAt(constants, float2(at) + 0.5, otherDepth);
+            if (abs(dot(there - position, normal)) < 0.3 * length(there - position)) // else something beside it
+            {
+                sum += sameMirror(position, normal, roughness, there, otherNormal);
+                count += 1.0;
+            }
+        }
+        flatness = count > 0.0 ? sum / count : 1.0;
+    }
+    widths[id.xy] = float2(1.0 / max(width * flatness, 1.0), 1.0);
+    if (!found)
     {
         return;
     }
-    const float2 hitPixel = float2(hit) + 0.5;
-    const float hitDepth = depths.Load(int3(hit, 0));
-    const float travelled = length(positionAt(constants, hitPixel, hitDepth) - position);
 
     // Where that surface was in the last frame's picture.
     const Texture2D<float2> motions = ResourceDescriptorHeap[constants.motion];
     const float2 before = hitPixel * constants.size.zw - motions.Load(int3(hit, 0)) * float2(0.5, -0.5);
     // Sure of itself in the middle of the picture, on surfaces that face the ray, and well below the roughness limit.
     const float2 margin = min(min(before, 1.0 - before), min(hitPixel, constants.size.xy - hitPixel) * constants.size.zw);
+    const Texture2D<float4> normals = ResourceDescriptorHeap[constants.normal];
+    const float limit = constants.reflection.x;
     float sure = saturate(margin.x * 12.0) * saturate(margin.y * 12.0);
     sure *= saturate(-4.0 * dot(normalize(normals.Load(int3(hit, 0)).xyz), direction));
     sure *= 1.0 - smoothstep(limit * 0.6, limit, roughness);
-    if (sure <= 0.0)
+    const float level = clamp(log2(max(width * (1.0 - flatness), 1.0)), 0.0, float(constants.pictureLevels - 1));
+    const Texture2D<float4> picture = ResourceDescriptorHeap[constants.picture];
+    output[id.xy] = float4(picture.SampleLevel(heapSampler(constants.linearSampler), before, level).rgb, 1.0) * sure;
+}
+
+/// One smaller level of the traced reflections and of their widths: the average of the 2 × 2 above.
+[numthreads(8, 8, 1)]
+void csShrinkReflections(uint3 id : SV_DispatchThreadID)
+{
+    const ScreenSpaceConstants constants = screenSpace();
+    const int2 size = int2(constants.size.xy);
+    if (any(int2(id.xy) >= max(size >> g_push.instance, 1)))
     {
         return;
     }
-    // The cone a rough surface gathers light from: about roughness² wide per metre, seen at the hit.
-    const float width =
-        roughness * roughness * travelled * pixelsPerMetre(constants, viewDepth(constants, max(hitDepth, 1e-9)));
-    const float level = clamp(log2(max(width, 1.0)), 0.0, float(constants.pictureLevels - 1));
-    const Texture2D<float4> picture = ResourceDescriptorHeap[constants.picture];
-    output[id.xy] = float4(picture.SampleLevel(heapSampler(constants.linearSampler), before, level).rgb, sure);
+    RWTexture2D<float4> output = ResourceDescriptorHeap[g_push.instanceBuffer & 0xFFFFu];
+    RWTexture2D<float2> widths = ResourceDescriptorHeap[g_push.instanceBuffer >> 16];
+    RWTexture2D<float4> above = ResourceDescriptorHeap[g_push.frameBuffer & 0xFFFFu];
+    RWTexture2D<float2> widthsAbove = ResourceDescriptorHeap[g_push.frameBuffer >> 16];
+    const int2 last = max(size >> (g_push.instance - 1), 1) - 1;
+    float4 light = 0.0;
+    float2 width = 0.0;
+    for (int i = 0; i < 4; ++i)
+    {
+        const int2 texel = min(int2(id.xy) * 2 + int2(i & 1, i >> 1), last);
+        light += above[texel];
+        width += widthsAbove[texel];
+    }
+    output[id.xy] = light * 0.25;
+    widths[id.xy] = width * 0.25;
+}
+
+/// Blurs the traced reflections as far as each surface's roughness spreads them, which grows with the ray's length: what
+/// touches a floor stays sharp there, and its far end is soft. rgb: the light; a: how sure it is.
+///
+/// Every pixel gathers from a disc of its own width. A neighbour counts only within its own width too, so a far, blurry
+/// reflection doesn't run over a near, sharp one, nor the other way round.
+[numthreads(8, 8, 1)]
+void csBlurReflections(uint3 id : SV_DispatchThreadID)
+{
+    const ScreenSpaceConstants constants = screenSpace();
+    if (any(id.xy >= uint2(constants.size.xy)))
+    {
+        return;
+    }
+    RWTexture2D<float4> output = ResourceDescriptorHeap[g_push.instanceBuffer];
+    const Texture2D<float4> traced = ResourceDescriptorHeap[constants.tracedReflections];
+    const Texture2D<float2> widths = ResourceDescriptorHeap[constants.reflectionWidths];
+    float4 light = traced.Load(int3(id.xy, 0));
+    const float2 own = widths.Load(int3(id.xy, 0));
+    const float width = own.x > 0.0 ? 1.0 / own.x : 0.0;
+    if (width > 1.0)
+    {
+        float depth;
+        float3 normal;
+        float roughness;
+        polishedAt(constants, int2(id.xy), depth, normal, roughness);
+        const float2 pixel = float2(id.xy) + 0.5;
+        const float3 position = positionAt(constants, pixel, depth);
+        const SamplerState smooth = heapSampler(constants.linearSampler);
+        // Only what sameMirror() needs of the neighbours: polishedAt() for each would read twice as many textures.
+        const Texture2D<float> depths = ResourceDescriptorHeap[constants.depth];
+        const Texture2D<float4> normals = ResourceDescriptorHeap[constants.normal];
+        const Texture2D<float4> albedo = ResourceDescriptorHeap[constants.albedo];
+        const Texture2D<float4> emissive = ResourceDescriptorHeap[constants.emissive];
+        const bool coated = albedo.Load(int3(id.xy, 0)).a < 0.5;
+        light = 0.0;
+        float weights = 0.0;
+        for (uint i = 0; i < c_blurTaps; ++i)
+        {
+            // A sunflower's seeds, in no rows that would show, but closer together towards the middle: beside a sharp
+            // reflection only the nearest few count. Each stands for the area around it, and reads a level as coarse.
+            const float share = (float(i) + 0.5) / float(c_blurTaps);
+            const float distance = width * share * sqrt(share);
+            const float area = 3.0 * c_pi * width * width * share * share / float(c_blurTaps);
+            const float level = 0.5 * log2(max(area, 1.0));
+            float2 turn;
+            sincos(float(i) * 2.39996323, turn.y, turn.x);
+            const float2 tap = pixel + turn * distance;
+            if (any(tap < 0.0) || any(tap >= constants.size.xy))
+            {
+                continue;
+            }
+            const float2 there = widths.SampleLevel(smooth, tap * constants.size.zw, level);
+            if (there.y < 0.01)
+            {
+                continue;
+            }
+            // Not below a quarter of the disc, where the samples would be too few to blend smoothly.
+            const float reach = clamp(there.y / there.x, max(width * 0.25, 1.0), width);
+            // Over the reach's area, so near and far things take their share of the disc whatever their widths are.
+            const float falloff = distance * distance / (reach * reach);
+            const int3 at = int3(tap, 0);
+            const float otherDepth = falloff < 3.0 ? depths.Load(at) : 0.0;
+            if (otherDepth <= 0.0) // too far to count, or the sky
+            {
+                continue;
+            }
+            const float4 stored = normals.Load(at);
+            const float3 otherNormal =
+                coated ? octahedralDirection(float2(stored.a, emissive.Load(at).a)) : normalize(stored.xyz);
+            const float weight = area * exp(-2.0 * falloff) / (reach * reach) *
+                                 sameMirror(position, normal, roughness,
+                                            positionAt(constants, float2(at.xy) + 0.5, otherDepth), otherNormal);
+            light += traced.SampleLevel(smooth, tap * constants.size.zw, level) * weight;
+            weights += there.y * weight;
+        }
+        light = weights > 1e-9 ? light / weights : traced.Load(int3(id.xy, 0));
+    }
+    output[id.xy] = light.a > 1e-4 ? float4(light.rgb / light.a, min(light.a, 1.0)) : 0.0;
 }
 
 /// Keeps the lit picture for the next frame's reflections, before its exposure, with ever blurrier smaller levels.
