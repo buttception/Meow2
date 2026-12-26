@@ -64,6 +64,7 @@ A model seen from a camera at `(-x, y, z)` in the engine looks exactly like the 
 | Default scene's nodes | `ImportedNode`, parents first | The first scene if there's no default; every root if there's none |
 | Triangle primitives | `ImportedPrimitive`: positions, normals, tangents, UV set 0, vertex colours (`COLOR_0`), 32-bit indices | Points, lines and strips are skipped with a warning. Missing normals are computed from the triangles, missing tangents from the UVs (in glTF's space, before mirroring), missing UVs are zeros, missing colours white |
 | Metallic-roughness materials | `ImportedMaterial` | Every core parameter and texture slot, alpha mode, double-sided |
+| `KHR_materials_clearcoat`, `_sheen`, `_specular`, `_ior`, `_emissive_strength` | `ImportedMaterial`'s coatings | [Coatings](Materials.md#coatings-and-reflections). The emissive strength is multiplied into the emissive colour; an `ior` of 0, which asks for full reflections, becomes 1000 |
 | Cameras | `ImportedCamera`, `ImportedNode::camera` | Perspective (vertical field of view, near, far) and orthographic (`ymag`); they still look along the node's −Z, see [Renderer → Cameras](Renderer.md#cameras) |
 | Animations | `ImportedAnimation` with `ImportedChannel`s | Translation, rotation and scale of the imported nodes, with step, linear and cubic-spline keys, converted to left-handed space like node transforms (positions negate x; quaternions negate y and z). `animatedTransform()` samples one node at a time, `sampleWeights()` its morph-target weights |
 | Skins, morph targets | `ImportedSkin`, `ImportedPrimitive::influences` and `morphs` | Four joints per vertex (the heaviest, with a warning when there are more). See [Animation](Animation.md) |
@@ -85,7 +86,7 @@ How they're drawn (PBR, normal maps, mips, double-sided, mirrored and blended su
 
 ## Not yet
 
-- UV sets other than 0, and the `KHR_materials_*` extensions.
+- UV sets other than 0, and the other `KHR_materials_*` extensions (transmission, volume, iridescence, anisotropy).
 - glTF's sampler `minFilter` is reduced to "mipmaps or not": every texture has mips, and nearest filtering applies to them too.
 - Scene files: models are imported each run (M7).
 - Blending between animations: M14's next step ([Animation](Animation.md)).

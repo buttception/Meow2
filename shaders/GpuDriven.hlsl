@@ -257,6 +257,10 @@ void csCull(uint3 id : SV_DispatchThreadID)
         {
             drawList = MEOW2_DRAW_LIST_DOUBLE_SIDED;
         }
+        if ((cull.flags & MEOW2_CULL_COATED) != 0 && material.coating != 0)
+        {
+            drawList += MEOW2_DRAW_LIST_COATED;
+        }
     }
 
     // Both phases of occlusion culling have this frame's camera here, so they pick the same level.
@@ -344,10 +348,10 @@ void csCull(uint3 id : SV_DispatchThreadID)
 
 /// The meshlet path's dispatches: one task group per TaskItem of each list. Above 65535 groups the dispatch goes 2D,
 /// MEOW2_TASK_GROUPS_X wide, which keeps it under the 2^22 groups a dispatch may have in all.
-[numthreads(4, 1, 1)]
+[numthreads(8, 1, 1)]
 void csTaskArgs(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= MEOW2_DRAW_LIST_COUNT)
+    if (id.x >= MEOW2_DRAW_LIST_SLOTS)
     {
         return;
     }
@@ -398,7 +402,11 @@ VertexOutput shadeStoredVertex(uint instanceIndex, Instance instance, MeshDraw m
     const float4 local = float4(unpackPosition(stored, mesh), 1.0);
     const float4 world = mul(local, worldMatrix);
     // The camera is subtracted first, so a position far from the origin loses no precision in the projection.
-    output.position = mul(float4(world.xyz - frame.cameraPosition.xyz, 1.0), MEOW2_ROWS(frame, viewProjectionRelative));
+    // `precise`: the coated pass draws over the G-buffer pass's depth with another variant of this shader, and must
+    // get exactly the same depth, however the compiler arranges the rest.
+    precise const float4 position =
+        mul(float4(world.xyz - frame.cameraPosition.xyz, 1.0), MEOW2_ROWS(frame, viewProjectionRelative));
+    output.position = position;
     output.worldPosition = world.xyz;
 #if GBUFFER
     float4 localBefore = local;
@@ -495,7 +503,7 @@ bool meshletVisible(CullConstants cull, Instance instance, Meshlet meshlet, uint
         return false;
     }
     const float smallest = min(scales.x, min(scales.y, scales.z));
-    if (drawList == MEOW2_DRAW_LIST_DOUBLE_SIDED || cull.origin.w == 0.0 || meshlet.cone.w >= 1.0 ||
+    if (drawList % MEOW2_DRAW_LIST_COUNT == MEOW2_DRAW_LIST_DOUBLE_SIDED || cull.origin.w == 0.0 || meshlet.cone.w >= 1.0 ||
         largest > smallest * 1.001)
     {
         return true;
@@ -520,12 +528,16 @@ bool meshletHidden(CullConstants cull, Instance instance, Meshlet meshlet)
 ///
 /// In the first phase of occlusion culling, the meshlets hidden by last frame's depth go into the second phase's list as
 /// one more TaskItem, with a bit each.
+///
+/// The coated pass (MEOW2_COATED_PASS) goes through the same lists again, after both phases: it looks at every meshlet of
+/// what the first phase's culling listed, hidden or not (the depth test decides), so it skips the items added for them.
 [numthreads(MEOW2_TASK_MESHLETS, 1, 1)]
 void asMain(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
 {
     const FrameConstants frame = frameConstants();
     const uint drawList = g_push.instance & 0xFFu;
-    const CullConstants cull = loadElement<CullConstants>(frame.cullBuffer, g_push.instance >> 8);
+    const bool coatedPass = (g_push.instance & MEOW2_COATED_PASS) != 0;
+    const CullConstants cull = loadElement<CullConstants>(frame.cullBuffer, (g_push.instance >> 8) & 0xFFu);
     const uint listIndex = cull.listBase + drawList;
     RWByteAddressBuffer tasks = ResourceDescriptorHeap[frame.taskBuffer];
     RWByteAddressBuffer counts = ResourceDescriptorHeap[frame.taskCounts];
@@ -544,7 +556,8 @@ void asMain(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
         {
             s_payload.instance = item.instance;
         }
-        if (thread < item.meshletCount && (item.mask & (1u << thread)) != 0)
+        const bool drawnAlready = coatedPass && item.mask != 0xFFFFFFFFu;
+        if (thread < item.meshletCount && (item.mask & (1u << thread)) != 0 && !drawnAlready)
         {
             const Instance instance = loadInstance(g_push.instanceBuffer, frame.instanceInfoBuffer, item.instance);
             const MeshDraw mesh = loadElement<MeshDraw>(g_push.userData, instance.mesh);
@@ -556,7 +569,7 @@ void asMain(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
             }
             else if (meshletVisible(cull, instance, meshlet, drawList))
             {
-                hidden = (cull.flags & MEOW2_CULL_TEST_DEPTH) != 0 && meshletHidden(cull, instance, meshlet);
+                hidden = !coatedPass && (cull.flags & MEOW2_CULL_TEST_DEPTH) != 0 && meshletHidden(cull, instance, meshlet);
                 visible = !hidden;
             }
             triangles = meshlet.triangleCount;
@@ -582,7 +595,7 @@ void asMain(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
     {
         s_payload.meshlets[slot] = meshletIndex;
     }
-    if (thread == 0 && survivors > 0)
+    if (thread == 0 && survivors > 0 && !coatedPass) // counted once
     {
         counts.InterlockedAdd(MEOW2_TASK_COUNT_MESHLETS * 4, survivors);
         counts.InterlockedAdd(MEOW2_TASK_COUNT_TRIANGLES * 4, drawnTriangles);
@@ -592,7 +605,7 @@ void asMain(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
         if ((cull.flags & MEOW2_CULL_REMEMBER) != 0)
         {
             uint retry = 0;
-            const uint retryList = MEOW2_DRAW_LIST_COUNT + drawList;
+            const uint retryList = MEOW2_DRAW_LIST_SLOTS + drawList;
             counts.InterlockedAdd((MEOW2_TASK_COUNT_ITEMS + retryList) * 4, 1, retry);
             if (retry < frame.taskCapacity) // always: each TaskItem is in the second list at most once
             {
@@ -648,6 +661,57 @@ float4 sampleMaterial(uint texture, uint sampler, float2 uv, float4 fallback)
     // The index differs between draws, so it's marked non-uniform for drivers that need to know.
     Texture2D<float4> image = ResourceDescriptorHeap[NonUniformResourceIndex(texture)];
     return image.SampleBias(heapSampler(NonUniformResourceIndex(sampler)), uv, frameConstants().jitter.z);
+}
+
+/// A normal map's normal in world space. Tangent space: X along +U, Y along the bitangent (towards decreasing V, glTF's
+/// +Y up), Z the normal. Only X and Y are read: BC5 normal maps keep just those two, so Z is rebuilt from them (a unit
+/// vector facing out of the surface). For uncompressed maps it's the same Z, up to rounding.
+/// `tangent`: at a right angle to the normal. `bitangentSign`: which way the bitangent goes.
+float3 mappedNormal(uint texture, uint sampler, float2 uv, float scale, float3 normal, float3 tangent, float bitangentSign)
+{
+    float3 local;
+    local.xy = sampleMaterial(texture, sampler, uv, float4(0.5, 0.5, 1, 1)).xy * 2.0 - 1.0;
+    local.z = sqrt(saturate(1.0 - dot(local.xy, local.xy)));
+    local.xy *= scale;
+    const float3 bitangent = cross(normal, tangent) * bitangentSign;
+    return normalize(local.x * tangent + local.y * bitangent + local.z * normal);
+}
+
+/// Fills in what a coated material puts on a surface: its MaterialCoating and textures. The mesh's normal is the coat's
+/// unless it has a map of its own: a coat levels out the bumps under it.
+void applyCoating(MaterialCoating coating, float2 uv, float3 meshNormal, float3 tangent, float bitangentSign,
+                  inout Surface surface)
+{
+    const float4 white = float4(1, 1, 1, 1);
+    surface.coat = coating.coat.x * sampleMaterial(coating.coatTexture, coating.coatSampler,
+                                                   transformUv(coating.coatUv0, coating.coatUv1, uv), white).r;
+    surface.coatRoughness =
+        clamp(coating.coat.y * sampleMaterial(coating.coatRoughnessTexture, coating.coatRoughnessSampler,
+                                              transformUv(coating.coatRoughnessUv0, coating.coatRoughnessUv1, uv), white).g,
+              0.045, 1.0);
+    surface.coatNormal = meshNormal;
+    if (coating.coatNormalTexture != 0)
+    {
+        surface.coatNormal =
+            mappedNormal(coating.coatNormalTexture, coating.coatNormalSampler,
+                         transformUv(coating.coatNormalUv0, coating.coatNormalUv1, uv), coating.coat.z, meshNormal,
+                         normalize(tangent - meshNormal * dot(meshNormal, tangent)), bitangentSign);
+    }
+    surface.sheenColor = coating.sheen.rgb *
+                         sampleMaterial(coating.sheenColorTexture, coating.sheenColorSampler,
+                                        transformUv(coating.sheenColorUv0, coating.sheenColorUv1, uv), white).rgb;
+    surface.sheenRoughness =
+        clamp(coating.sheen.w * sampleMaterial(coating.sheenRoughnessTexture, coating.sheenRoughnessSampler,
+                                               transformUv(coating.sheenRoughnessUv0, coating.sheenRoughnessUv1, uv), white).a,
+              0.1, 1.0);
+    const float specular = coating.specular.w *
+                           sampleMaterial(coating.specularTexture, coating.specularSampler,
+                                          transformUv(coating.specularUv0, coating.specularUv1, uv), white).a;
+    const float3 headOn = coating.specular.rgb *
+                          sampleMaterial(coating.specularColorTexture, coating.specularColorSampler,
+                                         transformUv(coating.specularColorUv0, coating.specularColorUv1, uv), white).rgb;
+    surface.f0 = min(headOn, 1.0) * specular;
+    surface.f90 = specular;
 }
 
 /// The sun's shadow casters (depth only, no colour target): only alpha-masked materials need a pixel shader, to cut out
@@ -715,8 +779,9 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
         bitangentSign = -bitangentSign;
     }
 
-#if DEBUG_VIEW == 1
     const float3 geometricNormal = normal;
+    uint coating = 0;
+#if DEBUG_VIEW == 1
     float mipLevel = -1.0; // no base colour texture
 #endif
     if (input.material < frame.materialCount)
@@ -753,19 +818,12 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
                                   transformUv(material.emissiveUv0, material.emissiveUv1, input.uv), float4(1, 1, 1, 1)).rgb;
         if (material.normalTexture != 0)
         {
-            // Tangent space: X along +U, Y along the bitangent (towards decreasing V, glTF's +Y up), Z the normal.
-            // Only X and Y are read: BC5 normal maps keep just those two, so Z is rebuilt from them (a unit vector
-            // facing out of the surface). For uncompressed maps it's the same Z, up to rounding.
-            float3 local;
-            local.xy = sampleMaterial(material.normalTexture, material.normalSampler,
-                                      transformUv(material.normalUv0, material.normalUv1, input.uv), float4(0.5, 0.5, 1, 1))
-                           .xy * 2.0 - 1.0;
-            local.z = sqrt(saturate(1.0 - dot(local.xy, local.xy)));
-            local.xy *= material.parameters.w;
             tangent = normalize(tangent - normal * dot(normal, tangent)); // re-orthogonalised after interpolation
-            const float3 bitangent = cross(normal, tangent) * bitangentSign;
-            normal = normalize(local.x * tangent + local.y * bitangent + local.z * normal);
+            normal = mappedNormal(material.normalTexture, material.normalSampler,
+                                  transformUv(material.normalUv0, material.normalUv1, input.uv), material.parameters.w,
+                                  normal, tangent, bitangentSign);
         }
+        coating = material.coating;
         if ((material.flags & MEOW2_MATERIAL_BLEND) == 0)
         {
             baseColor.a = 1.0;
@@ -803,6 +861,16 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
     surface.normal = normal;
     surface.position = input.worldPosition;
     surface.pixel = uint2(input.position.xy);
+    clearCoating(surface);
+    if (coating != 0)
+    {
+        applyCoating(heapBuffer(frame.materialBuffer).Load<MaterialCoating>(coating), input.uv, geometricNormal,
+                     input.tangent.xyz * (facing ? 1.0 : -1.0), bitangentSign, surface);
+    }
+    if ((g_push.instance & MEOW2_COATED_PASS) != 0)
+    {
+        g_rayShadows = uint(frame.jitter.w); // over deferred lighting, whose ray-traced shadows are of these surfaces
+    }
     const LightTerms terms = lightSurface(frame, surface);
     const float3 view = terms.view;
     // Exposed, in linear light: the tone curve is its own pass (ToneMap.hlsl).
@@ -868,13 +936,18 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
         case MEOW2_DEBUG_VIEW_LIGHTING:
         {
             // A white dielectric under the same light: diffuse plus a 4 % specular.
-            const float3 whiteFresnel = fresnelSchlick(float3(0.04, 0.04, 0.04), terms.vDotH);
+            const float3 whiteFresnel = fresnelSchlick(float3(0.04, 0.04, 0.04), 1.0, terms.vDotH);
             const float3 lit = ((1.0 - whiteFresnel) / c_pi + whiteFresnel * distributionGgx(terms.nDotH, terms.alpha) *
                                                                   visibilitySmithGgx(terms.nDotL, terms.nDotV, terms.alpha)) *
                                    terms.sun * terms.nDotL +
                                terms.skyDiffuse * occlusion;
+            Surface plain = surface;
+            clearCoating(plain);
             LightTerms local = terms;
-            addLocalLights(frame, surface, float3(1.0, 1.0, 1.0), float3(0.04, 0.04, 0.04), local);
+            local.f90 = 1.0;
+            local.underCoat = 1.0;
+            local.underSheen = 1.0;
+            addLocalLights(frame, plain, float3(1.0, 1.0, 1.0), float3(0.04, 0.04, 0.04), local);
             return float4((lit + local.localDiffuse + local.localSpecular) * frame.sunColor.w, 1.0);
         }
         case MEOW2_DEBUG_VIEW_DIFFUSE:

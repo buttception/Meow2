@@ -72,6 +72,7 @@ static_assert(offsetof(IndirectDraw, instance) == 0, "D3D12's command signature 
 static_assert(offsetof(IndirectDraw, vertexCount) == 4, "Where the draw arguments start");
 static_assert(sizeof(PackedVertex) == 24);
 static_assert(sizeof(MaterialData) == 272);
+static_assert(sizeof(MaterialCoating) == 336);
 static_assert(sizeof(DeferredInputs) == 32);
 static_assert(sizeof(UiDraw) == 32);
 static_assert(sizeof(DebugDisplay) == 32);

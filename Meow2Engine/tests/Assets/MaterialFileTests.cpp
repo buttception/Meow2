@@ -8,6 +8,7 @@
 
 #include <map>
 #include <string>
+#include <string_view>
 
 namespace Meow2::Assets
 {
@@ -125,6 +126,61 @@ TEST(MaterialFile, InstanceOverrides)
     EXPECT_TRUE(deep->doubleSided);
     EXPECT_FLOAT_EQ(deep->roughness, 0.2F);
     EXPECT_FLOAT_EQ(deep->metallic, 0.5F);
+}
+
+// #331, T2: coatings survive a round trip, are checked for range, and can be overridden one by one.
+TEST(MaterialFile, CoatingsRoundTrip)
+{
+    UuidGenerator ids;
+    MaterialFile file = newMaterial();
+    MaterialParameters& set = file.values;
+    set.clearCoat = 0.75F;
+    set.clearCoatTexture = ids.next<IdKind::Asset>();
+    set.clearCoatRoughness = 0.125F;
+    set.clearCoatNormalTexture = ids.next<IdKind::Asset>();
+    set.clearCoatNormalScale = 1.5F;
+    set.sheenColor = {0.5F, 0.25F, 1.0F, 1.0F};
+    set.sheenRoughness = 0.375F;
+    set.specular = 0.25F;
+    set.specularColor = {1.0F, 0.5F, 0.25F, 1.0F};
+    set.specularColorTexture = ids.next<IdKind::Asset>();
+    set.ior = 1.75F;
+    const std::string text = writeMaterial(file);
+    const Result<MaterialFile> read = parseMaterial(text, "Paint.m2material");
+    ASSERT_TRUE(read) << read.error().message;
+    const MaterialParameters& v = read->values;
+    EXPECT_FLOAT_EQ(v.clearCoat, 0.75F);
+    EXPECT_EQ(v.clearCoatTexture, set.clearCoatTexture);
+    EXPECT_FLOAT_EQ(v.clearCoatRoughness, 0.125F);
+    EXPECT_EQ(v.clearCoatNormalTexture, set.clearCoatNormalTexture);
+    EXPECT_FLOAT_EQ(v.clearCoatNormalScale, 1.5F);
+    EXPECT_FLOAT_EQ(v.sheenColor.g, 0.25F);
+    EXPECT_FLOAT_EQ(v.sheenRoughness, 0.375F);
+    EXPECT_FLOAT_EQ(v.specular, 0.25F);
+    EXPECT_FLOAT_EQ(v.specularColor.b, 0.25F);
+    EXPECT_EQ(v.specularColorTexture, set.specularColorTexture);
+    EXPECT_FLOAT_EQ(v.ior, 1.75F);
+    EXPECT_EQ(writeMaterial(*read), text);
+
+    for (const std::string_view bad : {"clearCoat = 1.5", "sheenRoughness = -0.5", "specular = 2.0", "ior = 0.5"})
+    {
+        const std::string broken =
+            std::string{"format = \"meow2.material\"\nversion = 1\n\n[values]\n"} + std::string{bad};
+        EXPECT_FALSE(parseMaterial(broken, "Bad.m2material")) << bad;
+    }
+
+    MaterialStore store;
+    const AssetId parentId = ids.next<IdKind::Asset>();
+    const AssetId instanceId = ids.next<IdKind::Asset>();
+    store[parentId] = file;
+    MaterialFile instance = newMaterialInstance(parentId);
+    instance.values.ior = 2.0F; // the last parameter: its bit is the highest
+    setOverridden(instance, MaterialParam::Ior, true);
+    store[instanceId] = instance;
+    const Result<MaterialParameters> resolved = resolveMaterial(instanceId, loaderFor(store));
+    ASSERT_TRUE(resolved);
+    EXPECT_FLOAT_EQ(resolved->ior, 2.0F);
+    EXPECT_FLOAT_EQ(resolved->clearCoat, 0.75F) << "the parent's";
 }
 
 // T3: broken files and parent chains are refused with a message, never an assert.

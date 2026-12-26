@@ -3,7 +3,7 @@
 Materials you make in the editor, as in Unreal: **material files** (`.m2material`) with the renderer's PBR values and textures, **material instances** that change a few values of a parent, **per-slot material overrides** on entities, and **texture import settings**. The editor opens a window per asset: a material editor with a preview sphere, and a texture viewer.
 
 - Code: `Meow2Engine/include/Meow2/Assets/Material/MaterialFile.h`, `Assets/Texture/TextureSettings.h`, `Graphics/Renderer/MaterialLibrary.h`; editor: `Meow2Editor/src/Editing/AssetCommands.*`, `Editing/MaterialPreview.*`, `Panels/MaterialEditorDock.*`, `Panels/TextureViewerDock.*`.
-- Status: ✅ (#246, pulled forward from M14 at the owner's request). A node graph that generates shaders could come later on top of these files.
+- Status: ✅ (#246, pulled forward from M14 at the owner's request; coatings in #331). A node graph that generates shaders could come later on top of these files.
 
 ## Material files
 
@@ -29,12 +29,35 @@ emissiveTexture = ""
 alpha = "opaque"
 alphaCutoff = 0.5
 doubleSided = false
+clearCoat = 0.0                 # and the other coatings, below
 ```
 
 - **Colours are linear light**; emissive may go above 1 (light brighter than white). Metallic, roughness, occlusion strength and alpha cutoff lie in 0..1.
 - **A new material's defaults** are Unreal's: white, not metallic, half rough (`newMaterial()`). glTF's defaults (metallic 1, rough 1) stay with imported models.
 - **The writer is deterministic** (`writeMaterial()`): a header, then the values in a fixed order with floats in their shortest form, so the same material always gives the same text and git diffs stay small. The reader (`parseMaterial()`) refuses another format, a newer version, unknown keys and wrong types, naming the file and the key; it never asserts.
 - A material is an asset like any other: its `.meta` sidecar holds its ID ([Assets](Assets.md)).
+
+## Coatings and reflections
+
+Values for car paint, varnish, cloth and unusual reflections, from glTF's `KHR_materials_*` extensions. **The defaults draw as if they weren't there**, and cost nothing.
+
+| Value | Default | What it does |
+|---|---|---|
+| `clearCoat`, `clearCoatTexture` (R) | 0 | A thin clear layer on top, with a highlight of its own over whatever is under it: car paint, varnished wood, wet stone. |
+| `clearCoatRoughness`, `clearCoatRoughnessTexture` (G) | 0 | How blurred the coat's reflections are; the surface under it keeps its own roughness. |
+| `clearCoatNormalTexture`, `clearCoatNormalScale` | none, 1 | The coat's own bumps. Without one the coat is smooth: it fills in the bumps of `normalTexture`, as lacquer does. |
+| `sheenColor`, `sheenColorTexture` (RGB) | black | Light scattered by fibres standing up from the surface: the soft bright edges of velvet and felt. |
+| `sheenRoughness`, `sheenRoughnessTexture` (A) | 0 | How far from the edges it spreads (treated as at least 0.1). |
+| `specular`, `specularTexture` (A) | 1 | How strongly a non-metal reflects, 0..1. 0 removes its reflections altogether. |
+| `specularColor`, `specularColorTexture` (RGB) | white | Tints a non-metal's reflections seen face on. |
+| `ior` | 1.5 | Index of refraction, 1 or more: how much the surface bends light, which decides how much it reflects. Water 1.33 (2 %), most things 1.5 (4 %), diamond 2.4 (17 %). |
+
+- Metals ignore `specular`, `specularColor` and `ior`: their reflection is their base colour.
+- The strength textures read alpha, so one image can hold the colour and the strength (as glTF files do).
+- A stronger glow needs no value of its own: `emissive` already goes above 1. A model's `KHR_materials_emissive_strength` is multiplied into it.
+- Files saved before these values existed read as before; the file version is still 1. An *older* build refuses a file that has them, naming the first one.
+
+How they're shaded is in [Rendering → Coatings](Rendering.md#coatings-clear-coat-sheen-and-reflection-strength).
 
 ## Material instances
 
@@ -101,8 +124,8 @@ materials = ["", "01a21e3c-0bd2-8000-81a2-3d9b6f02c5e4"]   # slot 0 keeps its ow
 
 - **Assets dock:** materials and textures are listed with their icons. Double-click opens the asset's window; right-click offers *Create material*, *Create material instance* (on a material) and *Open*. New files go in the clicked folder, or `Assets/`.
 - **Asset windows:** one per asset, floating at first; drag one onto any dock area to make it a tab. Opening an asset that's open brings its window forward (`EditorMainWindow::openAssetEditor()`, the `asset.open` command).
-- **Material editor:** a preview sphere and a row per value: colour swatches (a colour picker; emissive has a brightness), numbers, texture drop-downs of the project's textures, alpha mode, double-sided. An instance's rows have an **Override** box: off, the value comes from the parent (greyed); ticking keeps the current value as the instance's own, unticking takes the parent's again. Every edit is saved at once and can be undone.
-  - The preview (`renderMaterialPreview()`) is drawn on the CPU: one sun, a soft sky, GGX highlights, the normal map, occlusion, emissive, alpha over a checkerboard, a filmic curve. It has no shadows or image-based reflections, so a smooth metal looks darker than in the scene.
+- **Material editor:** a preview sphere and a row per value: colour swatches (a colour picker; emissive has a brightness), numbers, texture drop-downs of the project's textures, alpha mode, double-sided, and under a heading the coatings and reflections. An instance's rows have an **Override** box: off, the value comes from the parent (greyed); ticking keeps the current value as the instance's own, unticking takes the parent's again. Every edit is saved at once and can be undone.
+  - The preview (`renderMaterialPreview()`) is drawn on the CPU: one sun, a soft sky, GGX highlights, the normal map, occlusion, emissive, a clear coat (without its normal map) and a sheen, alpha over a checkerboard, a filmic curve. It has no shadows or image-based reflections, so a smooth metal looks darker than in the scene.
 - **Texture viewer:** the picture with R, G, B, A buttons (one channel alone shows as grey), a mip drop-down, zoom (Ctrl + wheel, 1/16× to 32×, texels as squares past 1×) and drag to pan; its size, GPU format and memory; and its settings (kind, compression, mipmaps), which cook it again and update every material using it. The picture is the uncompressed mip chain. The viewer keeps the shown mip's pixels (read straight from the preview cook through `AssetCommands::textureMip()`, no PNG) and fetches them again only when the mip or the texture changes; the channel buttons just re-mask them (`showChannels()`), so a toggle takes about 25 ms on a 2048² texture in a Debug editor instead of about 2 s (#250). `texture.image` still gives agents PNGs.
 - **Inspector:** MeshRenderer's *materials* shows a row per material slot of the entity's mesh, named after the model's material, each a drop-down of the project's materials.
 
@@ -140,6 +163,7 @@ Materials and textures are named by their asset ID or their path in the project.
 | `Assets.MaterialFile.RoundTrip` | Every value survives writing and reading; the text is the same twice. |
 | `Assets.MaterialFile.InstanceOverrides` | An instance changes only what it overrides; the parent's edits and the defaults show through, two levels deep. |
 | `Assets.MaterialFile.BadFiles` | Broken files, wrong types, out-of-range values, unknown keys, a loop and a missing parent are refused with a message. |
+| `Assets.MaterialFile.CoatingsRoundTrip` | Coatings survive a round trip, out-of-range ones are refused, and an instance overrides the last value alone. |
 | `Assets.TextureSettingsTest.MetaRoundTrip` | Settings in a `.meta` keep its ID and other keys; bad values are refused. |
 | `Assets.TextureSettingsTest.CookFollowsSettings` | Colour is sRGB RGBA8, data linear, mipmaps off keeps one level, a compressed normal map is BC5. |
 | `Scene.ComponentRegistryTest.AssetListField` | An asset list reads, writes, survives a scene file; a bad ID is a warning. |
@@ -149,5 +173,6 @@ Materials and textures are named by their asset ID or their path in the project.
 | `Editor.TextureViewer.ChannelsDontRefetch` | Channel buttons and zoom fetch nothing; a different mip or a settings change fetches once; without the direct reader the viewer still works through `texture.image`. |
 | `Editor.TextureChannels.MasksChannels` | All channels share the picture, none is nothing, one is opaque grey, some keep their colours and show alpha only when chosen; other formats are converted. |
 | `Editor.MaterialEditor.EditsSaveAndUndo` | Edits are saved and undoable, the preview follows, an instance inherits and overrides. |
+| `Editor.MaterialEditor.EditsCoatings` | Coatings are shown, edited and undone in the window; each changes the preview; out-of-range values are refused. |
 | `Editor.AssetsDockMaterials.CreateMaterialAndInstance` | Materials get `.meta` IDs and are listed; one window per asset. |
 | `Editor.MaterialOverrides.MaterialOverrideCommand` | `MeshRenderer.materials` set and undone through commands, described as an asset list. |

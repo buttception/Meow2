@@ -273,7 +273,8 @@ void GpuScene::addShadowPasses(View& view, RenderGraph& graph, std::uint32_t fra
                            // Cleared to 0, the far end of reversed Z: nothing in the way of the sun.
                            list.beginRendering(Rhi::RenderTargets{
                                .depth = texture, .clearDepth = clear ? std::optional{0.0F} : std::nullopt});
-                           recordLists(*v, list, casters, castPush, v->shadowDrawBuffer, v->shadowCountBuffer);
+                           recordLists(*v, list, casters, castPush, v->shadowDrawBuffer, v->shadowCountBuffer,
+                                       {.first = 0, .count = MEOW2_DRAW_LIST_COUNT});
                            list.endRendering();
                        },
                        .skipped = skipped});

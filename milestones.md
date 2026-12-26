@@ -400,7 +400,9 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
   - Later: a state machine graph (owner decision 2026-12-25: after PR 2): states and transitions edited as boxes and arrows, for what scripts do by hand until then
 - **Live2D-style 2D animation**, our own (owner decisions 2026-11-29 and 2026-12-05, moved here from M9): layered 2D meshes that deform with parameters (breathing, blinking, head turns) and bones, edited in the editor; no Cubism SDK
 - Compression: Draco and meshopt meshes, Basis Universal textures
-- `KHR_materials_*` extensions (clearcoat, transmission, sheen, …)
+- **Material extras** (glTF's `KHR_materials_*` extensions; owner decision 2026-12-25: before trying a game), planned as two PRs:
+  - ✅ **PR 1 Coatings** — #331 / PR #332: clear coat, sheen, reflection strength and tint, index of refraction, stronger glow; in models, material files, the material editor and MCP
+  - **PR 2 Glass and liquids**: transmission with rough blur, refraction, volume
 - **Virtual texturing** (megatexture-style), only if a game needs it (owner question 2026-11-29): huge unique textures split into tiles and streamed in at the detail the camera needs, through a feedback pass, a page table and a tile cache; for 3D terrain and large hand-painted 2D worlds. 2D level streaming (M9) comes first
 - ✅ Occlusion culling (two phases against a depth pyramid, per object and per meshlet), and crowds of animated characters measured and made faster: #316
 - ✅ Levels of detail (owner request): simpler meshes picked by their error on screen, and characters posed less often when small or unseen: #318
@@ -503,3 +505,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-25 — M15 started with behaviour trees (owner decision): PR 1 the trees and how they run (#325 / PR #326), their editor next, then navigation meshes.
 - 2026-12-25 — M15 PR 2: the behaviour tree window (#327 / PR #328); navigation meshes next (owner decision).
 - 2026-12-25 — M15 PR 3: navigation meshes, path finding and agents on Recast (#329 / PR #330).
+- 2026-12-26 — M14: material extras planned as two PRs; PR 1 coatings (#331 / PR #332).

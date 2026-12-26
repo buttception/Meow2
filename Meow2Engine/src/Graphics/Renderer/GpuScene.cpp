@@ -53,7 +53,7 @@ constexpr std::array<const char*, 5> c_gBufferNames{"G-buffer albedo", "G-buffer
 constexpr std::uint32_t c_taskArgBytes = 16;
 
 /// @brief A view's lists: a set for each phase of occlusion culling.
-constexpr std::uint32_t c_viewLists = MEOW2_DRAW_LIST_COUNT * MEOW2_DRAW_PHASES;
+constexpr std::uint32_t c_viewLists = MEOW2_DRAW_LIST_SLOTS * MEOW2_DRAW_PHASES;
 /// @brief The most TaskItems a list can use: one task group each, and a dispatch has at most 2^22 groups.
 constexpr std::uint32_t c_maxTaskItems = MEOW2_TASK_GROUPS_X * 128;
 
@@ -61,6 +61,28 @@ constexpr std::uint32_t c_maxTaskItems = MEOW2_TASK_GROUPS_X * 128;
 constexpr std::array<std::pair<Rhi::CullMode, const char*>, MEOW2_DRAW_LIST_COUNT> c_lists{
     std::pair{Rhi::CullMode::Back, "instances"}, std::pair{Rhi::CullMode::Front, "mirrored instances"},
     std::pair{Rhi::CullMode::None, "double-sided instances"}};
+
+/// @brief The draw lists of a frame without a coated pass, of one with it, and the ones that pass draws.
+constexpr DrawListRange c_plainLists{.first = 0, .count = MEOW2_DRAW_LIST_COUNT};
+constexpr DrawListRange c_allLists{.first = 0, .count = MEOW2_DRAW_LIST_SLOTS};
+constexpr DrawListRange c_coatedLists{.first = MEOW2_DRAW_LIST_COATED, .count = MEOW2_DRAW_LIST_COUNT};
+
+/// @brief Whether a material has a MaterialCoating: anything that isn't what every plain material has.
+bool isCoated(const MaterialDesc& material)
+{
+    const auto black = [](const Math::Color& color)
+    {
+        return color.r <= 0.0F && color.g <= 0.0F && color.b <= 0.0F;
+    };
+    const auto white = [](const Math::Color& color)
+    {
+        return color.r == 1.0F && color.g == 1.0F && color.b == 1.0F;
+    };
+    const bool plainReflections = material.specular == 1.0F && material.specularTexture.texture < 0 &&
+                                  white(material.specularColor) && material.specularColorTexture.texture < 0 &&
+                                  material.ior == 1.5F;
+    return material.clearCoat > 0.0F || !black(material.sheenColor) || !plainReflections;
+}
 
 /// @brief Where a frustum's side planes meet: the camera of a perspective frustum, the origin of the meshlets' cone
 ///        test. It's taken from the frustum rather than the camera, so frozen culling freezes this point too.
@@ -328,6 +350,15 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
             return Unexpected<Error>{gBuffer.error()};
         }
         scene->m_gBufferPipelines = *gBuffer;
+        // Coated materials are shaded again after the lighting pass, only where they're what the G-buffer pass left in
+        // front: the depth test passes at the same depth, and nothing is written to it.
+        Result<DrawPipelines> coated =
+            scene->makeDrawPipelines({.depthWrite = false, .blended = false, .name = "Coated"});
+        if (!coated)
+        {
+            return Unexpected<Error>{coated.error()};
+        }
+        scene->m_coatedPipelines = *coated;
         Result<PipelineId> lighting = pipelines.add(GraphicsPipelineRequest{.shader = desc.deferredShader,
                                                                             .vertexEntry = "vsFullscreen",
                                                                             .pixelEntry = "psLighting",
@@ -431,7 +462,8 @@ Result<void> GpuScene::createBuffers(Rhi::IRhiDevice& device)
                      "Instance infos"),
           makeBuffer(device, m_meshBuffer, std::uint64_t{c_maxMeshes} * sizeof(Shader::MeshDraw),
                      Rhi::RhiMemory::Upload, "Meshes"),
-          makeBuffer(device, m_materialBuffer, std::uint64_t{c_maxMaterials} * sizeof(Shader::MaterialData),
+          makeBuffer(device, m_materialBuffer,
+                     std::uint64_t{c_maxMaterials} * (sizeof(Shader::MaterialData) + sizeof(Shader::MaterialCoating)),
                      Rhi::RhiMemory::Upload, "Materials")})
     {
         if (!made)
@@ -1014,7 +1046,36 @@ void GpuScene::writeMaterial(Rhi::IRhiDevice& device, std::uint32_t index)
     data.flags = (material.alphaMask ? MEOW2_MATERIAL_ALPHA_MASK : 0U) |
                  (material.doubleSided ? MEOW2_MATERIAL_DOUBLE_SIDED : 0U) |
                  (material.blend ? MEOW2_MATERIAL_BLEND : 0U);
-    std::memcpy(device.mappedMemory(m_materialBuffer).data() + std::size_t{index} * sizeof(data), &data, sizeof(data));
+    std::byte* const mapped = device.mappedMemory(m_materialBuffer).data();
+    if (isCoated(material))
+    {
+        Shader::MaterialCoating coating{};
+        coating.sheen = {material.sheenColor.r, material.sheenColor.g, material.sheenColor.b, material.sheenRoughness};
+        // What a surface reflects head on follows from how much it bends light (Fresnel's equations, from air).
+        const float ratio = (material.ior - 1.0F) / (material.ior + 1.0F);
+        const float headOn = ratio * ratio;
+        coating.specular = {headOn * material.specularColor.r, headOn * material.specularColor.g,
+                            headOn * material.specularColor.b, material.specular};
+        coating.coat = {material.clearCoat, material.clearCoatRoughness, material.clearCoatNormalScale, 0.0F};
+        slot(material.clearCoatTexture, coating.coatTexture, coating.coatSampler);
+        slot(material.clearCoatRoughnessTexture, coating.coatRoughnessTexture, coating.coatRoughnessSampler);
+        slot(material.clearCoatNormal, coating.coatNormalTexture, coating.coatNormalSampler);
+        slot(material.sheenColorTexture, coating.sheenColorTexture, coating.sheenColorSampler);
+        slot(material.sheenRoughnessTexture, coating.sheenRoughnessTexture, coating.sheenRoughnessSampler);
+        slot(material.specularTexture, coating.specularTexture, coating.specularSampler);
+        slot(material.specularColorTexture, coating.specularColorTexture, coating.specularColorSampler);
+        uvRows(material.clearCoatTexture, coating.coatUv0, coating.coatUv1);
+        uvRows(material.clearCoatRoughnessTexture, coating.coatRoughnessUv0, coating.coatRoughnessUv1);
+        uvRows(material.clearCoatNormal, coating.coatNormalUv0, coating.coatNormalUv1);
+        uvRows(material.sheenColorTexture, coating.sheenColorUv0, coating.sheenColorUv1);
+        uvRows(material.sheenRoughnessTexture, coating.sheenRoughnessUv0, coating.sheenRoughnessUv1);
+        uvRows(material.specularTexture, coating.specularUv0, coating.specularUv1);
+        uvRows(material.specularColorTexture, coating.specularColorUv0, coating.specularColorUv1);
+        data.coating = c_maxMaterials * static_cast<std::uint32_t>(sizeof(data)) +
+                       index * static_cast<std::uint32_t>(sizeof(coating));
+        std::memcpy(mapped + data.coating, &coating, sizeof(coating));
+    }
+    std::memcpy(mapped + std::size_t{index} * sizeof(data), &data, sizeof(data));
 }
 
 Result<std::uint32_t> GpuScene::addSampler(const Rhi::SamplerDesc& desc)
@@ -1256,6 +1317,7 @@ void GpuScene::refreshDerived()
     // A material edited in place (setMaterial()) can change how static casters cut out of the shadow (alpha masks).
     hash(&m_materialRevision, sizeof(m_materialRevision));
     m_hasMovable = false;
+    m_hasCoated = false;
     m_movableHash = 0;
     m_staticCasters.clear();
     m_movableCasters.clear();
@@ -1291,6 +1353,8 @@ void GpuScene::refreshDerived()
         }
         else if (instance.mesh < m_meshes.size())
         {
+            m_hasCoated =
+                m_hasCoated || (instance.material < m_materials.size() && isCoated(m_materials[instance.material]));
             if (m_lightsCast)
             {
                 addShadowCaster(slot, instance);
@@ -1764,6 +1828,13 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
     view.frameUsesMeshlets = meshlets;
     view.slotReadsBack[frameSlot] = meshlets;
     view.cull.meshlets = meshlets ? 1U : 0U;
+    view.frameDeferred = drawsDeferred() && swapchain == nullptr && ensureGBuffer(m_device.device(), view, color);
+    // Deferred lighting knows nothing of coatings (the G-buffer has no room for them), so a pass of its own shades
+    // those surfaces again; culling then sorts them into lists of their own. Forward shading does them where they're
+    // drawn.
+    const bool coated = view.frameDeferred && m_hasCoated;
+    view.frameLists = coated ? c_allLists : c_plainLists;
+    view.cull.flags = coated ? MEOW2_CULL_COATED : 0U;
     beginOcclusion(view, graph, frameSlot, depth); // writes the cull records
     const bool occluding = view.occlusion.frame;
     view.slotOccluded[frameSlot] = occluding;
@@ -1883,7 +1954,6 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         }
     }
     current.hasMeshLists = meshlets;
-    view.frameDeferred = drawsDeferred() && swapchain == nullptr && ensureGBuffer(device, view, color);
     if (view.frameDeferred)
     {
         // Deferred: the draw lists write each surface's properties into the G-buffer (and depth), then one full-screen
@@ -1919,25 +1989,25 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                                .clearColor = Math::Color{.a = 0.0F},
                                .depth = depth,
                                .clearDepth = 0.0F});
-                           recordLists(*v, list, gBuffer, push, v->drawBuffer, v->countBuffer);
+                           recordLists(*v, list, gBuffer, push, v->drawBuffer, v->countBuffer, v->frameLists);
                            list.endRendering();
                        }});
         if (view.occlusion.second)
         {
             addPyramidPass(view, graph, depth);
             addCullPasses(view, graph, frameSlot, MEOW2_CULL_RECORD_SECOND, false);
-            graph.addPass(
-                {.name = "G-buffer: uncovered",
-                 .accesses = gBufferTargets(),
-                 .record = [this, v, depth, push, gBuffer](Rhi::IRhiCommandList& list)
-                 {
-                     list.beginRendering(
-                         Rhi::RenderTargets{.color = v->gBuffer[0],
-                                            .extraColors = {v->gBuffer[1], v->gBuffer[2], v->gBuffer[3], v->gBuffer[4]},
-                                            .depth = depth});
-                     recordLists(*v, list, gBuffer, push, v->drawBuffer, v->countBuffer, MEOW2_CULL_RECORD_SECOND);
-                     list.endRendering();
-                 }});
+            graph.addPass({.name = "G-buffer: uncovered",
+                           .accesses = gBufferTargets(),
+                           .record = [this, v, depth, push, gBuffer](Rhi::IRhiCommandList& list)
+                           {
+                               list.beginRendering(Rhi::RenderTargets{
+                                   .color = v->gBuffer[0],
+                                   .extraColors = {v->gBuffer[1], v->gBuffer[2], v->gBuffer[3], v->gBuffer[4]},
+                                   .depth = depth});
+                               recordLists(*v, list, gBuffer, push, v->drawBuffer, v->countBuffer, v->frameLists,
+                                           MEOW2_CULL_RECORD_SECOND);
+                               list.endRendering();
+                           }});
         }
 
         std::vector<GraphAccess> rayResults;
@@ -1992,6 +2062,35 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                            list.endRendering();
                        },
                        .small = true});
+        if (coated)
+        {
+            // Where the pass finds the shadows that were ray traced for these pixels (a heap index, exact as a float).
+            const auto traced = static_cast<float>(rayShadows);
+            std::memcpy(device.mappedMemory(view.frameBuffers[frameSlot]).data() +
+                            offsetof(Shader::FrameConstants, jitter) + offsetof(Shader::float4, w),
+                        &traced, sizeof(traced));
+            DrawPipelines coatedPipelines = *m_coatedPipelines;
+            coatedPipelines.hasMeshLists = meshlets && m_coatedPipelines->hasMeshLists;
+            std::vector<GraphAccess> accesses = targets(true);
+            accesses.insert(accesses.end(), rayResults.begin(), rayResults.end());
+            graph.addPass({.name = "Coated",
+                           .accesses = std::move(accesses),
+                           .record = [this, v, begin, push, coatedPipelines,
+                                      second = view.occlusion.second](Rhi::IRhiCommandList& list)
+                           {
+                               Shader::PushConstants coatedPush = push;
+                               coatedPush.instance = MEOW2_COATED_PASS;
+                               begin(list, std::nullopt, std::nullopt);
+                               recordLists(*v, list, coatedPipelines, coatedPush, v->drawBuffer, v->countBuffer,
+                                           c_coatedLists);
+                               if (second)
+                               {
+                                   recordLists(*v, list, coatedPipelines, coatedPush, v->drawBuffer, v->countBuffer,
+                                               c_coatedLists, MEOW2_CULL_RECORD_SECOND);
+                               }
+                               list.endRendering();
+                           }});
+        }
     }
     else
     {
@@ -2000,7 +2099,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                        .record = [this, v, begin, clear, push, current](Rhi::IRhiCommandList& list)
                        {
                            begin(list, clear, 0.0F);
-                           recordLists(*v, list, current, push, v->drawBuffer, v->countBuffer);
+                           recordLists(*v, list, current, push, v->drawBuffer, v->countBuffer, v->frameLists);
                            list.endRendering();
                        }});
         if (view.occlusion.second)
@@ -2012,7 +2111,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                            .record = [this, v, begin, push, current](Rhi::IRhiCommandList& list)
                            {
                                begin(list, std::nullopt, std::nullopt);
-                               recordLists(*v, list, current, push, v->drawBuffer, v->countBuffer,
+                               recordLists(*v, list, current, push, v->drawBuffer, v->countBuffer, v->frameLists,
                                            MEOW2_CULL_RECORD_SECOND);
                                list.endRendering();
                            }});
@@ -2203,26 +2302,27 @@ Result<void> GpuScene::addMeshPipelines(const DrawPipelineOptions& options, Draw
 
 void GpuScene::recordLists(const View& view, Rhi::IRhiCommandList& list, const DrawPipelines& pipelines,
                            const Shader::PushConstants& push, Rhi::BufferHandle draws, Rhi::BufferHandle counts,
-                           std::uint32_t record) const
+                           DrawListRange lists, std::uint32_t record) const
 {
-    const std::uint32_t base = record == MEOW2_CULL_RECORD_SECOND ? MEOW2_DRAW_LIST_COUNT : 0;
+    const std::uint32_t base = record == MEOW2_CULL_RECORD_SECOND ? MEOW2_DRAW_LIST_SLOTS : 0;
+    const std::uint32_t end = lists.first + lists.count;
     if (pipelines.hasMeshLists)
     {
         // One mesh dispatch per list, sized by csTaskArgs; the task shader learns its list from g_push.instance.
-        for (std::uint32_t drawList = 0; drawList < MEOW2_DRAW_LIST_COUNT; ++drawList)
+        for (std::uint32_t drawList = lists.first; drawList < end; ++drawList)
         {
             Shader::PushConstants listPush = push;
-            listPush.instance = drawList | (record << 8U);
-            list.setPipeline(m_pipelines.get(pipelines.meshLists[drawList]));
+            listPush.instance |= drawList | (record << 8U); // beside MEOW2_COATED_PASS
+            list.setPipeline(m_pipelines.get(pipelines.meshLists[drawList % MEOW2_DRAW_LIST_COUNT]));
             list.setPushConstants(listPush);
             list.dispatchMeshIndirect(view.taskArgsBuffer, std::uint64_t{base + drawList} * c_taskArgBytes);
         }
         return;
     }
     const std::uint64_t listBytes = std::uint64_t{m_desc.instanceCapacity} * sizeof(Shader::IndirectDraw);
-    for (std::uint32_t drawList = 0; drawList < MEOW2_DRAW_LIST_COUNT; ++drawList)
+    for (std::uint32_t drawList = lists.first; drawList < end; ++drawList)
     {
-        list.setPipeline(m_pipelines.get(pipelines.lists[drawList]));
+        list.setPipeline(m_pipelines.get(pipelines.lists[drawList % MEOW2_DRAW_LIST_COUNT]));
         list.setPushConstants(push);
         list.drawIndirectCount(draws, counts, m_desc.instanceCapacity, (base + drawList) * listBytes,
                                (base + drawList) * sizeof(std::uint32_t));
@@ -2287,7 +2387,7 @@ void GpuScene::addOverlayPass(RenderGraph& graph, std::string name, const DrawPi
                        list.beginRendering(Rhi::RenderTargets{.color = colorTexture, .depth = depth});
                        if (lists)
                        {
-                           recordLists(*v, list, used, push, v->drawBuffer, v->countBuffer, record);
+                           recordLists(*v, list, used, push, v->drawBuffer, v->countBuffer, v->frameLists, record);
                        }
                        list.setPipeline(m_pipelines.get(used.blend));
                        for (const auto& [slot, indexCount] : blended)

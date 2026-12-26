@@ -74,7 +74,7 @@ struct FrameConstants
     float4 previousCameraPosition; ///< xyz: last frame's cameraPosition; w: unused.
     float4 jitter; ///< xy: how far this frame's picture is shifted, in clip space, for temporal anti-aliasing: on top of
                    ///< the matrices given to GpuScene::setView(), and never in motion vectors; z: added to the mip level
-                   ///< materials read their textures at; w: unused.
+                   ///< materials read their textures at; w: this frame's DeferredInputs::rayShadows, for the coated pass.
 };
 
 /// What TemporalAA.hlsl needs, once per view and frame.
@@ -328,7 +328,7 @@ struct MaterialData
     uint occlusionTexture;         ///< Heap index of a linear Texture2D: occlusion in R.
     uint emissiveTexture;          ///< Heap index of an sRGB Texture2D.
     uint flags;                    ///< MEOW2_MATERIAL_* bits.
-    uint padding0;                 ///< Pads to 16 bytes.
+    uint coating;                  ///< Byte offset of its MaterialCoating in this buffer; 0: a plain material.
     uint padding1;                 ///< Pads to 16 bytes.
     uint baseColorSampler;         ///< Sampler heap index for each texture, in the same order.
     uint metallicRoughnessSampler; ///< Sampler heap index.
@@ -350,6 +350,45 @@ struct MaterialData
     float4 occlusionUv1;           ///< Row 1.
     float4 emissiveUv0;            ///< Row 0 of the emissive texture's UV transform.
     float4 emissiveUv1;            ///< Row 1.
+};
+
+/// What a coated material has beyond MaterialData: a clear coat, a sheen, and reflections of another strength than the
+/// usual 4 %. In the same buffer, after the MaterialData array, and only read for materials that have one.
+struct MaterialCoating
+{
+    float4 sheen;                      ///< rgb: the sheen's colour (black: none); w: its roughness.
+    float4 specular;                   ///< rgb: how much light a non-metal reflects head on; w: scales all it reflects.
+    float4 coat;                       ///< x: the clear coat's strength; y: its roughness; z: its normal scale; w: unused.
+    uint coatTexture;                  ///< Heap index; 0: none. Linear Texture2D: the coat's strength in R.
+    uint coatRoughnessTexture;         ///< Linear Texture2D: its roughness in G.
+    uint coatNormalTexture;            ///< Its tangent-space normal map, +Y up; 0: the mesh's normal.
+    uint sheenColorTexture;            ///< sRGB Texture2D.
+    uint sheenRoughnessTexture;        ///< Texture2D: sheen roughness in A.
+    uint specularTexture;              ///< Texture2D: the strength of reflections in A.
+    uint specularColorTexture;         ///< sRGB Texture2D.
+    uint padding0;                     ///< Pads to 16 bytes.
+    uint coatSampler;                  ///< Sampler heap index for each texture, in the same order.
+    uint coatRoughnessSampler;         ///< Sampler heap index.
+    uint coatNormalSampler;            ///< Sampler heap index.
+    uint sheenColorSampler;            ///< Sampler heap index.
+    uint sheenRoughnessSampler;        ///< Sampler heap index.
+    uint specularSampler;              ///< Sampler heap index.
+    uint specularColorSampler;         ///< Sampler heap index.
+    uint padding1;                     ///< Pads to 16 bytes.
+    float4 coatUv0;                    ///< Row 0 of the texture's UV transform, as in MaterialData.
+    float4 coatUv1;                    ///< Row 1 of its UV transform.
+    float4 coatRoughnessUv0;           ///< Row 0 of its UV transform.
+    float4 coatRoughnessUv1;           ///< Row 1 of its UV transform.
+    float4 coatNormalUv0;              ///< Row 0 of its UV transform.
+    float4 coatNormalUv1;              ///< Row 1 of its UV transform.
+    float4 sheenColorUv0;              ///< Row 0 of its UV transform.
+    float4 sheenColorUv1;              ///< Row 1 of its UV transform.
+    float4 sheenRoughnessUv0;          ///< Row 0 of its UV transform.
+    float4 sheenRoughnessUv1;          ///< Row 1 of its UV transform.
+    float4 specularUv0;                ///< Row 0 of its UV transform.
+    float4 specularUv1;                ///< Row 1 of its UV transform.
+    float4 specularColorUv0;           ///< Row 0 of its UV transform.
+    float4 specularColorUv1;           ///< Row 1 of its UV transform.
 };
 
 /// One mesh, in a buffer shaders read by index.
@@ -474,14 +513,14 @@ struct TaskItem
 };
 
 /// The meshlet path's counters (FrameConstants::taskCounts), cleared every frame. Indices in uints.
-#define MEOW2_TASK_COUNT_ITEMS 0u      ///< First of MEOW2_DRAW_LIST_COUNT × MEOW2_DRAW_PHASES: TaskItems per list.
-#define MEOW2_TASK_COUNT_MESHLETS 6u   ///< Meshlets drawn (left after cluster culling).
-#define MEOW2_TASK_COUNT_TRIANGLES 7u  ///< Their triangles.
-#define MEOW2_TASK_COUNT_INSTANCES 8u  ///< With occlusion culling, on both paths: opaque instances in the frustum.
-#define MEOW2_TASK_COUNT_HIDDEN 9u     ///< Of those, how many were hidden behind others.
-#define MEOW2_TASK_COUNT_MESHLETS_HIDDEN 10u ///< Meshlets of the others that were hidden.
-#define MEOW2_TASK_COUNT_SIMPLER 11u ///< Of MEOW2_TASK_COUNT_INSTANCES, those a simpler level is good enough for.
-#define MEOW2_TASK_COUNT_SIZE 12u      ///< uints in the buffer.
+#define MEOW2_TASK_COUNT_ITEMS 0u      ///< First of MEOW2_DRAW_LIST_SLOTS × MEOW2_DRAW_PHASES: TaskItems per list.
+#define MEOW2_TASK_COUNT_MESHLETS 12u  ///< Meshlets drawn (left after cluster culling).
+#define MEOW2_TASK_COUNT_TRIANGLES 13u ///< Their triangles.
+#define MEOW2_TASK_COUNT_INSTANCES 14u ///< With occlusion culling, on both paths: opaque instances in the frustum.
+#define MEOW2_TASK_COUNT_HIDDEN 15u    ///< Of those, how many were hidden behind others.
+#define MEOW2_TASK_COUNT_MESHLETS_HIDDEN 16u ///< Meshlets of the others that were hidden.
+#define MEOW2_TASK_COUNT_SIMPLER 17u ///< Of MEOW2_TASK_COUNT_INSTANCES, those a simpler level is good enough for.
+#define MEOW2_TASK_COUNT_SIZE 18u      ///< uints in the buffer.
 
 /// What deferred lighting (Deferred.hlsl's psLighting) reads: the G-buffer and depth, as heap indices. Written by GpuScene
 /// once per frame.
@@ -726,7 +765,7 @@ struct CullConstants
     uint pyramidHeight;  ///< Ditto.
     uint pyramidLevels;  ///< Its levels.
     uint hiddenBuffer;   ///< Writable heap index of a uint per instance: 1 if the first phase found it hidden.
-    uint listBase;       ///< The first list to fill: 0, or MEOW2_DRAW_LIST_COUNT for the second phase.
+    uint listBase;       ///< The first list to fill: 0, or MEOW2_DRAW_LIST_SLOTS for the second phase.
     float levelError;    ///< Levels of detail: how far a simpler surface may stray anywhere (world units).
     uint padding0;       ///< Pads to 16 bytes.
     float4 levelOrigin;  ///< And how much more per unit of distance (w) from a point (xyz). All 0: full meshes only.
@@ -738,6 +777,7 @@ struct CullConstants
 #define MEOW2_CULL_REMEMBER 2u   ///< First phase: note what was skipped, for the second to look at again.
 #define MEOW2_CULL_RETRY 4u      ///< Second phase: only what the first one skipped.
 #define MEOW2_CULL_COUNT 8u      ///< Count instances for the statistics.
+#define MEOW2_CULL_COATED 16u    ///< Put coated materials in lists of their own (MEOW2_DRAW_LIST_COATED).
 
 /// Which of the camera's CullConstants. Task shaders get it in g_push.instance, from bit 8.
 #define MEOW2_CULL_RECORD_FIRST 0u  ///< Everything in the frustum that last frame's depth doesn't hide.
@@ -776,7 +816,11 @@ struct ShadowConstants
 #define MEOW2_DRAW_LIST_BACK 0u         ///< Back faces culled: most meshes.
 #define MEOW2_DRAW_LIST_MIRRORED 1u     ///< Mirrored instances: their winding is reversed, so the other side is culled.
 #define MEOW2_DRAW_LIST_DOUBLE_SIDED 2u ///< Double-sided materials: nothing culled.
-#define MEOW2_DRAW_LIST_COUNT 3u        ///< How many lists.
+#define MEOW2_DRAW_LIST_COUNT 3u        ///< How many ways of culling sides.
+#define MEOW2_DRAW_LIST_COATED 3u       ///< Added to those: the same for coated materials (MEOW2_CULL_COATED).
+#define MEOW2_DRAW_LIST_SLOTS 6u        ///< Lists a phase has room for.
+/// Set in PushConstants::instance by the pass that shades coated materials again over deferred lighting.
+#define MEOW2_COATED_PASS 0x80000000u
 #define MEOW2_DRAW_PHASES 2u            ///< Occlusion culling draws twice, from its own set of lists each time.
 
 #endif
