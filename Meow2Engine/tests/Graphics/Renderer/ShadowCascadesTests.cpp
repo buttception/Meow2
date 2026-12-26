@@ -5,6 +5,7 @@
 #include <Meow2/Graphics/Renderer/ShadowCascades.h>
 #include <Meow2/Math/Camera.h>
 #include <Meow2/Math/Quaternion.h>
+#include <Meow2/Math/Scalar.h>
 
 #include <DirectXMath.h>
 #include <gtest/gtest.h>
@@ -120,5 +121,30 @@ TEST(ShadowCascades, SmallMovesKeepTheCascade)
     // A new sun direction moves every cascade.
     const Math::Vec3 otherSun{0.0F, 1.0F, 0.0F};
     EXPECT_EQ(cascades.update(cameraAt({30.0F, 2.0F, 25.0F}, forward), otherSun, c_scene), 0b11U);
+}
+
+// Owner report: a slow turn of the sun left cascades behind, each at the direction it last moved for.
+TEST(ShadowCascades, SlowSunMovesEveryCascadeTogether)
+{
+    const CascadeCamera camera = cameraAt({0.0F, 2.0F, 0.0F}, {0.0F, -0.3F, 1.0F});
+    ShadowCascades cascades({.count = 4, .resolution = 1024, .distance = 80.0F});
+    cascades.update(camera, c_sun, c_scene);
+    for (int step = 1; step <= 50; ++step)
+    {
+        // 0.02 degrees a frame: a pixel of dragging the sun's elevation in the editor.
+        const float angle = Math::toRadians(50.0F + 0.02F * static_cast<float>(step));
+        const Math::Vec3 sun{0.0F, std::sin(angle), std::cos(angle)};
+        ASSERT_EQ(cascades.update(camera, sun, c_scene), 0b1111U) << "step " << step;
+        for (const ShadowCascade& cascade : cascades.cascades())
+        {
+            // Each looks along the light: a point moved towards the sun stays on the same texel.
+            const DirectX::XMMATRIX matrix = DirectX::XMLoadFloat4x4(&cascade.viewProjection);
+            Math::Vec3 along;
+            DirectX::XMStoreFloat3(&along, DirectX::XMVector3TransformNormal(Math::load(sun), matrix));
+            ASSERT_NEAR(along.x, 0.0F, 1e-6F);
+            ASSERT_NEAR(along.y, 0.0F, 1e-6F);
+        }
+        EXPECT_EQ(cascades.update(camera, sun, c_scene), 0U) << "a sun at rest draws nothing again";
+    }
 }
 } // namespace Meow2::Renderer

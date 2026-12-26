@@ -47,6 +47,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Editor: the first layout is like Unity's: Hierarchy left, Scene and Game as tabs in the middle, Inspector right, Assets and Console below, the other windows closed until opened. Play shows the game view and Stop the scene again. Layouts saved before this are replaced by it. (#303)
 
 ### Fixed
+- Turning the sun slowly no longer leaves some of its shadows behind: every shadow cascade now follows the sun at once, however little it turns. (#338)
 - Bounced light no longer leaves black patches beside low blocks, at the foot of walls and in the cracks between things, with ray tracing or without. (#334)
 - Editor: the windows at the bottom can be dragged shorter again, not only taller. (#334)
 - Ray-traced shadows reach clear-coated surfaces on D3D12 too on GPUs without mesh shaders. (#334)
