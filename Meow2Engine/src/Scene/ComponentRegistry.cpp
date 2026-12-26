@@ -387,7 +387,7 @@ void registerSceneComponents(ComponentRegistry& registry)
     // A scene setting (in the registry's context, Environment.h), described here like a component so files, the
     // Scene settings dock and agents read and write its fields the same way.
     ComponentDesc environmentDesc = component<Environment>(
-        "Environment", 10,
+        "Environment", 11,
         {field<Environment>("sunElevation", [](Environment& c) -> auto& { return c.sunElevation; }),
          field<Environment>("sunAzimuth", [](Environment& c) -> auto& { return c.sunAzimuth; }),
          field<Environment>("sunColor", [](Environment& c) -> auto& { return c.sunColor; }),
@@ -425,7 +425,23 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Environment>("fogAnisotropy", [](Environment& c) -> auto& { return c.fogAnisotropy; }),
          field<Environment>("fogSky", [](Environment& c) -> auto& { return c.fogSky; }),
          field<Environment>("lightShafts", [](Environment& c) -> auto& { return c.lightShafts; }),
-         field<Environment>("fogDistance", [](Environment& c) -> auto& { return c.fogDistance; })});
+         field<Environment>("fogDistance", [](Environment& c) -> auto& { return c.fogDistance; }),
+         field<Environment>("contrast", [](Environment& c) -> auto& { return c.contrast; }),
+         field<Environment>("saturation", [](Environment& c) -> auto& { return c.saturation; }),
+         field<Environment>("temperature", [](Environment& c) -> auto& { return c.temperature; }),
+         field<Environment>("tint", [](Environment& c) -> auto& { return c.tint; }),
+         field<Environment>("shadowTint", [](Environment& c) -> auto& { return c.shadowTint; }),
+         field<Environment>("midtoneTint", [](Environment& c) -> auto& { return c.midtoneTint; }),
+         field<Environment>("highlightTint", [](Environment& c) -> auto& { return c.highlightTint; }),
+         field<Environment>("vignette", [](Environment& c) -> auto& { return c.vignette; }),
+         field<Environment>("filmGrain", [](Environment& c) -> auto& { return c.filmGrain; }),
+         field<Environment>("colorFringing", [](Environment& c) -> auto& { return c.colorFringing; }),
+         field<Environment>("depthOfField", [](Environment& c) -> auto& { return c.depthOfField; }),
+         field<Environment>("focusDistance", [](Environment& c) -> auto& { return c.focusDistance; }),
+         field<Environment>("focusRange", [](Environment& c) -> auto& { return c.focusRange; }),
+         field<Environment>("focusBlur", [](Environment& c) -> auto& { return c.focusBlur; }),
+         field<Environment>("motionBlur", [](Environment& c) -> auto& { return c.motionBlur; }),
+         field<Environment>("motionBlurAmount", [](Environment& c) -> auto& { return c.motionBlurAmount; })});
     // Version 2 added 2D scenes (`mode`, `background`): an older file is a 3D scene; an older build drops them, and
     // sees a 2D scene as a 3D one.
     environmentDesc.migrations.push_back({.from = 1,
@@ -567,6 +583,20 @@ void registerSceneComponents(ComponentRegistry& registry)
                                                   table.erase(name);
                                               }
                                           }});
+    // Version 11 added colour grading and camera effects, all neutral or off by default; an older build drops them.
+    environmentDesc.migrations.push_back(
+        {.from = 10,
+         .up = [](FieldTable&) {},
+         .down =
+             [](FieldTable& table)
+         {
+             for (const char* name : {"contrast", "saturation", "temperature", "tint", "shadowTint", "midtoneTint",
+                                      "highlightTint", "vignette", "filmGrain", "colorFringing", "depthOfField",
+                                      "focusDistance", "focusRange", "focusBlur", "motionBlur", "motionBlurAmount"})
+             {
+                 table.erase(name);
+             }
+         }});
     environmentDesc.setting = true;
     environmentDesc.settingOf = [](Scene& scene) -> void*
     {

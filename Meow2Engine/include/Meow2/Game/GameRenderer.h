@@ -12,6 +12,7 @@
 #include <Meow2/Graphics/Renderer/AutoExposure.h>
 #include <Meow2/Graphics/Renderer/Bloom.h>
 #include <Meow2/Graphics/Renderer/Bounce2D.h>
+#include <Meow2/Graphics/Renderer/CameraEffects.h>
 #include <Meow2/Graphics/Renderer/DebugLines.h>
 #include <Meow2/Graphics/Renderer/DepthPositionView.h>
 #include <Meow2/Graphics/Renderer/FrameCapture.h>
@@ -288,6 +289,13 @@ public:
     /// @param parallax Whether to apply it.
     void setParallax(ViewportId viewport, bool parallax);
 
+    /// @brief Whether a viewport shows the scene's camera effects (depth of field, motion blur, vignette, grain, colour
+    ///        fringing): on unless switched off. The editor's own view is without, since they belong to the game's
+    ///        camera and would blur what's being worked on. Colour grading shows either way.
+    /// @param viewport The viewport.
+    /// @param effects  Whether to show them.
+    void setCameraEffects(ViewportId viewport, bool effects);
+
     /// @brief Shapes to draw over a viewport's scene each frame until changed (the gizmos), on top of everything,
     ///        before the tone map. The exposure doesn't change them.
     /// @param viewport The viewport.
@@ -426,6 +434,7 @@ private:
         std::uint32_t sceneWidth = 0;                 ///< The scene textures' size.
         std::uint32_t sceneHeight = 0;
         bool outline = false;                                         ///< setOutline().
+        bool cameraEffects = true;                                    ///< setCameraEffects().
         bool parallax = false;                                        ///< setParallax().
         Rhi::TextureHandle mask;                                      ///< Selection mask (and pick target), scene size.
         Rhi::ResourceState maskState = Rhi::ResourceState::Undefined; ///< The mask's state after the last frame.
@@ -434,6 +443,7 @@ private:
         ViewportOverlay overlay;                                  ///< setOverlay().
         std::unique_ptr<Renderer::AutoExposure> autoExposure;     ///< Made when the scene first asks for it.
         std::unique_ptr<Renderer::Bloom> bloom;                   ///< Made when the scene first asks for it.
+        std::unique_ptr<Renderer::CameraEffects> effects;         ///< Likewise: grading and camera effects.
         std::unique_ptr<Renderer::Bounce2D> bounce;               ///< Likewise: a 2D scene's bounced light.
         float exposure = 1.0F;                                    ///< What its frame is drawn with, all included.
         std::vector<GameUi::UiQuad> ui;                           ///< setUi().
@@ -504,6 +514,7 @@ private:
     Math::Color m_background{0.19F, 0.3F, 0.47F, 1.0F}; ///< A 2D scene's background (setEnvironment()).
     float m_exposure = 1.0F;                            ///< Before the tone curve.
     std::optional<Renderer::AutoExposureSettings> m_autoExposure; ///< Set: each viewport adapts (3D scenes).
+    Renderer::CameraEffectsSettings m_effects{};                  ///< The scene's grading and camera effects.
     std::optional<Renderer::BloomSettings> m_bloom;               ///< Set: each viewport's bright parts glow.
     std::chrono::steady_clock::time_point m_lastFrame = std::chrono::steady_clock::now(); ///< renderFrame()'s last run.
     std::vector<Viewport> m_viewports;                                                    ///< By ViewportId.

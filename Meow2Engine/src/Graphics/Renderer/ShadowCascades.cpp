@@ -72,9 +72,11 @@ std::uint32_t ShadowCascades::update(const CascadeCamera& camera, const Math::Ve
     const std::array<float, c_maxShadowCascades + 1> splits =
         cascadeSplits(camera.nearZ, distance, m_settings.count, m_settings.splitLambda);
 
-    // A new sun direction moves every cascade: the boxes are aligned to the light.
-    const bool sunMoved =
-        !m_valid || XMVectorGetX(XMVector3Dot(Math::load(sunDirection), Math::load(m_sunDirection))) < 0.99999F;
+    // A new sun direction, however little it turned, moves every cascade: the boxes are aligned to the light. With a
+    // tolerance, a slow turn would never count, and a cascade that moved for another reason would take the new
+    // direction while the others kept the old one.
+    const bool sunMoved = !m_valid || sunDirection.x != m_sunDirection.x || sunDirection.y != m_sunDirection.y ||
+                          sunDirection.z != m_sunDirection.z;
     m_sunDirection = sunDirection;
     const XMMATRIX rotation = lightRotation(sunDirection);
     const XMMATRIX inverseView = XMMatrixInverse(nullptr, XMLoadFloat4x4(&camera.view));

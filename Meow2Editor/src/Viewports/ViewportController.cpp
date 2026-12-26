@@ -193,7 +193,8 @@ void ViewportController::addViewports()
     if (m_editorViewport)
     {
         m_deps.renderer->setOutline(*m_editorViewport, true); // the game view shows the game, without editor marks
-        m_deps.renderer->setDebugViewport(*m_editorViewport); // and the debug tools are for the editor view only
+        m_deps.renderer->setCameraEffects(*m_editorViewport, false); // nor through the game's lens
+        m_deps.renderer->setDebugViewport(*m_editorViewport);        // and the debug tools are for the editor view only
     }
     if (m_gameViewport)
     {

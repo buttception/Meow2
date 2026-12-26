@@ -280,6 +280,33 @@ StatsActions drawStatsWindow(const StatsInfo& info, const UiFonts& fonts, SunCon
             ImGui::SliderFloat("THRESHOLD", &sun->environment.bloomThreshold, 0.0F, 4.0F, "%.2f");
             ImGui::SliderFloat("SPREAD", &sun->environment.bloomSpread, 0.0F, 1.0F, "%.2f");
         }
+        if (ImGui::TreeNode("LOOK"))
+        {
+            Meow2::Scene::Environment& look = sun->environment;
+            ImGui::SliderFloat("CONTRAST", &look.contrast, 0.0F, 3.0F, "%.2f");
+            ImGui::SliderFloat("SATURATION", &look.saturation, 0.0F, 3.0F, "%.2f");
+            ImGui::SliderFloat("TEMPERATURE", &look.temperature, -1.0F, 1.0F, "%.2f");
+            ImGui::SliderFloat("TINT", &look.tint, -1.0F, 1.0F, "%.2f");
+            ImGui::ColorEdit3("SHADOWS", &look.shadowTint.r, ImGuiColorEditFlags_Float);
+            ImGui::ColorEdit3("MIDTONES", &look.midtoneTint.r, ImGuiColorEditFlags_Float);
+            ImGui::ColorEdit3("HIGHLIGHTS", &look.highlightTint.r, ImGuiColorEditFlags_Float);
+            ImGui::SliderFloat("VIGNETTE", &look.vignette, 0.0F, 1.0F, "%.2f");
+            ImGui::SliderFloat("FILM GRAIN", &look.filmGrain, 0.0F, 1.0F, "%.2f");
+            ImGui::SliderFloat("FRINGING", &look.colorFringing, 0.0F, 1.0F, "%.2f");
+            ImGui::Checkbox("DEPTH OF FIELD", &look.depthOfField);
+            if (look.depthOfField)
+            {
+                ImGui::SliderFloat("FOCUS", &look.focusDistance, 0.05F, 200.0F, "%.2f m", ImGuiSliderFlags_Logarithmic);
+                ImGui::SliderFloat("SHARP ZONE", &look.focusRange, 0.0F, 50.0F, "%.2f m", ImGuiSliderFlags_Logarithmic);
+                ImGui::SliderFloat("BLUR", &look.focusBlur, 0.0F, 5.0F, "%.2f %%");
+            }
+            ImGui::Checkbox("MOTION BLUR", &look.motionBlur);
+            if (look.motionBlur)
+            {
+                ImGui::SliderFloat("SHUTTER", &look.motionBlurAmount, 0.0F, 2.0F, "%.2f");
+            }
+            ImGui::TreePop();
+        }
         ImGui::Checkbox("BOUNCED LIGHT", &sun->environment.bouncedLight);
         if (sun->environment.bouncedLight)
         {

@@ -37,6 +37,7 @@
 #include <Meow2/Graphics/Renderer/AutoExposure.h>
 #include <Meow2/Graphics/Renderer/Bloom.h>
 #include <Meow2/Graphics/Renderer/Bounce2D.h>
+#include <Meow2/Graphics/Renderer/CameraEffects.h>
 #include <Meow2/Graphics/Renderer/DebugLines.h>
 #include <Meow2/Graphics/Renderer/DepthPositionView.h>
 #include <Meow2/Graphics/Renderer/FontLibrary.h>
@@ -325,6 +326,7 @@ int main(int argc, char** argv)
     std::unique_ptr<Meow2::Renderer::DebugLines> debugLines;          // the frozen camera's frustum
     std::unique_ptr<Meow2::Renderer::AutoExposure> autoExposure;      // used when the scene asks for it
     std::unique_ptr<Meow2::Renderer::Bloom> bloom;                    // likewise
+    std::unique_ptr<Meow2::Renderer::CameraEffects> effects;          // likewise: grading, focus, motion blur, the lens
     std::unique_ptr<Meow2::Renderer::Bounce2D> bounce;                // likewise, in 2D scenes
     std::unique_ptr<Meow2::Renderer::SpritePass> spritePass;          // the scene's sprites
     std::unique_ptr<Meow2::Renderer::UiPass> uiPass;                  // the scene's game UI, after the tone map
@@ -462,6 +464,8 @@ int main(int argc, char** argv)
                 *renderDevice, *pipelines, assetId("01a1b5e2-3c1d-8000-80a4-7b19d2e6c05e"), appLog);
             bloom = std::make_unique<Meow2::Renderer::Bloom>(*renderDevice, *pipelines,
                                                              assetId("01a1b5e2-3c24-8000-80a4-7b19d2e6c065"), appLog);
+            effects = std::make_unique<Meow2::Renderer::CameraEffects>(
+                *renderDevice, *pipelines, assetId("01a1b5e2-3c2b-8000-80a4-7b19d2e6c06c"), appLog);
             bounce = std::make_unique<Meow2::Renderer::Bounce2D>(
                 *renderDevice, *pipelines, assetId("01a1b5e2-3c25-8000-80a4-7b19d2e6c066"), appLog);
             autoExposure = std::make_unique<Meow2::Renderer::AutoExposure>(
@@ -683,16 +687,16 @@ int main(int argc, char** argv)
         depthTexture = *depth;
         return true;
     };
-    const auto renderFrame = [&renderDevice, &swapchain, &window, &appLog, &view, &viewDeps, &ui, &sky, &sun, &jobs,
-                              &depthTexture, &sceneColor, &toneMap, &renderDebug, &inspector, &grid, &debugLines,
-                              &autoExposure, &bloom, &bounce, &spritePass, &uiPass, &positionView, &screenshot,
-                              &logDirectory, &makeDepth, &renderDoc, &clock, &pendingSwap, &pendingScene, &sceneError,
-                              &sceneStatus, &scenesWindow, &consoleWindow, &settingsWindow, &config, &orbit, &fly,
-                              &cameraState, &startCamera, &cameraScene, &posedAnimation, &input, &frameTimes, &overlay,
-                              &workMilliseconds, &showUi, &sampleRoot, &switchScene, captureFrame, captureAtFrame,
-                              swapAtFrame, switchSceneAtFrame, screenshotAtFrame, screenshotPath,
-                              cubeCount = static_cast<std::uint32_t>(
-                                  std::clamp<std::int64_t>(config.getInt("renderer.instances", 100'000), 1, 1'000'000))]
+    const auto renderFrame =
+        [&renderDevice, &swapchain, &window, &appLog, &view, &viewDeps, &ui, &sky, &sun, &jobs, &depthTexture,
+         &sceneColor, &toneMap, &renderDebug, &inspector, &grid, &debugLines, &autoExposure, &bloom, &effects, &bounce,
+         &spritePass, &uiPass, &positionView, &screenshot, &logDirectory, &makeDepth, &renderDoc, &clock, &pendingSwap,
+         &pendingScene, &sceneError, &sceneStatus, &scenesWindow, &consoleWindow, &settingsWindow, &config, &orbit,
+         &fly, &cameraState, &startCamera, &cameraScene, &posedAnimation, &input, &frameTimes, &overlay,
+         &workMilliseconds, &showUi, &sampleRoot, &switchScene, captureFrame, captureAtFrame, swapAtFrame,
+         switchSceneAtFrame, screenshotAtFrame, screenshotPath,
+         cubeCount = static_cast<std::uint32_t>(
+             std::clamp<std::int64_t>(config.getInt("renderer.instances", 100'000), 1, 1'000'000))]
     {
         if (captureAtFrame > 0 && inspector && static_cast<std::int64_t>(clock.frameCount()) == captureAtFrame)
         {
@@ -1145,18 +1149,50 @@ int main(int argc, char** argv)
                         }
                     }
                 }
+                // The scene's look, as in games: focus and motion blur before the glow, the lens and grading after it.
+                Meow2::Renderer::CameraEffectsSettings look;
+                if (effects && !(renderDebug && renderDebug->active()))
+                {
+                    Meow2::Scene::Environment environment = sun.environment;
+                    environment.mode = sun.mode;
+                    look = Meow2::Renderer::cameraEffectsSettings(environment);
+                }
+                Meow2::Renderer::CameraPicture picture{
+                    .resource = hdr, .texture = sceneColor, .width = swapchain->width(), .height = swapchain->height()};
+                if (look.focus || look.motionBlur)
+                {
+                    const bool deferred = view->gpu().drewDeferred();
+                    picture = effects->addCamera(
+                        graph, device.frameSlot(), picture, look,
+                        {.depth = view->gpu().depthResource(),
+                         .depthTexture = depthTexture,
+                         .motion = deferred ? std::optional{view->gpu().motionResource()} : std::nullopt,
+                         .motionTexture = deferred ? view->gpu().gBuffer()[4] : Meow2::Rhi::TextureHandle{},
+                         .reprojection = view->gpu().clipToPrevious(),
+                         .nearPlane = lens.nearZ,
+                         .seconds = clock.deltaSecondsFloat(),
+                         .perspective = lens.type != Meow2::Math::ProjectionType::Orthographic});
+                }
                 std::optional<Meow2::Renderer::BloomInput> glow;
                 if (const std::optional<Meow2::Renderer::BloomSettings> settings =
                         Meow2::Renderer::bloomSettings(sun.environment);
                     settings && bloom && !(renderDebug && renderDebug->active()))
                 {
-                    glow = bloom->addPasses(graph, hdr, sceneColor, swapchain->width(), swapchain->height(), *settings);
+                    glow = bloom->addPasses(graph, picture.resource, picture.texture, picture.width, picture.height,
+                                            *settings);
+                }
+                if (look.grading || look.lens)
+                {
+                    picture = effects->addLook(graph, device.frameSlot(), picture, look, glow);
                 }
                 if (renderDebug)
                 {
-                    renderDebug->addOverlays(graph, view->gpu(), hdr, sceneColor, depthTexture, device.frameSlot());
+                    renderDebug->addOverlays(graph, view->gpu(), picture.resource, picture.texture, depthTexture,
+                                             device.frameSlot());
                     if (!sprites.empty())
                     {
+                        spriteInputs.color = picture.resource;
+                        spriteInputs.colorTexture = picture.texture;
                         renderDebug->addSpriteOverlays(*spritePass, graph, spriteInputs);
                     }
                 }
@@ -1174,7 +1210,8 @@ int main(int argc, char** argv)
                             debugLines->add(line);
                         }
                     }
-                    debugLines->addPass(graph, device.frameSlot(), frame.viewProjection, hdr, sceneColor);
+                    debugLines->addPass(graph, device.frameSlot(), frame.viewProjection, picture.resource,
+                                        picture.texture);
                 }
                 // The Position view shows a texture a debug-only pass makes from depth, instead of the scene's colour.
                 std::optional<Meow2::Renderer::GraphResource> position;
@@ -1189,7 +1226,7 @@ int main(int argc, char** argv)
                                               position ? positionView->texture() : sceneColor, *swapchain, device)) &&
                     toneMap)
                 {
-                    toneMap->addPass(graph, hdr, sceneColor, *swapchain, device, glow);
+                    toneMap->addPass(graph, picture.resource, picture.texture, *swapchain, device, glow);
                 }
                 // The game UI over the finished image, in the swapchain's pixels (no exposure or tone curve).
                 if (uiPass)
@@ -1257,6 +1294,10 @@ int main(int argc, char** argv)
             if (positionView)
             {
                 positionView->endFrame(graph);
+            }
+            if (effects)
+            {
+                effects->endFrame(graph);
             }
             if (!recorded)
             {

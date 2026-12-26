@@ -232,6 +232,53 @@ TEST_F(EditorRendererTest, UpscalesTheGameView)
     EXPECT_EQ(changedPixels(native, copyPixels(m_game)), 0U);
 }
 
+// #339: the game view gets the scene's grading and camera effects; the editor's own view only the grading.
+TEST_F(EditorRendererTest, CameraEffectsBelongToTheGameView)
+{
+    m_renderer->setCameraEffects(m_editor, false);
+    // A fixed exposure and no bloom, which follow the picture by themselves.
+    Meow2::Scene::Environment plain;
+    plain.autoExposure = false;
+    plain.bloom = false;
+    m_renderer->setEnvironment(plain);
+    runFrame();
+    runFrame();
+    const std::vector<std::uint8_t> editor = copyPixels(m_editor);
+    const std::vector<std::uint8_t> game = copyPixels(m_game);
+
+    Meow2::Scene::Environment environment = plain;
+    environment.vignette = 1.0F;
+    environment.depthOfField = true;
+    environment.focusDistance = 0.5F;
+    environment.focusBlur = 5.0F;
+    environment.motionBlur = true;
+    m_renderer->setEnvironment(environment);
+    runFrame();
+    runFrame(); // the textures' second frame starts from the first one's states
+    EXPECT_EQ(changedPixels(editor, copyPixels(m_editor)), 0U);
+    EXPECT_GT(changedPixels(game, copyPixels(m_game)), c_size * c_size / 8);
+    EXPECT_LT(copyPixels(m_game)[0], 8) << "a black corner";
+
+    environment = plain;
+    environment.saturation = 0.0F;
+    m_renderer->setEnvironment(environment);
+    runFrame();
+    for (const ViewportId viewport : {m_editor, m_game})
+    {
+        const std::vector<std::uint8_t> grey = copyPixels(viewport);
+        for (std::size_t i = 0; i + 3 < grey.size(); i += 4)
+        {
+            ASSERT_NEAR(grey[i], grey[i + 2], 2) << "black and white in both";
+        }
+    }
+
+    // Off again: exactly the picture from before.
+    m_renderer->setEnvironment(plain);
+    runFrame();
+    EXPECT_EQ(changedPixels(editor, copyPixels(m_editor)), 0U);
+    EXPECT_EQ(changedPixels(game, copyPixels(m_game)), 0U);
+}
+
 // #216: a window viewport whose size changed was resized inside the frame, which the RHI forbids (an assert).
 TEST_F(EditorRendererWindowTest, WindowViewportResizes)
 {

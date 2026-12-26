@@ -113,7 +113,7 @@ meow2_add_test_suite(
 meow2_add_test_suite(
     TARGET    Meow2EngineRendererTests
     MODULE    Renderer
-    SOURCES   Graphics/Renderer/AutoExposureTests.cpp
+    SOURCES   Graphics/Renderer/AutoExposureTests.cpp Graphics/Renderer/CameraEffectsSettingsTests.cpp
               Graphics/Renderer/FramePacketTests.cpp Graphics/Renderer/LightGridTests.cpp
               Graphics/Renderer/Lights2DTests.cpp
               Graphics/Renderer/MeshProcessingTests.cpp
@@ -152,6 +152,7 @@ endif()
 set(meow2RhiGpuTestSources
     Graphics/Renderer/BloomTests.cpp
     Graphics/Renderer/Bounce2DTests.cpp
+    Graphics/Renderer/CameraEffectsTests.cpp
     Graphics/Renderer/FrameCaptureTests.cpp
     Graphics/Renderer/FrameResourcesTests.cpp Graphics/Renderer/GpuSceneTests.cpp
     Graphics/Renderer/RenderDeviceTests.cpp Graphics/Renderer/SkyAtmosphereTests.cpp
