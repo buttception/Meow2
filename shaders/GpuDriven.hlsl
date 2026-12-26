@@ -824,7 +824,7 @@ float3 lightThrough(FrameConstants frame, Surface surface, LightTerms terms, Mat
     {
         const Texture2D<float4> picture = ResourceDescriptorHeap[index];
         const SamplerState clamped = heapSampler(uint(frame.previousCameraPosition.w));
-        // The picture's own size, not frame.viewport: whoever draws only a small view (a preview) may leave that empty.
+        // The picture's own size, not frame.viewport: not everyone who draws a scene sets that (the golden tests don't).
         uint width;
         uint height;
         picture.GetDimensions(width, height);

@@ -344,7 +344,7 @@ protected:
     bool m_withDeferred = false; ///< Give the scene the deferred path (shaders/Deferred.hlsl).
     std::array<std::uint32_t, MEOW2_TASK_COUNT_SIZE> m_lastMeshletCounts{}; ///< From the last meshlet-path frame.
     Math::Vec2 m_jitter{};                                                  ///< FrameConstants::jitter, in clip space.
-    bool m_withViewport = true;                 ///< Whether the frame says how big it is; small previews don't.
+    bool m_withViewport = true;                                             ///< Whether the frame says how big it is.
     std::uint32_t m_debugView = 0;              ///< FrameConstants::debugView, for the DEBUG_VIEW = 1 pipelines.
     std::optional<Math::Frustum> m_cullFrustum; ///< Culls with this instead of the camera's (frozen culling).
     Math::Vec3 m_cameraPosition{};              ///< Where the camera is.
@@ -1741,7 +1741,8 @@ TEST_F(GlassTest, ShowsWhatIsBehind)
     }
 }
 
-// Whoever draws a small view may leave the frame's size out: glass still shows what's behind it, not the corner.
+// Whoever draws may leave the frame's size out (the golden tests do): glass still shows what's behind it, not the
+// corner.
 TEST_F(GlassTest, NeedsNoViewportSize)
 {
     m_withViewport = false;
