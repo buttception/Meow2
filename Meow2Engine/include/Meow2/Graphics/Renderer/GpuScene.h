@@ -110,9 +110,26 @@ struct GpuSceneDesc
     AssetId probeShader{};     ///< `shaders/Probes.hlsl`: bounced light (setBouncedLight()); unset: none. Needs
                                ///< rayShadowShader too, which prepares what its rays hit.
     AssetId occlusionShader{}; ///< `shaders/DepthPyramid.hlsl`: occlusion culling (setOcclusionCulling()); unset: none.
+    AssetId screenSpaceShader{}; ///< `shaders/ScreenSpace.hlsl`: ambient occlusion and reflections of the picture
+                                 ///< (setScreenSpace()); unset: none.
     std::uint32_t instanceCapacity = 1;                   ///< Most instances; > 0.
     Rhi::RhiFormat colorFormat = Rhi::RhiFormat::Unknown; ///< Format of the colour target.
 };
+
+/// @brief What's worked out from the picture itself: ambient occlusion and reflections. Plain data.
+struct ScreenSpaceSettings
+{
+    bool occlusion = false;           ///< Corners, creases and what stands close to something get less ambient light.
+    float occlusionRadius = 1.0F;     ///< How far away something may be to darken a surface, in metres; above 0.
+    float occlusionStrength = 1.0F;   ///< 1 is realistic, more is darker, 0 none.
+    bool reflections = false;         ///< Polished surfaces reflect what's in the picture, not only the sky.
+    float reflectionRoughness = 0.5F; ///< Roughness from which they don't; they fade out before it. 0..1.
+};
+
+/// @brief A scene's screen-space settings, with values that make no sense brought into range.
+/// @param environment The scene's environment.
+/// @return The settings; everything off for a 2D scene.
+[[nodiscard]] ScreenSpaceSettings screenSpaceSettings(const Scene::Environment& environment);
 
 /// @brief How the sun's shadow is drawn. Plain data.
 struct SunShadowSettings
@@ -594,6 +611,21 @@ public:
         m_bounceSettings.newest = std::isfinite(settings.newest) ? std::clamp(settings.newest, 0.005F, 1.0F) : 0.02F;
     }
 
+    /// @brief Sets the ambient occlusion and the reflections worked out from the picture. Both off by default.
+    ///
+    /// Only in deferred shading, with GpuSceneDesc::screenSpaceShader. Reflections show the last frame's picture, so a
+    /// view's first frame has none, and need screenReflectionsSupported(). Blended surfaces get neither.
+    /// @param settings What to work out, and how.
+    void setScreenSpace(const ScreenSpaceSettings& settings)
+    {
+        m_screenSpaceSettings = settings;
+    }
+
+    /// @brief Whether reflections of the picture can be traced: the GPU's shaders can read storage textures and
+    ///        GpuSceneDesc::screenSpaceShader was given.
+    /// @return True if ScreenSpaceSettings::reflections has an effect in deferred shading.
+    [[nodiscard]] bool screenReflectionsSupported() const;
+
     /// @brief What a view's point and spot shadows cost, as of its last setView() and addPasses().
     /// @param viewId The view.
     /// @return The counts.
@@ -975,6 +1007,24 @@ private:
         std::uint32_t lights = 0; ///< rayShadowLights().
     };
 
+    /// @brief One view's ambient occlusion and reflections. Its textures are made when a setting needs them and
+    ///        released when it doesn't.
+    struct ScreenSpace
+    {
+        TrackedTexture roughOcclusion{}; ///< At half size, before smoothing.
+        TrackedTexture occlusion{};      ///< What lighting reads.
+        TrackedTexture depthPyramid{};   ///< The nearest depths.
+        TrackedTexture reflections{};    ///< What lighting reads.
+        TrackedTexture picture{};        ///< The last frame's lit picture, before exposure, with mips.
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> constants{}; ///< ScreenSpaceConstants.
+        std::uint32_t width = 0;                                             ///< Size its textures were made for.
+        std::uint32_t height = 0;                                            ///< Ditto.
+        std::uint32_t frameNumber = 0; ///< Counts frames with a shifted camera: turns the occlusion's pattern.
+        bool history = false;          ///< `picture` holds a frame.
+        bool frameOcclusion = false;   ///< The frame being built works out occlusion.
+        bool frameReflections = false; ///< Ditto, reflections.
+    };
+
     /// @brief One view's light probes. Made when bounced light is first on, released when it's off.
     struct Probes
     {
@@ -1152,6 +1202,8 @@ private:
         bool frameLights = false;       ///< Whether its last setView() found lights (and the buffers for them).
         LightShadows lightShadows;      ///< Its point and spot lights' shadow maps.
         RayShadows rays;                ///< Its ray-traced shadows.
+        ScreenSpace screen;             ///< Its ambient occlusion and reflections.
+        bool jittered = false;          ///< Its last setView() shifted the camera within a pixel.
         Probes probes;                  ///< Its bounced light.
         bool showProbes = false;        ///< The debug view that draws them is on.
         Math::Mat4 relative{};          ///< viewProjectionRelative of its last setView(), without the jitter.
@@ -1236,6 +1288,24 @@ private:
                                                    std::vector<GraphAccess>& results);
     /// @brief Takes over the states the frame left a view's ray textures in.
     static void endRayShadows(RayShadows& rays, const RenderGraph& graph);
+
+    /// @brief Makes the screen-space passes' pipelines, if the shader was given.
+    [[nodiscard]] Result<void> createScreenSpacePipelines();
+    /// @brief Makes what a view's settings need at the G-buffer's size, and releases what they don't.
+    /// @return False when out of GPU memory: the frame then goes without.
+    [[nodiscard]] bool ensureScreenSpace(Rhi::IRhiDevice& device, View& view, bool occlusion, bool reflections);
+    /// @brief Destroys a view's screen-space textures and buffers.
+    static void destroyScreenSpace(Rhi::IRhiDevice& device, ScreenSpace& screen);
+    /// @brief Adds the occlusion's and the reflections' passes, after the G-buffer's.
+    /// @param inputs  [in,out] Gets the results' heap indices.
+    /// @param results [in,out] Gets what the lighting pass must wait for.
+    void addScreenSpacePasses(View& view, RenderGraph& graph, std::uint32_t frameSlot, Shader::DeferredInputs& inputs,
+                              std::vector<GraphAccess>& results);
+    /// @brief Adds the pass that keeps the lit picture for the next frame's reflections; none if they're off.
+    void addKeepPicturePass(View& view, RenderGraph& graph, std::uint32_t frameSlot, Rhi::TextureHandle color,
+                            GraphResource colorResource);
+    /// @brief Takes over the states the frame left them in.
+    static void endScreenSpace(ScreenSpace& screen, const RenderGraph& graph);
 
     /// @brief Makes the light probes' pipelines, if the shader was given and the GPU can run them.
     [[nodiscard]] Result<void> createProbePipelines();
@@ -1427,7 +1497,6 @@ private:
     /// @brief Records the draws of some lists, inside beginRendering(): one mesh dispatch per list on the meshlet
     ///        path (`pipelines.hasMeshLists`, from the view's task arguments), one indirect draw call per list from
     ///        `draws` and `counts` on the other. `record` (MEOW2_CULL_RECORD_*) says which culling filled them.
-    ///        `push.instance` is 0 or MEOW2_COATED_PASS.
     void recordLists(const View& view, Rhi::IRhiCommandList& list, const DrawPipelines& pipelines,
                      const Shader::PushConstants& push, Rhi::BufferHandle draws, Rhi::BufferHandle counts,
                      DrawListRange lists, std::uint32_t record = MEOW2_CULL_RECORD_FIRST) const;
@@ -1581,19 +1650,31 @@ private:
         PipelineId voxelDistance;         ///< csVoxelDistance.
         PipelineId show;                  ///< vsProbe and psProbe: the debug view.
     };
-    bool m_bouncedLightWanted = false;              ///< setBouncedLight().
-    float m_bounceStrength = 1.0F;                  ///< Ditto.
-    BouncedLightSettings m_bounceSettings{};        ///< setBouncedLightSettings().
-    std::optional<ProbePipelines> m_probePipelines; ///< Only with ray queries and storage reads.
-    Rhi::SamplerHandle m_probeSampler;              ///< Linear, clamped.
-    bool m_rayShadowsWanted = false;                ///< setRayShadows().
-    std::optional<RayPipelines> m_rayPipelines;     ///< Only with ray queries.
-    std::vector<RayMesh> m_rayMeshes;               ///< By mesh.
-    std::vector<Rhi::BufferHandle> m_indexBuffers;  ///< Each mesh's, owned by m_meshResources.
-    Rhi::AccelerationStructureHandle m_rayScene;    ///< Every instance.
-    TrackedBuffer m_raySceneBuffer{};               ///< The memory it's in; owned by the structure.
-    TrackedBuffer m_rayInstances{};                 ///< The RayInstance records it's built from.
-    std::uint32_t m_rayCapacity = 0;                ///< Instances both have room for.
+    /// @brief ScreenSpace.hlsl's pipelines.
+    struct ScreenSpacePipelines
+    {
+        PipelineId occlusion;              ///< csOcclusion.
+        PipelineId smoothOcclusion;        ///< csSmoothOcclusion.
+        std::optional<PipelineId> nearest; ///< csNearestDepth; this and the next two with storage reads only.
+        std::optional<PipelineId> reflect; ///< csReflect.
+        std::optional<PipelineId> keep;    ///< csKeepPicture.
+    };
+    std::optional<ScreenSpacePipelines> m_screenSpacePipelines; ///< Only with GpuSceneDesc::screenSpaceShader.
+    ScreenSpaceSettings m_screenSpaceSettings{};                ///< setScreenSpace().
+    Rhi::SamplerHandle m_screenSampler;                         ///< Linear, clamped.
+    bool m_bouncedLightWanted = false;                          ///< setBouncedLight().
+    float m_bounceStrength = 1.0F;                              ///< Ditto.
+    BouncedLightSettings m_bounceSettings{};                    ///< setBouncedLightSettings().
+    std::optional<ProbePipelines> m_probePipelines;             ///< Only with ray queries and storage reads.
+    Rhi::SamplerHandle m_probeSampler;                          ///< Linear, clamped.
+    bool m_rayShadowsWanted = false;                            ///< setRayShadows().
+    std::optional<RayPipelines> m_rayPipelines;                 ///< Only with ray queries.
+    std::vector<RayMesh> m_rayMeshes;                           ///< By mesh.
+    std::vector<Rhi::BufferHandle> m_indexBuffers;              ///< Each mesh's, owned by m_meshResources.
+    Rhi::AccelerationStructureHandle m_rayScene;                ///< Every instance.
+    TrackedBuffer m_raySceneBuffer{};                           ///< The memory it's in; owned by the structure.
+    TrackedBuffer m_rayInstances{};                             ///< The RayInstance records it's built from.
+    std::uint32_t m_rayCapacity = 0;                            ///< Instances both have room for.
     std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_rayInputs{};    ///< RayInstanceInputs.
     std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_rayAddresses{}; ///< Each mesh's structure address.
     Rhi::SamplerHandle m_raySampler;    ///< Linear, clamped: reads the denoiser's history.

@@ -51,6 +51,6 @@ float4 psLighting(FullscreenOutput input) : SV_Target
     surface.position = positionFromDepth(uint2(pixel.xy), float2(inputs.width, inputs.height), depth,
                                          MEOW2_ROWS(frame, inverseViewProjection));
     clearCoating(surface); // coated materials are shaded again after this, by GpuDriven.hlsl
-    g_rayShadows = inputs.rayShadows;
+    useScreenResults(inputs);
     return float4(shadeSurface(frame, surface), 1.0);
 }

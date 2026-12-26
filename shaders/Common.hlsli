@@ -28,7 +28,8 @@ SamplerState heapSampler(uint index)
 /// The frame's constants.
 FrameConstants frameConstants()
 {
-    return heapBuffer(g_push.frameBuffer & 0xFFFF).Load<FrameConstants>((g_push.frameBuffer >> 16) * sizeof(FrameConstants));
+    const uint which = (g_push.frameBuffer & ~MEOW2_COATED_PASS) >> 16;
+    return heapBuffer(g_push.frameBuffer & 0xFFFF).Load<FrameConstants>(which * sizeof(FrameConstants));
 }
 
 /// The current instance.
@@ -69,6 +70,8 @@ typedef uint Meow2CheckPushConstants[sizeof(PushConstants) == 16 ? 1 : -1];
 typedef uint Meow2CheckFrameConstants[sizeof(FrameConstants) == 608 ? 1 : -1];
 typedef uint Meow2CheckTemporalConstants[sizeof(TemporalConstants) == 144 ? 1 : -1];
 typedef uint Meow2CheckRayShadowConstants[sizeof(RayShadowConstants) == 256 ? 1 : -1];
+typedef uint Meow2CheckDeferredInputs[sizeof(DeferredInputs) == 48 ? 1 : -1];
+typedef uint Meow2CheckScreenSpaceConstants[sizeof(ScreenSpaceConstants) == 304 ? 1 : -1];
 typedef uint Meow2CheckRayShadowLight[sizeof(RayShadowLight) == 96 ? 1 : -1];
 typedef uint Meow2CheckProbeState[sizeof(ProbeState) == 48 ? 1 : -1];
 typedef uint Meow2CheckProbeConstants[sizeof(ProbeConstants) == 224 ? 1 : -1];

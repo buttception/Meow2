@@ -377,7 +377,7 @@ void registerSceneComponents(ComponentRegistry& registry)
     // A scene setting (in the registry's context, Environment.h), described here like a component so files, the
     // Scene settings dock and agents read and write its fields the same way.
     ComponentDesc environmentDesc = component<Environment>(
-        "Environment", 8,
+        "Environment", 9,
         {field<Environment>("sunElevation", [](Environment& c) -> auto& { return c.sunElevation; }),
          field<Environment>("sunAzimuth", [](Environment& c) -> auto& { return c.sunAzimuth; }),
          field<Environment>("sunColor", [](Environment& c) -> auto& { return c.sunColor; }),
@@ -400,7 +400,12 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Environment>("bouncedLight", [](Environment& c) -> auto& { return c.bouncedLight; }),
          field<Environment>("bounceIntensity", [](Environment& c) -> auto& { return c.bounceIntensity; }),
          field<Environment>("bounceQuality", [](Environment& c) -> auto& { return c.bounceQuality; }),
-         field<Environment>("bounceTracing", [](Environment& c) -> auto& { return c.bounceTracing; })});
+         field<Environment>("bounceTracing", [](Environment& c) -> auto& { return c.bounceTracing; }),
+         field<Environment>("ambientOcclusion", [](Environment& c) -> auto& { return c.ambientOcclusion; }),
+         field<Environment>("occlusionRadius", [](Environment& c) -> auto& { return c.occlusionRadius; }),
+         field<Environment>("occlusionStrength", [](Environment& c) -> auto& { return c.occlusionStrength; }),
+         field<Environment>("screenReflections", [](Environment& c) -> auto& { return c.screenReflections; }),
+         field<Environment>("reflectionRoughness", [](Environment& c) -> auto& { return c.reflectionRoughness; })});
     // Version 2 added 2D scenes (`mode`, `background`): an older file is a 3D scene; an older build drops them, and
     // sees a 2D scene as a 3D one.
     environmentDesc.migrations.push_back({.from = 1,
@@ -505,6 +510,29 @@ void registerSceneComponents(ComponentRegistry& registry)
                                               table.erase("bounceQuality");
                                               table.erase("bounceTracing");
                                           }});
+    // Version 9 added ambient occlusion and reflections of the picture, off in older files so they look as they did; an
+    // older build drops them.
+    environmentDesc.migrations.push_back(
+        {.from = 8,
+         .up =
+             [](FieldTable& table)
+         {
+             const Environment defaults{};
+             table.emplace("ambientOcclusion", false);
+             table.emplace("occlusionRadius", Detail::floatToDouble(defaults.occlusionRadius));
+             table.emplace("occlusionStrength", Detail::floatToDouble(defaults.occlusionStrength));
+             table.emplace("screenReflections", false);
+             table.emplace("reflectionRoughness", Detail::floatToDouble(defaults.reflectionRoughness));
+         },
+         .down =
+             [](FieldTable& table)
+         {
+             for (const char* name : {"ambientOcclusion", "occlusionRadius", "occlusionStrength", "screenReflections",
+                                      "reflectionRoughness"})
+             {
+                 table.erase(name);
+             }
+         }});
     environmentDesc.setting = true;
     environmentDesc.settingOf = [](Scene& scene) -> void*
     {

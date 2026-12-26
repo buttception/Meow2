@@ -189,7 +189,7 @@ TEST_F(SceneFileTest, EntitiesSortedAndOneBlockEach)
     }
     ASSERT_EQ(ids.size(), 2U);
     EXPECT_TRUE(std::ranges::is_sorted(ids)) << "IDs grow with creation time, so the text sorts the same way";
-    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 8\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
+    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 9\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
               std::string::npos)
         << text;
     EXPECT_NE(text.find("[entity.LocalTransform]\nposition = [1.5, 0.0, 0.25]\nrotation = [0.0, 0.0, 0.0, 1.0]\n"
@@ -396,7 +396,7 @@ TEST_F(SceneFileTest, TwoDSceneSetting)
     Scene::setEnvironment(*original.scene, environment);
     const std::string text = write(original);
     EXPECT_NE(text.find("mode = \"2d\""), std::string::npos) << text;
-    EXPECT_NE(text.find("Environment = 8"), std::string::npos) << text;
+    EXPECT_NE(text.find("Environment = 9"), std::string::npos) << text;
 
     const std::unique_ptr<World> loaded = load(text);
     EXPECT_TRUE(Scene::is2D(*loaded->scene));
@@ -439,6 +439,11 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     environment.ambient = {0.0F, 0.0F, 0.25F, 1.0F};
     environment.sunSize = 2.0F;
     environment.rayTracedShadows = true;
+    environment.ambientOcclusion = true;
+    environment.occlusionRadius = 0.5F;
+    environment.occlusionStrength = 1.5F;
+    environment.screenReflections = true;
+    environment.reflectionRoughness = 0.25F;
     Scene::setEnvironment(*original.scene, environment);
     const std::string text = write(original);
     EXPECT_NE(text.find("type = \"spot\""), std::string::npos) << text;
@@ -470,6 +475,11 @@ TEST_F(SceneFileTest, LightsAndAutomaticExposure)
     EXPECT_NE(text.find("bounceTracing = \"software\""), std::string::npos);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).ambient.b, 0.25F);
     EXPECT_TRUE(Scene::environment(*loaded->scene).rayTracedShadows);
+    EXPECT_TRUE(Scene::environment(*loaded->scene).ambientOcclusion);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).occlusionRadius, 0.5F);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).occlusionStrength, 1.5F);
+    EXPECT_TRUE(Scene::environment(*loaded->scene).screenReflections);
+    EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).reflectionRoughness, 0.25F);
     EXPECT_TRUE(Scene::environment(*loaded->scene).autoExposure);
     EXPECT_FLOAT_EQ(Scene::environment(*loaded->scene).autoExposureMax, 4.0F);
 
@@ -496,12 +506,13 @@ TEST_F(SceneFileTest, OldLightsCastNoShadowsAndTheSunStaysSharp)
         ASSERT_NE(at, std::string::npos) << from << " in\n" << text;
         text.replace(at, from.size(), to);
     };
-    replace("Environment = 8", "Environment = 3");
+    replace("Environment = 9", "Environment = 3");
     replace("Light = 3", "Light = 1");
     // Every line of a field that came later, whatever its value.
     for (const std::string_view field :
          {"limitLayers", "firstLayer", "lastLayer", "ambient", "bloom", "bloomIntensity", "bloomThreshold",
-          "bloomSpread", "bouncedLight", "bounceIntensity", "bounceQuality", "bounceTracing"})
+          "bloomSpread", "bouncedLight", "bounceIntensity", "bounceQuality", "bounceTracing", "ambientOcclusion",
+          "occlusionRadius", "occlusionStrength", "screenReflections", "reflectionRoughness"})
     {
         const std::size_t at = text.find(std::format("\n{} = ", field));
         ASSERT_NE(at, std::string::npos) << field;
@@ -550,6 +561,18 @@ TEST_F(SceneFileTest, OlderScenesGetMediumBounceQuality)
     EXPECT_TRUE(Scene::environment(*old->scene).bouncedLight);
     EXPECT_EQ(Scene::environment(*old->scene).bounceQuality, Scene::BounceQuality::Medium);
     EXPECT_EQ(Scene::environment(*old->scene).bounceTracing, Scene::BounceTracing::Auto);
+}
+
+// #333: a scene from before ambient occlusion and reflections looks as it did.
+TEST_F(SceneFileTest, OlderScenesHaveNoScreenSpaceEffects)
+{
+    const std::unique_ptr<World> old = load("format = \"meow2.scene\"\nversion = 1\n[components]\nEnvironment = 8\n"
+                                            "[settings.Environment]\nexposure = 2.0\n");
+    const Scene::Environment environment = Scene::environment(*old->scene);
+    EXPECT_FALSE(environment.ambientOcclusion);
+    EXPECT_FALSE(environment.screenReflections);
+    EXPECT_FLOAT_EQ(environment.occlusionRadius, 1.0F);
+    EXPECT_FLOAT_EQ(environment.exposure, 2.0F);
 }
 
 // #304: a scene from before ray-traced shadows opens with the shadow maps it was made with.

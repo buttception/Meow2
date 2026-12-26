@@ -136,8 +136,8 @@ Memory: **51 to 72 MB** of GPU memory per viewport (28 MB distances, 14 MB light
 
 ## Limits
 
-- Detail finer than the probes' distance is lost: there's no dark crease under a small object. Ambient occlusion would add it.
-- Reflections of nearby things stay missing on smooth surfaces; that needs traced reflections.
+- Detail finer than the probes' distance is lost: there's no dark crease under a small object. [Ambient occlusion](ScreenSpace.md) adds it.
+- Reflections of nearby things stay missing on smooth surfaces; [screen reflections](ScreenSpace.md) show what's in the picture, and the rest needs traced ones.
 - Open ground comes out slightly brighter than without probes (about 5 % in the final picture): a probe's 6 × 6 picture of the light blurs a little of the sunlit ground into what comes from above.
 - Single-sided walls, and lamps past the 32 most important.
 
