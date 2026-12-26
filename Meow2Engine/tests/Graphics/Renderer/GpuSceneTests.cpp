@@ -5187,7 +5187,7 @@ TEST_F(FogTest, FollowsTheCamera)
 TEST_F(FogTest, WallsKeepTheSunOut)
 {
     m_scene->setLighting({.sunDirection = {0.5F, 0.6F, 0.4F},
-                          .sunIntensity = 12.0F,
+                          .sunIntensity = 100.0F,
                           .skyColor = {0.0F, 0.0F, 0.0F, 1.0F},
                           .groundColor = {0.0F, 0.0F, 0.0F, 1.0F}});
     m_scene->setShadows({.cascades = {.count = 4, .resolution = 2048}, .maxDistance = 40.0F});
@@ -5197,7 +5197,7 @@ TEST_F(FogTest, WallsKeepTheSunOut)
         placed({0.0F, 0.0F, -4.0F}, {6.3F, 6.3F, 0.3F}),  placed({0.0F, 0.0F, 20.0F}, {6.3F, 6.3F, 0.3F})};
     (void)draw({}, room);
     const std::vector<std::uint8_t> bare = image();
-    (void)draw({.enabled = true, .density = 0.05F, .distance = 36.0F}, room, 16);
+    (void)draw({.enabled = true, .density = 0.1F, .distance = 36.0F}, room, 16);
     EXPECT_LE(difference(bare, image()), 4);
 }
 
