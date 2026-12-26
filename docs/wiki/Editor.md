@@ -505,7 +505,7 @@ The `Editor.*` tests run on Qt's **offscreen** platform, so they need no desktop
 
 - Gizmos on several selected entities at once, plane handles (two axes), solid handles, pivot options; picking meshes from the Assets dock by dragging; editing several entities at once in the Inspector.
 - MCP resources and prompts (only tools are served), and streaming a call's progress over SSE.
-- Prefabs: a model as one asset whose instances keep their edits when it's re-imported; textures cooked into the project at import.
+- Models as prefabs whose copies keep their edits when the model is re-imported ([prefabs](Prefabs.md) are made of entities so far); textures cooked into the project at import.
 - Renaming, moving and deleting assets in the Assets dock (each needs its `.meta` kept with it).
 - Switching the graphics backend in the editor (the viewports would need to be a `RenderDevice` user).
 - Mouse capture while flying (the cursor stays visible and can leave the viewport).

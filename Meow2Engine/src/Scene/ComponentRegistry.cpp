@@ -5,6 +5,7 @@
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/Light.h>
+#include <Meow2/Scene/PrefabLink.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
 #include <algorithm>
@@ -302,6 +303,8 @@ void ComponentRegistry::registerAll(Scene& scene) const
         desc.registerStorage(scene);
     }
     scene.registerComponent<UnknownComponents>();
+    scene.registerComponent<PrefabLink>();
+    scene.registerComponent<MissingPrefab>();
 }
 
 void registerSceneComponents(ComponentRegistry& registry)

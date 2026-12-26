@@ -137,6 +137,51 @@ TEST_F(PhysicsScene2DTest, BodyFallsOntoGround)
     EXPECT_NEAR(m_scene.registry().get<Scene::LocalTransform>(crate).value.position.y, 0.5F, 0.02F);
 }
 
+// #343 T7: entities made while the world runs get bodies through add(), next to the ones already there, and destroyed
+//          ones take theirs with them: a box falls through where the ground was.
+TEST_F(PhysicsScene2DTest, EntitiesComeAndGo)
+{
+    const entt::entity ground = addGround();
+    EXPECT_TRUE(m_physics->build().empty());
+    run(0.1F);
+    const entt::entity box = make("Box", at(3.0F, 5.0F));
+    m_scene.registry().emplace<RigidBody2D>(box);
+    m_scene.registry().emplace<Collider2D>(box, Collider2D{.width = 1.0F, .height = 1.0F});
+    const std::vector<entt::entity> added{box};
+    m_transforms.placeNew(added);
+    EXPECT_NEAR(worldPosition(box).x, 3.0F, 1e-6F) << "in place before the next update";
+    EXPECT_TRUE(m_physics->add(added).empty());
+    EXPECT_EQ(m_physics->bodyCount(), 2U);
+    ASSERT_TRUE(m_physics->bodyOf(box));
+    run(3.0F);
+    EXPECT_NEAR(worldPosition(box).y, 0.5F, 0.03F) << "landed on the ground made before it";
+    EXPECT_NEAR(worldPosition(box).x, 3.0F, 0.03F);
+
+    m_scene.destroy(ground);
+    run(0.5F);
+    EXPECT_EQ(m_physics->bodyCount(), 1U);
+    EXPECT_FALSE(m_physics->bodyOf(ground));
+    EXPECT_LT(worldPosition(box).y, 0.3F) << "nothing invisible left to stand on";
+    m_scene.destroy(box);
+    run(0.1F);
+    EXPECT_EQ(m_physics->bodyCount(), 0U);
+
+    // A collider under a body that has its shapes already is skipped with a reason.
+    const entt::entity ship = make("Ship", at(0.0F, 2.0F));
+    m_scene.registry().emplace<RigidBody2D>(ship);
+    m_scene.registry().emplace<Collider2D>(ship);
+    const std::vector<entt::entity> ships{ship};
+    m_transforms.placeNew(ships);
+    EXPECT_TRUE(m_physics->add(ships).empty());
+    const entt::entity pod = make("Pod", {}, ship);
+    m_scene.registry().emplace<Collider2D>(pod);
+    const std::vector<entt::entity> pods{pod};
+    m_transforms.placeNew(pods);
+    const std::vector<std::string> warnings = m_physics->add(pods);
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_NE(warnings[0].find("Pod"), std::string::npos) << warnings[0];
+}
+
 // #256 T2: shapes follow the entity's scale; children's colliders join their RigidBody2D's body; a circle rolls
 //          down a slope turned by its entity's rotation, and its entity turns with it.
 TEST_F(PhysicsScene2DTest, ShapesChildrenAndRotation)

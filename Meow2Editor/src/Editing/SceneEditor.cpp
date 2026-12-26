@@ -10,6 +10,7 @@
 #include <Meow2/Math/Scalar.h>
 #include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/Light.h>
+#include <Meow2/Scene/PrefabLink.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
 #include <algorithm>
@@ -22,7 +23,6 @@
 #include <QJsonObject>
 #include <set>
 #include <string_view>
-#include <unordered_map>
 
 namespace Meow2::Editor
 {
@@ -356,91 +356,26 @@ std::vector<entt::entity> SceneEditor::childrenOf(entt::entity entity) const
     return result;
 }
 
-std::vector<EntitySnapshot> SceneEditor::snapshot(entt::entity root) const
+std::vector<Scene::EntityRecord> SceneEditor::snapshot(entt::entity root) const
 {
-    const Scene::Scene& scene = m_deps.world.scene();
-    std::vector<EntitySnapshot> snapshots;
-    std::vector<entt::entity> pending{root};
-    while (!pending.empty())
-    {
-        const entt::entity entity = pending.front();
-        pending.erase(pending.begin());
-        EntitySnapshot shot{.id = scene.idOf(entity), .name = nameOf(scene, entity), .components = {}, .unknown = {}};
-        for (const Scene::ComponentDesc& desc : m_deps.components.components())
-        {
-            if (desc.has(scene.registry(), entity))
-            {
-                shot.components.emplace_back(desc.name,
-                                             Scene::toFieldTable(desc, desc.get(scene.registry(), entity), scene));
-            }
-        }
-        if (const auto* unknown = scene.registry().try_get<Scene::UnknownComponents>(entity))
-        {
-            shot.unknown = unknown->components;
-        }
-        snapshots.push_back(std::move(shot));
-        // Parents before children (breadth first), so restore() and destroyAll() can rely on the order.
-        for (const entt::entity child : childrenOf(entity))
-        {
-            pending.push_back(child);
-        }
-    }
-    return snapshots;
+    return Scene::recordEntities(m_deps.world.scene(), m_deps.components, root);
 }
 
-void SceneEditor::restore(const std::vector<EntitySnapshot>& snapshots)
+void SceneEditor::restore(const std::vector<Scene::EntityRecord>& snapshots)
 {
-    Scene::Scene& scene = m_deps.world.scene();
-    Scene::Scene::Registry& registry = scene.registry();
-    std::vector<entt::entity> made;
-    for (const EntitySnapshot& shot : snapshots)
+    std::vector<std::string> warnings;
+    const Result<std::vector<entt::entity>> made =
+        Scene::createEntities(m_deps.world.scene(), m_deps.world.hierarchy(), m_deps.components, snapshots, warnings);
+    MEOW2_ASSERT(made.has_value(), "a snapshot's entity is gone before it's restored");
+    static_cast<void>(made); // only the assert reads it
+    for (const std::string& warning : warnings)
     {
-        Result<entt::entity> entity = scene.createWithId(shot.id, shot.name);
-        MEOW2_ASSERT(entity.has_value(), "a snapshot's entity is gone before it's restored");
-        made.push_back(*entity);
-    }
-    // Components, then parents: a Parent names another entity of the snapshot, which must exist with its transform.
-    for (const bool parents : {false, true})
-    {
-        for (std::size_t i = 0; i < snapshots.size(); ++i)
-        {
-            for (const auto& [name, table] : snapshots[i].components)
-            {
-                if ((name == c_parentName) != parents)
-                {
-                    continue;
-                }
-                const Scene::ComponentDesc* desc = m_deps.components.find(name);
-                if (desc == nullptr)
-                {
-                    continue;
-                }
-                std::vector<std::string> warnings;
-                if (Result<void> set =
-                        Scene::fromFieldTable(*desc, desc->getOrEmplace(registry, made[i]), table, scene, warnings);
-                    !set)
-                {
-                    MEOW2_LOG_WARN(m_deps.log, "{}", set.error());
-                }
-            }
-            if (!parents && !snapshots[i].unknown.empty())
-            {
-                registry.emplace_or_replace<Scene::UnknownComponents>(made[i],
-                                                                      Scene::UnknownComponents{snapshots[i].unknown});
-            }
-        }
-    }
-    for (const entt::entity entity : made)
-    {
-        if (registry.all_of<Scene::LocalTransform>(entity))
-        {
-            m_deps.world.hierarchy().attach(entity);
-        }
+        MEOW2_LOG_WARN(m_deps.log, "{}", warning);
     }
     m_deps.world.markChanged();
 }
 
-void SceneEditor::destroyAll(const std::vector<EntitySnapshot>& snapshots)
+void SceneEditor::destroyAll(const std::vector<Scene::EntityRecord>& snapshots)
 {
     // Children first: the hierarchy would otherwise turn them into roots for a moment.
     for (auto shot = snapshots.rbegin(); shot != snapshots.rend(); ++shot)
@@ -509,6 +444,15 @@ Result<const Scene::ComponentDesc*> SceneEditor::componentParameter(const QJsonO
     return desc;
 }
 
+QString SceneEditor::prefabOf(entt::entity entity) const
+{
+    const Scene::Scene& scene = m_deps.world.scene();
+    const auto* link = scene.registry().try_get<Scene::PrefabLink>(entity);
+    // Without its root the rest of a copy is ordinary entities (PrefabLink.h).
+    return link != nullptr && scene.find(link->root) ? QString::fromStdString(link->prefab.uuid().toString())
+                                                     : QString{};
+}
+
 QJsonObject SceneEditor::describeTree(entt::entity entity) const
 {
     QJsonArray children;
@@ -519,6 +463,7 @@ QJsonObject SceneEditor::describeTree(entt::entity entity) const
     const Scene::Scene& scene = m_deps.world.scene();
     return {{u"id"_s, text(scene.idOf(entity))},
             {u"name"_s, QString::fromStdString(nameOf(scene, entity))},
+            {u"prefab"_s, prefabOf(entity)},
             {u"children"_s, children}};
 }
 
@@ -553,6 +498,7 @@ QJsonObject SceneEditor::describeEntity(entt::entity entity) const
             {u"name"_s, QString::fromStdString(nameOf(scene, entity))},
             {u"parent"_s,
              parent != nullptr && scene.contains(parent->entity) ? text(scene.idOf(parent->entity)) : QString{}},
+            {u"prefab"_s, prefabOf(entity)},
             {u"components"_s, components},
             {u"unknown"_s, unknown}};
 }
@@ -604,7 +550,7 @@ void SceneEditor::registerCommands()
             const entt::entity entity = scene.create(name);
             m_deps.world.hierarchy().add(entity, {}, *parent);
             m_deps.world.markChanged();
-            auto made = std::make_shared<std::vector<EntitySnapshot>>(snapshot(entity));
+            auto made = std::make_shared<std::vector<Scene::EntityRecord>>(snapshot(entity));
             const EntityId id = scene.idOf(entity);
             return CommandOutcome{.result = QJsonObject{{u"id"_s, text(id)}},
                                   .undoStep = UndoStep{.label = u"Create "_s + QString::fromStdString(name),
@@ -682,7 +628,7 @@ void SceneEditor::registerCommands()
             }
             scene.registry().emplace<Scene::Light>(entity, light);
             m_deps.world.markChanged();
-            auto made = std::make_shared<std::vector<EntitySnapshot>>(snapshot(entity));
+            auto made = std::make_shared<std::vector<Scene::EntityRecord>>(snapshot(entity));
             const EntityId id = scene.idOf(entity);
             return CommandOutcome{.result = QJsonObject{{u"id"_s, text(id)}},
                                   .undoStep = UndoStep{.label = u"Create "_s + QString::fromStdString(name),
@@ -704,7 +650,7 @@ void SceneEditor::registerCommands()
             {
                 return Unexpected<Error>{entity.error()};
             }
-            auto removed = std::make_shared<std::vector<EntitySnapshot>>(snapshot(*entity));
+            auto removed = std::make_shared<std::vector<Scene::EntityRecord>>(snapshot(*entity));
             const QString name = QString::fromStdString(removed->front().name);
             destroyAll(*removed);
             return CommandOutcome{.result = {},
@@ -728,31 +674,9 @@ void SceneEditor::registerCommands()
             {
                 return Unexpected<Error>{entity.error()};
             }
-            auto copy = std::make_shared<std::vector<EntitySnapshot>>(snapshot(*entity));
+            auto copy = std::make_shared<std::vector<Scene::EntityRecord>>(snapshot(*entity));
             // New IDs, and every reference to an entity of the copy (its children's parents) pointed at the new one.
-            std::unordered_map<std::string, std::string> renamed;
-            for (EntitySnapshot& shot : *copy)
-            {
-                const EntityId id = m_deps.world.newEntityId();
-                renamed.emplace(shot.id.uuid().toString(), id.uuid().toString());
-                shot.id = id;
-            }
-            for (EntitySnapshot& shot : *copy)
-            {
-                for (auto& [name, table] : shot.components)
-                {
-                    for (auto& [key, value] : table)
-                    {
-                        if (const std::string* reference = std::get_if<std::string>(&value))
-                        {
-                            if (const auto found = renamed.find(*reference); found != renamed.end())
-                            {
-                                value = found->second;
-                            }
-                        }
-                    }
-                }
-            }
+            Scene::renumberEntities(m_deps.components, *copy, [this] { return m_deps.world.newEntityId(); });
             restore(*copy);
             return CommandOutcome{.result = QJsonObject{{u"id"_s, text(copy->front().id)}},
                                   .undoStep =

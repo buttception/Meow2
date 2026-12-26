@@ -27,6 +27,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -42,6 +43,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -113,6 +115,7 @@ QJsonObject outlineOf(const QJsonObject& entity)
         }
     }
     return {{u"name"_s, entity.value(u"name")},
+            {u"prefab"_s, entity.value(u"prefab")},
             {u"components"_s, components},
             {u"unknown"_s, entity.value(u"unknown")},
             {u"anchors"_s, anchors}};
@@ -271,7 +274,107 @@ bool InspectorDock::updateFields()
         row.sources = std::move(sources);
         row.editor = editor;
     }
+    showPrefabDifferences();
     return true;
+}
+
+void InspectorDock::addPrefabBar(const QString& id)
+{
+    const Result<QJsonValue> info = m_commands.execute(u"prefab.info", {{u"id"_s, id}});
+    if (!info)
+    {
+        return;
+    }
+    const QString path = info->toObject().value(u"path").toString();
+    auto* bar = new QWidget(m_content);
+    bar->setObjectName(u"PrefabBar"_s);
+    auto* layout = new QHBoxLayout(bar);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(4);
+    const QString name = path.isEmpty() ? u"Missing prefab"_s : u"Prefab: "_s + path.section(u'/', -1);
+    auto* label = new QLabel(name, bar);
+    label->setStyleSheet(u"color: #7FB4E6;"_s); // as in the Hierarchy
+    label->setToolTip(path);
+    layout->addWidget(label, 1);
+    const auto button = [&](const QString& text, const QString& tip, std::function<void()> action)
+    {
+        auto* made = new QPushButton(text, bar);
+        made->setObjectName(u"Prefab."_s + text);
+        made->setToolTip(tip);
+        made->setEnabled(!path.isEmpty());
+        connect(made, &QPushButton::clicked, this, std::move(action));
+        layout->addWidget(made);
+    };
+    button(u"Apply"_s, u"Put everything this copy changed into the prefab; its other copies follow."_s,
+           [this, id] { run(u"prefab.apply"_s, {{u"id"_s, id}}); });
+    const QString root = info->toObject().value(u"root").toString();
+    button(u"Revert"_s, u"Take everything this copy changed back to the prefab (where it stands and its name stay)."_s,
+           [this, root] { run(u"prefab.revert"_s, {{u"id"_s, root}}); });
+    m_layout->addWidget(bar);
+}
+
+void InspectorDock::showPrefabDifferences()
+{
+    if (!m_shown || m_outline.value(u"prefab").toString().isEmpty())
+    {
+        return;
+    }
+    const Result<QJsonValue> info =
+        m_commands.execute(u"prefab.info", {{u"id"_s, QString::fromStdString(m_shown->uuid().toString())}});
+    if (!info)
+    {
+        return;
+    }
+    QSet<QString> changed; // "<component>.<field>", or "<component>." for one the prefab doesn't have
+    for (const QJsonValue& difference : info->toObject().value(u"differences").toArray())
+    {
+        changed.insert(difference.toObject().value(u"component").toString() + u'.' +
+                       difference.toObject().value(u"field").toString());
+    }
+    const auto show = [this](QLabel& label, bool differs, const QString& component, const QString& field)
+    {
+        // Set only on a change: a style sheet is parsed again each time.
+        const QString style =
+            differs ? u"font-weight: 700; color: #7FB4E6;"_s : (field.isEmpty() ? u"font-weight: 600;"_s : QString{});
+        if (label.styleSheet() != style)
+        {
+            label.setStyleSheet(style);
+        }
+        if (label.actions().isEmpty())
+        {
+            auto* revert = new QAction(u"Revert to prefab"_s, &label);
+            connect(revert, &QAction::triggered, this,
+                    [this, component, field]
+                    {
+                        if (!m_shown)
+                        {
+                            return;
+                        }
+                        QJsonObject parameters{{u"id"_s, QString::fromStdString(m_shown->uuid().toString())},
+                                               {u"component"_s, component}};
+                        if (!field.isEmpty())
+                        {
+                            parameters.insert(u"field", field);
+                        }
+                        run(u"prefab.revert"_s, parameters);
+                    });
+            label.addAction(revert);
+            label.setContextMenuPolicy(Qt::ActionsContextMenu);
+        }
+        label.actions().front()->setEnabled(differs);
+    };
+    for (const FieldRow& row : m_rows)
+    {
+        const QString field = row.description.value(u"name").toString();
+        if (auto* label = qobject_cast<QLabel*>(row.form->labelForField(row.editor)))
+        {
+            show(*label, changed.contains(row.component + u'.' + field), row.component, field);
+        }
+    }
+    for (const auto& [component, title] : m_titles)
+    {
+        show(*title, changed.contains(component + u'.'), component, QString{});
+    }
 }
 
 QStringList InspectorDock::sourcesOf(const QString& component, const QJsonObject& description) const
@@ -360,8 +463,10 @@ void InspectorDock::build()
     m_layout = new QVBoxLayout(m_content);
     m_layout->setContentsMargins(6, 6, 6, 6);
     m_rows.clear();
+    m_titles.clear();
     m_outline = {};
     buildContent();
+    showPrefabDifferences();
     // Only now, complete: filled while it was on screen, it showed half laid out for a frame.
     scroll->setWidget(m_content); // deletes the previous editors
     scroll->contentChanged();     // the dock's minimum width follows the new fields
@@ -405,6 +510,10 @@ void InspectorDock::buildContent()
     idLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     idLabel->setStyleSheet(u"color: #6E6E76; font-size: 8px;"_s);
     m_layout->addWidget(idLabel);
+    if (!info.value(u"prefab").toString().isEmpty())
+    {
+        addPrefabBar(id);
+    }
     m_layout->addSpacing(6);
 
     // Field types by component, from the registry's descriptions.
@@ -460,6 +569,7 @@ void InspectorDock::buildContent()
         auto* title = new QLabel(componentName, header);
         title->setStyleSheet(u"font-weight: 600;"_s);
         headerLayout->addWidget(title, 1);
+        m_titles[componentName] = title;
         if (componentName != u"Parent"_s)
         {
             auto* remove = new QToolButton(header);

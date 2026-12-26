@@ -703,12 +703,19 @@ Result<void> PhysicsWorld::destroyBody(BodyId body)
     {
         return fail(ErrorCode::NotFound, "no such body in this world");
     }
+    // What rested on it or hung from it may be asleep, and Jolt wakes nothing for a body that goes: it would stay in
+    // the air. ActivateBody() ignores static bodies.
+    JPH::BodyInterface& bodies = m_impl->system.GetBodyInterface();
     // Its joints go first: a constraint must not outlive a body it holds.
     for (auto it = m_impl->joints.begin(); it != m_impl->joints.end();)
     {
         if (it->second.a == body || it->second.b == body)
         {
             m_impl->system.RemoveConstraint(it->second.constraint);
+            if (const BodyId other = it->second.a == body ? it->second.b : it->second.a; isSet(other))
+            {
+                bodies.ActivateBody(toJolt(other));
+            }
             it = m_impl->joints.erase(it);
         }
         else
@@ -738,12 +745,12 @@ Result<void> PhysicsWorld::destroyBody(BodyId body)
         {
             m_impl->pendingContactEnds.push_back(
                 ContactEvent{.type = EventType::End, .bodyA = first, .bodyB = second, .point = {}, .normal = {}});
+            bodies.ActivateBody(toJolt(first == body ? second : first));
         }
         it = m_impl->touching.erase(it);
     }
-    JPH::BodyInterface& bodyInterface = m_impl->system.GetBodyInterface();
-    bodyInterface.RemoveBody(id);
-    bodyInterface.DestroyBody(id);
+    bodies.RemoveBody(id);
+    bodies.DestroyBody(id);
     return {};
 }
 

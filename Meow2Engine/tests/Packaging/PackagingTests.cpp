@@ -58,6 +58,7 @@ protected:
         writeNative(m_root / "proj/Assets/Scripts/Player.lua", "return {}");
         writeNative(m_root / "proj/Assets/Sprites/cat.png", "\x89PNG not really");
         writeNative(m_root / "proj/Assets/Sprites/cat.png.meta", "id = \"x\"\n");
+        writeNative(m_root / "proj/Assets/Prefabs/Crate.m2prefab", "a prefab");
         writeNative(m_root / "proj/Assets/.DS_Store", "hidden");
         writeNative(m_root / "proj/Assets/half.m2scene.tmp", "an interrupted save");
         writeNative(m_root / "proj/Previews/thumb.png", "preview");
@@ -159,7 +160,7 @@ TEST_F(GamePackagerTest, PacksAProject)
     const Meow2::Result<Meow2::Packaging::GamePackageReport> report =
         Meow2::Packaging::packGame(m_files, desc(), &m_jobs, m_log);
     ASSERT_TRUE(report.has_value()) << std::format("{}", report.error());
-    EXPECT_EQ(report->files, 7U); // manifest, project file, scene, script, png, meta, shader
+    EXPECT_EQ(report->files, 8U); // manifest, project file, scene, script, png, meta, prefab, shader
     EXPECT_GE(report->compressedFiles, 2U);
     EXPECT_LT(report->storedSize, report->size);
     EXPECT_FALSE(fs::exists(m_root / "out/Cat.m2pak.tmp"));
@@ -169,6 +170,7 @@ TEST_F(GamePackagerTest, PacksAProject)
     EXPECT_NE(package->find("project/Scenes/Main.m2scene"), nullptr);
     EXPECT_NE(package->find("project/Assets/Scripts/Player.lua"), nullptr);
     EXPECT_NE(package->find("project/Assets/Sprites/cat.png.meta"), nullptr);
+    EXPECT_NE(package->find("project/Assets/Prefabs/Crate.m2prefab"), nullptr) << "scripts spawn it by ID";
     EXPECT_NE(package->find("cooked/Pbr.m2shader"), nullptr);
     EXPECT_EQ(package->find("project/Assets/.DS_Store"), nullptr);
     EXPECT_EQ(package->find("project/Assets/half.m2scene.tmp"), nullptr);

@@ -11,6 +11,7 @@
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
 #include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scene/EntityRecord.h>
 
 #include <QJsonValue>
 #include <QString>
@@ -27,16 +28,6 @@ struct SceneEditorDeps
     GameWorld& world;                           ///< The scene being edited.
     const Scene::ComponentRegistry& components; ///< What components exist and how their fields read and write.
     Log::Logger& log;                           ///< What went wrong.
-};
-
-/// @brief One saved entity as it was: enough to make it again with the same ID (undoing a delete) or with a new one
-///        (a duplicate). Plain data.
-struct EntitySnapshot
-{
-    EntityId id;                                                       ///< Its ID.
-    std::string name;                                                  ///< Its name (may be empty).
-    std::vector<std::pair<std::string, Scene::FieldTable>> components; ///< Registered components, by name.
-    std::vector<Scene::UnknownComponent> unknown;                      ///< Components kept from a scene file.
 };
 
 /// @brief The type name a FieldType has in queries and schemas ("vec3", "enum", …).
@@ -71,8 +62,8 @@ struct EntitySnapshot
 /// - `selection.set {ids}`: selects entities (not recorded in the history).
 /// - Queries: `selection.get`, `scene.hierarchy`, `entity.get`, `component.list`.
 ///
-/// Entities are named by EntityId text. Undo brings back the same IDs, components and children (EntitySnapshot), so
-/// steps further back in the history still find their entities.
+/// Entities are named by EntityId text. Undo brings back the same IDs, components and children (Scene::EntityRecord),
+/// so steps further back in the history still find their entities.
 /// @par Thread safety
 /// Not thread-safe; the GUI thread.
 class SceneEditor
@@ -100,12 +91,12 @@ public:
     /// @brief An entity's snapshot and every entity under it, parents before children.
     /// @param root The entity.
     /// @return The snapshots.
-    [[nodiscard]] std::vector<EntitySnapshot> snapshot(entt::entity root) const;
+    [[nodiscard]] std::vector<Scene::EntityRecord> snapshot(entt::entity root) const;
 
     /// @brief Makes entities from snapshots: all of them first, then their components (parents last, so references
     ///        between them resolve), then attaches transforms to the hierarchy.
     /// @param snapshots From snapshot(), parents before children.
-    void restore(const std::vector<EntitySnapshot>& snapshots);
+    void restore(const std::vector<Scene::EntityRecord>& snapshots);
 
     /// @brief The screen size the game UI is edited at: what `ui.anchorPreset` lays the UI out for, to find the
     ///        element's parent. The editor viewport's UI view sets it to the size it shows (the game view's).
@@ -120,10 +111,12 @@ private:
     [[nodiscard]] Result<entt::entity> entityParameter(const QJsonObject& parameters, const QString& key) const;
     [[nodiscard]] Result<const Scene::ComponentDesc*> componentParameter(const QJsonObject& parameters) const;
     [[nodiscard]] std::vector<entt::entity> childrenOf(entt::entity entity) const;
+    /// @brief The asset ID of the prefab an entity is part of a copy of; empty for an ordinary entity.
+    [[nodiscard]] QString prefabOf(entt::entity entity) const;
     [[nodiscard]] QJsonObject describeTree(entt::entity entity) const;
     [[nodiscard]] QJsonObject describeEntity(entt::entity entity) const;
     /// @brief Destroys entities by ID, last first (children before parents).
-    void destroyAll(const std::vector<EntitySnapshot>& snapshots);
+    void destroyAll(const std::vector<Scene::EntityRecord>& snapshots);
     /// @brief Adds a component with defaults; the transform goes through the hierarchy.
     void addComponent(const Scene::ComponentDesc& desc, entt::entity entity);
     /// @brief Removes a component; the transform takes the hierarchy's state with it.

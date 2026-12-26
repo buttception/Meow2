@@ -244,6 +244,34 @@ void TransformHierarchy::update()
     }
 }
 
+void TransformHierarchy::placeNew(std::span<const entt::entity> entities)
+{
+    Scene::Registry& registry = m_scene.registry();
+    auto& locals = registry.storage<LocalTransform>();
+    auto& worlds = registry.storage<WorldTransform>();
+    auto& previous = registry.storage<PreviousWorldTransform>();
+    auto& parents = registry.storage<Parent>();
+    for (const entt::entity entity : entities)
+    {
+        if (!locals.contains(entity) || !worlds.contains(entity))
+        {
+            continue;
+        }
+        // Up the whole chain: an ancestor that moved since the last update() has a stale world matrix.
+        DirectX::XMMATRIX world = Math::toMatrix(locals.get(entity).value);
+        for (entt::entity up = parents.contains(entity) ? parents.get(entity).entity : entt::null;
+             up != entt::null && locals.contains(up); up = parents.contains(up) ? parents.get(up).entity : entt::null)
+        {
+            world = DirectX::XMMatrixMultiply(world, Math::toMatrix(locals.get(up).value));
+        }
+        worlds.get(entity).matrix = Math::storeMat4(world);
+        if (previous.contains(entity))
+        {
+            previous.get(entity).matrix = worlds.get(entity).matrix; // it didn't come from the origin
+        }
+    }
+}
+
 void TransformHierarchy::savePrevious()
 {
     MEOW2_PROFILE_ZONE();

@@ -136,7 +136,87 @@ protected:
 
 using EditorArgumentsTest = ::testing::Test;
 using McpHttpTest = McpProtocolTest;
-using McpHeadlessTest = Meow2::Tests::QtTest;
+
+/// @brief A headless editor (no GPU: editor.render off) with an empty project, started with --mcp and driven over HTTP
+///        as an agent would.
+class McpHeadlessTest : public Meow2::Tests::QtTest
+{
+protected:
+    /// @brief Starts the editor and waits until it listens.
+    /// @param name The test's folder name.
+    void start(std::string_view name)
+    {
+        m_folder = std::filesystem::temp_directory_path() / std::format("{}-{}", name, Meow2::c_configName);
+        std::error_code ignored;
+        std::filesystem::remove_all(m_folder, ignored);
+        std::filesystem::create_directories(m_folder);
+        m_editor.setProcessChannelMode(QProcess::MergedChannels);
+        m_editor.start(QString::fromUtf8(MEOW2_EDITOR_EXE),
+                       {u"--headless"_s, u"--mcp"_s, u"--mcp-token"_s, QString::fromLatin1(c_token), u"--config"_s,
+                        QString::fromStdWString((m_folder / "Meow2Editor.toml").wstring()), u"--log-dir"_s,
+                        QString::fromStdWString((m_folder / "logs").wstring()), u"--set"_s, u"editor.render=false"_s,
+                        u"--set"_s, u"editor.mcp.port=0"_s, u"--set"_s,
+                        u"editor.project=\""_s +
+                            QDir::fromNativeSeparators(QString::fromStdWString((m_folder / "project").wstring())) +
+                            u"\""_s});
+        ASSERT_TRUE(m_editor.waitForStarted(10000));
+
+        // It prints the address once it listens (port 0: a free one).
+        std::optional<std::uint16_t> port;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        const QRegularExpression address(u"MCP server on http://127\\.0\\.0\\.1:(\\d+)/mcp"_s);
+        while (!port && std::chrono::steady_clock::now() < deadline && m_editor.state() == QProcess::Running)
+        {
+            m_editor.waitForReadyRead(200);
+            m_output += m_editor.readAll();
+            if (const QRegularExpressionMatch match = address.match(QString::fromUtf8(m_output)); match.hasMatch())
+            {
+                port = static_cast<std::uint16_t>(match.captured(1).toUInt());
+            }
+        }
+        ASSERT_TRUE(port) << m_output.toStdString();
+
+        m_client = std::make_unique<httplib::Client>("127.0.0.1", *port);
+        m_client->set_read_timeout(std::chrono::seconds(20));
+    }
+
+    /// @brief One JSON-RPC request's answer.
+    QJsonObject rpc(const QString& method, const QJsonObject& params)
+    {
+        const QJsonObject message{
+            {u"jsonrpc"_s, u"2.0"_s}, {u"id"_s, m_nextId++}, {u"method"_s, method}, {u"params"_s, params}};
+        const httplib::Result result =
+            m_client->Post("/mcp",
+                           httplib::Headers{{"Authorization", std::string("Bearer ") + c_token},
+                                            {"MCP-Protocol-Version", "2025-11-25"}},
+                           QJsonDocument(message).toJson(QJsonDocument::Compact).toStdString(), "application/json");
+        EXPECT_TRUE(result) << "the editor answers";
+        return result ? QJsonDocument::fromJson(QByteArray::fromStdString(result->body)).object() : QJsonObject{};
+    }
+
+    /// @brief A tool call that must succeed: its structured result.
+    QJsonObject tool(const QString& name, const QJsonObject& arguments)
+    {
+        const QJsonObject result =
+            rpc(u"tools/call"_s, {{u"name"_s, name}, {u"arguments"_s, arguments}}).value(u"result").toObject();
+        EXPECT_FALSE(result.value(u"isError").toBool())
+            << name.toStdString() << ": " << QJsonDocument(result).toJson().toStdString();
+        return result.value(u"structuredContent").toObject();
+    }
+
+    /// @brief The whole text of a file in the test's folder.
+    [[nodiscard]] std::string fileText(const std::filesystem::path& path) const
+    {
+        std::ifstream file(m_folder / path);
+        return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    }
+
+    std::filesystem::path m_folder;
+    QProcess m_editor;
+    QByteArray m_output;
+    std::unique_ptr<httplib::Client> m_client;
+    int m_nextId = 1;
+};
 } // namespace
 
 TEST(EditorArgumentsTest, ReadsOptions)
@@ -419,62 +499,7 @@ TEST_F(McpHttpTest, ServesOverHttp)
 // driven as an agent would: list the tools, build a scene, save it, quit.
 TEST_F(McpHeadlessTest, AgentBuildsAScene)
 {
-    const std::filesystem::path folder =
-        std::filesystem::temp_directory_path() / std::format("meow2-mcp-headless-{}", Meow2::c_configName);
-    std::error_code ignored;
-    std::filesystem::remove_all(folder, ignored);
-    std::filesystem::create_directories(folder);
-
-    QProcess editor;
-    editor.setProcessChannelMode(QProcess::MergedChannels);
-    editor.start(QString::fromUtf8(MEOW2_EDITOR_EXE),
-                 {u"--headless"_s, u"--mcp"_s, u"--mcp-token"_s, QString::fromLatin1(c_token), u"--config"_s,
-                  QString::fromStdWString((folder / "Meow2Editor.toml").wstring()), u"--log-dir"_s,
-                  QString::fromStdWString((folder / "logs").wstring()), u"--set"_s, u"editor.render=false"_s,
-                  u"--set"_s, u"editor.mcp.port=0"_s, u"--set"_s,
-                  u"editor.project=\""_s +
-                      QDir::fromNativeSeparators(QString::fromStdWString((folder / "project").wstring())) + u"\""_s});
-    ASSERT_TRUE(editor.waitForStarted(10000));
-
-    // It prints the address once it listens (port 0: a free one).
-    QByteArray output;
-    std::optional<std::uint16_t> port;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    const QRegularExpression address(u"MCP server on http://127\\.0\\.0\\.1:(\\d+)/mcp"_s);
-    while (!port && std::chrono::steady_clock::now() < deadline && editor.state() == QProcess::Running)
-    {
-        editor.waitForReadyRead(200);
-        output += editor.readAll();
-        if (const QRegularExpressionMatch match = address.match(QString::fromUtf8(output)); match.hasMatch())
-        {
-            port = static_cast<std::uint16_t>(match.captured(1).toUInt());
-        }
-    }
-    ASSERT_TRUE(port) << output.toStdString();
-
-    httplib::Client client("127.0.0.1", *port);
-    client.set_read_timeout(std::chrono::seconds(20));
-    int nextId = 1;
-    const auto rpc = [&](const QString& method, const QJsonObject& params) -> QJsonObject
-    {
-        const QJsonObject message{
-            {u"jsonrpc"_s, u"2.0"_s}, {u"id"_s, nextId++}, {u"method"_s, method}, {u"params"_s, params}};
-        const httplib::Result result =
-            client.Post("/mcp",
-                        httplib::Headers{{"Authorization", std::string("Bearer ") + c_token},
-                                         {"MCP-Protocol-Version", "2025-11-25"}},
-                        QJsonDocument(message).toJson(QJsonDocument::Compact).toStdString(), "application/json");
-        EXPECT_TRUE(result) << "the editor answers";
-        return result ? QJsonDocument::fromJson(QByteArray::fromStdString(result->body)).object() : QJsonObject{};
-    };
-    const auto tool = [&](const QString& name, const QJsonObject& arguments) -> QJsonObject
-    {
-        const QJsonObject result =
-            rpc(u"tools/call"_s, {{u"name"_s, name}, {u"arguments"_s, arguments}}).value(u"result").toObject();
-        EXPECT_FALSE(result.value(u"isError").toBool())
-            << name.toStdString() << ": " << QJsonDocument(result).toJson().toStdString();
-        return result.value(u"structuredContent").toObject();
-    };
+    ASSERT_NO_FATAL_FAILURE(start("meow2-mcp-headless"));
 
     const QJsonObject init = rpc(u"initialize"_s, {{u"protocolVersion"_s, u"2025-11-25"_s},
                                                    {u"capabilities"_s, QJsonObject{}},
@@ -491,16 +516,51 @@ TEST_F(McpHeadlessTest, AgentBuildsAScene)
     EXPECT_TRUE(shot.value(u"isError").toBool());
     tool(u"app_quit"_s, {});
 
-    ASSERT_TRUE(editor.waitForFinished(30000)) << "app.quit ends it";
-    EXPECT_EQ(editor.exitCode(), 0) << (output + editor.readAll()).toStdString();
-    std::ifstream file(folder / "project" / "Scenes" / "Agent.m2scene");
-    const std::string scene{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    ASSERT_TRUE(m_editor.waitForFinished(30000)) << "app.quit ends it";
+    EXPECT_EQ(m_editor.exitCode(), 0) << (m_output + m_editor.readAll()).toStdString();
+    const std::string scene = fileText("project/Scenes/Agent.m2scene");
     EXPECT_NE(scene.find("Built by an agent"), std::string::npos) << scene;
 
     // A headless run's window was never shown: it saves no placement or dock layout, which would move the user's
     // next window (#240).
-    std::ifstream settingsFile(folder / "Meow2Editor.toml");
-    const std::string settings{std::istreambuf_iterator<char>(settingsFile), std::istreambuf_iterator<char>()};
+    const std::string settings = fileText("Meow2Editor.toml");
     EXPECT_EQ(settings.find("[window]"), std::string::npos) << settings;
     EXPECT_EQ(settings.find("layout = "), std::string::npos) << settings;
+}
+
+// #343 T11: an agent saves an entity as a prefab, places a copy, changes the first and applies that: the copy follows,
+// and the scene file names the prefab instead of repeating it. The prefab opens and closes on its own.
+TEST_F(McpHeadlessTest, PrefabsOverMcp)
+{
+    ASSERT_NO_FATAL_FAILURE(start("meow2-mcp-prefabs"));
+    tool(u"scene_saveAs"_s, {{u"path"_s, u"Scenes/Street.m2scene"_s}});
+    const QString lamp = tool(u"entity_create"_s, {{u"name"_s, u"Lamp"_s}}).value(u"id").toString();
+    tool(u"component_add"_s, {{u"id"_s, lamp}, {u"component"_s, u"Light"_s}});
+    const QString prefab =
+        tool(u"prefab_create"_s, {{u"id"_s, lamp}, {u"path"_s, u"Assets/Lamp.m2prefab"_s}}).value(u"prefab").toString();
+    ASSERT_FALSE(prefab.isEmpty());
+    const QString copy = tool(u"prefab_place"_s, {{u"prefab"_s, prefab}, {u"position"_s, QJsonArray{4.0, 0.0, 0.0}}})
+                             .value(u"id")
+                             .toString();
+    ASSERT_FALSE(copy.isEmpty());
+    const auto range = [this](const QString& id)
+    {
+        return QString::fromUtf8(QJsonDocument(tool(u"entity_get"_s, {{u"id"_s, id}})).toJson(QJsonDocument::Compact));
+    };
+    tool(u"component_setField"_s,
+         {{u"id"_s, lamp}, {u"component"_s, u"Light"_s}, {u"field"_s, u"range"_s}, {u"value"_s, 37.5}});
+    EXPECT_FALSE(range(copy).contains(u"37.5"));
+    EXPECT_FALSE(tool(u"prefab_info"_s, {{u"id"_s, lamp}}).value(u"differences").toArray().isEmpty());
+    tool(u"prefab_apply"_s, {{u"id"_s, lamp}});
+    EXPECT_TRUE(range(copy).contains(u"37.5")) << range(copy).toStdString();
+    EXPECT_TRUE(tool(u"prefab_info"_s, {{u"id"_s, lamp}}).value(u"differences").toArray().isEmpty());
+    tool(u"scene_save"_s, {});
+    tool(u"prefab_open"_s, {{u"path"_s, u"Assets/Lamp.m2prefab"_s}});
+    tool(u"prefab_close"_s, {});
+    tool(u"app_quit"_s, {});
+    ASSERT_TRUE(m_editor.waitForFinished(30000));
+    EXPECT_NE(fileText("project/Assets/Lamp.m2prefab").find("37.5"), std::string::npos);
+    const std::string scene = fileText("project/Scenes/Street.m2scene");
+    EXPECT_NE(scene.find("prefab = \"" + prefab.toStdString()), std::string::npos) << scene;
+    EXPECT_EQ(scene.find("37.5"), std::string::npos) << scene;
 }

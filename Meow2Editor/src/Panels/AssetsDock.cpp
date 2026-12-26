@@ -33,6 +33,10 @@ QString assetIconName(const QFileInfo& file)
     {
         return u"Scene"_s;
     }
+    if (suffix == u"m2prefab"_s)
+    {
+        return u"Prefab"_s;
+    }
     if (suffix == u"gltf"_s || suffix == u"glb"_s)
     {
         return u"Mesh"_s;
@@ -113,13 +117,17 @@ AssetsDock::AssetsDock(QWidget* parent)
     m_model->setIconProvider(m_icons.get());
     // The project's scenes, models, textures, scripts, sounds and fonts (Scenes/, Assets/); not the .meta sidecars or
     // the project file.
-    m_model->setNameFilters({u"*.m2scene"_s, u"*.m2material"_s, u"*.gltf"_s, u"*.glb"_s, u"*.png"_s, u"*.jpg"_s,
-                             u"*.jpeg"_s, u"*.hlsl"_s, u"*.lua"_s, u"*.cs"_s, u"*.wav"_s, u"*.mp3"_s, u"*.flac"_s,
-                             u"*.ogg"_s, u"*.m2soundgroup"_s, u"*.m2tree"_s, u"*.m2nav"_s, u"*.ttf"_s, u"*.otf"_s});
+    m_model->setNameFilters({u"*.m2scene"_s,      u"*.m2prefab"_s, u"*.m2material"_s, u"*.gltf"_s, u"*.glb"_s,
+                             u"*.png"_s,          u"*.jpg"_s,      u"*.jpeg"_s,       u"*.hlsl"_s, u"*.lua"_s,
+                             u"*.cs"_s,           u"*.wav"_s,      u"*.mp3"_s,        u"*.flac"_s, u"*.ogg"_s,
+                             u"*.m2soundgroup"_s, u"*.m2tree"_s,   u"*.m2nav"_s,      u"*.ttf"_s,  u"*.otf"_s});
     m_model->setNameFilterDisables(false); // hide what doesn't match, rather than greying it out
     m_tree->setModel(m_model);
     m_tree->setObjectName(u"AssetsTree"_s);
     m_tree->setHeaderHidden(true);
+    // Files can be dragged out (a prefab into the Hierarchy), never moved: that would lose their .meta.
+    m_tree->setDragEnabled(true);
+    m_tree->setDragDropMode(QAbstractItemView::DragOnly);
     m_tree->setIconSize(QSize(28, 28)); // the asset icons are pictures, too small to read at the default 16 px
     for (int column = 1; column < m_model->columnCount(); ++column)
     {
