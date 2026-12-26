@@ -494,6 +494,7 @@ private:
     Math::Vec3 m_sunDirection{0.4F, 0.8F, -0.6F};       ///< Towards the sun (setEnvironment()).
     float m_sunIntensity = 3.0F;                        ///< The sun's illuminance.
     float m_sunAngle = 0.0F;                            ///< Radians across the sun's disc.
+    Renderer::ScreenSpaceSettings m_screenSpace{};      ///< The environment's ambient occlusion and reflections.
     bool m_rayShadows = false;                          ///< The environment's rayTracedShadows.
     bool m_bouncedLight = false;                        ///< Its bouncedLight, in a 3D scene.
     float m_bounceIntensity = 1.0F;                     ///< Its bounceIntensity.

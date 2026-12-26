@@ -587,11 +587,21 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
     float3 wayOutDirection = 0.0;
     float nearest = 1e6; // the nearest one in front
     float3 nearestDirection = 0.0;
+    // The directions with nothing solid right ahead, for a probe exactly on a surface. A ray that starts on a surface may
+    // or may not hit it at once (triangles don't count there, voxels do), so what's hit at once isn't in the way.
+    const float atOnce = 0.01 * cascade.spacing;
+    float3 open = 0.0;
+    uint openCount = 0;
     uint i;
     for (i = 0; i < probes.rayCount; ++i)
     {
         const float distance = loadRay(probes, probe, i).w;
         const float3 direction = rayDirection(i, probe, probes.update, probes.rayCount);
+        if (distance > atOnce || (distance < 0.0 && -distance <= atOnce))
+        {
+            open += direction;
+            ++openCount;
+        }
         if (distance < 0.0)
         {
             ++behind;
@@ -677,7 +687,24 @@ void csUpdate(uint3 id : SV_DispatchThreadID)
     {
         // Inside something solid: out through its nearest side when that's in reach; what it has seen is worthless.
         state.flags = MEOW2_PROBE_TRACED;
-        const float3 moved = state.offset.xyz + wayOutDirection * (wayOut + clearance);
+        float3 by = wayOutDirection * (wayOut + clearance);
+        if (openCount * 4 > probes.rayCount)
+        {
+            // Half open: exactly on a surface, as a row of probes is on every floor at height 0, or behind a single sheet of
+            // triangles. A ray from just off it back at it tells which. From a surface the way out is where it's open,
+            // not through the floor to its underside.
+            const float3 outward = normalize(open + float3(0.0, 1e-4, 0.0));
+            const SceneHit under = castRay(frame, probes, stands + outward * 2.0 * atOnce, -outward, 4.0 * atOnce);
+            // Twice the usual distance: so close to a wall, the probe would stand level with a picture hung on it, and
+            // the plane through the picture's edge would cut the light on the wall. And never through such a picture.
+            const float outBy = 2.0 * clearance;
+            const SceneHit ahead = castRay(frame, probes, stands + outward * 2.0 * atOnce, outward, 1.5 * outBy);
+            if (under.found && !under.behind && !ahead.found)
+            {
+                by = outward * outBy;
+            }
+        }
+        const float3 moved = state.offset.xyz + by;
         state.offset = float4(all(abs(moved) < farthest) ? moved : state.offset.xyz, 0.0);
         state.plane = 0.0;
     }

@@ -403,6 +403,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - **Material extras** (glTF's `KHR_materials_*` extensions; owner decision 2026-12-25: before trying a game), planned as two PRs:
   - ✅ **PR 1 Coatings** — #331 / PR #332: clear coat, sheen, reflection strength and tint, index of refraction, stronger glow; in models, material files, the material editor and MCP
   - **PR 2 Glass and liquids**: transmission with rough blur, refraction, volume
+- ✅ **Ambient occlusion and screen-space reflections** (owner request 2026-12-26, before glass) — #333 / PR #334: corners and contacts darken, and polished surfaces reflect what is on screen; both scene settings, off by default
 - **Virtual texturing** (megatexture-style), only if a game needs it (owner question 2026-11-29): huge unique textures split into tiles and streamed in at the detail the camera needs, through a feedback pass, a page table and a tile cache; for 3D terrain and large hand-painted 2D worlds. 2D level streaming (M9) comes first
 - ✅ Occlusion culling (two phases against a depth pyramid, per object and per meshlet), and crowds of animated characters measured and made faster: #316
 - ✅ Levels of detail (owner request): simpler meshes picked by their error on screen, and characters posed less often when small or unseen: #318
@@ -423,6 +424,21 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 
 - Linux (X11/Wayland) build + CI
 - Android (NDK, GameActivity, APK packaging)
+
+## M17 — Gameplay foundations ⬜
+**Goal:** what a real 3D action game needs besides graphics, found by checking the owner's game design (a space combat roguelike, 2026-12-26) against the engine.
+**Depends on:** M14 (owner decision 2026-12-26: all graphics first), M10, M12, M15. Comes before M16, whose number stays because code and docs refer to it.
+
+- **Gameplay basics**, which most games need:
+  - Prefabs: an entity with its children saved as an asset, with overrides per copy; spawned from scripts, with pooling for what comes and goes often (missiles, effects)
+  - Changing scenes from scripts, with values kept between them, and a loading screen
+  - Save data: a script API that writes named saves to the player's folder, versioned and written whole
+  - Input for scripts: mouse movement and capture, gamepads and rumble, and named actions ("Fire" = left button or right trigger) that players can rebind
+  - Rotation helpers, torque and spin for scripts; shape sweeps, layer filters and world-to-screen positions
+- **Combat effects**: GPU particles, ribbons and trails, beams; camera shake, slow motion; a starfield or image as the 3D background; glowing edges and a grid material
+- **UI in the world**: canvases placed in 3D, curved panels and arcs, brackets that follow entities
+- **Large battles**: steering and avoidance in open 3D space (navigation meshes cover only surfaces), swarms simulated on the GPU, and swapping them for full entities near the player
+- Later: timed sequences (cutscenes, scripted events), localisation, streaming large levels, a script debugger
 
 ---
 
@@ -506,3 +522,5 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-25 — M15 PR 2: the behaviour tree window (#327 / PR #328); navigation meshes next (owner decision).
 - 2026-12-25 — M15 PR 3: navigation meshes, path finding and agents on Recast (#329 / PR #330).
 - 2026-12-26 — M14: material extras planned as two PRs; PR 1 coatings (#331 / PR #332).
+- 2026-12-26 — M17 Gameplay foundations added from the owner's game design; it starts once the graphics in M14 are done (owner decision).
+- 2026-12-26 — M14: ambient occlusion and screen-space reflections (#333 / PR #334), ahead of glass (owner request).

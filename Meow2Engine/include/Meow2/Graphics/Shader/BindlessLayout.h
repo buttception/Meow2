@@ -73,7 +73,8 @@ static_assert(offsetof(IndirectDraw, vertexCount) == 4, "Where the draw argument
 static_assert(sizeof(PackedVertex) == 24);
 static_assert(sizeof(MaterialData) == 272);
 static_assert(sizeof(MaterialCoating) == 336);
-static_assert(sizeof(DeferredInputs) == 32);
+static_assert(sizeof(DeferredInputs) == 48);
+static_assert(sizeof(ScreenSpaceConstants) == 304);
 static_assert(sizeof(UiDraw) == 32);
 static_assert(sizeof(DebugDisplay) == 32);
 static_assert(sizeof(MeshDraw) == 144);

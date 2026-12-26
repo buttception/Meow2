@@ -103,10 +103,10 @@ Opaque surfaces are drawn **deferred** by default (`GpuScene::setDeferred()`, Me
 
      | Target | Format | Holds |
      |---|---|---|
-     | G-buffer albedo | RGBA8 sRGB | base colour (8-bit sRGB is enough for a colour) |
-     | G-buffer normal | RGBA16F | the shading normal (8 bits per axis would band smooth highlights) |
-     | G-buffer material | RGBA8 | metallic, roughness, occlusion |
-     | G-buffer emissive | RGBA16F | emitted light (goes above 1) |
+     | G-buffer albedo | RGBA8 sRGB | base colour (8-bit sRGB is enough for a colour); alpha 0 marks a clear coat |
+     | G-buffer normal | RGBA16F | the shading normal (8 bits per axis would band smooth highlights); alpha: half of a clear coat's normal |
+     | G-buffer material | RGBA8 | metallic, roughness, occlusion; alpha: a clear coat's roughness |
+     | G-buffer emissive | RGBA16F | emitted light (goes above 1); alpha: the other half of a clear coat's normal |
      | Motion | RG16F | how far the surface moved on screen since the last frame, in normalised device coordinates, for [ray-traced shadows](Lights.md#ray-traced-shadows-one-ray-then-a-denoiser) and later upscalers |
      | Depth | D32F | the scene's depth, as before |
 
@@ -114,7 +114,7 @@ Opaque surfaces are drawn **deferred** by default (`GpuScene::setDeferred()`, Me
 - **One lighting function for both paths:** `shaders/Lighting.hlsli` holds `lightSurface()` / `shadeSurface()` (the BRDF, sun, sky light) on a `Surface` struct. Forward's `psMain` fills a `Surface` from the material and calls it; deferred fills it from the G-buffer. So the two paths can't drift apart.
 - **The position isn't stored.** A G-buffer could hold each pixel's position, but that's 8–16 more bytes per pixel to write and read every frame, and depth already says where the pixel is. `positionFromDepth()` (in `Lighting.hlsli`) takes the pixel's centre in clip space (`x`, `y` from its coordinates, `z` its depth) back through `FrameConstants::inverseViewProjection` and divides by `w`. With reversed infinite Z this is exact up to float precision.
 - **Debug views** (other than Position) still draw forward: they're a variant of the forward shader. The Position view is the exception; [Renderer](Renderer.md#frame-and-debugging) explains it.
-- **Why deferred now, with one light?** The sun alone doesn't need it: deferred pays off with many lights (each touches only the pixels it reaches, once) and with screen-space effects that read normals and depth (SSAO, SSR). The G-buffer is the base for both (M14).
+- **Why deferred now, with one light?** The sun alone doesn't need it: deferred pays off with many lights (each touches only the pixels it reaches, once) and with screen-space effects that read normals and depth ([ambient occlusion and reflections](ScreenSpace.md)).
 - **Pitfalls avoided:** the G-buffer is cleared to zero each frame, so background pixels hold nothing a later pass could mistake for a surface; its state is carried between frames (where Lighting left it), so the next frame's writes wait for the last frame's reads; it's remade at the scene's size and freed on a backend switch (GpuScene's device user).
 ### Meshes for the GPU: optimisation and meshlets
 
@@ -200,7 +200,7 @@ All of it is in `shaders/Lighting.hlsli`, for the sun, point and spot lights, an
 **Where they're shaded.** The G-buffer has no room for a coat, a second normal and a sheen, and widening it would cost every pixel of every scene. So coated surfaces go through the G-buffer like any other, and after **Lighting** a **Coated** pass draws them again with the forward shader, at the same depth (`GREATER_EQUAL`, no depth writes), over their lit pixels:
 
 - Only the pixels where a coated surface is in front are shaded twice, and **the pass isn't there when nothing in the scene is coated**.
-- Depth, motion vectors, ray-traced shadows and bounced light see one ordinary surface. The pass reads the same ray-traced shadows as deferred lighting (their index is in `FrameConstants::jitter.w`), since they were traced for these pixels.
+- Depth, motion vectors, ray-traced shadows and bounced light see one ordinary surface. The pass reads the same ray-traced shadows, [ambient occlusion and screen reflections](ScreenSpace.md) as deferred lighting (the index of its `DeferredInputs` is in `FrameConstants::jitter.w`), since they were worked out for these pixels. Reflections follow the coat: its normal and roughness are in the G-buffer's alpha channels.
 - The shader's position is `precise`: two variants of a shader may otherwise compute depths that differ in the last bit, and the second draw would fail the depth test in specks.
 - Forward shading, blended surfaces and the debug views evaluate coatings where they draw.
 

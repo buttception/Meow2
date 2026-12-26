@@ -108,7 +108,7 @@ struct EditorMainWindowDeps
 /// dropping unsaved changes (New, Open, a double-click in the Assets dock, closing) it asks Save / Discard / Cancel.
 /// The title shows the scene's file and a `*` while it has unsaved changes.
 ///
-/// **Windows:** everything inside it is a dock, the editor viewport (the Scene dock) too, so there's no central widget.
+/// **Windows:** everything inside it is a dock, the editor viewport (the Scene dock) too; the central widget is empty.
 /// Each can be closed (the cross on its tab or title) and opened again from the toolbar's Windows button or the Window
 /// menu. The first layout is Unity's: Hierarchy left, Scene and Game as tabs in the middle, Inspector right, Assets and
 /// Console below; the other windows start closed. While the Scene and Game docks share a place, Play brings the game to

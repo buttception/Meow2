@@ -502,6 +502,7 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
                                     .rayShadowShader = shaderId("01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
                                     .probeShader = shaderId("01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
                                     .occlusionShader = shaderId("01a1b5e2-3c27-8000-80a4-7b19d2e6c068"),
+                                    .screenSpaceShader = shaderId("01a1b5e2-3c29-8000-80a4-7b19d2e6c06a"),
                                     .instanceCapacity = m_desc.instanceCapacity,
                                     .colorFormat = c_sceneFormat});
     if (!scene)
@@ -513,6 +514,7 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
     // 1024 per cascade: each view has its own maps (two maps a cascade), so two viewports at 2048 would take 256 MB.
     (*scene)->setShadows({.enabled = true, .cascades = {.count = 4, .resolution = 1024}});
     (*scene)->setRayShadows(m_rayShadows);
+    (*scene)->setScreenSpace(m_screenSpace);
     (*scene)->setBouncedLight(m_bouncedLight, m_bounceIntensity);
     (*scene)->setBouncedLightSettings(m_bounceSettings);
     (*scene)->setLighting({.sunDirection = m_sunDirection,
@@ -567,6 +569,8 @@ void GameRenderer::setEnvironment(const Scene::Environment& environment)
     m_exposure = environment.exposure;
     m_rayShadows = environment.rayTracedShadows;
     m_scene->setRayShadows(m_rayShadows);
+    m_screenSpace = Renderer::screenSpaceSettings(environment);
+    m_scene->setScreenSpace(m_screenSpace);
     m_twoD = environment.mode == Scene::SceneMode::TwoD;
     m_bouncedLight = environment.bouncedLight && !m_twoD; // 2D scenes have their own (LightOccluders2D.h)
     m_bounceIntensity = std::isfinite(environment.bounceIntensity) ? std::max(environment.bounceIntensity, 0.0F) : 0.0F;

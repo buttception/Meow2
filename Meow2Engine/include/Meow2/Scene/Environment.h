@@ -75,6 +75,13 @@ struct Environment
     float bounceIntensity = 1.0F; ///< How strong the light passed on is; 0 and up. 1 is realistic.
     BounceQuality bounceQuality = BounceQuality::Medium; ///< 3D: how much GPU time bounced light may take.
     BounceTracing bounceTracing = BounceTracing::Auto;   ///< 3D: how its rays are traced.
+    bool ambientOcclusion = false;    ///< 3D: corners, creases and what stands close to something get less of the light
+                                      ///< from all around, worked out from the picture.
+    float occlusionRadius = 1.0F;     ///< How far away something may be to darken a surface, in metres; above 0.
+    float occlusionStrength = 1.0F;   ///< How dark it gets; 1 is realistic, 0 not at all.
+    bool screenReflections = false;   ///< 3D: polished surfaces reflect what's in the picture; what isn't in it comes
+                                      ///< from the sky and the bounced light, as without this.
+    float reflectionRoughness = 0.5F; ///< The roughness from which surfaces don't, 0..1. Lower is cheaper.
 };
 
 /// @brief The unit direction towards the sun.

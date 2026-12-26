@@ -50,6 +50,12 @@ std::vector<SettingInfo> editorSettingList()
          .defaultValue = 100,
          .minimum = 25,
          .maximum = 100},
+        {.key = QString::fromLatin1(c_gameAspectRatioKey),
+         .label = u"Game view aspect ratio"_s,
+         .description = u"The game viewport's shape: free fills its window, the others keep width:height with black "
+                        u"bars around it."_s,
+         .type = SettingType::Choice,
+         .choices = {std::begin(c_gameAspectRatios), std::end(c_gameAspectRatios)}},
         {.key = QString::fromLatin1(c_gameUpscalingKey),
          .label = u"Game view upscaling"_s,
          .description = u"Smooths edges and rebuilds the game view from several frames: off, taa (the engine's own) or "

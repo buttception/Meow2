@@ -20,7 +20,8 @@ TEST_F(ViewportTest, IsInTheSceneDock)
     const auto* dock = window.findChild<QDockWidget*>(u"SceneDock");
     ASSERT_NE(dock, nullptr);
     EXPECT_EQ(dock->widget(), &window.viewport());
-    EXPECT_EQ(window.centralWidget(), nullptr) << "the docks fill the window";
+    ASSERT_NE(window.centralWidget(), nullptr) << "without one the bottom docks can't be made shorter";
+    EXPECT_EQ(window.centralWidget()->maximumWidth(), 0) << "the docks fill the window";
     EXPECT_TRUE(window.viewport().testAttribute(Qt::WA_NativeWindow));
     EXPECT_EQ(window.viewport().paintEngine(), nullptr) << "Qt never paints over the swapchain";
 }

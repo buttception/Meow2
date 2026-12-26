@@ -41,7 +41,7 @@ The finest grid and one of the other three are updated:
 
 1. **Trace** (`csTrace`): every probe sends 64, 128 or 256 rays (the quality), spread evenly over the sphere and moved a little every update (below). Where a ray hits, the light leaving that surface is worked out: the sun and one lamp picked at random (the brighter, the likelier), each with a shadow ray, the surface's glow, and the light it gets from the probes themselves. That last part is the trick that makes light bounce without end: each update adds one bounce to what the previous one found. A ray that hits nothing brings the sky's light.
 2. **Blend** (`csBlendLight`, `csBlendDistance`): each probe has a small square picture of the sphere around it (6 × 6 texels of light, 14 × 14 of distance, with a border for filtering). The rays are mixed into it, 2 % new and 98 % old (1.2 % at High), so noise averages out over time. A new probe takes all of its first update, half of its second, and so on, until it reaches that share.
-3. **Update** (`csUpdate`): a probe that sees mostly the backs of triangles is inside something. It's moved out through the nearest side if that's close, or else not used. One that's very close to a surface is moved away a little.
+3. **Update** (`csUpdate`): a probe that sees mostly the backs of triangles is inside something. It's moved out through the nearest side if that's close, or else not used. One that stands exactly on a surface (a whole layer of them does on a floor at height 0) also sees backs below and open space above; a short ray back at the surface tells it apart, and it moves up, not through the floor. One that's very close to a surface is moved away a little.
 
 ### Steady light that still follows changes
 
@@ -102,7 +102,8 @@ Blending between points leaks: a probe outside a wall is as near as one inside. 
 
 - **Distances.** Each probe knows how far it sees in every direction, as a mean and a mean square. A pixel farther away than that is probably behind a wall, and the chance that it isn't follows from the spread (Chebyshev's inequality, as in variance shadow maps).
 - **Behind the surface, nothing counts.** A probe behind the plane of the surface being lit has that surface in between.
-- **The nearest plane.** The distances are too coarse beside a thin wall: one texel takes in both the wall's edge and what's far behind it. So each probe also keeps the exact plane of the surface nearest to it (up to seven extra rays, to find the nearest point exactly and its normal), and how many rays around it are stopped by it too, which tells a wall from a post. It can't light a point past that plane. Diagonally outside a building's edge, the plane goes through the edge.
+- **The nearest plane.** The distances are too coarse beside a thin wall: one texel takes in both the wall's edge and what's far behind it. So each probe also keeps the exact plane of the surface nearest to it (up to seven extra rays, to find the nearest point exactly and its normal), and how many rays around it are stopped by it too, which tells a wall from a post. It can't light a point past that plane, as far as the distances are uncertain there: where they clearly say that the probe sees the point, past a low step's edge for example, it does. Diagonally outside a building's edge, the plane goes through the edge.
+- **Where every probe around is hidden, look farther out.** Beside a low block or in a crack, walls can hide all eight probes from a point, and it would be black. It's then looked up again a little farther along its normal, in the same grid. Those probes are still on the point's side of the walls. The next, coarser grid looks like the easy answer, but its probes are too far apart to keep thin walls dark: `ThinWallKeepsLightOut` fails with it. If the second look finds nothing either, it's dark.
 - **Inside solids, nothing counts.** Probes in walls are left out, and so are rays that hit a surface from behind.
 - **Looked up slightly off the surface,** towards the viewer, so a wall doesn't hide itself.
 - **Blended as square roots.** Outdoors is a hundred times brighter than a room, so one percent of a probe outside would show. Between square roots it hardly does.
@@ -136,8 +137,8 @@ Memory: **51 to 72 MB** of GPU memory per viewport (28 MB distances, 14 MB light
 
 ## Limits
 
-- Detail finer than the probes' distance is lost: there's no dark crease under a small object. Ambient occlusion would add it.
-- Reflections of nearby things stay missing on smooth surfaces; that needs traced reflections.
+- Detail finer than the probes' distance is lost: there's no dark crease under a small object. [Ambient occlusion](ScreenSpace.md) adds it.
+- Reflections of nearby things stay missing on smooth surfaces; [screen reflections](ScreenSpace.md) show what's in the picture, and the rest needs traced ones.
 - Open ground comes out slightly brighter than without probes (about 5 % in the final picture): a probe's 6 × 6 picture of the light blurs a little of the sunlit ground into what comes from above.
 - Single-sided walls, and lamps past the 32 most important.
 
@@ -146,6 +147,7 @@ Memory: **51 to 72 MB** of GPU memory per viewport (28 MB distances, 14 MB light
 | Test | What it checks |
 |---|---|
 | `RhiGpu*.BouncedLightTest.ClosedRoomIsDark`, `.ThinWallKeepsLightOut` | no sky and no sun inside closed rooms, with walls of 50, 20 and 5 cm, in corners too, at five places between the probes |
+| `RhiGpu*.*BouncedLightTest.LowBlocksLeaveNoBlackPatches` | nothing black beside and between low blocks on a floor at height 0, under an open sky, with rays and through voxels |
 | `RhiGpu*.BouncedLightTest.RedWallTintsTheFloor`, `.GlowingMaterialLightsItsSurroundings`, `.SunThroughAnOpening`, `.LampBounces` | where bounced light comes from |
 | `RhiGpu*.BouncedLightTest.OpenGroundMatchesTheSky` | open ground looks as it does without probes |
 | `RhiGpu*.BouncedLightTest.SettledLightStaysStill` | flicker below 2.5 % (Low) and 1.8 % (Medium, High) in the hardest case |

@@ -20,7 +20,8 @@
 struct PushConstants
 {
     uint frameBuffer;    ///< Low 16 bits: heap index of a ByteAddressBuffer of FrameConstants (the heap has 2^16
-                         ///< slots); high 16: which one in it, 0 but for the local lights' shadow casters.
+                         ///< slots); next 15: which one in it, 0 but for the local lights' shadow casters; the
+                         ///< highest: MEOW2_COATED_PASS.
     uint instanceBuffer; ///< Heap index of a ByteAddressBuffer holding the InstanceData array.
     uint instance;       ///< Index of the instance in that array.
     uint userData;       ///< One free value for the pass.
@@ -74,7 +75,7 @@ struct FrameConstants
     float4 previousCameraPosition; ///< xyz: last frame's cameraPosition; w: unused.
     float4 jitter; ///< xy: how far this frame's picture is shifted, in clip space, for temporal anti-aliasing: on top of
                    ///< the matrices given to GpuScene::setView(), and never in motion vectors; z: added to the mip level
-                   ///< materials read their textures at; w: this frame's DeferredInputs::rayShadows, for the coated pass.
+                   ///< materials read their textures at; w: heap index of this frame's DeferredInputs, for the coated pass.
 };
 
 /// What TemporalAA.hlsl needs, once per view and frame.
@@ -534,6 +535,41 @@ struct DeferredInputs
     uint width;    ///< The targets' size in pixels.
     uint height;   ///< Ditto.
     uint rayShadows; ///< Heap index of this frame's RayShadowConstants; 0: every shadow comes from the shadow maps.
+    uint occlusion;   ///< R8: how much of the light from all around reaches the pixel; 0: not worked out.
+    uint reflections; ///< RGBA16F: what the pixel reflects of the picture, and how sure that is; 0: not traced.
+    uint padding0;    ///< Unused.
+    uint padding1;    ///< Unused.
+};
+
+/// What ScreenSpace.hlsl's passes read, once per view and frame. Positions are relative to the camera.
+struct ScreenSpaceConstants
+{
+    MEOW2_MATRIX(viewProjection);        ///< Relative to the camera → clip space, as the depth was drawn.
+    MEOW2_MATRIX(inverseViewProjection); ///< And back.
+    float4 size;        ///< The picture's size in pixels, then 1 / size.
+    float4 right;       ///< xyz: the picture's right in the world; w: unused.
+    float4 up;          ///< xyz: its up; w: unused.
+    float4 depthToView; ///< Distance to the camera's plane = (x - depth * y) / (depth * z - w).
+    float4 scale;       ///< Pixels per metre at distance z = x / (z * y + z); w: unused.
+    float4 occlusion;   ///< x: radius in metres; y: strength, a power; zw: this frame's shift of the pattern.
+    float4 reflection;  ///< x: roughness from which nothing is reflected; y: how thick surfaces count as, in metres;
+                        ///< z: 1 / this frame's exposure; w: the brightest light kept.
+    uint depth;          ///< Heap index of the depth.
+    uint albedo;         ///< The G-buffer; a: 1, or 0 under a clear coat.
+    uint normal;         ///< a: the x of a clear coat's normal, octahedral.
+    uint material;       ///< a: a clear coat's roughness.
+    uint emissive;       ///< a: the y of a clear coat's normal.
+    uint motion;         ///< The G-buffer's motion vectors.
+    uint roughOcclusion; ///< The occlusion at half size, before smoothing.
+    uint depthPyramid;   ///< The nearest depths.
+    uint pyramidLevels;  ///< Its levels.
+    uint pyramidWidth;   ///< Level 0's size: half the picture's, rounded up so every level is half the one before.
+    uint pyramidHeight;  ///< Ditto.
+    uint picture;        ///< The last frame's lit picture, before exposure.
+    uint pictureLevels;  ///< Its levels.
+    uint linearSampler;  ///< Linear, clamped.
+    uint tracedReflections; ///< What the mirror rays found, times how sure that is, before the blur, with mips.
+    uint reflectionWidths;  ///< x: 1 / how far to blur it, in pixels; y: 1 where a surface reflects; with mips.
 };
 
 /// Ray-traced shadows (shaders/RayShadows.hlsl): the sun in slot 0, then the local lights that matter most on screen.
@@ -819,7 +855,8 @@ struct ShadowConstants
 #define MEOW2_DRAW_LIST_COUNT 3u        ///< How many ways of culling sides.
 #define MEOW2_DRAW_LIST_COATED 3u       ///< Added to those: the same for coated materials (MEOW2_CULL_COATED).
 #define MEOW2_DRAW_LIST_SLOTS 6u        ///< Lists a phase has room for.
-/// Set in PushConstants::instance by the pass that shades coated materials again over deferred lighting.
+/// Set in PushConstants::frameBuffer by the pass that shades coated materials again over deferred lighting. Not in
+/// `instance`: D3D12's indirect draws write their own there.
 #define MEOW2_COATED_PASS 0x80000000u
 #define MEOW2_DRAW_PHASES 2u            ///< Occlusion culling draws twice, from its own set of lists each time.
 

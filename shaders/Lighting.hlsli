@@ -302,6 +302,36 @@ float lightFalloff(float distance2, float range)
     return window * window / max(distance2, 1e-4); // closer than 1 cm counts as 1 cm: no infinite light
 }
 
+/// Heap indices of what ScreenSpace.hlsl worked out for the opaque surface in each pixel, while a pass may read it: only
+/// deferred lighting sets them. 0: the surface is lit as if nothing around it were known.
+static uint g_occlusion = 0;
+static uint g_reflections = 0;
+
+/// Lets this pixel's lighting read what earlier passes found out for its opaque surface.
+void useScreenResults(DeferredInputs inputs)
+{
+    g_rayShadows = inputs.rayShadows;
+    g_occlusion = inputs.occlusion;
+    g_reflections = inputs.reflections;
+}
+
+/// How much of a surface's reflection is left when only `open` of the light from all around reaches it: a smooth one
+/// loses less, since it looks one way only (Lagarde and de Rousiers 2014).
+float reflectionOcclusion(float nDotV, float open, float roughness)
+{
+    return saturate(pow(nDotV + open, exp2(-16.0 * roughness - 1.0)) - 1.0 + open);
+}
+
+/// Occlusion with the light that bounces between the surfaces of a corner given back: bright ones stay brighter and keep
+/// their colour (Jimenez et al. 2016, a fit to path-traced pictures).
+float3 occlusionWithBounces(float open, float3 color)
+{
+    const float3 a = 2.0404 * color - 0.3324;
+    const float3 b = -4.7951 * color + 0.6417;
+    const float3 c = 2.7552 * color + 0.6903;
+    return max(open, ((open * a + b) * open + c) * open);
+}
+
 /// Whether anything lies on top of a surface: a clear coat or a sheen.
 bool hasLayers(Surface surface)
 {
@@ -496,13 +526,36 @@ LightTerms lightSurface(FrameConstants frame, Surface surface)
         coatAmbient = coatAmbient * (1.0 - probes.amount + probes.amount * open * (1.0 - coatRough)) +
                       probes.reflected * coatRough;
     }
-    terms.ambientDiffuse = diffuseColor * terms.skyDiffuse * surface.occlusion * through;
+    float3 openDiffuse = 1.0;
+    if (g_occlusion != 0)
+    {
+        const Texture2D<float> occlusion = ResourceDescriptorHeap[g_occlusion];
+        const float open = occlusion.Load(int3(surface.pixel, 0));
+        openDiffuse = occlusionWithBounces(open, diffuseColor);
+        specularAmbient *= reflectionOcclusion(terms.nDotV, open, surface.roughness);
+        coatAmbient *= reflectionOcclusion(coatNDotV, open, surface.coatRoughness);
+    }
+    if (g_reflections != 0)
+    {
+        // Traced for the topmost layer: the coat where there is one.
+        const Texture2D<float4> reflections = ResourceDescriptorHeap[g_reflections];
+        const float4 seen = reflections.Load(int3(surface.pixel, 0));
+        if (surface.coat > 0.0)
+        {
+            coatAmbient = lerp(coatAmbient, seen.rgb, seen.a);
+        }
+        else
+        {
+            specularAmbient = lerp(specularAmbient, seen.rgb, seen.a);
+        }
+    }
+    terms.ambientDiffuse = diffuseColor * terms.skyDiffuse * surface.occlusion * openDiffuse * through;
     terms.ambientSpecular =
         environmentBrdf(f0, terms.f90, terms.nDotV, surface.roughness) * specularAmbient * surface.occlusion * through;
     if (hasLayers(surface))
     {
         terms.ambientSpecular +=
-            (surface.sheenColor * sheenReflectance * terms.skyDiffuse * terms.underCoat +
+            (surface.sheenColor * sheenReflectance * terms.skyDiffuse * openDiffuse * terms.underCoat +
              surface.coat * environmentBrdf(float3(0.04, 0.04, 0.04), 1.0, coatNDotV, surface.coatRoughness) * coatAmbient) *
             surface.occlusion;
     }

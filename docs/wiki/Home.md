@@ -72,6 +72,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Materials and shading (PBR, normal maps, mips, double-sided, mirrored, blended, meshlets) | [Rendering](Rendering.md) | ✅ M6 |
 | 2D lighting and bloom (lit sprites and tilemaps, shadows from colliders, normal maps, emission) | [Lights2D](Lights2D.md) | 🟨 M14 |
 | Bounced light in 3D scenes (global illumination from ray-traced light probes) | [BouncedLight](BouncedLight.md) | 🟨 M14 |
+| Ambient occlusion and screen reflections | [ScreenSpace](ScreenSpace.md) | 🟨 M14 |
 | Occlusion culling (two phases, the depth pyramid) | [Occlusion culling](Occlusion.md) | 🟨 M14 |
 | Levels of detail (simpler meshes, fewer poses far away) | [Levels of detail](LevelsOfDetail.md) | 🟨 M14 |
 | Lights and automatic exposure (point and spot lights, tiled culling, the luminance histogram) | [Lights](Lights.md) | 🟨 M14 |

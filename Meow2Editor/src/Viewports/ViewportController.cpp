@@ -7,6 +7,7 @@
 #include "Editing/AudioLines.h"
 #include "Editing/ColliderLines.h"
 #include "Editing/NavigationCommands.h"
+#include "Viewports/AspectFrame.h"
 #include "Viewports/QtInputSource.h"
 
 #include <Meow2/Game/GameInput.h>
@@ -97,7 +98,7 @@ ViewportController::~ViewportController()
     for (const auto* name :
          {u"viewport.focus", u"viewport.setCameraMode", u"viewport.setRenderScale", u"viewport.info",
           u"viewport.setGizmo", u"viewport.viewFrom", u"viewport.screenshot", u"viewport.screenshotResult",
-          u"viewport.set2DView", u"viewport.setUiView", u"viewport.setUpscaling"})
+          u"viewport.set2DView", u"viewport.setUiView", u"viewport.setUpscaling", u"viewport.setAspectRatio"})
     {
         m_deps.commands.remove(QStringView{name});
     }
@@ -117,6 +118,11 @@ QJsonObject ViewportController::describeUpscaling() const
             {u"quality"_s, text(Renderer::upscalingQualityName(settings.quality))},
             {u"sharpness"_s, static_cast<double>(std::lround(settings.sharpness * 100.0F))},
             {u"running"_s, text(running)}}; // what the last frame really used
+}
+
+QString ViewportController::aspectRatio() const
+{
+    return m_deps.settings.value(QString::fromLatin1(c_gameAspectRatioKey)).toString();
 }
 
 int ViewportController::renderScalePercent() const
@@ -728,6 +734,12 @@ void ViewportController::tickUiView(bool editorFocused)
         pageWidth = static_cast<float>(gameWidth);
         pageHeight = static_cast<float>(gameHeight);
     }
+    else if (const auto ratio = static_cast<float>(parseAspectRatio(aspectRatio())); ratio > 0.0F)
+    {
+        // The game view is behind another tab: a common screen of the shape chosen for it, 1080 on its short side.
+        pageWidth = std::round(1080.0F * std::max(ratio, 1.0F));
+        pageHeight = std::round(1080.0F / std::min(ratio, 1.0F));
+    }
     if (pageWidth != m_page.pageWidth || pageHeight != m_page.pageHeight)
     {
         m_page.pageWidth = pageWidth;
@@ -1184,6 +1196,30 @@ void ViewportController::registerCommands()
             return CommandOutcome{.result = renderScalePercent()};
         });
 
+    QJsonObject ratio = propertySchema(u"string"_s, u"free: fill the window; the others: width:height."_s);
+    QJsonArray ratios;
+    for (const char* const name : c_gameAspectRatios)
+    {
+        ratios.append(QString::fromLatin1(name));
+    }
+    ratio.insert(u"enum", ratios);
+    [[maybe_unused]] const Result<void> setAspect = commands.add(
+        {.name = u"viewport.setAspectRatio"_s,
+         .description = u"The game viewport's shape: as large as fits its window, with black bars around it. The game "
+                        u"and its UI are laid out for it."_s,
+         .parameters = objectSchema({{.name = u"ratio"_s, .schema = ratio, .required = true}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            // A preference, as the render scale is; the window gives the viewport its shape at the next frame.
+            if (Result<void> stored =
+                    m_deps.settings.set(QString::fromLatin1(c_gameAspectRatioKey), parameters.value(u"ratio"));
+                !stored)
+            {
+                return Unexpected<Error>{stored.error()};
+            }
+            return CommandOutcome{.result = aspectRatio()};
+        });
+
     QJsonObject method = propertySchema(
         u"string"_s, u"off; taa: the engine's temporal anti-aliasing; fsr: AMD FSR (taa where it can't run)."_s);
     method.insert(u"enum", QJsonArray{u"off"_s, u"taa"_s, u"fsr"_s});
@@ -1327,6 +1363,7 @@ void ViewportController::registerCommands()
                     {u"cameraPosition"_s,
                      QJsonArray{static_cast<double>(camera.position.x), static_cast<double>(camera.position.y),
                                 static_cast<double>(camera.position.z)}},
+                    {u"aspectRatio"_s, aspectRatio()},
                     {u"renderScale"_s, renderScalePercent()},
                     {u"upscaling"_s, describeUpscaling()},
                     {u"view2D"_s, m_camera.is2D()},

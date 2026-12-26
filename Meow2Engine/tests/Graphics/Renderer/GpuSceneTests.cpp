@@ -50,6 +50,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <span>
@@ -127,6 +128,7 @@ protected:
                               .rayShadowShader = optional(m_withRays, "01a1b5e2-3c23-8000-80a4-7b19d2e6c064"),
                               .probeShader = optional(m_withRays, "01a1b5e2-3c26-8000-80a4-7b19d2e6c067"),
                               .occlusionShader = optional(true, "01a1b5e2-3c27-8000-80a4-7b19d2e6c068"),
+                              .screenSpaceShader = optional(true, "01a1b5e2-3c29-8000-80a4-7b19d2e6c06a"),
                               .instanceCapacity = capacity,
                               .colorFormat = OffscreenTarget::format()});
         ASSERT_TRUE(scene) << scene.error().message;
@@ -263,7 +265,7 @@ protected:
             tail.barrier(m_scene->countBuffer(), Rhi::ResourceState::CopySource, Rhi::ResourceState::IndirectArgs);
         }
         tail.barrier(*readback, Rhi::ResourceState::CopyTarget, Rhi::ResourceState::HostRead);
-        tail.barrier(m_target->texture(), Rhi::ResourceState::ColorTarget, Rhi::ResourceState::CopySource);
+        tail.barrier(m_target->texture(), sceneGraph.finalState(colour), Rhi::ResourceState::CopySource);
         m_target->copyToCpu(tail);
         EXPECT_TRUE(m_render->device().endFrame(*lists));
         m_render->device().waitIdle();
@@ -2566,6 +2568,7 @@ protected:
 
     void runClosedRoomIsDark();                     ///< The test of that name, with ray queries or through voxels.
     void runThinWallKeepsLightOut();                ///< The test of that name, with ray queries or through voxels.
+    void runLowBlocksLeaveNoBlackPatches();         ///< The test of that name, with ray queries or through voxels.
     void runRedWallTintsTheFloor();                 ///< The test of that name, with ray queries or through voxels.
     void runGlowingMaterialLightsItsSurroundings(); ///< The test of that name, with ray queries or through voxels.
     void runSunThroughAnOpening();                  ///< The test of that name, with ray queries or through voxels.
@@ -2681,6 +2684,50 @@ TEST_F(BouncedLightTest, ThinWallKeepsLightOut)
 TEST_F(VoxelBouncedLightTest, ThinWallKeepsLightOut)
 {
     runThinWallKeepsLightOut();
+}
+
+// Under an open sky nothing beside low blocks is black (owner report): with the floor at height 0 a layer of probes
+// stands exactly on it, inside the blocks or in the cracks between them.
+void BouncedLightTest::runLowBlocksLeaveNoBlackPatches()
+{
+    makeProbeScene(8);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    skyOnly();
+    std::vector<InstanceDesc> blocks{box({-30.0F, -1.0F, -30.0F}, {30.0F, 0.0F, 30.0F}, m_white)};
+    for (const float height : {0.1F, 0.2F, 0.35F, 0.6F})
+    {
+        const float left = -2.6F + 1.3F * static_cast<float>(blocks.size() - 1); // 15 cm apart
+        blocks.push_back(box({left, 0.0F, 2.2F}, {left + 1.15F, height, 3.6F}, m_white));
+    }
+    m_scene->setInstances(blocks);
+    showBounced();
+    m_cameraRotation = Math::fromEuler({Math::toRadians(50.0F), 0.0F, 0.0F}); // the horizon isn't in the picture
+    for (const Math::Vec3& camera : {Math::Vec3{0.0F, 2.6F, 0.4F}, Math::Vec3{0.9F, 1.9F, 1.3F}})
+    {
+        SCOPED_TRACE(std::format("from {}, {}, {}", camera.x, camera.y, camera.z));
+        m_cameraPosition = camera;
+        runFrames(c_settled);
+        const std::vector<std::uint8_t> pixels = image();
+        std::size_t dark = 0;
+        for (std::size_t i = 0; i < pixels.size(); i += 4)
+        {
+            dark += pixels[i + 1] < 25 ? 1 : 0; // a tenth of the sky's light
+        }
+        EXPECT_LT(dark, 40U) << "of " << pixels.size() / 4 << " pixels";
+    }
+}
+
+TEST_F(BouncedLightTest, LowBlocksLeaveNoBlackPatches)
+{
+    runLowBlocksLeaveNoBlackPatches();
+}
+
+TEST_F(VoxelBouncedLightTest, LowBlocksLeaveNoBlackPatches)
+{
+    runLowBlocksLeaveNoBlackPatches();
 }
 
 // A lit red wall reddens the white floor beside it.
@@ -4248,5 +4295,267 @@ TEST_F(GpuSceneTest, AnimatesForWhoeverLooks)
     frame(0.01F);
     frame(0.01F);
     EXPECT_FALSE(animations.turnOf(root)) << "asked to be posed always";
+}
+
+namespace
+{
+/// @brief The sum of a pixel's colours.
+int sumOf(const std::array<std::uint8_t, 4>& pixel)
+{
+    return pixel[0] + pixel[1] + pixel[2];
+}
+} // namespace
+
+// #333, T2: under an even sky, the ground is darker where a box stands on it than out in the open; off, it isn't.
+TEST_F(GpuSceneTest, OcclusionDarkensCorners)
+{
+    m_withDeferred = true;
+    m_size = 256;
+    makeScene(2);
+    m_scene->setDeferred(true);
+    m_cameraRotation = c_lookingDown;
+    m_scene->setLighting({.sunIntensity = 0.0F, .skyColor = {0.4F, 0.4F, 0.4F}, .groundColor = {0.4F, 0.4F, 0.4F}});
+    m_scene->setInstances(std::vector<InstanceDesc>{placed({0.0F, -1.5F, 6.0F}, {8.0F, 0.1F, 8.0F}),
+                                                    placed({0.0F, c_groundTop + 0.5F, 5.0F}, {1.0F, 1.0F, 1.0F})});
+    Math::Frustum frustum{};
+    const auto near = pixelOf({0.0F, c_groundTop, 4.4F}, m_size);
+    const auto open = pixelOf({2.0F, c_groundTop, 5.0F}, m_size);
+    static_cast<void>(runFrame(frustum));
+    ASSERT_TRUE(m_scene->drewDeferred());
+    EXPECT_NEAR(sumOf(pixelAt(near[0], near[1])), sumOf(pixelAt(open[0], open[1])), 12)
+        << "nothing darkens it; only the angle it's seen at differs";
+    const int before = sumOf(pixelAt(open[0], open[1]));
+
+    m_scene->setScreenSpace({.occlusion = true});
+    static_cast<void>(runFrame(frustum));
+    EXPECT_LT(sumOf(pixelAt(near[0], near[1])), before * 9 / 10) << "beside the box";
+    EXPECT_NEAR(sumOf(pixelAt(open[0], open[1])), before, before / 25) << "in the open: flat ground hides nothing";
+
+    const int realistic = sumOf(pixelAt(near[0], near[1]));
+    m_scene->setScreenSpace({.occlusion = true, .occlusionStrength = 3.0F});
+    static_cast<void>(runFrame(frustum));
+    EXPECT_LT(sumOf(pixelAt(near[0], near[1])), realistic) << "stronger is darker";
+
+    // Without a pattern left over: neighbours on open ground are alike.
+    for (std::uint32_t i = 0; i < 8; ++i)
+    {
+        EXPECT_NEAR(sumOf(pixelAt(open[0] + i, open[1])), sumOf(pixelAt(open[0], open[1])), 6) << i;
+    }
+}
+
+namespace
+{
+/// @brief A red glowing box standing on the ground, 5 m ahead, over a ground of a material.
+std::vector<InstanceDesc> glowingBoxOn(std::uint32_t ground, std::uint32_t glowing)
+{
+    std::vector<InstanceDesc> instances{placed({0.0F, -1.5F, 6.0F}, {8.0F, 0.1F, 8.0F}),
+                                        placed({0.0F, c_groundTop + 0.5F, 5.0F}, {1.0F, 1.0F, 1.0F})};
+    instances[0].material = ground;
+    instances[1].material = glowing;
+    return instances;
+}
+} // namespace
+
+// #333, T3 and T6: a polished floor shows the box standing on it, from the second frame on, also after a resize; a
+// rough one doesn't.
+TEST_F(GpuSceneTest, ReflectionsShowTheScene)
+{
+    m_withDeferred = true;
+    m_size = 256;
+    makeScene(2);
+    if (!m_scene->screenReflectionsSupported())
+    {
+        GTEST_SKIP() << "this GPU's shaders can't read storage textures";
+    }
+    m_scene->setDeferred(true);
+    m_cameraRotation = c_lookingDown;
+    m_scene->setLighting({.sunIntensity = 0.0F, .skyColor = {}, .groundColor = {}});
+    MaterialDesc mirror{.baseColorFactor = {1.0F, 1.0F, 1.0F, 1.0F}, .metallic = 1.0F, .roughness = 0.05F};
+    const Result<std::uint32_t> ground = m_scene->addMaterial(mirror);
+    const Result<std::uint32_t> glowing = m_scene->addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .emissiveFactor = {0.8F, 0.0F, 0.0F, 1.0F}});
+    ASSERT_TRUE(ground && glowing);
+    m_scene->setInstances(glowingBoxOn(*ground, *glowing));
+    Math::Frustum frustum{};
+    const auto red = [this](const Math::Vec3& world)
+    {
+        const auto at = pixelOf(world, m_size);
+        return int{pixelAt(at[0], at[1])[0]};
+    };
+    const Math::Vec3 before{0.0F, c_groundTop, 4.2F}; // between the camera and the box: mirrors its front
+    const Math::Vec3 beside{2.5F, c_groundTop, 4.2F};
+    static_cast<void>(runFrame(frustum));
+    EXPECT_EQ(red(before), 0) << "a black sky, and no reflections";
+
+    m_scene->setScreenSpace({.reflections = true});
+    static_cast<void>(runFrame(frustum));
+    EXPECT_EQ(red(before), 0) << "no picture to reflect yet";
+    static_cast<void>(runFrame(frustum));
+    const int box = red({0.0F, c_groundTop + 0.5F, 4.5F});
+    EXPECT_GT(box, 100);
+    EXPECT_NEAR(red(before), box, box / 4) << "the box in the mirror";
+    EXPECT_LE(red(beside), 2) << "nothing red to see from there";
+
+    mirror.roughness = 0.9F;
+    ASSERT_TRUE(m_scene->setMaterial(*ground, mirror));
+    static_cast<void>(runFrame(frustum));
+    EXPECT_LE(red(before), 2) << "too rough";
+    mirror.roughness = 0.05F;
+    ASSERT_TRUE(m_scene->setMaterial(*ground, mirror));
+
+    m_render->device().waitIdle();
+    m_render->device().destroy(m_depth);
+    m_target.reset();
+    m_size = 200;
+    makeTarget();
+    static_cast<void>(runFrame(frustum));
+    EXPECT_EQ(red(before), 0) << "the kept picture had another size";
+    static_cast<void>(runFrame(frustum));
+    EXPECT_NEAR(red(before), box, box / 4);
+
+    m_scene->setScreenSpace({});
+    static_cast<void>(runFrame(frustum));
+    EXPECT_EQ(red(before), 0) << "off again";
+}
+
+// #334: a slightly rough floor blurs a reflection's outline as much as its inside, more the farther up the thing is
+// that's mirrored; where it touches the floor it stays sharp (owner report: a crisp outline around a blurred cube).
+TEST_F(GpuSceneTest, RoughReflectionsHaveSoftOutlines)
+{
+    m_withDeferred = true;
+    m_size = 512;
+    makeScene(3);
+    if (!m_scene->screenReflectionsSupported())
+    {
+        GTEST_SKIP() << "this GPU's shaders can't read storage textures";
+    }
+    m_scene->setDeferred(true);
+    m_cameraRotation = c_lookingDown;
+    m_scene->setLighting({.sunIntensity = 0.0F, .skyColor = {}, .groundColor = {}});
+    const Result<std::uint32_t> ground =
+        m_scene->addMaterial({.baseColorFactor = {1.0F, 1.0F, 1.0F, 1.0F}, .metallic = 1.0F, .roughness = 0.28F});
+    const Result<std::uint32_t> red = m_scene->addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .emissiveFactor = {0.6F, 0.0F, 0.0F, 1.0F}});
+    const Result<std::uint32_t> blue = m_scene->addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .emissiveFactor = {0.0F, 0.0F, 0.6F, 1.0F}});
+    ASSERT_TRUE(ground && red && blue);
+    std::vector<InstanceDesc> instances = glowingBoxOn(*ground, *red);
+    instances.push_back(placed({0.0F, 0.0F, 8.0F}, {12.0F, 6.0F, 0.1F})); // a wall behind the box
+    instances.back().material = *blue;
+    m_scene->setInstances(instances);
+    m_scene->setScreenSpace({.reflections = true});
+    Math::Frustum frustum{};
+    static_cast<void>(runFrame(frustum));
+    static_cast<void>(runFrame(frustum));
+
+    // The floor that mirrors a height on the box's front, and how fast red ends beside it: the steepest step between
+    // two pixels, as a share of the red inside.
+    const auto across = [this](float height)
+    {
+        constexpr float c_eye = -c_groundTop;
+        const float z = 4.5F * c_eye / (c_eye + height);
+        const auto middle = pixelOf({0.0F, c_groundTop, z}, m_size);
+        const auto outside = pixelOf({z / 4.5F, c_groundTop, z}, m_size); // the box ends halfway there
+        const auto inside = pixelAt(middle[0], middle[1]);
+        EXPECT_GT(int{inside[0]}, 100) << height;
+        EXPECT_LT(int{inside[2]}, int{inside[0]} / 5) << "the wall behind the box stays out of its middle: " << height;
+        EXPECT_LT(int{pixelAt(outside[0], outside[1])[0]}, int{inside[0]} / 5) << height;
+        int steepest = 0;
+        for (std::uint32_t x = middle[0]; x < outside[0]; ++x)
+        {
+            steepest = std::max(steepest, int{pixelAt(x, middle[1])[0]} - int{pixelAt(x + 1, middle[1])[0]});
+        }
+        return static_cast<float>(steepest) / static_cast<float>(inside[0]);
+    };
+    EXPECT_GT(across(0.05F), 0.4F) << "sharp where the box stands";
+    EXPECT_LT(across(0.7F), 0.25F) << "soft far from the floor";
+}
+
+// #333, T4: a clear coat over something rough and black mirrors the scene, with the coat's own normal and roughness.
+TEST_F(GpuSceneTest, CoatsReflectTheScene)
+{
+    m_withDeferred = true;
+    m_size = 256;
+    makeScene(2);
+    if (!m_scene->screenReflectionsSupported())
+    {
+        GTEST_SKIP() << "this GPU's shaders can't read storage textures";
+    }
+    m_scene->setDeferred(true);
+    m_cameraRotation = c_lookingDown;
+    m_scene->setLighting({.sunIntensity = 0.0F, .skyColor = {}, .groundColor = {}});
+    MaterialDesc desc{.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .roughness = 1.0F};
+    const Result<std::uint32_t> ground = m_scene->addMaterial(desc);
+    const Result<std::uint32_t> glowing = m_scene->addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .emissiveFactor = {1.0F, 0.0F, 0.0F, 1.0F}});
+    ASSERT_TRUE(ground && glowing);
+    m_scene->setInstances(glowingBoxOn(*ground, *glowing));
+    m_scene->setScreenSpace({.reflections = true});
+    Math::Frustum frustum{};
+    const auto at = pixelOf({0.0F, c_groundTop, 4.2F}, m_size);
+    static_cast<void>(runFrame(frustum));
+    static_cast<void>(runFrame(frustum));
+    EXPECT_LE(int{pixelAt(at[0], at[1])[0]}, 1) << "rough and black";
+    desc.clearCoat = 1.0F;
+    desc.clearCoatRoughness = 0.02F;
+    ASSERT_TRUE(m_scene->setMaterial(*ground, desc));
+    static_cast<void>(runFrame(frustum));
+    EXPECT_GT(int{pixelAt(at[0], at[1])[0]}, 10) << "the coat mirrors a few percent";
+}
+
+// #333, T5: off, the picture is exactly the same and no pass is added; forward shading ignores the settings.
+TEST_F(GpuSceneTest, ScreenSpaceOffChangesNothing)
+{
+    m_withDeferred = true;
+    makeScene(2);
+    m_scene->setDeferred(true);
+    m_cameraRotation = c_lookingDown;
+    m_scene->setInstances(glowingBoxOn(1, 2));
+    const auto passes = [this]
+    {
+        return std::ranges::count_if(m_lastPasses,
+                                     [](const auto& pass)
+                                     {
+                                         return pass.first == "Ambient occlusion" || pass.first == "Smooth occlusion" ||
+                                                pass.first == "Nearest depth" || pass.first == "Reflections" ||
+                                                pass.first == "Blur reflections" || pass.first == "Keep picture";
+                                     });
+    };
+    Math::Frustum frustum{};
+    static_cast<void>(runFrame(frustum));
+    const std::vector<std::uint8_t> before = image();
+    EXPECT_EQ(passes(), 0);
+    m_scene->setScreenSpace({.occlusion = true, .reflections = true});
+    static_cast<void>(runFrame(frustum));
+    static_cast<void>(runFrame(frustum));
+    EXPECT_EQ(passes(), m_scene->screenReflectionsSupported() ? 6 : 2);
+    EXPECT_NE(image(), before);
+    m_scene->setDeferred(false);
+    static_cast<void>(runFrame(frustum));
+    EXPECT_EQ(passes(), 0);
+    m_scene->setDeferred(true);
+    m_scene->setScreenSpace({});
+    static_cast<void>(runFrame(frustum));
+    EXPECT_EQ(passes(), 0);
+    EXPECT_EQ(image(), before);
+}
+
+// #333: a scene's settings, with nonsense brought into range; 2D scenes have none.
+TEST_F(GpuSceneTest, ScreenSpaceSettingsAreSane)
+{
+    Scene::Environment environment;
+    environment.ambientOcclusion = true;
+    environment.screenReflections = true;
+    environment.occlusionRadius = -1.0F;
+    environment.occlusionStrength = std::numeric_limits<float>::quiet_NaN();
+    environment.reflectionRoughness = 7.0F;
+    const ScreenSpaceSettings settings = screenSpaceSettings(environment);
+    EXPECT_TRUE(settings.occlusion && settings.reflections);
+    EXPECT_GT(settings.occlusionRadius, 0.0F);
+    EXPECT_FLOAT_EQ(settings.occlusionStrength, 1.0F);
+    EXPECT_FLOAT_EQ(settings.reflectionRoughness, 1.0F);
+    environment.mode = Scene::SceneMode::TwoD;
+    EXPECT_FALSE(screenSpaceSettings(environment).occlusion);
+    EXPECT_FALSE(screenSpaceSettings(environment).reflections);
 }
 } // namespace Meow2::Renderer

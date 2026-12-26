@@ -19,9 +19,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QThread>
 #include <QToolButton>
 
 namespace
@@ -120,6 +122,103 @@ TEST_F(MainWindowTest, LayoutRoundTrips)
     again.show();
     EXPECT_FALSE(again.gameDock().isVisible()) << "hidden as it was left";
     EXPECT_TRUE(again.console().isVisible());
+}
+
+/// @brief Lets a window lay itself out.
+void settle(Meow2::Editor::EditorMainWindow& window)
+{
+    for (int i = 0; i < 2; ++i)
+    {
+        window.tick();
+        QCoreApplication::processEvents();
+    }
+}
+
+/// @brief Drags the line above the bottom docks, which is just over their tabs, as Qt sees a mouse do it.
+/// @param window The window, shown.
+/// @param by     Pixels down.
+/// @return How much taller the Assets dock became.
+int dragBottomLine(Meow2::Editor::EditorMainWindow& window, int by)
+{
+    const auto send = [&window](QEvent::Type type, const QPoint& at, Qt::MouseButton button, Qt::MouseButtons held)
+    {
+        QMouseEvent event{type, QPointF{at}, QPointF{window.mapToGlobal(at)}, button, held, Qt::NoModifier};
+        QCoreApplication::sendEvent(&window, &event);
+    };
+    const QDockWidget* const assets = dockOf(window, u"AssetsDock"_s);
+    const int before = assets->height();
+    for (int up = 0; up < 60 && assets->height() == before; ++up)
+    {
+        const QPoint at{60, assets->y() - up};
+        send(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
+        send(QEvent::MouseMove, at + QPoint{0, by}, Qt::NoButton, Qt::LeftButton);
+        QThread::msleep(5); // Qt moves it from a timer
+        QCoreApplication::processEvents();
+        send(QEvent::MouseButtonRelease, at + QPoint{0, by}, Qt::LeftButton, Qt::NoButton);
+        settle(window);
+    }
+    return assets->height() - before;
+}
+
+/// @brief A layout saved while the window had no central widget (0.14), with a tall Assets dock.
+constexpr const char* c_oldLayout =
+    "AAAA/wAAAAH9AAAAAwAAAAAAAAVwAAACC/wCAAAAAfwAAABFAAACCwAAAOkA/////AEAAAAC+wAAABoASABpAGUAcgBhAHIAYwBo"
+    "AHkARABvAGMAawEAAAAAAAABGwAAALQA/////AAAARwAAARUAAABTgD////6AAAAAAEAAAAC+wAAABIAUwBjAGUAbgBlAEQAbwBj"
+    "AGsBAAAAAP////8AAAFAAP////sAAAAQAEcAYQBtAGUARABvAGMAawEAAAAA/////wAAAU4A////AAAAAQAABU8AAAP0/AIAAAAC"
+    "/AAAAEUAAAP0AAAAwgEAACD6AAAAAQIAAAAE+wAAABoASQBuAHMAcABlAGMAdABvAHIARABvAGMAawEAAAAA/////wAAAKAA///+"
+    "+wAAACIAUwBjAGUAbgBlAFMAZQB0AHQAaQBuAGcAcwBEAG8AYwBrAQAAAAD/////AAAAoAD///77AAAAEgBEAGUAYgB1AGcARABv"
+    "AGMAawEAAAAA/////wAAAKAA///++wAAAB4AVABpAGwAZQBQAGEAbABlAHQAdABlAEQAbwBjAGsAAAAAAP////8AAACgAP////sA"
+    "AABGAEIAZQBoAGEAdgBpAG8AcgBUAHIAZQBlADoAQQBzAHMAZQB0AHMALwBBAEkALwBHAHUAYQByAGQALgBtADIAdAByAGUAZQIA"
+    "AAUZAAAATwAABLAAAAL4AAAAAwAABXAAAAHo/AEAAAAB/AAAAAAAAAVwAAABhQD////8AgAAAAL8AAACAAAAAasAAAAAAP////r/"
+    "////AQAAAAT7AAAAEgBTAHQAYQB0AHMARABvAGMAawAAAAAA/////wAAAPAA////+wAAAB4AUgBlAG4AZABlAHIARwByAGEAcABo"
+    "AEQAbwBjAGsAAAAAAP////8AAAIAAP////sAAAASAEEAdQBkAGkAbwBEAG8AYwBrAAAAAAD/////AAABGAD////7AAAAGgBBAG4A"
+    "aQBtAGEAdABpAG8AbgBEAG8AYwBrAAAAAAD/////AAABGAD////8AAACUQAAAegAAACuAQAAIPoAAAAAAQAAAAL7AAAAFgBDAG8A"
+    "bgBzAG8AbABlAEQAbwBjAGsBAAAAAP////8AAAGFAP////sAAAAUAEEAcwBzAGUAdABzAEQAbwBjAGsBAAAAAAAAB5IAAAC0AP//"
+    "/wAAAAAAAAILAAAABAAAAAQAAAAIAAAAAvwAAAABAAAAAgAAAAEAAAAWAE0AYQBpAG4AVABvAG8AbABiAGEAcgEAAAAA/////wAA"
+    "AAAAAAAA";
+
+// The line above the bottom windows moves both ways. Without a central widget Qt lets it go up only, so a tall Assets
+// window stayed tall (owner report).
+TEST_F(MainWindowTest, BottomWindowsShrink)
+{
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    window.resize(2560, 1010);
+    window.show();
+    settle(window);
+    QDockWidget* const assets = dockOf(window, u"AssetsDock"_s);
+    QDockWidget* const scene = dockOf(window, u"SceneDock"_s);
+    QDockWidget* const hierarchy = dockOf(window, u"HierarchyDock"_s);
+    QDockWidget* const inspector = dockOf(window, u"InspectorDock"_s);
+    ASSERT_TRUE(assets != nullptr && scene != nullptr && hierarchy != nullptr && inspector != nullptr);
+    EXPECT_LE(inspector->x() - (scene->x() + scene->width()), 12) << "the empty middle takes no room";
+
+    EXPECT_EQ(dragBottomLine(window, -300), 300);
+    const int sceneHeight = scene->height();
+    EXPECT_EQ(dragBottomLine(window, 250), -250);
+    EXPECT_EQ(scene->height(), sceneHeight + 250) << "the windows above get the room";
+
+    // A taller, wider window: no gap where the empty middle is.
+    window.resize(3000, 1300);
+    settle(window);
+    EXPECT_LE(scene->x() - (hierarchy->x() + hierarchy->width()), 12);
+    EXPECT_LE(inspector->x() - (scene->x() + scene->width()), 12);
+    EXPECT_EQ(inspector->x() + inspector->width(), window.width());
+}
+
+// Layouts saved before that was fixed are kept, and can be changed the same way.
+TEST_F(MainWindowTest, OldLayoutsShrinkToo)
+{
+    m_config.setString("editor.layout", c_oldLayout);
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    window.resize(2560, 1377);
+    window.show();
+    QDockWidget* const assets = dockOf(window, u"AssetsDock"_s);
+    ASSERT_NE(assets, nullptr);
+    assets->raise(); // saved behind the Console's tab
+    settle(window);
+    EXPECT_GT(assets->height(), 400) << "as it was saved";
+    EXPECT_EQ(dragBottomLine(window, 250), -250);
+    EXPECT_EQ(dragBottomLine(window, -200), 200);
 }
 
 TEST_F(MainWindowTest, UnsavedChangesAsk)

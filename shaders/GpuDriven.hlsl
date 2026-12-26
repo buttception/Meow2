@@ -536,7 +536,7 @@ void asMain(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
 {
     const FrameConstants frame = frameConstants();
     const uint drawList = g_push.instance & 0xFFu;
-    const bool coatedPass = (g_push.instance & MEOW2_COATED_PASS) != 0;
+    const bool coatedPass = (g_push.frameBuffer & MEOW2_COATED_PASS) != 0;
     const CullConstants cull = loadElement<CullConstants>(frame.cullBuffer, (g_push.instance >> 8) & 0xFFu);
     const uint listIndex = cull.listBase + drawList;
     RWByteAddressBuffer tasks = ResourceDescriptorHeap[frame.taskBuffer];
@@ -743,10 +743,10 @@ void psShadow(VertexOutput input)
 /// The G-buffer variant's targets (GpuScene's G-buffer textures, in this order).
 struct GBufferOutput
 {
-    float4 albedo : SV_Target0;   ///< rgb: base colour (an sRGB target).
-    float4 normal : SV_Target1;   ///< xyz: the shading normal.
-    float4 material : SV_Target2; ///< r: metallic, g: roughness, b: occlusion.
-    float4 emissive : SV_Target3; ///< rgb: emitted light.
+    float4 albedo : SV_Target0;   ///< rgb: base colour (an sRGB target); a: 1, or 0 under a clear coat.
+    float4 normal : SV_Target1;   ///< xyz: the shading normal; w: the x of a clear coat's normal, octahedral.
+    float4 material : SV_Target2; ///< r: metallic, g: roughness, b: occlusion, a: a clear coat's roughness.
+    float4 emissive : SV_Target3; ///< rgb: emitted light; a: the y of a clear coat's normal.
     float2 motion : SV_Target4;   ///< How far the surface moved since last frame, in normalised device coordinates.
 };
 
@@ -845,6 +845,21 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
     gbuffer.normal = float4(normal, 1.0);
     gbuffer.material = float4(metallic, roughness, occlusion, 1.0);
     gbuffer.emissive = float4(emissive, 1.0);
+    if (coating != 0)
+    {
+        // Reflections are traced from the G-buffer, before the coated pass: they need to know which way the coat faces.
+        Surface coated = (Surface)0;
+        applyCoating(heapBuffer(frame.materialBuffer).Load<MaterialCoating>(coating), input.uv, geometricNormal,
+                     input.tangent.xyz * (facing ? 1.0 : -1.0), bitangentSign, coated);
+        if (coated.coat > 0.0)
+        {
+            const float2 coatNormal = octahedralUv(coated.coatNormal);
+            gbuffer.albedo.a = 0.0;
+            gbuffer.normal.a = coatNormal.x;
+            gbuffer.material.a = coated.coatRoughness;
+            gbuffer.emissive.a = coatNormal.y;
+        }
+    }
     // Where the pixel is now comes from the rasterizer, less this frame's shift; where it was from the vertices' last
     // placement and camera, which had none.
     const float2 now = float2(input.position.x * frame.viewport.z * 2.0 - 1.0,
@@ -867,9 +882,10 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
         applyCoating(heapBuffer(frame.materialBuffer).Load<MaterialCoating>(coating), input.uv, geometricNormal,
                      input.tangent.xyz * (facing ? 1.0 : -1.0), bitangentSign, surface);
     }
-    if ((g_push.instance & MEOW2_COATED_PASS) != 0)
+    if ((g_push.frameBuffer & MEOW2_COATED_PASS) != 0)
     {
-        g_rayShadows = uint(frame.jitter.w); // over deferred lighting, whose ray-traced shadows are of these surfaces
+        // Over deferred lighting, whose shadows, occlusion and reflections are of these surfaces.
+        useScreenResults(loadElement<DeferredInputs>(uint(frame.jitter.w), 0));
     }
     const LightTerms terms = lightSurface(frame, surface);
     const float3 view = terms.view;

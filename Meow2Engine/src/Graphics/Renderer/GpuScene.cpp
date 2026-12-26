@@ -406,6 +406,11 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
         return Unexpected<Error>{made.error()};
     }
 
+    if (Result<void> made = scene->createScreenSpacePipelines(); !made)
+    {
+        return Unexpected<Error>{made.error()};
+    }
+
     if (Result<void> made = scene->createProbePipelines(); !made)
     {
         return Unexpected<Error>{made.error()};
@@ -607,6 +612,7 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
     view.frameLights = false;
     destroyLightShadows(device, view.lightShadows); // made again when a light needs them
     destroyRayShadows(device, view.rays);           // likewise
+    destroyScreenSpace(device, view.screen);        // likewise
     destroyProbes(device, view.probes);             // made again, and filled again, when bounced light is on
     destroyOcclusion(device, view.occlusion);
     // The new buffers and the next depth target start with no contents.
@@ -703,6 +709,8 @@ void GpuScene::destroyBuffers(Rhi::IRhiDevice& device)
     device.destroy(m_shadowSampler);
     m_shadowSampler = {};
     destroyRayScene(device);
+    device.destroy(m_screenSampler);
+    m_screenSampler = {};
     device.destroy(m_probeSampler);
     m_probeSampler = {};
     for (std::uint32_t slot = 0; slot < Rhi::c_maxFramesInFlight; ++slot)
@@ -1503,6 +1511,7 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
     // Motion vectors compare with the last frame drawn; on the first there's none, so nothing has moved.
     view.drawnRelative = constants.viewProjectionRelative;
     view.projection = frame.projection;
+    view.jittered = frame.jitter.x != 0.0F || frame.jitter.y != 0.0F;
     view.camera = frame.cameraPosition;
     constants.previousViewProjectionRelative = view.hasPrevious ? view.previousRelative : view.relative;
     constants.previousCameraPosition = view.hasPrevious ? view.previousCamera : view.camera;
@@ -2010,18 +2019,23 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                            }});
         }
 
-        std::vector<GraphAccess> rayResults;
-        const std::uint32_t rayShadows = addRayShadowPasses(view, graph, frameSlot, push, depth, rayResults);
+        std::vector<GraphAccess> passResults;
+        const std::uint32_t rayShadows = addRayShadowPasses(view, graph, frameSlot, push, depth, passResults);
 
         // The lighting pass reads the G-buffer and depth through heap indices, from this record.
-        const Shader::DeferredInputs inputs{.albedo = device.bindlessIndex(view.gBuffer[0]),
-                                            .normal = device.bindlessIndex(view.gBuffer[1]),
-                                            .material = device.bindlessIndex(view.gBuffer[2]),
-                                            .emissive = device.bindlessIndex(view.gBuffer[3]),
-                                            .depth = device.bindlessIndex(depth),
-                                            .width = view.gBufferWidth,
-                                            .height = view.gBufferHeight,
-                                            .rayShadows = rayShadows};
+        Shader::DeferredInputs inputs{.albedo = device.bindlessIndex(view.gBuffer[0]),
+                                      .normal = device.bindlessIndex(view.gBuffer[1]),
+                                      .material = device.bindlessIndex(view.gBuffer[2]),
+                                      .emissive = device.bindlessIndex(view.gBuffer[3]),
+                                      .depth = device.bindlessIndex(depth),
+                                      .width = view.gBufferWidth,
+                                      .height = view.gBufferHeight,
+                                      .rayShadows = rayShadows,
+                                      .occlusion = 0,
+                                      .reflections = 0,
+                                      .padding0 = 0,
+                                      .padding1 = 0};
+        addScreenSpacePasses(view, graph, frameSlot, inputs, passResults);
         std::memcpy(device.mappedMemory(view.deferredInputs[frameSlot]).data(), &inputs, sizeof(inputs));
         Shader::PushConstants lightingPush = push;
         lightingPush.userData = device.bindlessIndex(view.deferredInputs[frameSlot]);
@@ -2047,7 +2061,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         {
             lightingAccesses.push_back({resource, ResourceState::ShaderRead});
         }
-        lightingAccesses.insert(lightingAccesses.end(), rayResults.begin(), rayResults.end());
+        lightingAccesses.insert(lightingAccesses.end(), passResults.begin(), passResults.end());
         graph.addPass({.name = "Lighting",
                        .accesses = std::move(lightingAccesses),
                        .record =
@@ -2064,22 +2078,23 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                        .small = true});
         if (coated)
         {
-            // Where the pass finds the shadows that were ray traced for these pixels (a heap index, exact as a float).
-            const auto traced = static_cast<float>(rayShadows);
+            // Where the pass finds the shadows, occlusion and reflections of these pixels (a heap index, exact as a
+            // float).
+            const auto traced = static_cast<float>(lightingPush.userData);
             std::memcpy(device.mappedMemory(view.frameBuffers[frameSlot]).data() +
                             offsetof(Shader::FrameConstants, jitter) + offsetof(Shader::float4, w),
                         &traced, sizeof(traced));
             DrawPipelines coatedPipelines = *m_coatedPipelines;
             coatedPipelines.hasMeshLists = meshlets && m_coatedPipelines->hasMeshLists;
             std::vector<GraphAccess> accesses = targets(true);
-            accesses.insert(accesses.end(), rayResults.begin(), rayResults.end());
+            accesses.insert(accesses.end(), passResults.begin(), passResults.end());
             graph.addPass({.name = "Coated",
                            .accesses = std::move(accesses),
                            .record = [this, v, begin, push, coatedPipelines,
                                       second = view.occlusion.second](Rhi::IRhiCommandList& list)
                            {
                                Shader::PushConstants coatedPush = push;
-                               coatedPush.instance = MEOW2_COATED_PASS;
+                               coatedPush.frameBuffer |= MEOW2_COATED_PASS;
                                begin(list, std::nullopt, std::nullopt);
                                recordLists(*v, list, coatedPipelines, coatedPush, v->drawBuffer, v->countBuffer,
                                            c_coatedLists);
@@ -2147,6 +2162,11 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                            list.endRendering();
                        },
                        .small = true});
+    }
+
+    if (view.frameDeferred)
+    {
+        addKeepPicturePass(view, graph, frameSlot, color, colorResource);
     }
 
     // Blended draws are recorded directly, one per instance, in this frame's order: {slot, index count}.
@@ -2312,7 +2332,7 @@ void GpuScene::recordLists(const View& view, Rhi::IRhiCommandList& list, const D
         for (std::uint32_t drawList = lists.first; drawList < end; ++drawList)
         {
             Shader::PushConstants listPush = push;
-            listPush.instance |= drawList | (record << 8U); // beside MEOW2_COATED_PASS
+            listPush.instance = drawList | (record << 8U);
             list.setPipeline(m_pipelines.get(pipelines.meshLists[drawList % MEOW2_DRAW_LIST_COUNT]));
             list.setPushConstants(listPush);
             list.dispatchMeshIndirect(view.taskArgsBuffer, std::uint64_t{base + drawList} * c_taskArgBytes);
@@ -2469,6 +2489,7 @@ void GpuScene::endFrame(const RenderGraph& graph)
         view.previousCamera = view.camera;
         view.hasPrevious = true;
         endRayShadows(view.rays, graph);
+        endScreenSpace(view.screen, graph);
         endProbes(view.probes, graph);
         if (view.frameShadows)
         {

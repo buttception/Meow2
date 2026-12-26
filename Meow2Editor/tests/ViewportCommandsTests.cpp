@@ -2,8 +2,10 @@
 /// @brief Tests for the viewport commands and the game viewport dock (without a GPU: nothing is drawn).
 
 #include "EditorTestRig.h"
+#include "Viewports/AspectFrame.h"
 #include "Viewports/GameViewportDock.h"
 #include "Viewports/ViewportController.h"
+#include "ViewportWidget.h"
 
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Scene/Camera.h>
@@ -53,6 +55,78 @@ TEST_F(ViewportCommandsTest, RenderScaleAndModes)
     EXPECT_EQ((*info)[u"renderScale"].toInt(), 25);
     EXPECT_FALSE((*info)[u"game"][u"drawn"].toBool()) << "no GPU in the tests, so nothing is drawn";
     EXPECT_EQ((*info)[u"cameraPosition"].toArray().size(), 3);
+}
+
+// Owner request 2026-12-26: a fixed shape for the game view, or free to follow its window.
+TEST_F(ViewportCommandsTest, FixesTheAspectRatio)
+{
+    using Meow2::Editor::fitAspectRatio;
+    using Meow2::Editor::parseAspectRatio;
+    EXPECT_DOUBLE_EQ(parseAspectRatio(u"16:9"_s), 16.0 / 9.0);
+    for (const QString& name : {u"free"_s, u""_s, u"16"_s, u"16:0"_s, u"-4:3"_s, u"a:b"_s, u"1:2:3"_s})
+    {
+        EXPECT_EQ(parseAspectRatio(name), 0.0) << name.toStdString();
+    }
+    EXPECT_EQ(fitAspectRatio({1000, 300}, 1.0), QSize(300, 300)) << "bars left and right";
+    EXPECT_EQ(fitAspectRatio({300, 1000}, 1.5), QSize(300, 200)) << "bars above and below";
+    EXPECT_EQ(fitAspectRatio({300, 1000}, 0.0), QSize(300, 1000));
+    EXPECT_EQ(fitAspectRatio({0, 0}, 1.0), QSize(1, 1));
+
+    ASSERT_TRUE(m_world.buildDefaultScene(nullptr));
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    window.resize(1600, 900);
+    window.show();
+    Meow2::Editor::GameViewportDock& dock = window.gameDock();
+    dock.raise();
+    const auto settle = [&window]
+    {
+        window.tick();
+        QCoreApplication::processEvents();
+        window.tick();
+    };
+    settle();
+    const QWidget& view = dock.viewport();
+    const QWidget& frame = *view.parentWidget();
+    EXPECT_EQ(view.size(), frame.size()) << "free by default";
+    for (const char* const name : Meow2::Editor::c_gameAspectRatios)
+    {
+        const QString ratio = QString::fromLatin1(name);
+        const Meow2::Result<QJsonValue> set = m_commands.execute(u"viewport.setAspectRatio", {{u"ratio"_s, ratio}});
+        ASSERT_TRUE(set) << set.error().message;
+        settle();
+        EXPECT_EQ(dock.aspectRatioBox().currentData().toString(), ratio);
+        const double wanted = parseAspectRatio(ratio);
+        EXPECT_EQ(view.size(), fitAspectRatio(frame.size(), wanted)) << name;
+        if (wanted > 0.0)
+        {
+            EXPECT_NEAR(static_cast<double>(view.width()) / view.height(), wanted, 0.02) << name;
+        }
+        EXPECT_NEAR(view.geometry().center().x(), frame.rect().center().x(), 1) << name;
+        EXPECT_NEAR(view.geometry().center().y(), frame.rect().center().y(), 1) << name;
+    }
+    EXPECT_FALSE(m_commands.execute(u"viewport.setAspectRatio", {{u"ratio"_s, u"7:3"_s}}));
+    EXPECT_FALSE(m_history.canUndo()) << "a preference, not a document change";
+
+    // The drop-down runs the command, and the shape stays as the window changes size.
+    QComboBox& box = dock.aspectRatioBox();
+    box.setCurrentIndex(box.findData(u"4:3"_s));
+    emit box.activated(box.currentIndex());
+    EXPECT_EQ(m_config.getString("editor.gameAspectRatio", ""), "4:3");
+    window.resize(1200, 800);
+    settle();
+    EXPECT_EQ(view.size(), fitAspectRatio(frame.size(), 4.0 / 3.0));
+    const Meow2::Result<QJsonValue> info = m_commands.execute(u"viewport.info");
+    ASSERT_TRUE(info);
+    EXPECT_EQ((*info)[u"aspectRatio"].toString(), u"4:3"_s);
+
+    // Behind another tab, the UI view's page still has the shape.
+    ASSERT_TRUE(m_commands.execute(u"viewport.setUiView", {{u"enabled"_s, true}}));
+    window.viewport().parentWidget()->raise();
+    settle();
+    const Meow2::Result<QJsonValue> hidden = m_commands.execute(u"viewport.info");
+    ASSERT_TRUE(hidden);
+    const QJsonValue page = (*hidden)[u"page"];
+    EXPECT_NEAR(page[u"width"].toDouble() / page[u"height"].toDouble(), 4.0 / 3.0, 0.02);
 }
 
 TEST_F(ViewportCommandsTest, SetsUpscaling)

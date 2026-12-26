@@ -77,14 +77,14 @@ struct ProbeLight
 };
 
 /// One cascade's light on a surface. `amount` is 0 where none of its probes can be used.
-ProbeLight cascadeLight(ProbeConstants probes, uint index, float3 position, float3 normal, float3 view, float3 reflected)
+ProbeLight lightAround(ProbeConstants probes, uint index, float3 position, float3 from, float3 normal, float3 reflected,
+                       out float known)
 {
+    known = 0.0;
     ProbeLight light = (ProbeLight)0;
     const ProbeCascade cascade = probes.cascades[index];
     const float spacing = cascade.spacing;
     const int3 origin = probeOrigin(cascade);
-    // Looked up a little off the surface, or the surface would count as a wall in front of itself.
-    const float3 from = position + (normal * 0.2 + view * 0.8) * min(spacing * 0.225, 0.3);
     const float3 place = from / spacing;
     const int3 base = int3(floor(place));
     if (any(base < origin) || any(base + 1 >= origin + c_probeCounts))
@@ -139,7 +139,11 @@ ProbeLight cascadeLight(ProbeConstants probes, uint index, float3 position, floa
             // blending would scale any chance up to full strength.
             visible = saturate((visible * visible * visible - 0.1) / 0.9);
         }
-        visible *= 1.0 - beyondPlane(state, away, spacing);
+        // Only where the distances can't tell, though: beside a wall's edge a texel takes in both the edge and what's far
+        // behind it, and its spread is large. Where they agree they are right, and the plane would be wrong: seen from
+        // above a step, the plane through its edge hides the step's side and the floor before it, which are in full view.
+        const float spread = sqrt(abs(seen.y - seen.x * seen.x)) / max(seen.x, 1e-4);
+        visible *= 1.0 - beyondPlane(state, away, spacing) * smoothstep(0.15, 0.3, spread);
         const float share = weight * visible;
         if (share <= 0.0)
         {
@@ -158,13 +162,34 @@ ProbeLight cascadeLight(ProbeConstants probes, uint index, float3 position, floa
     light.amount = index + 1 < MEOW2_PROBE_CASCADES ? smoothstep(0.0, 0.02, possible) : 1.0;
     if (possible > 0.0)
     {
-        // Where walls hide nearly every probe, what's left is a guess from the other side of one: dark is the better
-        // guess.
-        const float known = smoothstep(0.0, 0.01, total / possible);
+        // Where walls hide nearly every probe, what's left is a guess from the other side of one.
+        known = smoothstep(0.0, 0.01, total / possible);
         light.diffuse /= max(total, 1e-9);
         light.reflected /= max(total, 1e-9);
-        light.diffuse *= light.diffuse * known;
-        light.reflected *= light.reflected * known;
+        light.diffuse *= light.diffuse;
+        light.reflected *= light.reflected;
+    }
+    return light;
+}
+
+/// What the probes of one grid say about the light at a surface; `amount` is how much they cover it.
+ProbeLight cascadeLight(ProbeConstants probes, uint index, float3 position, float3 normal, float3 view, float3 reflected)
+{
+    const float spacing = probes.cascades[index].spacing;
+    // Looked up a little off the surface, or the surface would count as a wall in front of itself.
+    const float3 from = position + (normal * 0.2 + view * 0.8) * min(spacing * 0.225, 0.3);
+    float known = 0.0;
+    ProbeLight light = lightAround(probes, index, position, from, normal, reflected, known);
+    if (known < 1.0)
+    {
+        // Walls hide the probes around: beside a crack between two blocks, or where a low block's edge is in the way. The
+        // probes farther out are still on this side of every wall, and may see the place. The next grid's needn't be:
+        // they are far apart, and would let light through walls. If they see nothing either, dark is the best guess.
+        float seen = 0.0;
+        const float3 farther = from + normal * 0.6 * spacing;
+        const ProbeLight beyond = lightAround(probes, index, position, farther, normal, reflected, seen);
+        light.diffuse = lerp(beyond.diffuse * seen, light.diffuse, known);
+        light.reflected = lerp(beyond.reflected * seen, light.reflected, known);
     }
     return light;
 }
