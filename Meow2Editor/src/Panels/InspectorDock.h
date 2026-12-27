@@ -148,14 +148,15 @@ private:
     /// @return The editor.
     [[nodiscard]] QWidget* fieldEditor(const QString& component, const QJsonObject& field, const QJsonValue& value,
                                        QWidget* parent, QLabel& nameLabel);
-    /// @brief A list of animations (AnimationBlend): a drop-down per entry, which also removes it, and one that adds.
+    /// @brief A list of assets (a Script's scripts, AnimationBlend's animations): a drop-down per entry, which also
+    ///        removes it, and one that adds. A mesh's materials aren't one: their rows are the mesh's slots.
     /// @param component  The component's name.
-    /// @param fieldName  The list's.
-    /// @param current    The animations' IDs now.
+    /// @param field      The list, as `component.list` describes it.
+    /// @param current    The assets' IDs now.
     /// @param objectName The editor's object name (its rows are `objectName.<index>`).
     /// @param parent     Owns the editor.
-    [[nodiscard]] QWidget* animationList(const QString& component, const QString& fieldName, const QJsonArray& current,
-                                         const QString& objectName, QWidget* parent);
+    [[nodiscard]] QWidget* assetList(const QString& component, const QJsonObject& field, const QJsonArray& current,
+                                     const QString& objectName, QWidget* parent);
     /// @brief The Script component's `properties`: each listed script's properties (script.describe) with their
     ///        defaults; an edited one becomes a `name=value` entry (shown bold, with a reset button).
     /// @param entries    The field's entries now.

@@ -552,7 +552,7 @@ QStringList InspectorDock::sourcesOf(const QString& component, const QJsonObject
     {
         addChoices(entityChoices());
     }
-    else if (type == u"asset"_s || (type == u"assetList"_s && kind == u"animation"_s))
+    else if (type == u"asset"_s || (type == u"assetList"_s && component != u"MeshRenderer"_s))
     {
         addChoices(assetChoices(kind));
     }
@@ -1102,9 +1102,9 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                 });
         return box;
     }
-    if (type == u"assetList"_s && field.value(u"assetKind").toString() == u"animation"_s)
+    if (type == u"assetList"_s && component != u"MeshRenderer"_s)
     {
-        return animationList(component, fieldName, value.toArray(), objectName, parent);
+        return assetList(component, field, value.toArray(), objectName, parent);
     }
     if (type == u"assetList"_s)
     {
@@ -1253,21 +1253,23 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
     return edit;
 }
 
-QWidget* InspectorDock::animationList(const QString& component, const QString& fieldName, const QJsonArray& current,
-                                      const QString& objectName, QWidget* parent)
+QWidget* InspectorDock::assetList(const QString& component, const QJsonObject& field, const QJsonArray& current,
+                                  const QString& objectName, QWidget* parent)
 {
+    const QString fieldName = field.value(u"name").toString();
+    const QString kind = field.value(u"assetKind").toString();
     auto* list = new QWidget(parent);
     list->setObjectName(objectName);
     auto* rows = new QVBoxLayout(list);
     rows->setContentsMargins(0, 0, 0, 0);
-    const Choices names = assetChoices(u"animation");
+    const Choices names = assetChoices(kind);
     for (qsizetype row = 0; row <= current.size(); ++row) // the last one adds
     {
         const bool adds = row == current.size();
         auto* box = new QComboBox(list);
         box->setObjectName(objectName + u'.' + QString::number(row));
         fillChoices(*box, adds ? u"(add…)"_s : u"(remove)"_s, names, adds ? QString{} : current.at(row).toString(),
-                    u"animation"_s);
+                    kind);
         connect(box, &QComboBox::activated, this,
                 [this, box, component, fieldName, current, row](int picked)
                 {

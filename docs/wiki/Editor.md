@@ -197,6 +197,8 @@ What belongs to the scene rather than to an entity: today the `Environment`, the
   | enum | drop-down |
   | string | text |
   | asset (a mesh) | a drop-down of the meshes the scene has loaded, by name ("Sponza: mesh_12": the model file, then the mesh); the ID stays in the file and the tooltip |
+  | list of assets (a Script's scripts, a blend's animations) | a drop-down per entry, which also removes it, and one that adds |
+  | a mesh's materials | a drop-down per material slot of the mesh |
   | entity (`Parent`) | a drop-down of the scene's entities by name, repeated names with their parent's before them ("Left / Muzzle") or a number ("Crate (2)"); picking a parent runs `entity.setParent` |
 
   **References show names, never IDs** (#343). Files and commands keep the ID, so renaming something breaks nothing; it's in the tooltip. Something that's gone reads "(missing sound)". A script's text property that holds an asset's ID (`prefab`) is a drop-down of that kind of asset, and an empty one has a **…** button that picks an asset.

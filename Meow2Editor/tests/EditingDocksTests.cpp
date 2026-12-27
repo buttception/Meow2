@@ -833,6 +833,15 @@ TEST_F(InspectorDockTest, ScriptPropertiesNameAssets)
         return m_world.scene().registry().get<Meow2::Scripting::Script>(turret).properties;
     };
 
+    // The list of scripts: the script by name and a row to add another, with scripts to pick from, not materials.
+    auto* listed = dock.findChild<QComboBox*>(u"Script.scripts.0"_s);
+    ASSERT_NE(listed, nullptr);
+    EXPECT_TRUE(listed->currentText().endsWith(u"Launcher.lua"_s)) << listed->currentText().toStdString();
+    auto* adds = dock.findChild<QComboBox*>(u"Script.scripts.1"_s);
+    ASSERT_NE(adds, nullptr);
+    EXPECT_EQ(adds->currentText(), u"(add…)"_s);
+    EXPECT_EQ(adds->count(), 2) << "the one script";
+
     // Empty: text, with a menu of the project's assets.
     ASSERT_NE(dock.findChild<QLineEdit*>(u"Script.properties.prefab"_s), nullptr);
     auto* pick = dock.findChild<QToolButton*>(u"Script.properties.prefab.Pick"_s);

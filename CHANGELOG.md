@@ -16,6 +16,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ### Fixed
 - Entities a script destroys no longer leave an invisible collider behind, and what rested on them falls even if it was asleep. (#344)
+- The Inspector lists a Script's scripts by name, with a row to add another, instead of as material slots. (#344)
 - An asset file deleted and made again under the same name while the editor is open no longer gets one ID in its file and another in the scenes saved with it. (#344)
 
 ## [0.16.0] — 2026-12-26
