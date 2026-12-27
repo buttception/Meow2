@@ -947,6 +947,10 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
         baseColor *= material.baseColorFactor *
                      sampleMaterial(material.baseColorTexture, material.baseColorSampler,
                                     transformUv(material.baseColorUv0, material.baseColorUv1, input.uv), float4(1, 1, 1, 1));
+        if ((material.flags & MEOW2_MATERIAL_MISSING_TEXTURE) != 0)
+        {
+            baseColor = float4(missingTexture(input.uv, max(abs(ddx(input.uv)), abs(ddy(input.uv)))), 1.0);
+        }
         if ((material.flags & MEOW2_MATERIAL_ALPHA_MASK) != 0 && baseColor.a < material.parameters.x)
         {
             discard;

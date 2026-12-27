@@ -349,6 +349,7 @@ struct UiDraw
 #define MEOW2_MATERIAL_DOUBLE_SIDED 2u  ///< Draw back faces too, lit from their own side.
 #define MEOW2_MATERIAL_BLEND 4u         ///< Drawn after everything opaque: blended over what's behind, or glass.
 #define MEOW2_MATERIAL_IGNORE_ALPHA 8u  ///< Glass that isn't blended as well: its alpha means nothing.
+#define MEOW2_MATERIAL_MISSING_TEXTURE 16u ///< A texture it names can't be loaded: drawn as a pink and black checker.
 
 /// FrameConstants::debugView: what a debugging tool shows instead of the shaded scene (GpuDriven.hlsl's DEBUG_VIEW = VIEW
 /// variant; the game variant has none of this).

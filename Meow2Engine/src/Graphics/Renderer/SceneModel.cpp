@@ -203,10 +203,13 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
         }
         samplerOf.push_back(added ? static_cast<std::int32_t>(*added) : -1);
     }
+    bool missing = false; // whether a texture of the material at hand couldn't be found, read or uploaded
     const auto slot = [&](const Assets::ImportedTexture& imported, Assets::TextureKind kind) -> MaterialTexture
     {
         const bool hasSampler = imported.sampler >= 0 && static_cast<std::size_t>(imported.sampler) < samplerOf.size();
-        return {.texture = texture(imported.image, kind),
+        const std::int32_t uploaded = texture(imported.image, kind);
+        missing = missing || (imported.image >= 0 && uploaded < 0);
+        return {.texture = uploaded,
                 .sampler = hasSampler ? samplerOf[static_cast<std::size_t>(imported.sampler)] : -1,
                 .uvOffset = imported.offset,
                 .uvRotation = imported.rotation,
@@ -217,43 +220,45 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
     std::vector<std::uint32_t> materialOf;
     for (const Assets::ImportedMaterial& material : model.materials)
     {
-        Result<std::uint32_t> added = scene.addMaterial(
-            {.baseColorFactor = material.baseColorFactor,
-             .baseColor = slot(material.baseColor, Assets::TextureKind::Color),
-             .metallic = material.metallicFactor,
-             .roughness = material.roughnessFactor,
-             .metallicRoughness = slot(material.metallicRoughness, Assets::TextureKind::Data),
-             .normal = slot(material.normal, Assets::TextureKind::NormalMap),
-             .normalScale = material.normalScale,
-             .occlusion = slot(material.occlusion, Assets::TextureKind::Data),
-             .occlusionStrength = material.occlusionStrength,
-             .emissiveFactor = material.emissiveFactor,
-             .emissive = slot(material.emissive, Assets::TextureKind::Color),
-             .alphaMask = material.alphaMode == Assets::AlphaMode::Mask,
-             .alphaCutoff = material.alphaCutoff,
-             .blend = material.alphaMode == Assets::AlphaMode::Blend,
-             .doubleSided = material.doubleSided,
-             .clearCoat = material.clearCoat,
-             .clearCoatTexture = slot(material.clearCoatTexture, Assets::TextureKind::Data),
-             .clearCoatRoughness = material.clearCoatRoughness,
-             .clearCoatRoughnessTexture = slot(material.clearCoatRoughnessTexture, Assets::TextureKind::Data),
-             .clearCoatNormal = slot(material.clearCoatNormal, Assets::TextureKind::NormalMap),
-             .clearCoatNormalScale = material.clearCoatNormalScale,
-             .sheenColor = material.sheenColor,
-             .sheenColorTexture = slot(material.sheenColorTexture, Assets::TextureKind::Color),
-             .sheenRoughness = material.sheenRoughness,
-             .sheenRoughnessTexture = slot(material.sheenRoughnessTexture, Assets::TextureKind::Color),
-             .specular = material.specular,
-             .specularTexture = slot(material.specularTexture, Assets::TextureKind::Color),
-             .specularColor = material.specularColor,
-             .specularColorTexture = slot(material.specularColorTexture, Assets::TextureKind::Color),
-             .ior = material.ior,
-             .transmission = material.transmission,
-             .transmissionTexture = slot(material.transmissionTexture, Assets::TextureKind::Data),
-             .thickness = material.thickness,
-             .thicknessTexture = slot(material.thicknessTexture, Assets::TextureKind::Data),
-             .attenuationColor = material.attenuationColor,
-             .attenuationDistance = material.attenuationDistance});
+        missing = false;
+        const MaterialDesc desc{
+            .baseColorFactor = material.baseColorFactor,
+            .baseColor = slot(material.baseColor, Assets::TextureKind::Color),
+            .metallic = material.metallicFactor,
+            .roughness = material.roughnessFactor,
+            .metallicRoughness = slot(material.metallicRoughness, Assets::TextureKind::Data),
+            .normal = slot(material.normal, Assets::TextureKind::NormalMap),
+            .normalScale = material.normalScale,
+            .occlusion = slot(material.occlusion, Assets::TextureKind::Data),
+            .occlusionStrength = material.occlusionStrength,
+            .emissiveFactor = material.emissiveFactor,
+            .emissive = slot(material.emissive, Assets::TextureKind::Color),
+            .alphaMask = material.alphaMode == Assets::AlphaMode::Mask,
+            .alphaCutoff = material.alphaCutoff,
+            .blend = material.alphaMode == Assets::AlphaMode::Blend,
+            .doubleSided = material.doubleSided,
+            .clearCoat = material.clearCoat,
+            .clearCoatTexture = slot(material.clearCoatTexture, Assets::TextureKind::Data),
+            .clearCoatRoughness = material.clearCoatRoughness,
+            .clearCoatRoughnessTexture = slot(material.clearCoatRoughnessTexture, Assets::TextureKind::Data),
+            .clearCoatNormal = slot(material.clearCoatNormal, Assets::TextureKind::NormalMap),
+            .clearCoatNormalScale = material.clearCoatNormalScale,
+            .sheenColor = material.sheenColor,
+            .sheenColorTexture = slot(material.sheenColorTexture, Assets::TextureKind::Color),
+            .sheenRoughness = material.sheenRoughness,
+            .sheenRoughnessTexture = slot(material.sheenRoughnessTexture, Assets::TextureKind::Color),
+            .specular = material.specular,
+            .specularTexture = slot(material.specularTexture, Assets::TextureKind::Color),
+            .specularColor = material.specularColor,
+            .specularColorTexture = slot(material.specularColorTexture, Assets::TextureKind::Color),
+            .ior = material.ior,
+            .transmission = material.transmission,
+            .transmissionTexture = slot(material.transmissionTexture, Assets::TextureKind::Data),
+            .thickness = material.thickness,
+            .thicknessTexture = slot(material.thicknessTexture, Assets::TextureKind::Data),
+            .attenuationColor = material.attenuationColor,
+            .attenuationDistance = material.attenuationDistance};
+        Result<std::uint32_t> added = scene.addMaterial(missing ? missingTextureMaterial(material.doubleSided) : desc);
         if (!added)
         {
             return Unexpected<Error>{added.error()};

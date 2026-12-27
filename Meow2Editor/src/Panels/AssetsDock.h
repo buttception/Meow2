@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file
-/// @brief AssetsDock: the project folder's scenes and models as a file tree.
+/// @brief AssetsDock: the project folder's files as a tree.
 
 #include <functional>
 #include <memory>
@@ -12,20 +12,22 @@
 class QAbstractFileIconProvider;
 class QFileInfo;
 class QFileSystemModel;
+class QModelIndex;
+class QSortFilterProxyModel;
 class QTreeView;
 
 namespace Meow2::Editor
 {
-/// @brief A dock listing the project's scene files (`.m2scene`) and models (`.gltf`, `.glb`) in their folders.
+/// @brief A dock listing every file of the project in its folders, but the `.meta` sidecars.
 ///
 /// Activating an entry (double-click, or Enter) hands its native path to onActivate(); the window turns that into a
 /// command (`scene.open` for a scene, `asset.importModel` for a model), so the dock changes nothing itself. The tree
 /// follows the folder on disk as files come and go (QFileSystemModel watches it).
 /// @par Thread safety
 /// Not thread-safe; GUI thread only, like every widget.
-/// @brief Which of the engine's asset icons stands for a file: Folder, Scene, Mesh, Texture or Shader.
+/// @brief Which of the engine's asset icons stands for a file: Folder, Scene, Mesh, Texture, ..., or Unknown.
 /// @param file The file or folder.
-/// @return The icon's name (assets/icons/assets/<name>.svg), or empty for none.
+/// @return The icon's name (assets/icons/assets/<name>.svg).
 [[nodiscard]] QString assetIconName(const QFileInfo& file);
 
 class AssetsDock final : public QDockWidget
@@ -72,7 +74,11 @@ public:
     void activate(const QString& path);
 
 private:
+    /// @brief The native path of a row of the tree.
+    [[nodiscard]] QString pathOf(const QModelIndex& index) const;
+
     QFileSystemModel* m_model;                                   ///< Owned by Qt (parent–child).
+    QSortFilterProxyModel* m_shown;                              ///< m_model without the .meta files; owned by Qt.
     QTreeView* m_tree;                                           ///< Owned by Qt.
     QString m_folder;                                            ///< setProject().
     std::function<void(const QString&)> m_onActivate;            ///< onActivate().

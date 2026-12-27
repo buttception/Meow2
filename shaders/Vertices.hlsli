@@ -63,6 +63,20 @@ float4 sampleHit(uint texture, uint sampler, float2 uv, float lod)
     return image.SampleLevel(heapSampler(NonUniformResourceIndex(sampler)), uv, lod);
 }
 
+/// What a material shows when a texture it names can't be loaded: a pink and black checker, 8 squares per unit of UV.
+/// Worked out here rather than read from a texture, so there's nothing that could be missing as well.
+/// width: how much UV a pixel covers. The checker is averaged over it, or far surfaces would flicker.
+float3 missingTexture(float2 uv, float2 width)
+{
+    const float2 cell = uv * 8.0;
+    const float2 span = max(width * 8.0, 0.01);
+    // The integral of a square wave is a triangle wave: the wave's average over the pixel is a difference of two.
+    const float2 average = 2.0 *
+                           (abs(frac((cell - 0.5 * span) * 0.5) - 0.5) - abs(frac((cell + 0.5 * span) * 0.5) - 0.5)) /
+                           span;
+    return float3(1.0, 0.0, 1.0) * (0.5 + 0.5 * average.x * average.y);
+}
+
 /// Whether a ray's candidate on an alpha-masked surface is really there, as psShadow decides it for the shadow maps.
 bool alphaSolid(FrameConstants frame, uint meshBuffer, uint slot, uint primitive, float2 barycentrics)
 {

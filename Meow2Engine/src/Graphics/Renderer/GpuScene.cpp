@@ -1038,6 +1038,15 @@ std::uint32_t GpuScene::textureHeapIndex(std::uint32_t index) const
     return m_device.device().bindlessIndex(m_textures[index].texture);
 }
 
+MaterialDesc missingTextureMaterial(bool doubleSided)
+{
+    MaterialDesc material;
+    material.metallic = 0.0F;
+    material.doubleSided = doubleSided;
+    material.missingTexture = true;
+    return material;
+}
+
 void GpuScene::writeMaterial(Rhi::IRhiDevice& device, std::uint32_t index)
 {
     const MaterialDesc& material = m_materials[index];
@@ -1079,7 +1088,8 @@ void GpuScene::writeMaterial(Rhi::IRhiDevice& device, std::uint32_t index)
     data.flags = (material.alphaMask ? MEOW2_MATERIAL_ALPHA_MASK : 0U) |
                  (material.doubleSided ? MEOW2_MATERIAL_DOUBLE_SIDED : 0U) |
                  (drawsBlended(material) ? MEOW2_MATERIAL_BLEND : 0U) |
-                 (isGlass(material) && !material.blend ? MEOW2_MATERIAL_IGNORE_ALPHA : 0U);
+                 (isGlass(material) && !material.blend ? MEOW2_MATERIAL_IGNORE_ALPHA : 0U) |
+                 (material.missingTexture ? MEOW2_MATERIAL_MISSING_TEXTURE : 0U);
     std::byte* const mapped = device.mappedMemory(m_materialBuffer).data();
     if (isCoated(material))
     {

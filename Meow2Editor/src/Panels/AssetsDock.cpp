@@ -11,6 +11,8 @@
 #include <QHash>
 #include <QHeaderView>
 #include <QIcon>
+#include <QRegularExpression>
+#include <QSortFilterProxyModel>
 #include <QTreeView>
 #if MEOW2_EDITOR_SVG_ICONS
 #include <QPainter>
@@ -66,7 +68,11 @@ QString assetIconName(const QFileInfo& file)
     {
         return u"Font"_s;
     }
-    return {};
+    if (suffix == u"m2save"_s)
+    {
+        return u"Save"_s;
+    }
+    return u"Unknown"_s;
 }
 
 namespace
@@ -79,27 +85,26 @@ public:
     [[nodiscard]] QIcon icon(const QFileInfo& info) const override
     {
 #if MEOW2_EDITOR_SVG_ICONS
-        if (const QString name = assetIconName(info); !name.isEmpty())
+        const QString name = assetIconName(info);
+        auto cached = m_icons.find(name);
+        if (cached == m_icons.end())
         {
-            auto cached = m_icons.find(name);
-            if (cached == m_icons.end())
+            QSvgRenderer renderer(u":/icons/%1.svg"_s.arg(name));
+            QIcon icon;
+            for (const int size : {16, 24, 32, 48, 64, 96}) // sharp at the tree's size on high-DPI displays too
             {
-                QSvgRenderer renderer(u":/icons/%1.svg"_s.arg(name));
-                QIcon icon;
-                for (const int size : {16, 24, 32, 48, 64, 96}) // sharp at the tree's size on high-DPI displays too
-                {
-                    QPixmap pixmap(size, size);
-                    pixmap.fill(Qt::transparent);
-                    QPainter painter(&pixmap);
-                    renderer.render(&painter);
-                    icon.addPixmap(pixmap);
-                }
-                cached = m_icons.insert(name, icon);
+                QPixmap pixmap(size, size);
+                pixmap.fill(Qt::transparent);
+                QPainter painter(&pixmap);
+                renderer.render(&painter);
+                icon.addPixmap(pixmap);
             }
-            return *cached;
+            cached = m_icons.insert(name, icon);
         }
-#endif
+        return *cached;
+#else
         return QAbstractFileIconProvider::icon(info);
+#endif
     }
 
 private:
@@ -110,19 +115,18 @@ private:
 AssetsDock::AssetsDock(QWidget* parent)
     : QDockWidget(u"Assets"_s, parent)
     , m_model(new QFileSystemModel(this)) // Qt parent–child ownership
+    , m_shown(new QSortFilterProxyModel(this))
     , m_tree(new ArrowTreeView(this))
 {
     setObjectName(u"AssetsDock"_s); // QMainWindow::saveState() keys docks by object name
     m_icons = std::make_unique<AssetIconProvider>();
     m_model->setIconProvider(m_icons.get());
-    // The project's scenes, models, textures, scripts, sounds and fonts (Scenes/, Assets/); not the .meta sidecars or
-    // the project file.
-    m_model->setNameFilters({u"*.m2scene"_s,      u"*.m2prefab"_s, u"*.m2material"_s, u"*.gltf"_s, u"*.glb"_s,
-                             u"*.png"_s,          u"*.jpg"_s,      u"*.jpeg"_s,       u"*.hlsl"_s, u"*.lua"_s,
-                             u"*.cs"_s,           u"*.wav"_s,      u"*.mp3"_s,        u"*.flac"_s, u"*.ogg"_s,
-                             u"*.m2soundgroup"_s, u"*.m2tree"_s,   u"*.m2nav"_s,      u"*.ttf"_s,  u"*.otf"_s});
-    m_model->setNameFilterDisables(false); // hide what doesn't match, rather than greying it out
-    m_tree->setModel(m_model);
+    // Every file of the project, known or not, so nothing on disk goes missing here. Only the .meta sidecars stay out:
+    // the editor writes one beside each asset, and they'd double the list.
+    m_shown->setFilterRegularExpression(
+        QRegularExpression(u"^(?!.*\\.meta$)"_s, QRegularExpression::CaseInsensitiveOption));
+    m_shown->setSourceModel(m_model);
+    m_tree->setModel(m_shown);
     m_tree->setObjectName(u"AssetsTree"_s);
     m_tree->setHeaderHidden(true);
     // Files can be dragged out (a prefab into the Hierarchy), never moved: that would lose their .meta.
@@ -133,8 +137,7 @@ AssetsDock::AssetsDock(QWidget* parent)
     {
         m_tree->hideColumn(column); // size, type, date: the name is enough here
     }
-    connect(m_tree, &QTreeView::activated, this,
-            [this](const QModelIndex& index) { activate(m_model->filePath(index)); });
+    connect(m_tree, &QTreeView::activated, this, [this](const QModelIndex& index) { activate(pathOf(index)); });
     // Right-click: the window's menu (create a material, an instance of the one clicked, ...).
     m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_tree, &QTreeView::customContextMenuRequested, this,
@@ -145,7 +148,7 @@ AssetsDock::AssetsDock(QWidget* parent)
                     return;
                 }
                 const QModelIndex index = m_tree->indexAt(at);
-                m_onMenu(index.isValid() ? m_model->filePath(index) : m_folder, m_tree->viewport()->mapToGlobal(at));
+                m_onMenu(index.isValid() ? pathOf(index) : m_folder, m_tree->viewport()->mapToGlobal(at));
             });
     setWidget(m_tree);
 }
@@ -162,7 +165,12 @@ void AssetsDock::setProject(const QString& folder)
         return;
     }
     m_folder = folder;
-    m_tree->setRootIndex(m_model->setRootPath(folder));
+    m_tree->setRootIndex(m_shown->mapFromSource(m_model->setRootPath(folder)));
+}
+
+QString AssetsDock::pathOf(const QModelIndex& index) const
+{
+    return m_model->filePath(m_shown->mapToSource(index));
 }
 
 void AssetsDock::activate(const QString& path)

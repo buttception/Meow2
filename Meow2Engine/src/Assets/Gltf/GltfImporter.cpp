@@ -932,7 +932,7 @@ Result<ImportedModel> importGltf(const FileSystem::FileSystem& files, std::strin
         Result<Image>& decoded = decodedImages[i];
         if (!decoded)
         {
-            // A missing texture shouldn't stop the model: it's drawn without it.
+            // A missing texture shouldn't stop the model: what uses it is drawn as a pink checker.
             model.warnings.push_back(std::format("image '{}': {}", name, decoded.error().message));
             model.images.push_back({});
             continue;

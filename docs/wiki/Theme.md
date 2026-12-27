@@ -84,6 +84,8 @@ The editor's window is only the viewport so far, so most of this shows once dock
 | `Audio` | audio: a speaker |
 | `Font` | font: a capital A with a red type mark |
 | `Script` | script: `</>`, kept for scripting |
+| `Save` | saved game: a floppy disk |
+| `Unknown` | any other file: `<?>` |
 
 ## Tests
 

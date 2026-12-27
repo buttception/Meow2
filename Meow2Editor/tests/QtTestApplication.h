@@ -4,6 +4,7 @@
 /// @brief Test fixture with a QApplication on Qt's offscreen platform and a log in a fresh folder.
 
 #include <Meow2/Core/Log/LogSystem.h>
+#include <Meow2/Core/Platform.h>
 
 #include <gtest/gtest.h>
 
@@ -15,6 +16,11 @@
 #include <QApplication>
 #include <string>
 #include <system_error>
+#if MEOW2_PLATFORM_WINDOWS
+#include <crtdbg.h>
+
+#include <cstdlib>
+#endif
 
 namespace Meow2::Tests
 {
@@ -28,6 +34,16 @@ protected:
         , m_log(m_logSystem.createLogger("Engine"))
         , m_application(m_argumentCount, m_arguments.data())
     {
+#if MEOW2_PLATFORM_WINDOWS
+        // A failed Qt assert goes to the test's output and ends it, rather than waiting in a dialog on somebody's
+        // screen.
+        for (const int kind : {_CRT_ASSERT, _CRT_ERROR})
+        {
+            static_cast<void>(_CrtSetReportMode(kind, _CRTDBG_MODE_FILE));
+            static_cast<void>(_CrtSetReportFile(kind, _CRTDBG_FILE_STDERR));
+        }
+        static_cast<void>(_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT));
+#endif
     }
 
     /// @brief Everything logged so far.

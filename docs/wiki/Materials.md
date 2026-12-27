@@ -132,6 +132,7 @@ materials = ["", "01a21e3c-0bd2-8000-81a2-3d9b6f02c5e4"]   # slot 0 keeps its ow
 
 - `prepare(scene)` loads what the scene's MeshRenderers name (cheap when nothing is new, so it runs every frame); `gatherInstances()` takes the library's `lookup()` and uses its GPU materials for overridden slots.
 - `materialChanged(id)` rebuilds a material **in place** (`GpuScene::setMaterial()`) and every loaded instance whose parent chain includes it; the edit shows at the next frame. `textureChanged(id)` uploads a texture again and rebuilds the materials that use it (the old GPU copy stays until the scene closes, as model hot reload does).
+- **Missing textures:** a material that names a texture that can't be found or read is drawn as a pink and black checker, in the scene, in reflections and in the light it bounces. The same goes for a model's own materials ([glTF](Gltf.md)). The shader works the checker out from the UVs (`missingTexture()` in `Vertices.hlsli`, 8 squares per unit of UV, averaged over the pixel so it doesn't flicker far away): no error texture is loaded, so none can be missing. Any texture counts, not only the base colour, and the log says which file. The material is matte and opaque until the texture is back.
 - A material that can't be loaded (missing file, parent loop) is logged once and its parts keep their own material.
 - `GpuScene::setMaterial()` counts as a change to cached shadows (an alpha mask can change what casts).
 - The editor's world and Meow2Renderer's scene views each own one.

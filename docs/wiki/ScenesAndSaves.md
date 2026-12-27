@@ -70,7 +70,7 @@ Scene.Open("Level2", new Record { { "loading", "Loading" } });
 
 | Running | Folder |
 |---|---|
-| The editor's Play | `Saves/` in the project folder; not packed with the game |
+| The editor's Play | `Saves/` in the project folder, listed in the Assets window (double-click opens one as text); not packed with the game |
 | An exported game on Windows | `Saved Games\<game>\` in the player's user folder |
 | An exported game on Linux | `$XDG_DATA_HOME/<game>/`, usually `~/.local/share/<game>/` |
 

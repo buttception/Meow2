@@ -266,6 +266,10 @@ HitSurface hitSurface(FrameConstants frame, ProbeConstants probes, RayHit hit, f
         color *= material.baseColorFactor *
                  sampleHit(material.baseColorTexture, material.baseColorSampler,
                            transformUv(material.baseColorUv0, material.baseColorUv1, uv), lod);
+        if ((material.flags & MEOW2_MATERIAL_MISSING_TEXTURE) != 0)
+        {
+            color.rgb = missingTexture(uv, 0.0);
+        }
         surface.emissive = material.emissiveFactor.rgb *
                            sampleHit(material.emissiveTexture, material.emissiveSampler,
                                      transformUv(material.emissiveUv0, material.emissiveUv1, uv), 2.0).rgb;
@@ -960,6 +964,10 @@ void csVoxelize(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
         color *= material.baseColorFactor *
                  sampleHit(material.baseColorTexture, material.baseColorSampler,
                            transformUv(material.baseColorUv0, material.baseColorUv1, uv), 6.0);
+        if ((material.flags & MEOW2_MATERIAL_MISSING_TEXTURE) != 0)
+        {
+            color.rgb = missingTexture(uv, 1.0); // the checker's average
+        }
         if ((material.flags & MEOW2_MATERIAL_ALPHA_MASK) != 0 && color.a < material.parameters.x)
         {
             return;
