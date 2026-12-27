@@ -147,6 +147,8 @@ scriptLanguage = "lua"
 startScene = "Scenes/Main.m2scene"
 ```
 
+The same file holds the project's input actions (`[[actions]]`, [Input](Input.md#controls-and-actions)), which ship in the package. A file with actions is version 2, so an older editor refuses it instead of dropping them; without any it stays version 1.
+
 - **File → New project…** asks for the language before making the project (`project.open` with `scriptLanguage`).
 - **Older projects** (made before 0.14, no `scriptLanguage`) ask once when they're opened, in the editor's window; the answer is saved. Cancel leaves the project without a language and asks next time. Agents use `project.setScriptLanguage`.
 - **`script.create`** makes scripts only in the project's language, and none until it's chosen.

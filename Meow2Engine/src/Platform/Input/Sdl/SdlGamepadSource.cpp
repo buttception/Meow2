@@ -7,6 +7,7 @@
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 
 #include <algorithm>
@@ -41,7 +42,7 @@ struct SdlGamepadSource::Impl
     /// @brief Translates one SDL event, if it's a gamepad event.
     void handle(const SDL_Event& event);
 
-    Platform::Platform::Impl* platform = nullptr; ///< Never null; outlives this.
+    Platform::Platform::Impl* platform = nullptr; ///< Null for createStandalone(); outlives this.
     InputSystem* input = nullptr;                 ///< Never null; outlives this.
     Log::Logger* log = nullptr;                   ///< Never null.
     std::uint64_t handlerId = 0;                  ///< The Platform's token for removing the handler.
@@ -50,6 +51,12 @@ struct SdlGamepadSource::Impl
 
 namespace
 {
+/// @brief A motor's strength 0..1 as SDL's 0..65535.
+Uint16 motorValue(float strength)
+{
+    return static_cast<Uint16>(std::clamp(strength, 0.0F, 1.0F) * 65535.0F);
+}
+
 /// @brief A stick value (-32768..32767) as -1..1, or a trigger (0..32767) as 0..1.
 float axisValue(Sint16 value)
 {
@@ -59,16 +66,19 @@ float axisValue(Sint16 value)
 
 SdlGamepadSource::Impl::~Impl()
 {
-    if (platform == nullptr)
+    if (platform != nullptr)
     {
-        return; // create() failed before anything was set up
+        platform->removeEventHandler(handlerId);
     }
-    platform->removeEventHandler(handlerId);
     for (SDL_Gamepad* gamepad : gamepads)
     {
         SDL_CloseGamepad(gamepad);
     }
     SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    if (platform == nullptr)
+    {
+        SDL_Quit(); // nothing else uses SDL: its hints and other leftovers go too
+    }
 }
 
 void SdlGamepadSource::Impl::handle(const SDL_Event& event)
@@ -132,6 +142,50 @@ SdlGamepadSource::SdlGamepadSource(std::unique_ptr<Impl> impl)
 
 SdlGamepadSource::~SdlGamepadSource() = default;
 SdlGamepadSource::SdlGamepadSource(SdlGamepadSource&& other) noexcept = default;
+
+void SdlGamepadSource::update()
+{
+    if (m_impl->platform == nullptr)
+    {
+        SDL_Event event;
+        while (SDL_PollEvent(&event))
+        {
+            m_impl->handle(event);
+        }
+    }
+    for (const RumbleRequest& request : m_impl->input->takeRumbles())
+    {
+        const auto found = std::ranges::find_if(m_impl->gamepads, [&request](SDL_Gamepad* gamepad)
+                                                { return SDL_GetGamepadID(gamepad) == request.gamepad; });
+        if (found != m_impl->gamepads.end())
+        {
+            // SDL stops it after the time. False for a gamepad without motors: nothing to report every frame.
+            static_cast<void>(SDL_RumbleGamepad(*found, motorValue(request.low), motorValue(request.high),
+                                                static_cast<Uint32>(request.seconds * 1000.0F)));
+        }
+    }
+}
+
+Result<SdlGamepadSource> SdlGamepadSource::createStandalone(InputSystem& input, Log::Logger& log)
+{
+    if (SDL_WasInit(0) != 0)
+    {
+        return fail(ErrorCode::AlreadyExists, "SDL is in use already: create the source on the Platform instead");
+    }
+    Platform::installSdlMemoryHooks();
+    // SDL would turn Ctrl+C into an event of its own, which nobody handles here: the app keeps its usual end.
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+    {
+        const std::string error = SDL_GetError();
+        SDL_Quit();
+        return fail(ErrorCode::Unsupported, std::format("SDL gamepad support didn't start: {}", error));
+    }
+    auto impl = std::make_unique<Impl>();
+    impl->input = &input;
+    impl->log = &log;
+    return SdlGamepadSource{std::move(impl)};
+}
 
 Result<SdlGamepadSource> SdlGamepadSource::create(Platform::Platform& platform, InputSystem& input, Log::Logger& log)
 {

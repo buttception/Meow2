@@ -21,6 +21,7 @@
 
 namespace Meow2::Input
 {
+class InputActions;
 class InputSystem;
 } // namespace Meow2::Input
 
@@ -202,7 +203,8 @@ struct ApiContext
     Scene::TransformHierarchy& transforms;             ///< Told about transforms scripts change.
     const Scene::ComponentRegistry& components;        ///< Components and fields by name.
     Log::Logger& log;                                  ///< Where `log.*` and errors go.
-    const Input::InputSystem* input = nullptr;         ///< Keys and mouse buttons; null: nothing is ever down.
+    Input::InputSystem* input = nullptr;               ///< Keys, mouse and gamepads; null: nothing is ever down.
+    Input::InputActions* actions = nullptr;            ///< The project's named actions; null: there are none.
     ScriptPhase phase = ScriptPhase::Start;            ///< The function running.
     float delta = 0.0F;                                ///< This step's seconds (fixed or frame).
     double seconds = 0.0;                              ///< Seconds played so far.

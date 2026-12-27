@@ -214,6 +214,16 @@ public:
     /// @param y New top edge in desktop coordinates.
     void setPosition(std::int32_t x, std::int32_t y);
 
+    /// @brief Hides the mouse and holds it in the window, so it can move endlessly: only its movement is reported
+    ///        (InputSystem::mouseDelta()), as a game that aims with the mouse needs. It holds while the window has
+    ///        focus, and again when it gets it back.
+    /// @param locked `true` to lock, `false` to give the mouse back. Calling it with what's already so does nothing.
+    void setMouseLocked(bool locked);
+
+    /// @brief Whether setMouseLocked() holds the mouse.
+    /// @return `true` while locked.
+    [[nodiscard]] bool mouseLocked() const;
+
     /// @brief Maximizes the window (windowed mode).
     void maximize();
 

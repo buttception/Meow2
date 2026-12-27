@@ -9,6 +9,8 @@
 #include <toml++/toml.h>
 
 #include <format>
+#include <utility>
+#include <vector>
 
 namespace Meow2::Packaging
 {
@@ -46,6 +48,65 @@ std::string tomlQuoted(std::string_view text)
         }
     }
     return out + '"';
+}
+
+/// @brief Reads the [[actions]] tables.
+Result<std::vector<Input::InputAction>> readActions(const toml::table& table)
+{
+    std::vector<Input::InputAction> actions;
+    const toml::array* const list = table["actions"].as_array();
+    if (list == nullptr)
+    {
+        return actions;
+    }
+    for (const toml::node& node : *list)
+    {
+        const toml::table* const entry = node.as_table();
+        if (entry == nullptr)
+        {
+            return fail(ErrorCode::ParseError, "an input action isn't a table");
+        }
+        Input::InputAction action{.name = std::string{(*entry)["name"].value_or(std::string_view{})},
+                                  .deadZone = (*entry)["deadZone"].value_or(Input::c_defaultDeadZone)};
+        std::vector<std::string> names;
+        if (const toml::array* const controls = (*entry)["controls"].as_array())
+        {
+            for (const toml::node& control : *controls)
+            {
+                names.emplace_back(control.value_or(std::string_view{}));
+            }
+        }
+        Result<std::vector<Input::InputControl>> controls = Input::parseControls(names);
+        if (!controls)
+        {
+            return fail(ErrorCode::ParseError,
+                        std::format("the input action '{}': {}", action.name, controls.error().message));
+        }
+        action.controls = std::move(*controls);
+        actions.push_back(std::move(action));
+    }
+    if (const Result<void> checked = Input::checkActions(actions); !checked)
+    {
+        return fail(ErrorCode::ParseError, std::format("the project's input actions: {}", checked.error().message));
+    }
+    return actions;
+}
+
+/// @brief One action as a table.
+std::string actionText(const Input::InputAction& action)
+{
+    std::string controls;
+    for (const std::string& name : Input::controlNames(action.controls))
+    {
+        controls += std::format("{}{}", controls.empty() ? "" : ", ", tomlQuoted(name));
+    }
+    std::string text = std::format("\n[[actions]]\nname = {}\n", tomlQuoted(action.name));
+    if (action.deadZone != Input::c_defaultDeadZone)
+    {
+        // Always with a point: TOML would read "0" as a whole number, which isn't a float to every reader.
+        text += std::format("deadZone = {}{}\n", action.deadZone, action.deadZone == 0.0F ? ".0" : "");
+    }
+    return text + std::format("controls = [{}]\n", controls);
 }
 } // namespace
 
@@ -114,13 +175,19 @@ Result<ProjectFile> parseProjectFile(std::string_view text)
         }
         project.gameId = *gameId;
     }
+    Result<std::vector<Input::InputAction>> actions = readActions(table);
+    if (!actions)
+    {
+        return Unexpected<Error>{actions.error()};
+    }
+    project.actions = std::move(*actions);
     return project;
 }
 
 std::string writeProjectFile(const ProjectFile& project)
 {
     std::string text = "# Meow2 project: Assets/ holds what's imported, Scenes/ the scenes.\n";
-    text += std::format("format = \"meow2-project\"\nversion = {}\nname = {}\n", c_projectFileVersion,
+    text += std::format("format = \"meow2-project\"\nversion = {}\nname = {}\n", project.actions.empty() ? 1 : 2,
                         tomlQuoted(project.name));
     if (project.scriptLanguage)
     {
@@ -143,6 +210,14 @@ std::string writeProjectFile(const ProjectFile& project)
     {
         text += "# Tells Windows that a newer installer updates this game; don't change it once the game is out.\n";
         text += std::format("gameId = \"{}\"\n", project.gameId.uuid());
+    }
+    if (!project.actions.empty())
+    {
+        text += "\n# What scripts ask for by name, and the controls the game comes with; players may choose others.\n";
+        for (const Input::InputAction& action : project.actions)
+        {
+            text += actionText(action);
+        }
     }
     return text;
 }

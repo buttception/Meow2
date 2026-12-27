@@ -17,6 +17,7 @@
 #include <Meow2/Physics/PhysicsWorld.h>
 #include <Meow2/Physics2D/PhysicsScene2D.h>
 #include <Meow2/Physics2D/PhysicsWorld2D.h>
+#include <Meow2/Platform/Input/InputActions.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/TransformHierarchy.h>
@@ -35,153 +36,6 @@ namespace Meow2::Scripting
 namespace
 {
 using Arguments = std::span<const ScriptValue>;
-
-/// @brief A key or mouse button by name, for `input.*`.
-struct InputName
-{
-    std::string_view name;                      ///< As scripts write it (any case).
-    std::optional<Input::Key> key{};            ///< A key, or
-    std::optional<Input::MouseButton> button{}; ///< a mouse button.
-};
-
-/// @brief Every key and mouse button scripts can name: the Key and MouseButton enumerators' names (mouse buttons with
-///        a "Mouse" prefix).
-constexpr std::array c_inputNames{
-    InputName{"A", Input::Key::A},
-    InputName{"B", Input::Key::B},
-    InputName{"C", Input::Key::C},
-    InputName{"D", Input::Key::D},
-    InputName{"E", Input::Key::E},
-    InputName{"F", Input::Key::F},
-    InputName{"G", Input::Key::G},
-    InputName{"H", Input::Key::H},
-    InputName{"I", Input::Key::I},
-    InputName{"J", Input::Key::J},
-    InputName{"K", Input::Key::K},
-    InputName{"L", Input::Key::L},
-    InputName{"M", Input::Key::M},
-    InputName{"N", Input::Key::N},
-    InputName{"O", Input::Key::O},
-    InputName{"P", Input::Key::P},
-    InputName{"Q", Input::Key::Q},
-    InputName{"R", Input::Key::R},
-    InputName{"S", Input::Key::S},
-    InputName{"T", Input::Key::T},
-    InputName{"U", Input::Key::U},
-    InputName{"V", Input::Key::V},
-    InputName{"W", Input::Key::W},
-    InputName{"X", Input::Key::X},
-    InputName{"Y", Input::Key::Y},
-    InputName{"Z", Input::Key::Z},
-    InputName{"Num1", Input::Key::Num1},
-    InputName{"Num2", Input::Key::Num2},
-    InputName{"Num3", Input::Key::Num3},
-    InputName{"Num4", Input::Key::Num4},
-    InputName{"Num5", Input::Key::Num5},
-    InputName{"Num6", Input::Key::Num6},
-    InputName{"Num7", Input::Key::Num7},
-    InputName{"Num8", Input::Key::Num8},
-    InputName{"Num9", Input::Key::Num9},
-    InputName{"Num0", Input::Key::Num0},
-    InputName{"Return", Input::Key::Return},
-    InputName{"Escape", Input::Key::Escape},
-    InputName{"Backspace", Input::Key::Backspace},
-    InputName{"Tab", Input::Key::Tab},
-    InputName{"Space", Input::Key::Space},
-    InputName{"Minus", Input::Key::Minus},
-    InputName{"Equals", Input::Key::Equals},
-    InputName{"LeftBracket", Input::Key::LeftBracket},
-    InputName{"RightBracket", Input::Key::RightBracket},
-    InputName{"Backslash", Input::Key::Backslash},
-    InputName{"Semicolon", Input::Key::Semicolon},
-    InputName{"Apostrophe", Input::Key::Apostrophe},
-    InputName{"Grave", Input::Key::Grave},
-    InputName{"Comma", Input::Key::Comma},
-    InputName{"Period", Input::Key::Period},
-    InputName{"Slash", Input::Key::Slash},
-    InputName{"CapsLock", Input::Key::CapsLock},
-    InputName{"F1", Input::Key::F1},
-    InputName{"F2", Input::Key::F2},
-    InputName{"F3", Input::Key::F3},
-    InputName{"F4", Input::Key::F4},
-    InputName{"F5", Input::Key::F5},
-    InputName{"F6", Input::Key::F6},
-    InputName{"F7", Input::Key::F7},
-    InputName{"F8", Input::Key::F8},
-    InputName{"F9", Input::Key::F9},
-    InputName{"F10", Input::Key::F10},
-    InputName{"F11", Input::Key::F11},
-    InputName{"F12", Input::Key::F12},
-    InputName{"PrintScreen", Input::Key::PrintScreen},
-    InputName{"ScrollLock", Input::Key::ScrollLock},
-    InputName{"Pause", Input::Key::Pause},
-    InputName{"Insert", Input::Key::Insert},
-    InputName{"Home", Input::Key::Home},
-    InputName{"PageUp", Input::Key::PageUp},
-    InputName{"Delete", Input::Key::Delete},
-    InputName{"End", Input::Key::End},
-    InputName{"PageDown", Input::Key::PageDown},
-    InputName{"Right", Input::Key::Right},
-    InputName{"Left", Input::Key::Left},
-    InputName{"Down", Input::Key::Down},
-    InputName{"Up", Input::Key::Up},
-    InputName{"NumLock", Input::Key::NumLock},
-    InputName{"KeypadDivide", Input::Key::KeypadDivide},
-    InputName{"KeypadMultiply", Input::Key::KeypadMultiply},
-    InputName{"KeypadMinus", Input::Key::KeypadMinus},
-    InputName{"KeypadPlus", Input::Key::KeypadPlus},
-    InputName{"KeypadEnter", Input::Key::KeypadEnter},
-    InputName{"Keypad1", Input::Key::Keypad1},
-    InputName{"Keypad2", Input::Key::Keypad2},
-    InputName{"Keypad3", Input::Key::Keypad3},
-    InputName{"Keypad4", Input::Key::Keypad4},
-    InputName{"Keypad5", Input::Key::Keypad5},
-    InputName{"Keypad6", Input::Key::Keypad6},
-    InputName{"Keypad7", Input::Key::Keypad7},
-    InputName{"Keypad8", Input::Key::Keypad8},
-    InputName{"Keypad9", Input::Key::Keypad9},
-    InputName{"Keypad0", Input::Key::Keypad0},
-    InputName{"KeypadPeriod", Input::Key::KeypadPeriod},
-    InputName{"NonUsBackslash", Input::Key::NonUsBackslash},
-    InputName{"Application", Input::Key::Application},
-    InputName{"LeftCtrl", Input::Key::LeftCtrl},
-    InputName{"LeftShift", Input::Key::LeftShift},
-    InputName{"LeftAlt", Input::Key::LeftAlt},
-    InputName{"LeftGui", Input::Key::LeftGui},
-    InputName{"RightCtrl", Input::Key::RightCtrl},
-    InputName{"RightShift", Input::Key::RightShift},
-    InputName{"RightAlt", Input::Key::RightAlt},
-    InputName{"RightGui", Input::Key::RightGui},
-    InputName{"MouseLeft", std::nullopt, Input::MouseButton::Left},
-    InputName{"MouseMiddle", std::nullopt, Input::MouseButton::Middle},
-    InputName{"MouseRight", std::nullopt, Input::MouseButton::Right},
-    InputName{"MouseX1", std::nullopt, Input::MouseButton::X1},
-    InputName{"MouseX2", std::nullopt, Input::MouseButton::X2},
-};
-
-/// @brief Whether two names are the same, ignoring ASCII case.
-bool sameName(std::string_view a, std::string_view b)
-{
-    const auto lower = [](char c)
-    {
-        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-    };
-    return a.size() == b.size() &&
-           std::equal(a.begin(), a.end(), b.begin(), [&](char x, char y) { return lower(x) == lower(y); });
-}
-
-/// @brief The key or mouse button a script names.
-Result<const InputName*> inputNamed(std::string_view name)
-{
-    for (const InputName& input : c_inputNames)
-    {
-        if (sameName(input.name, name))
-        {
-            return &input;
-        }
-    }
-    return fail(ErrorCode::InvalidArgument, std::format("there's no key or mouse button '{}'", name));
-}
 
 /// @brief A value as a parameter of a kind wants it, converting whole numbers and empty lists; nothing if it can't.
 std::optional<ScriptValue> asKind(const ScriptValue& value, ValueKind kind)
@@ -651,49 +505,249 @@ Result<ScriptValue> sceneCreate(ApiContext& context, Arguments arguments)
 
 // ---- input -------------------------------------------------------------------------------------------------------
 
-/// @brief One of the input queries on a named key or button.
-Result<ScriptValue> inputQuery(ApiContext& context, Arguments arguments,
-                               bool (*keyQuery)(const Input::InputSystem&, Input::Key, bool),
-                               bool (*buttonQuery)(const Input::InputSystem&, Input::MouseButton, bool))
+/// @brief What a script names: an action, or a control as an action of its own (so a stick named directly has the
+///        usual dead zone too).
+Result<Input::InputAction> inputNamed(const ApiContext& context, const ScriptValue& value)
 {
-    Result<const InputName*> input = inputNamed(std::get<std::string>(arguments[0]));
-    if (!input)
+    const auto& name = std::get<std::string>(value);
+    if (context.actions != nullptr)
     {
-        return Unexpected<Error>{input.error()};
+        if (const Input::InputAction* action = context.actions->find(name))
+        {
+            return *action;
+        }
     }
-    if (context.input == nullptr)
+    if (const std::optional<Input::InputControl> control = Input::parseControl(name))
     {
-        return false;
+        return Input::InputAction{.name = name, .controls = {*control}};
     }
-    const bool fixed = context.phase == ScriptPhase::FixedUpdate;
-    return (*input)->key ? keyQuery(*context.input, *(*input)->key, fixed)
-                         : buttonQuery(*context.input, *(*input)->button, fixed);
+    return fail(ErrorCode::InvalidArgument,
+                std::format("there's no input action, key, mouse button or gamepad control '{}'", name));
+}
+
+/// @brief Since when edges and movements count for the running function: in a fixed step, what's latched for fixed
+///        steps (techstack §9), so nothing is lost or seen twice.
+Input::InputStep inputStep(const ApiContext& context)
+{
+    return context.phase == ScriptPhase::FixedUpdate || context.phase == ScriptPhase::Physics ? Input::InputStep::Fixed
+                                                                                              : Input::InputStep::Frame;
+}
+
+/// @brief One of the yes-or-no queries on an action or control.
+Result<ScriptValue> inputQuery(const ApiContext& context, Arguments arguments,
+                               bool (*query)(const Input::InputSystem&, const Input::InputAction&, Input::InputStep))
+{
+    const Result<Input::InputAction> action = inputNamed(context, arguments[0]);
+    if (!action)
+    {
+        return Unexpected<Error>{action.error()};
+    }
+    return context.input != nullptr && query(*context.input, *action, inputStep(context));
 }
 
 Result<ScriptValue> inputIsDown(ApiContext& context, Arguments arguments)
 {
-    return inputQuery(
-        context, arguments, [](const Input::InputSystem& input, Input::Key key, bool) { return input.isDown(key); },
-        [](const Input::InputSystem& input, Input::MouseButton button, bool) { return input.isDown(button); });
+    return inputQuery(context, arguments, Input::actionDown);
 }
 
 Result<ScriptValue> inputWasPressed(ApiContext& context, Arguments arguments)
 {
-    // In a fixed step, the presses latched for fixed steps (techstack §9): never lost, never seen twice.
-    return inputQuery(
-        context, arguments, [](const Input::InputSystem& input, Input::Key key, bool fixed)
-        { return fixed ? input.fixedWasPressed(key) : input.wasPressed(key); },
-        [](const Input::InputSystem& input, Input::MouseButton button, bool fixed)
-        { return fixed ? input.fixedWasPressed(button) : input.wasPressed(button); });
+    return inputQuery(context, arguments, Input::actionPressed);
 }
 
 Result<ScriptValue> inputWasReleased(ApiContext& context, Arguments arguments)
 {
-    return inputQuery(
-        context, arguments, [](const Input::InputSystem& input, Input::Key key, bool fixed)
-        { return fixed ? input.fixedWasReleased(key) : input.wasReleased(key); },
-        // Mouse buttons have no fixed-step release latch; the frame's edge is the closest.
-        [](const Input::InputSystem& input, Input::MouseButton button, bool) { return input.wasReleased(button); });
+    return inputQuery(context, arguments, Input::actionReleased);
+}
+
+/// @brief How far an action or control is pushed, 0..1.
+Result<double> inputStrength(const ApiContext& context, const ScriptValue& name)
+{
+    const Result<Input::InputAction> action = inputNamed(context, name);
+    if (!action)
+    {
+        return Unexpected<Error>{action.error()};
+    }
+    return context.input == nullptr
+               ? 0.0
+               : static_cast<double>(Input::actionStrength(*context.input, *action, inputStep(context)));
+}
+
+Result<ScriptValue> inputValue(ApiContext& context, Arguments arguments)
+{
+    const Result<double> strength = inputStrength(context, arguments[0]);
+    if (!strength)
+    {
+        return Unexpected<Error>{strength.error()};
+    }
+    return *strength;
+}
+
+/// @brief Two opposite actions as one number, -1..1.
+Result<double> inputAxisOf(const ApiContext& context, const ScriptValue& negative, const ScriptValue& positive)
+{
+    const Result<double> back = inputStrength(context, negative);
+    if (!back)
+    {
+        return back;
+    }
+    const Result<double> ahead = inputStrength(context, positive);
+    if (!ahead)
+    {
+        return ahead;
+    }
+    return *ahead - *back;
+}
+
+Result<ScriptValue> inputAxis(ApiContext& context, Arguments arguments)
+{
+    const Result<double> axis = inputAxisOf(context, arguments[0], arguments[1]);
+    if (!axis)
+    {
+        return Unexpected<Error>{axis.error()};
+    }
+    return *axis;
+}
+
+Result<ScriptValue> inputVector(ApiContext& context, Arguments arguments)
+{
+    const Result<double> x = inputAxisOf(context, arguments[0], arguments[1]);
+    const Result<double> y = inputAxisOf(context, arguments[2], arguments[3]);
+    if (!x || !y)
+    {
+        return Unexpected<Error>{!x ? x.error() : y.error()};
+    }
+    // Two keys at once would be 1.41 long, and walking diagonally faster than straight.
+    const double length = std::max(std::hypot(*x, *y), 1.0);
+    return std::vector<double>{*x / length, *y / length};
+}
+
+Result<ScriptValue> inputMouseDelta(ApiContext& context, Arguments)
+{
+    const Input::Vec2 delta = context.input != nullptr ? context.input->mouseDelta(inputStep(context)) : Input::Vec2{};
+    return std::vector<double>{static_cast<double>(delta.x), static_cast<double>(delta.y)};
+}
+
+Result<ScriptValue> inputWheel(ApiContext& context, Arguments)
+{
+    return context.input != nullptr ? static_cast<double>(context.input->wheelDelta(inputStep(context)).y) : 0.0;
+}
+
+Result<ScriptValue> inputLockMouse(ApiContext& context, Arguments arguments)
+{
+    if (context.input != nullptr)
+    {
+        context.input->setMouseLockWanted(std::get<bool>(arguments[0]));
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> inputIsMouseLocked(ApiContext& context, Arguments)
+{
+    return context.input != nullptr && context.input->mouseLockWanted();
+}
+
+Result<ScriptValue> inputGamepadConnected(ApiContext& context, Arguments)
+{
+    return context.input != nullptr && !context.input->connectedGamepads().empty();
+}
+
+Result<ScriptValue> inputUsingGamepad(ApiContext& context, Arguments)
+{
+    return context.input != nullptr && context.input->usingGamepad();
+}
+
+Result<ScriptValue> inputRumble(ApiContext& context, Arguments arguments)
+{
+    const double low = std::get<double>(arguments[0]);
+    const double high = std::get<double>(arguments[1]);
+    const double seconds = std::get<double>(arguments[2]);
+    if (!std::isfinite(low) || !std::isfinite(high) || !std::isfinite(seconds))
+    {
+        return fail(ErrorCode::InvalidArgument, "the strengths and seconds must be finite numbers");
+    }
+    if (context.input != nullptr)
+    {
+        context.input->rumble(static_cast<float>(low), static_cast<float>(high), static_cast<float>(seconds));
+    }
+    return ScriptValue{};
+}
+
+/// @brief The project's actions, or an error naming the action asked for when there are none at all.
+Result<Input::InputActions*> inputActions(const ApiContext& context, std::string_view name)
+{
+    if (context.actions == nullptr)
+    {
+        return fail(ErrorCode::NotFound, std::format("there's no action '{}'", name));
+    }
+    return context.actions;
+}
+
+Result<ScriptValue> inputControls(ApiContext& context, Arguments arguments)
+{
+    const auto& name = std::get<std::string>(arguments[0]);
+    const Result<Input::InputActions*> actions = inputActions(context, name);
+    if (!actions)
+    {
+        return Unexpected<Error>{actions.error()};
+    }
+    const Input::InputAction* action = (*actions)->find(name);
+    if (action == nullptr)
+    {
+        return fail(ErrorCode::NotFound, std::format("there's no action '{}'", name));
+    }
+    return Input::controlNames(action->controls);
+}
+
+Result<ScriptValue> inputSetControls(ApiContext& context, Arguments arguments)
+{
+    const auto& name = std::get<std::string>(arguments[0]);
+    const Result<Input::InputActions*> actions = inputActions(context, name);
+    if (!actions)
+    {
+        return Unexpected<Error>{actions.error()};
+    }
+    Result<std::vector<Input::InputControl>> controls =
+        Input::parseControls(std::get<std::vector<std::string>>(arguments[1]));
+    if (!controls)
+    {
+        return Unexpected<Error>{controls.error()};
+    }
+    if (const Result<void> set = (*actions)->setControls(name, std::move(*controls)); !set)
+    {
+        return Unexpected<Error>{set.error()};
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> inputResetControls(ApiContext& context, Arguments arguments)
+{
+    const auto* name = std::get_if<std::string>(&arguments[0]);
+    if (name == nullptr)
+    {
+        if (context.actions != nullptr)
+        {
+            context.actions->resetControls();
+        }
+        return ScriptValue{};
+    }
+    const Result<Input::InputActions*> actions = inputActions(context, *name);
+    if (!actions)
+    {
+        return Unexpected<Error>{actions.error()};
+    }
+    if (const Result<void> reset = (*actions)->resetControls(*name); !reset)
+    {
+        return Unexpected<Error>{reset.error()};
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> inputPressedControl(ApiContext& context, Arguments)
+{
+    const std::optional<Input::InputControl> control =
+        context.input != nullptr ? context.input->pressedControl() : std::nullopt;
+    return std::string{control ? Input::controlName(*control) : std::string_view{}};
 }
 
 // ---- time and log ------------------------------------------------------------------------------------------------
@@ -2619,23 +2673,100 @@ std::span<const ApiFunction> scriptApi()
          scenePreload},
         {"input",
          "isDown",
-         "Whether a key (\"W\", \"Space\", \"Left\", ...) or mouse button (\"MouseLeft\", ...) is held.",
-         {{"key", String}},
+         "Whether an action (\"Fire\") or a control is held: a key (\"W\", \"Space\"), mouse button (\"MouseLeft\"), "
+         "gamepad button (\"PadSouth\"), trigger or stick direction (\"PadLeftStickUp\", from half way).",
+         {{"name", String}},
          Bool,
          inputIsDown},
         {"input",
          "wasPressed",
-         "Whether a key or mouse button went down: since the last frame in onUpdate, since the last fixed step in "
+         "Whether an action or control went down: since the last frame in onUpdate, since the last fixed step in "
          "onFixedUpdate.",
-         {{"key", String}},
+         {{"name", String}},
          Bool,
          inputWasPressed},
         {"input",
          "wasReleased",
-         "Whether a key or mouse button went up (as wasPressed).",
-         {{"key", String}},
+         "Whether an action or control went up (as wasPressed).",
+         {{"name", String}},
          Bool,
          inputWasReleased},
+        {"input",
+         "value",
+         "How far an action or control is pushed: 0 to 1 past its dead zone; a key is 0 or 1.",
+         {{"name", String}},
+         Number,
+         inputValue},
+        {"input",
+         "axis",
+         "Two opposite actions or controls as one number: -1 (all of the first) to 1 (all of the second).",
+         {{"negative", String}, {"positive", String}},
+         Number,
+         inputAxis},
+        {"input",
+         "vector",
+         "Four actions or controls as a direction {x, y}, x to the right and y up, never longer than 1.",
+         {{"left", String}, {"right", String}, {"down", String}, {"up", String}},
+         Numbers,
+         inputVector},
+        {"input",
+         "mouseDelta",
+         "How far the mouse moved, {x, y} in screen units, y down: since the last frame, or the last fixed step in "
+         "onFixedUpdate.",
+         {},
+         Numbers,
+         inputMouseDelta},
+        {"input",
+         "wheel",
+         "How far the mouse wheel turned, in notches, positive away from the player (as mouseDelta).",
+         {},
+         Number,
+         inputWheel},
+        {"input",
+         "lockMouse",
+         "Hides the mouse and holds it in the game, for aiming with mouseDelta (true), or gives it back (false).",
+         {{"locked", Bool}},
+         Nil,
+         inputLockMouse},
+        {"input", "isMouseLocked", "Whether lockMouse(true) holds the mouse.", {}, Bool, inputIsMouseLocked},
+        {"input", "gamepadConnected", "Whether a gamepad is connected.", {}, Bool, inputGamepadConnected},
+        {"input",
+         "usingGamepad",
+         "Whether the player last used a gamepad rather than the keyboard and mouse, to show the right hints.",
+         {},
+         Bool,
+         inputUsingGamepad},
+        {"input",
+         "rumble",
+         "Shakes the gamepad used last: the strengths of its low, heavy motor and its high, light one, 0 to 1, for "
+         "some seconds (at most 10).",
+         {{"low", Number}, {"high", Number}, {"seconds", Number}},
+         Nil,
+         inputRumble},
+        {"input",
+         "controls",
+         "The names of the controls an action has now.",
+         {{"action", String}},
+         Strings,
+         inputControls},
+        {"input",
+         "setControls",
+         "Gives an action other controls, by name, as the player chose. Kept for the next time the game runs.",
+         {{"action", String}, {"controls", Strings}},
+         Nil,
+         inputSetControls},
+        {"input",
+         "resetControls",
+         "Gives an action the game's own controls back; without a name, every action.",
+         {{"action", String, true}},
+         Nil,
+         inputResetControls},
+        {"input",
+         "pressedControl",
+         "The name of the control pressed in the last frame, for \"press a key\"; \"\" when none was.",
+         {},
+         String,
+         inputPressedControl},
         {"time",
          "delta",
          "This step's seconds: the fixed step in onFixedUpdate, the frame's in onUpdate.",

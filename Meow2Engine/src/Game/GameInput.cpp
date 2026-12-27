@@ -3,6 +3,10 @@
 
 #include "Meow2/Game/GameInput.h"
 
+#include <format>
+#include <string>
+#include <utility>
+
 namespace Meow2::Game
 {
 GameUi::UiPointerInput uiPointerInput(const Input::InputSystem& input, float pixelRatio, std::uint32_t width,
@@ -10,6 +14,10 @@ GameUi::UiPointerInput uiPointerInput(const Input::InputSystem& input, float pix
 {
     using Input::MouseButton;
     edges.clear();
+    if (input.mouseLockWanted())
+    {
+        return {}; // the mouse is aiming, not pointing: nothing on the screen is under it
+    }
     for (const Input::MouseButtonEdge& edge : input.mouseButtonEdges())
     {
         if (edge.button == MouseButton::Left)
@@ -38,7 +46,74 @@ bool ctrlDown(const Input::InputSystem& input)
 {
     return input.isDown(Input::Key::LeftCtrl) || input.isDown(Input::Key::RightCtrl);
 }
+
+/// @brief What an action the player hasn't changed says in the settings, where it was changed before.
+constexpr std::string_view c_defaultControls = "default";
+
+std::string controlsKey(std::string_view action)
+{
+    return std::format("controls.{}", action);
+}
+
+/// @brief The names in a list with commas, without spaces around them; none for an empty text.
+std::vector<std::string> splitNames(std::string_view text)
+{
+    std::vector<std::string> names;
+    while (!text.empty())
+    {
+        const std::size_t comma = text.find(',');
+        const std::string_view part = text.substr(0, comma);
+        const std::size_t first = part.find_first_not_of(' ');
+        if (first != std::string_view::npos)
+        {
+            names.emplace_back(part.substr(first, part.find_last_not_of(' ') + 1 - first));
+        }
+        text = comma == std::string_view::npos ? std::string_view{} : text.substr(comma + 1);
+    }
+    return names;
+}
 } // namespace
+
+void loadPlayerControls(const Config::Config& config, Input::InputActions& actions, Log::Logger& log)
+{
+    for (const Input::InputAction& action : actions.actions())
+    {
+        const std::string key = controlsKey(action.name);
+        const std::string text = config.getString(key, c_defaultControls);
+        if (text == c_defaultControls)
+        {
+            continue;
+        }
+        Result<std::vector<Input::InputControl>> controls = Input::parseControls(splitNames(text));
+        const Result<void> set = controls ? actions.setControls(action.name, std::move(*controls))
+                                          : Result<void>{Unexpected<Error>{controls.error()}};
+        if (!set)
+        {
+            MEOW2_LOG_WARN(log, "The setting {} is ignored: {}", key, set.error().message);
+        }
+    }
+}
+
+void savePlayerControls(const Input::InputActions& actions, Config::Config& config)
+{
+    for (const Input::InputAction& action : actions.actions())
+    {
+        const std::string key = controlsKey(action.name);
+        if (actions.isChanged(action.name))
+        {
+            std::string text;
+            for (const std::string& name : Input::controlNames(action.controls))
+            {
+                text += std::format("{}{}", text.empty() ? "" : ", ", name);
+            }
+            config.setString(key, text);
+        }
+        else if (config.contains(key))
+        {
+            config.setString(key, c_defaultControls);
+        }
+    }
+}
 
 bool uiPasteRequested(const Input::InputSystem& input)
 {

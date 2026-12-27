@@ -27,6 +27,7 @@
 #include <Meow2/Physics2D/PhysicsScene2D.h>
 #include <Meow2/Physics2D/PhysicsWorld2D.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
+#include <Meow2/Platform/Input/InputActions.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Light.h>
@@ -133,6 +134,7 @@ protected:
                                 return found->second;
                             },
                             .input = &m_input,
+                            .actions = &m_actions,
                             .physics = m_physics,
                             .audio = m_scriptAudio,
                             .animation = m_scriptAnimation,
@@ -148,6 +150,36 @@ protected:
                             },
                             .dotnet = m_dotnet.get(),
                             .projectLanguage = m_projectLanguage});
+    }
+
+    /// @brief Plays one frame of a script that writes what it reads from `input` into its entity's name, with keys, a
+    ///        gamepad and the mouse in use, and checks what it read and what it changed (#345).
+    void runActionScript(AssetId script)
+    {
+        const entt::entity entity = make("Player", {script});
+        std::unique_ptr<ScriptScene> scene = scripts();
+        const std::vector<std::string> report = scene->build();
+        ASSERT_TRUE(report.empty()) << report.front();
+        m_input.submit(Input::GamepadConnection{.gamepad = 1, .connected = true, .name = "Pad"});
+        m_input.submit(Input::KeyInput{.key = Input::Key::W, .down = true});
+        m_input.submit(Input::KeyInput{.key = Input::Key::D, .down = true});
+        m_input.beginFrame();
+        m_input.submit(Input::GamepadAxisInput{.gamepad = 1, .axis = Input::GamepadAxis::RightTrigger, .value = 0.6F});
+        m_input.submit(Input::GamepadAxisInput{.gamepad = 1, .axis = Input::GamepadAxis::LeftX, .value = -1.0F});
+        m_input.submit(Input::MouseMotionInput{.x = 3.0F, .y = -2.0F, .dx = 3.0F, .dy = -2.0F});
+        m_input.submit(Input::MouseWheelInput{.y = 1.0F});
+        m_input.beginFrame();
+        scene->update(1.0F / 60.0F);
+        EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+        // Fire held by the trigger, 0.5 past its dead zone; the stick to the left; W and D as a direction; the mouse;
+        // what was pressed; then Fire's controls after a change and after the reset.
+        EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name,
+                  "true true 0.5 -1 0.71 3 -2 1 true false WheelUp F2 F,PadRightTrigger");
+        EXPECT_TRUE(m_input.mouseLockWanted());
+        const std::vector<Input::RumbleRequest> rumbles = m_input.takeRumbles();
+        ASSERT_EQ(rumbles.size(), 1U);
+        EXPECT_FLOAT_EQ(rumbles[0].high, 0.5F);
+        EXPECT_EQ(m_actions.find("Fire")->controls, std::vector{Input::controlOf(Input::Key::F2)});
     }
 
     /// @brief Whether any error contains a text.
@@ -172,6 +204,8 @@ protected:
     Scene::TransformHierarchy m_transforms{m_scene, m_jobs};
     Events::EventBus m_events{*std::pmr::new_delete_resource()};
     Input::InputSystem m_input{m_events};
+    Input::InputActions m_actions{std::vector<Input::InputAction>{
+        {.name = "Fire", .controls = {Input::controlOf(Input::Key::F), *Input::parseControl("PadRightTrigger")}}}};
     std::map<AssetId, ScriptSource> m_sources;
     std::map<std::string, std::string> m_files;      ///< What `require` reads, by path.
     ScriptPhysics m_physics{};                       ///< The physics scripts see (set by the physics tests).
@@ -393,7 +427,9 @@ return Reader
     EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "true,true");
     scene->fixedUpdate(c_step);
     EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "jump");
-    EXPECT_TRUE(anyError(*scene, "Scripts/Typo.lua:1: input.isDown: there's no key or mouse button 'Wup'"))
+    EXPECT_TRUE(anyError(
+        *scene,
+        "Scripts/Typo.lua:1: input.isDown: there's no input action, key, mouse button or gamepad control 'Wup'"))
         << (scene->errors().empty() ? std::string{} : scene->errors().front());
 }
 
@@ -1361,7 +1397,8 @@ public class Reader : Script
     EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "true,true");
     scene->fixedUpdate(c_step);
     EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "jump");
-    EXPECT_TRUE(anyError(*scene, "Scripts/Typo.cs:3: input.isDown: there's no key or mouse button 'Wup'"))
+    EXPECT_TRUE(anyError(
+        *scene, "Scripts/Typo.cs:3: input.isDown: there's no input action, key, mouse button or gamepad control 'Wup'"))
         << (scene->errors().empty() ? std::string{} : scene->errors().front());
 }
 
@@ -2986,4 +3023,60 @@ public class Guard : Script
     const std::size_t errors = scene->errors().size();
     EXPECT_EQ(call("patrol", {ScriptValue{0.5}, record}).error().code, ErrorCode::Cancelled) << "it stopped";
     EXPECT_EQ(scene->errors().size(), errors) << "and is reported once";
+}
+
+// #345 T9: scripts read actions, sticks and the mouse, lock it, shake the gamepad and change an action's controls.
+TEST_F(LuaScriptTest, ActionsAndGamepads)
+{
+    const AssetId script = addScript("Scripts/Pad.lua", R"(
+local Pad = {}
+function Pad:onUpdate(dt)
+    local v = input.vector("A", "D", "S", "W")
+    local m = input.mouseDelta()
+    local out = { tostring(input.isDown("Fire")), tostring(input.wasPressed("fire")),
+        string.format("%.1f", input.value("Fire")), string.format("%.0f", input.axis("PadLeftStickLeft", "PadLeftStickRight")),
+        string.format("%.2f", v[1]), string.format("%.0f", m[1]), string.format("%.0f", m[2]),
+        string.format("%.0f", input.wheel()), tostring(input.gamepadConnected()), tostring(input.isMouseLocked()),
+        input.pressedControl() }
+    input.lockMouse(true)
+    input.rumble(1, 0.5, 0.25)
+    input.setControls("Fire", { "F2" })
+    out[#out + 1] = table.concat(input.controls("Fire"), ",")
+    input.resetControls("Fire")
+    out[#out + 1] = table.concat(input.controls("Fire"), ",")
+    input.setControls("Fire", { "F2" })
+    self.entity:setName(table.concat(out, " "))
+end
+return Pad
+)");
+    runActionScript(script);
+}
+
+TEST_F(CSharpScriptTest, ActionsAndGamepads)
+{
+    const AssetId script = addScript("Scripts/Pad.cs", R"(using System.Globalization;
+public class Pad : Script
+{
+    static string Text(double value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
+    public void OnUpdate()
+    {
+        var v = Input.Vector("A", "D", "S", "W");
+        var m = Input.MouseDelta();
+        string text = string.Join(" ", Input.IsDown("Fire").ToString().ToLower(),
+            Input.WasPressed("fire").ToString().ToLower(), Text(Input.Value("Fire"), "F1"),
+            Text(Input.Axis("PadLeftStickLeft", "PadLeftStickRight"), "F0"), Text(v[0], "F2"), Text(m[0], "F0"),
+            Text(m[1], "F0"), Text(Input.Wheel(), "F0"), Input.GamepadConnected().ToString().ToLower(),
+            Input.IsMouseLocked().ToString().ToLower(), Input.PressedControl());
+        Input.LockMouse(true);
+        Input.Rumble(1, 0.5, 0.25);
+        Input.SetControls("Fire", new[] { "F2" });
+        text += " " + string.Join(",", Input.Controls("Fire"));
+        Input.ResetControls("Fire");
+        text += " " + string.Join(",", Input.Controls("Fire"));
+        Input.SetControls("Fire", new[] { "F2" });
+        Entity.SetName(text);
+    }
+}
+)");
+    runActionScript(script);
 }

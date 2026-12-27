@@ -30,6 +30,7 @@ struct AnimationEvent;
 
 namespace Meow2::Input
 {
+class InputActions;
 class InputSystem;
 } // namespace Meow2::Input
 
@@ -115,7 +116,8 @@ struct ScriptSceneDeps
     const Scene::ComponentRegistry& components; ///< What scripts can get, set, add and remove by name.
     Log::Logger& log;                           ///< Receives script errors and `log.*`.
     SourceOfScript sourceOf;                    ///< Reads scripts.
-    const Input::InputSystem* input = nullptr;  ///< What `input.*` reads; null: nothing is ever down.
+    Input::InputSystem* input = nullptr;        ///< What `input.*` reads and changes; null: nothing is ever down.
+    Input::InputActions* actions = nullptr;     ///< The actions `input.*` knows by name; null: none.
     ScriptPhysics physics{};                    ///< What scripts' physics functions use; events come from it.
     ScriptAudio audio{};                        ///< What scripts' sound functions use; none: they do nothing.
     ScriptAnimation animation{};                ///< What scripts' animation functions use; none: they fail.

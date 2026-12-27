@@ -253,3 +253,41 @@ TEST_F(QtInputSourceTest, HoldsTheCursorWhileTheCameraTurns)
     EXPECT_FALSE(m_source.holdingCursor());
     EXPECT_EQ(QGuiApplication::overrideCursor(), nullptr);
 }
+
+// #345 T13: a game's mouse lock holds the cursor only in the focused viewport; Escape gives it back until the next
+// click, the camera's release doesn't end it, and it ends with the game's wish or the focus.
+TEST_F(QtInputSourceTest, LockCursor)
+{
+    m_field->setFocus();
+    m_source.lockCursor(m_viewport);
+    EXPECT_FALSE(m_source.cursorLocked()) << "not before it has focus";
+    m_viewport->setFocus();
+    ASSERT_TRUE(m_viewport->hasFocus());
+    m_source.lockCursor(m_viewport);
+    EXPECT_TRUE(m_source.cursorLocked());
+    ASSERT_NE(QGuiApplication::overrideCursor(), nullptr);
+    m_source.holdCursor(false);
+    EXPECT_TRUE(m_source.cursorLocked());
+
+    QKeyEvent escape{QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier};
+    QApplication::sendEvent(m_viewport, &escape);
+    m_source.lockCursor(m_viewport);
+    EXPECT_FALSE(m_source.cursorLocked());
+    EXPECT_EQ(QGuiApplication::overrideCursor(), nullptr);
+    m_input.beginFrame();
+    EXPECT_TRUE(m_input.isDown(Meow2::Input::Key::Escape)) << "the game hears it too";
+
+    QMouseEvent click{QEvent::MouseButtonPress, QPointF{5, 5},  QPointF{5, 5},
+                      Qt::LeftButton,           Qt::LeftButton, Qt::NoModifier};
+    QApplication::sendEvent(m_viewport, &click);
+    m_source.lockCursor(m_viewport);
+    EXPECT_TRUE(m_source.cursorLocked());
+    m_field->setFocus();
+    EXPECT_FALSE(m_source.cursorLocked());
+    m_viewport->setFocus();
+    m_source.lockCursor(m_viewport);
+    EXPECT_TRUE(m_source.cursorLocked());
+    m_source.lockCursor(nullptr);
+    EXPECT_FALSE(m_source.cursorLocked());
+    EXPECT_EQ(QGuiApplication::overrideCursor(), nullptr);
+}

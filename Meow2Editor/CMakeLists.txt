@@ -47,6 +47,8 @@ add_library(Meow2EditorCore STATIC
     src/Editing/AnimationCommands.cpp
     src/Editing/AssetCommands.cpp
     src/Editing/AssetCommands.h
+    src/Editing/InputCommands.cpp
+    src/Editing/InputCommands.h
     src/Editing/AudioLines.cpp
     src/Editing/AudioLines.h
     src/Editing/CameraIcons.cpp
@@ -109,6 +111,8 @@ add_library(Meow2EditorCore STATIC
     src/Panels/AnimationTimeline.h
     src/Panels/AudioDock.cpp
     src/Panels/AudioDock.h
+    src/Panels/InputDock.cpp
+    src/Panels/InputDock.h
     src/Panels/BehaviorGraphView.cpp
     src/Panels/BehaviorGraphView.h
     src/Panels/BehaviorTreeDock.cpp

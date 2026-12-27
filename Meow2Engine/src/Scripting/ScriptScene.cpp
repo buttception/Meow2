@@ -148,7 +148,8 @@ struct ScriptScene::Impl
                   .transforms = deps.transforms,
                   .components = deps.components,
                   .log = deps.log,
-                  .input = deps.input}
+                  .input = deps.input,
+                  .actions = deps.actions}
     {
         context.physics = deps.physics;
         context.audio = deps.audio;

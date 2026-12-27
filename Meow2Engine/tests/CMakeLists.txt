@@ -103,6 +103,7 @@ meow2_add_test_suite(
     SOURCES
         Platform/FileSystem/FileSystemTests.cpp
         Platform/FileSystem/PackageTests.cpp
+        Platform/Input/InputActionsTests.cpp
         Platform/Input/InputSystemTests.cpp
         Platform/Input/SdlInputSourceTests.cpp
         Platform/WindowConfigTests.cpp

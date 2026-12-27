@@ -55,6 +55,8 @@ class SettingsDialog;
 class StatsDock;
 class AnimationDock;
 class AudioDock;
+class InputCommands;
+class InputDock;
 class TilePaletteDock;
 class TilePainter;
 class ViewportController;
@@ -203,6 +205,10 @@ public:
     /// @brief The Audio dock: buses and voices.
     /// @return It.
     [[nodiscard]] AudioDock& audioDock();
+
+    /// @brief The Input dock: the project's input actions.
+    /// @return The dock; owned by the window.
+    [[nodiscard]] InputDock& inputDock();
 
     /// @brief The Tile palette dock.
     /// @return It, or null without a painter (EditorMainWindowDeps::tilePainter).
@@ -360,6 +366,7 @@ private:
     QtInputSource* m_inputSource;     ///< Owned by Qt, never null.
     EditorSettings& m_settings;
     std::unique_ptr<ViewportController> m_viewports;     ///< After the widgets it drives.
+    std::unique_ptr<InputCommands> m_inputCommands;      ///< `input.*`: the project's actions.
     std::unique_ptr<PlayMode> m_playMode;                ///< Play and Stop; goes before the viewports.
     QAction* m_closePrefabAction = nullptr;              ///< Back to the scene; shown while a prefab is open.
     QAction* m_playAction = nullptr;                     ///< Play / Stop (Ctrl+P), checked while playing.
@@ -398,10 +405,12 @@ private:
     StatsDock* m_statsDock = nullptr;                 ///< Owned by Qt.
     AnimationDock* m_animationDock = nullptr;         ///< Owned by Qt.
     AudioDock* m_audioDock = nullptr;                 ///< Owned by Qt.
+    InputDock* m_inputDock = nullptr;                 ///< Owned by Qt.
     TilePaletteDock* m_tilePaletteDock = nullptr;     ///< Owned by Qt; null without a painter (deps.tilePainter).
     QAction* m_debugAction = nullptr;                 ///< Checked while the Debug dock is shown.
     QAction* m_statsAction = nullptr;                 ///< Checked while the Stats dock is shown.
     QAction* m_animationAction = nullptr;             ///< Checked while the Animation dock is shown.
+    QAction* m_inputAction = nullptr;                 ///< Checked while the Input dock is shown.
     QAction* m_audioAction = nullptr;                 ///< Checked while the Audio dock is shown.
     QAction* m_tilePaletteAction = nullptr;           ///< Checked while the Tile palette dock is shown.
     RenderGraphDock* m_renderGraphDock = nullptr;     ///< Owned by Qt.

@@ -76,6 +76,7 @@ Result<void> PlayMode::start()
     }
     // What plays is the engine's GameSession, the same one Meow2Player runs; the editor adds the snapshot, the
     // paused undo history and the commands.
+    m_actions = Input::InputActions{m_deps.inputActions ? m_deps.inputActions() : std::vector<Input::InputAction>{}};
     Result<std::unique_ptr<Game::GameSession>> session = Game::GameSession::start(
         {.world = m_deps.world,
          .jobs = m_deps.jobs,
@@ -83,6 +84,7 @@ Result<void> PlayMode::start()
          .physics = m_deps.physics,
          .physics2D = m_deps.physics2D,
          .input = m_deps.input,
+         .actions = &m_actions,
          .dotnet = m_deps.dotnet,
          .audio = m_deps.audio,
          .sounds = m_deps.sounds,

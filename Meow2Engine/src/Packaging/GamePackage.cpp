@@ -4,6 +4,7 @@
 #include "Meow2/Packaging/GamePackage.h"
 
 #include "Meow2/Core/Version.h"
+#include "Meow2/Packaging/ProjectFile.h"
 #include "Meow2/Platform/FileSystem/FileSystem.h"
 #include "Meow2/Platform/FileSystem/Package.h"
 
@@ -48,8 +49,25 @@ Result<OpenedGame> openGame(FileSystem::FileSystem& files, const std::filesystem
                     std::format("{}: its scripts are {}, which this build doesn't run", path.string(),
                                 Scripting::scriptLanguageName(manifest->scriptLanguage)));
     }
-    OpenedGame game{
-        .manifest = std::move(*manifest), .package = *package, .startScene = {}, .compiledScripts = {}, .apiImage = {}};
+    // The project file, for what the manifest doesn't repeat: the input actions.
+    Result<std::vector<std::byte>> projectBytes =
+        opened.read(std::format("{}/{}", c_packageProjectFolder, manifest->projectFile));
+    if (!projectBytes)
+    {
+        return Unexpected<Error>{projectBytes.error()};
+    }
+    Result<ProjectFile> project =
+        parseProjectFile(std::string_view{reinterpret_cast<const char*>(projectBytes->data()), projectBytes->size()});
+    if (!project)
+    {
+        return fail(project.error().code, std::format("{}: {}", path.string(), project.error().message));
+    }
+    OpenedGame game{.manifest = std::move(*manifest),
+                    .package = *package,
+                    .startScene = {},
+                    .compiledScripts = {},
+                    .apiImage = {},
+                    .actions = std::move(project->actions)};
     if (game.manifest.scriptLanguage == Scripting::ScriptLanguage::CSharp)
     {
         Result<std::vector<std::byte>> api =
