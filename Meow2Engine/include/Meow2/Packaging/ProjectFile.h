@@ -7,20 +7,23 @@
 
 #include "Meow2/Core/Id/Uuid.h"
 #include "Meow2/Core/Result.h"
+#include "Meow2/Platform/Input/InputActions.h"
 #include "Meow2/Scripting/ScriptScene.h"
 
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Meow2::Packaging
 {
 /// @brief A project file's extension.
 inline constexpr std::string_view c_projectExtension = ".m2project";
 
-/// @brief The project file format this engine writes, and the newest it reads.
-inline constexpr std::int64_t c_projectFileVersion = 1;
+/// @brief The newest project file format this engine reads. It writes the oldest one that holds the project (2 only
+///        with input actions), so older engines keep reading projects that don't use what they lack.
+inline constexpr std::int64_t c_projectFileVersion = 2;
 
 /// @brief A project's settings. Plain data.
 struct ProjectFile
@@ -35,6 +38,8 @@ struct ProjectFile
     /// @brief Which game it is, for its installer (InstallerDetails::id): made with the first installer and never
     ///        changed, so players can update. Invalid until then.
     GameId gameId{};
+    /// @brief The named input actions scripts ask for (`input.isDown("Fire")`), with the controls the game comes with.
+    std::vector<Input::InputAction> actions{};
 
     friend bool operator==(const ProjectFile&, const ProjectFile&) = default; ///< Field by field.
 };
@@ -43,7 +48,7 @@ struct ProjectFile
 /// @param text The file's text (TOML).
 /// @return The settings; ParseError when it isn't TOML or a Meow2 project file, comes from a newer engine
 ///         (`version`), names an unknown script language, or has a start scene that isn't a relative path or a
-///         bad game version, publisher or game ID.
+///         bad game version, publisher, game ID or input action.
 [[nodiscard]] Result<ProjectFile> parseProjectFile(std::string_view text);
 
 /// @brief Writes a project file, with a comment saying what it is and keys in a fixed order (so it diffs well).

@@ -123,16 +123,47 @@ TEST(ProjectFile, ReadsAndWrites)
     EXPECT_EQ(Meow2::Packaging::writeProjectFile(*old).find("scriptLanguage"), std::string::npos);
 
     for (const char* bad :
-         {"not toml [", "format = \"other\"\nversion = 1\n", "format = \"meow2-project\"\nversion = 2\n",
+         {"not toml [", "format = \"other\"\nversion = 1\n", "format = \"meow2-project\"\nversion = 3\n",
           "format = \"meow2-project\"\nversion = 1\nscriptLanguage = \"python\"\n",
           "format = \"meow2-project\"\nversion = 1\nstartScene = \"../outside.m2scene\"\n"})
     {
         EXPECT_EQ(Meow2::Packaging::parseProjectFile(bad).error().code, ErrorCode::ParseError) << bad;
     }
-    EXPECT_NE(Meow2::Packaging::parseProjectFile("format = \"meow2-project\"\nversion = 2\n")
+    EXPECT_NE(Meow2::Packaging::parseProjectFile("format = \"meow2-project\"\nversion = 3\n")
                   .error()
                   .message.find("newer engine"),
               std::string::npos);
+}
+
+// #345 T8: input actions are kept, make the file version 2, and are refused with a reason when they're wrong.
+TEST(ProjectFile, ActionsRoundTrip)
+{
+    ProjectFile project{.name = "Cat", .actions = Meow2::Input::commonActions()};
+    project.actions[0].deadZone = 0.0F;
+    project.actions[1].controls.clear();
+    const std::string text = Meow2::Packaging::writeProjectFile(project);
+    EXPECT_NE(text.find("version = 2"), std::string::npos);
+    EXPECT_NE(text.find("controls = [\"MouseLeft\", \"PadRightTrigger\"]"), std::string::npos) << text;
+    const Meow2::Result<ProjectFile> read = Meow2::Packaging::parseProjectFile(text);
+    ASSERT_TRUE(read) << read.error().message;
+    EXPECT_EQ(*read, project);
+    project.actions.clear();
+    EXPECT_NE(Meow2::Packaging::writeProjectFile(project).find("version = 1"), std::string::npos)
+        << "older engines still read a project without actions";
+
+    const std::string head = "format = \"meow2-project\"\nversion = 2\nname = \"Cat\"\n";
+    for (const auto& [bad, why] : std::vector<std::pair<std::string, std::string>>{
+             {"actions = [1]", "isn't a table"},
+             {"[[actions]]\nname = \"Fire\"\ncontrols = [\"Nope\"]", "Nope"},
+             {"[[actions]]\nname = \"Fire\"\ncontrols = [3]", "Fire"},
+             {"[[actions]]\nname = \"Fire\"\ndeadZone = 2.0", "dead zone"},
+             {"[[actions]]\nname = \"W\"", "another"},
+             {"[[actions]]\nname = \"Fire\"\n[[actions]]\nname = \"fire\"", "two actions"}})
+    {
+        const Meow2::Result<ProjectFile> refused = Meow2::Packaging::parseProjectFile(head + bad);
+        ASSERT_FALSE(refused) << bad;
+        EXPECT_NE(refused.error().message.find(why), std::string::npos) << refused.error().message;
+    }
 }
 
 // #298 T3: the game's version, publisher and ID are kept, and bad ones refused.
@@ -370,7 +401,7 @@ TEST_F(GamePackageTest, RefusesBadPackages)
     {
         writePackage(m_root / "nocsharp.m2pak",
                      {{"package.toml", manifestOf(ScriptLanguage::CSharp, "Scenes/Main.m2scene")},
-                      {"project/Bad.m2project", "name = \"Bad\""},
+                      {"project/Bad.m2project", "format = \"meow2-project\"\nversion = 1\nname = \"Bad\"\n"},
                       {"project/Scenes/Main.m2scene", "format = \"meow2.scene\""}});
         const auto noCSharp = open(m_root / "nocsharp.m2pak");
         ASSERT_FALSE(noCSharp.has_value());

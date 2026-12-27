@@ -7,6 +7,7 @@
 #include <Meow2/Platform/Input/InputTypes.h>
 
 #include <cstdint>
+#include <optional>
 #include <QObject>
 #include <QPoint>
 #include <QPointF>
@@ -34,6 +35,11 @@ namespace Meow2::Editor
 /// @param qtKey          QKeyEvent::key(), a `Qt::Key`.
 /// @return The key; the physical key where a native code exists, so WASD stays WASD on any layout.
 [[nodiscard]] Input::Key keyFromQt(std::uint32_t nativeScanCode, int qtKey);
+
+/// @brief The engine button for a Qt mouse button.
+/// @param button The Qt button.
+/// @return The button, or nothing for one the engine doesn't name.
+[[nodiscard]] std::optional<Input::MouseButton> mouseButtonFromQt(Qt::MouseButton button);
 
 /// @brief Forwards keyboard and mouse events from the editor's viewports to the InputSystem (techstack.md §9).
 ///
@@ -85,6 +91,19 @@ public:
         return m_holdIn != nullptr;
     }
 
+    /// @brief Locks the cursor into a viewport for a game that aims with the mouse (InputSystem::mouseLockWanted()):
+    ///        hidden and held at the viewport's centre, so only its motion counts. Only while that viewport has focus.
+    ///        Escape gives it back until the next click into the viewport, so the user can always get out.
+    /// @param viewport The viewport to lock it into, or null to give it back; call it every frame.
+    void lockCursor(QWidget* viewport);
+
+    /// @brief Whether lockCursor() holds the cursor now.
+    /// @return True while locked: false before the viewport has focus, and after Escape.
+    [[nodiscard]] bool cursorLocked() const
+    {
+        return m_locked;
+    }
+
     /// @brief Qt's hook: translates the watched viewports' events.
     /// @param watched The object the event is for.
     /// @param event   The event.
@@ -95,7 +114,10 @@ private:
     /// @brief Submits a release for every key and button still down (focus lost).
     void releaseAll();
 
-    /// @brief Shows the cursor again if it's held.
+    /// @brief Hides the cursor and keeps it at a point of the active viewport (its coordinates).
+    void grabCursor(const QPointF& anchor);
+
+    /// @brief Shows the cursor again if it's held or locked.
     void releaseCursor();
 
     Input::InputSystem& m_input;
@@ -109,5 +131,7 @@ private:
     QWidget* m_pressedIn = nullptr;                ///< The viewport it went down in, or null.
     QWidget* m_holdIn = nullptr;                   ///< The viewport the cursor is held in, or null.
     QPoint m_holdAt;                               ///< Where it's held, in screen coordinates.
+    bool m_locked = false;                         ///< It's held for a game (lockCursor()), not for the camera.
+    bool m_lockSuspended = false;                  ///< Escape was pressed: no lock until the next click.
 };
 } // namespace Meow2::Editor

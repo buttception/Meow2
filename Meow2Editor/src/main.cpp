@@ -56,6 +56,7 @@
 #include <Meow2/Physics2D/PhysicsLibrary2D.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputSystem.h>
+#include <Meow2/Platform/Input/SdlGamepadSource.h>
 #include <Meow2/Platform/Window/WindowConfig.h>
 #include <Meow2/Scripting/DotNetLibrary.h>
 #include <Meow2/Scripting/ScriptComponents.h>
@@ -212,6 +213,22 @@ int main(int argc, char** argv)
     // editor runs without one, and the viewports stay empty, unless it's headless: then the viewports draw into
     // offscreen textures (a GPU without a desktop), for agents to see through viewport.screenshot.
     Meow2::Input::InputSystem input{events};
+    // Gamepads for the playing game. Qt has none, so SDL reads them, without a window of its own (techstack.md §9). Not
+    // without a desktop: tests and agents have no gamepad to hold.
+    std::optional<Meow2::Input::SdlGamepadSource> gamepads;
+    if (!arguments->headless && QGuiApplication::platformName() != u"offscreen")
+    {
+        Meow2::Result<Meow2::Input::SdlGamepadSource> made =
+            Meow2::Input::SdlGamepadSource::createStandalone(input, engineLog);
+        if (made)
+        {
+            gamepads.emplace(std::move(*made));
+        }
+        else
+        {
+            MEOW2_LOG_WARN(appLog, "Gamepads unavailable: {}", made.error());
+        }
+    }
     Meow2::UuidGenerator ids;
     Meow2::FileSystem::FileSystem files{engineLog};
     if (const Meow2::Result<void> cooked =
@@ -448,13 +465,22 @@ int main(int argc, char** argv)
                      });
 
     // The game loop (techstack.md §23). Qt runs the event loop and pumps the OS events itself, so a timer calls
-    // tick() and the loop has no pumpEvents. Nothing to simulate or draw yet; app.quitAfterFrames ends a smoke run.
+    // tick() and the loop's pumpEvents only reads the gamepads. Nothing to simulate or draw yet; app.quitAfterFrames
+    // ends a smoke run.
     const std::int64_t quitAfterFrames = config.getInt("app.quitAfterFrames", 0);
     Meow2::Time::FrameClock clock;
     Meow2::Time::GameLoop loop{clock,
                                events,
                                Meow2::Time::gameLoopDescFromConfig(config, engineLog),
-                               {.fixedUpdate = [&window](double seconds)
+                               {.pumpEvents =
+                                    [&gamepads]
+                                {
+                                    if (gamepads)
+                                    {
+                                        gamepads->update();
+                                    }
+                                },
+                                .fixedUpdate = [&window](double seconds)
                                 { window.playMode().fixedUpdate(static_cast<float>(seconds)); }, // Play's physics
                                 .update =
                                     [&window, &audio](double seconds)

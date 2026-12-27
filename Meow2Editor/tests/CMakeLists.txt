@@ -19,6 +19,7 @@ meow2_add_test_suite(
         EditorThemeTests.cpp
         ExportTests.cpp
         GizmoTests.cpp
+        InputCommandsTests.cpp
         MainWindowTests.cpp
         McpTests.cpp
         NavigationCommandsTests.cpp

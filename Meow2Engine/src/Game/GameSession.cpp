@@ -77,6 +77,12 @@ GameSession::~GameSession()
 {
     // The scripts' onDestroy runs on the played scene, before anything goes.
     m_parts->scripts.reset();
+    if (m_deps.input != nullptr)
+    {
+        // What the game asked for ends with it.
+        m_deps.input->setMouseLockWanted(false);
+        m_deps.input->stopRumble();
+    }
     m_parts->ai.reset();         // after the scripts, whose onDestroy may still read a blackboard
     m_parts->audioScene.reset(); // its voices stop (after the scripts, whose onDestroy may still play one)
     if (m_deps.audio != nullptr)
@@ -252,6 +258,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
             return Scripting::ScriptSource{.path = record->sourcePath, .text = std::move(*text), .image = {}};
         },
         .input = deps.input,
+        .actions = deps.actions,
         .physics = Scripting::ScriptPhysics{.scene = parts.physicsScene.get(),
                                             .world = parts.physicsWorld.get(),
                                             .scene2D = parts.physicsScene2D.get(),

@@ -17,6 +17,7 @@
 #include <Meow2/Packaging/Installer.h>
 #include <Meow2/Packaging/ProjectFile.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
+#include <Meow2/Platform/Input/InputActions.h>
 
 #include <filesystem>
 #include <optional>
@@ -120,6 +121,12 @@ public:
     {
         return m_project;
     }
+
+    /// @brief Replaces the project's named input actions and saves the project file (for the `input.*` commands).
+    /// @param actions The whole list.
+    /// @return Nothing; InvalidArgument for a bad one (Input::checkActions()), NotFound without a project, or IoError
+    ///         when the file can't be written. The project keeps what it had then.
+    [[nodiscard]] Result<void> setInputActions(std::vector<Input::InputAction> actions);
 
     /// @brief The language every script of the project is written in; unset until it's chosen (owner decision
     ///        2026-12-13: chosen once, never changed).

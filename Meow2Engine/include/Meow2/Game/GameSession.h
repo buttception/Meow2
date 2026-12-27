@@ -28,6 +28,7 @@ class SoundBank;
 
 namespace Meow2::Input
 {
+class InputActions;
 class InputSystem;
 } // namespace Meow2::Input
 
@@ -76,6 +77,9 @@ struct GameSessionDeps
     /// @brief Drives `playerInput` characters (W, A, S, D and Space; in 2D A and D or the arrows, and Space) and
     ///        scripts' input; null: nothing does.
     Input::InputSystem* input = nullptr;
+    /// @brief The project's named input actions, for scripts; null: none. The app's, so that it can load and save the
+    ///        controls the player chose (loadPlayerControls()).
+    Input::InputActions* actions = nullptr;
     Scripting::DotNetLibrary* dotnet = nullptr; ///< Runs C# scripts; null: they fail to load.
     Audio::AudioSystem* audio = nullptr;        ///< Plays AudioSources and scripts' sounds; null: silence.
     Audio::SoundBank* sounds = nullptr;         ///< The sound assets; null: silence, as without `audio`.

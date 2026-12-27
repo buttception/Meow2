@@ -283,6 +283,10 @@ int main(int argc, char** argv)
         }
     }
     // The start scene, then the session that plays it: physics, scripts (compiled at pack time), sound.
+    // The game's named input actions, with the controls the player chose in an earlier run.
+    Meow2::Input::InputActions actions{game ? game->actions : std::vector<Meow2::Input::InputAction>{}};
+    Meow2::Game::loadPlayerControls(config, actions, appLog);
+    std::uint64_t savedControls = actions.revision();
     std::unique_ptr<Meow2::Game::GameSession> session;
     if (game)
     {
@@ -306,6 +310,7 @@ int main(int argc, char** argv)
                                                       .physics = &physics,
                                                       .physics2D = &physics2D,
                                                       .input = &input,
+                                                      .actions = &actions,
                                                       .dotnet = &dotnet,
                                                       .audio = audio.get(),
                                                       .sounds = sounds.get(),
@@ -329,6 +334,7 @@ int main(int argc, char** argv)
             std::printf("The game can't start: %s\n", started.error().message.c_str());
         }
     }
+    bool mouseLocked = false;                          // whether the window holds the mouse for the game
     std::vector<Meow2::GameUi::UiPointerEdge> uiEdges; // this frame's clicks, read by the game UI
 
     // Closing the window (or Ctrl+C, logoff) ends the loop. Declared after the window and the bus: destroyed first.
@@ -382,10 +388,14 @@ int main(int argc, char** argv)
          // by the display (vsync): sleeping on top of that would cost it frames. Input is applied right after the
          // pump, so its events are in the loop's first dispatch.
          .pumpEvents =
-             [&platform, &input, &window, &renderer]
+             [&platform, &input, &window, &renderer, &gamepads]
          {
              const bool drawing = renderer != nullptr && !window->minimized();
              platform->pumpEvents(std::chrono::milliseconds{drawing ? 0 : 16});
+             if (gamepads)
+             {
+                 gamepads->update();
+             }
              input.beginFrame();
          },
          // Gameplay's fixed step goes before endFixedStep(), which ends this step's latched presses.
@@ -414,6 +424,17 @@ int main(int argc, char** argv)
                  world.interactUi(Meow2::Game::uiPointerInput(input, ratio, width, height, uiEdges),
                                   Meow2::Game::uiNavigationInput(input, pasted), static_cast<float>(seconds));
                  session->update(static_cast<float>(seconds));
+             }
+             // What the scripts asked for this frame: the mouse, and controls to remember (saved at exit).
+             if (input.mouseLockWanted() != mouseLocked)
+             {
+                 mouseLocked = input.mouseLockWanted();
+                 window->setMouseLocked(mouseLocked);
+             }
+             if (actions.revision() != savedControls)
+             {
+                 savedControls = actions.revision();
+                 Meow2::Game::savePlayerControls(actions, config);
              }
              world.setViewers(std::vector{
                  Meow2::Game::Viewer{.width = static_cast<float>(width), .height = static_cast<float>(height)}});

@@ -265,6 +265,21 @@ Result<void> SceneDocument::saveProjectFile()
     return m_deps.files.writeText(std::format("{}/{}", m_mount, m_projectFile), Packaging::writeProjectFile(m_project));
 }
 
+Result<void> SceneDocument::setInputActions(std::vector<Input::InputAction> actions)
+{
+    if (Result<void> checked = Input::checkActions(actions); !checked)
+    {
+        return checked;
+    }
+    std::swap(m_project.actions, actions);
+    Result<void> saved = saveProjectFile();
+    if (!saved)
+    {
+        std::swap(m_project.actions, actions);
+    }
+    return saved;
+}
+
 Result<Packaging::InstallerDetails> SceneDocument::installerDetails(UuidGenerator& ids)
 {
     if (!m_project.gameId.isValid())

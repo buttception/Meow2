@@ -392,6 +392,19 @@ void Window::setPosition(std::int32_t x, std::int32_t y)
     SDL_SyncWindow(m_impl->window);
 }
 
+void Window::setMouseLocked(bool locked)
+{
+    if (locked != mouseLocked() && !SDL_SetWindowRelativeMouseMode(m_impl->window, locked))
+    {
+        MEOW2_LOG_WARN(*m_impl->log, "The mouse can't be {}: {}", locked ? "locked" : "unlocked", SDL_GetError());
+    }
+}
+
+bool Window::mouseLocked() const
+{
+    return SDL_GetWindowRelativeMouseMode(m_impl->window);
+}
+
 void Window::maximize()
 {
     SDL_MaximizeWindow(m_impl->window);

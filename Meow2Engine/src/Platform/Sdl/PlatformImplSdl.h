@@ -55,4 +55,7 @@ struct Platform::Impl
 /// @param platform The Platform.
 /// @return Its Impl; lives as long as the Platform.
 Platform::Impl& sdlPlatformImpl(Platform& platform);
+
+/// @brief Counts SDL's memory under MemTag::Platform, where memory is tracked. Call it before the first SDL call.
+void installSdlMemoryHooks();
 } // namespace Meow2::Platform

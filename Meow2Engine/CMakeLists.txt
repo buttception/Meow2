@@ -136,6 +136,8 @@ target_sources(Meow2Engine
         src/Platform/FileSystem/PackageFormat.cpp
         src/Platform/FileSystem/PackageFormat.h
         src/Platform/FileSystem/PackageWriter.cpp
+        src/Platform/Input/InputActions.cpp
+        src/Platform/Input/InputControls.cpp
         src/Platform/Input/InputSystem.cpp
         src/Platform/Input/Sdl/SdlGamepadSource.cpp
         src/Platform/Input/Sdl/SdlInputSource.cpp
@@ -317,6 +319,8 @@ target_sources(Meow2Engine
             include/Meow2/Platform/FileSystem/FileSystem.h
             include/Meow2/Platform/FileSystem/Package.h
             include/Meow2/Platform/FileSystem/PackageWriter.h
+            include/Meow2/Platform/Input/InputActions.h
+            include/Meow2/Platform/Input/InputControls.h
             include/Meow2/Platform/Input/InputEvents.h
             include/Meow2/Platform/Input/InputSystem.h
             include/Meow2/Platform/Input/InputTypes.h

@@ -344,7 +344,7 @@ All three:           SDL gamepads ─► SdlGamepadSource ─┘            │
   - `QtInputSource`: **editor code** (Qt never enters the engine). It's an event filter on the viewport widget that forwards keyboard and mouse events **only while the viewport has focus**, mapping Qt's native scan codes to `Key`.
 - **Mouse capture** (relative mode) is done by the active source: SDL relative mouse mode, or a Qt cursor hide + warp.
 - **Editor rule:** editor actions (Ctrl+Z, Delete, gizmo shortcuts) are Qt shortcuts that issue editor commands (§20) and never go through `InputSystem`. `InputSystem` serves the game (play mode, future scripting) and the viewport camera.
-- **Later:** an action layer ("Jump" = Space or gamepad A) on top of `InputSystem`, with bindings in the TOML config.
+- **Named actions** (M17): "Fire" = left button or right trigger, on top of `InputSystem`, kept in the project file and asked for by scripts with the same functions as single controls. The player's own controls are kept apart from the game's, in the Player's TOML config. `InputSystem` only records that a game wants the mouse locked or a rumble; the app applies it, since only it knows the window. See [Input](docs/wiki/Input.md#controls-and-actions).
 
 ## 10. Math & coordinates
 
@@ -871,3 +871,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-12-26 — §11: colour grading and camera effects (M14).
 - 2026-12-26 — §21: a release that closes two milestones takes the later one's version. M14 and M15 done (0.16.0).
 - 2026-12-26 — §25: prefabs (M17 PR 1, owner request): copies saved as differences, derived IDs, no pools.
+- 2026-12-27 — §9: named input actions, mouse lock and rumble for scripts, gamepads in the editor (M17 PR 2).

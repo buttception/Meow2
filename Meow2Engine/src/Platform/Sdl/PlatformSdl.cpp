@@ -107,6 +107,16 @@ Platform::Impl& sdlPlatformImpl(Platform& platform)
     return *platform.m_impl;
 }
 
+void installSdlMemoryHooks()
+{
+    if constexpr (Memory::c_memoryTrackingAvailable)
+    {
+        // Before any other SDL call: a block must be freed by the allocator that made it. Setting the same
+        // functions again (a second Platform after the first was destroyed) is harmless.
+        SDL_SetMemoryFunctions(sdlMalloc, sdlCalloc, sdlRealloc, sdlFree);
+    }
+}
+
 void showErrorDialog(const std::string& title, const std::string& message)
 {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), message.c_str(), nullptr);
@@ -138,12 +148,7 @@ Result<Platform> Platform::create(const PlatformDesc& desc, Log::Logger& log, Ev
     {
         return fail(ErrorCode::AlreadyExists, "a Platform already exists; there can be only one per process");
     }
-    if constexpr (Memory::c_memoryTrackingAvailable)
-    {
-        // Before any other SDL call: a block must be freed by the allocator that made it. Setting the same
-        // functions again (a second Platform after the first was destroyed) is harmless.
-        SDL_SetMemoryFunctions(sdlMalloc, sdlCalloc, sdlRealloc, sdlFree);
-    }
+    installSdlMemoryHooks();
     if (desc.videoDriver.empty())
     {
         SDL_ResetHint(SDL_HINT_VIDEO_DRIVER); // in case an earlier Platform in this process set one

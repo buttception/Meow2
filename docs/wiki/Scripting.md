@@ -172,7 +172,7 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 | `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `blackboard(key)`, `setBlackboard(key, value)`, `restartBehavior()`, `moveTo(x, y[, z])`, `stopMoving()`, `isMoving()`, `playAnimation(name[, options])`, `stopAnimation([fade])`, `isPlayingAnimation([name])`, `animationLength(name)`, `setAnimationBlend(value)`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `walk(x[, z])`, `jump()`, `isOnGround()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)`, `options()`, `setOptions(list)` ([GameUi](GameUi.md)). `get` and `set` reach every component's fields, e.g. `set("Light", "intensity", 4)` ([Lights](Lights.md)) |
 | `regex` | `test(pattern, text[, flags])`, `match(pattern, text[, flags])` (the whole match and its groups, empty when none), `findAll(pattern, text[, flags])`, `replace(pattern, text, replacement[, flags])` (`$1`, `${name}`, ``text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)` ([GameUi](GameUi.md)) |`, `$`), `split(pattern, text[, flags])`; flags `i`, `m`, `s`. The engine's linear-time [regex](Regex.md), the same in every language; a bad pattern is an error naming where |
 | `scene` | `find(name)`, `findById(id)`, `create(name)`, `spawn(prefab[, options])`, `preload(prefab)` ([Prefabs](Prefabs.md#from-scripts)) |
-| `input` | `isDown(key)`, `wasPressed(key)`, `wasReleased(key)` |
+| `input` | `isDown(name)`, `wasPressed(name)`, `wasReleased(name)`, `value(name)`, `axis(negative, positive)`, `vector(left, right, down, up)`, `mouseDelta()`, `wheel()`, `lockMouse(locked)`, `isMouseLocked()`, `gamepadConnected()`, `usingGamepad()`, `rumble(low, high, seconds)`, `controls(action)`, `setControls(action, controls)`, `resetControls([action])`, `pressedControl()` ([below](#input)) |
 | `time` | `delta()`, `seconds()` |
 | `log` | `info(text)`, `warn(text)`, `error(text)`; `print` writes to the log too |
 | `physics` | `raycast(origin, direction, distance[, ignore])`, `overlapSphere(center, radius)` |
@@ -191,6 +191,18 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 - **Keys** are named as in the engine's `Key` enum, any case (`"W"`, `"Space"`, `"LeftShift"`, `"Up"`), and mouse
   buttons as `"MouseLeft"`, `"MouseRight"`, `"MouseMiddle"`. In `onFixedUpdate`, `wasPressed` sees presses latched for the
   fixed step, so a press is never lost or seen twice (techstack.md §9).
+- <a id="input"></a>**Input** is asked for by an action's name (Windows → Input, e.g. `"Fire"`) or a control's
+  (`"PadSouth"`); actions keep working when the player chooses other controls ([Input](Input.md#controls-and-actions)):
+  ```lua
+  function Ship:onStart() input.lockMouse(true) end
+  function Ship:onUpdate(dt)
+      local move = input.vector("MoveLeft", "MoveRight", "MoveBack", "MoveForward")  -- {x, y}, at most 1 long
+      local mouse = input.mouseDelta()                                              -- {x, y}, y down
+      self.yaw = self.yaw + mouse[1] * 0.1 + input.axis("LookLeft", "LookRight") * 120 * dt
+      if input.wasPressed("Fire") then input.rumble(0.2, 0.6, 0.1) end
+  end
+  ```
+  In C#: `Input.Vector(...)`, `Input.MouseDelta()[0]`, `Input.SetControls("Fire", ["F", "PadSouth"])`.
 - Wrong arguments are errors with the script's line: `entity.setPosition: x must be number, not string`. Parameters
   in brackets may be left out (or nil): `physics.raycast takes 3 to 4 arguments, not 2`.
 

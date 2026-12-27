@@ -13,6 +13,10 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - A prefab editor: double-click a prefab to open it on its own, edit it like a small scene, and go back to the scene, where its copies have followed. (#344)
 - The Inspector names what a field refers to instead of showing an ID: a script's `prefab` is picked by name, entities that share a name are told apart by their parent or a number, and what's gone reads "(missing …)". (#344)
 - Scripts spawn prefabs while the game runs: `scene.spawn(prefab, options)` in Lua, `Scene.Spawn` in C#, with their physics, sounds and scripts, and `scene.preload` to load one ahead of time. (#344)
+- Named input actions: name what the player does ("Fire") and which keys, mouse buttons, gamepad buttons, triggers and sticks do it, in the new Input window (Windows → Input). Scripts ask for the action: `input.wasPressed("Fire")`. (#PRNUM)
+- Players can choose their own controls: scripts change an action's controls (`input.setControls`), and exported games remember them. (#PRNUM)
+- Scripts read the mouse's movement and can lock it into the game for aiming (`input.mouseDelta`, `input.lockMouse`). In the editor, Escape gives the mouse back. (#PRNUM)
+- Gamepads in scripts: buttons, triggers and sticks by name, movement with a dead zone (`input.vector`, `input.axis`), and rumble. They work in the editor's Play too. (#PRNUM)
 
 ### Fixed
 - Entities a script destroys no longer leave an invisible collider behind, and what rested on them falls even if it was asleep. (#344)

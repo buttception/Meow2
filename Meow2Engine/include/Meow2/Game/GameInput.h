@@ -4,7 +4,10 @@
 /// @brief The game UI's input from the InputSystem: the pointer, and keyboard and gamepad navigation, the same in the
 ///        editor's game viewport and Meow2Player.
 
+#include <Meow2/Core/Config/Config.h>
+#include <Meow2/Core/Log/Logger.h>
 #include <Meow2/GameUi/UiWidgets.h>
+#include <Meow2/Platform/Input/InputActions.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 
 #include <cstdint>
@@ -20,10 +23,24 @@ namespace Meow2::Game
 /// @param height     Its height in pixels.
 /// @param[out] edges Receives the frame's left-button presses and releases in pixels; the result points into it, so
 ///                   it must live until the UI has used the result.
-/// @return The pointer: position, held and clicked flags, wheel, edges.
+/// @return The pointer: position, held and clicked flags, wheel, edges. Nowhere while the game wants the mouse locked
+///         (InputSystem::mouseLockWanted()): it aims then, and points at nothing.
 [[nodiscard]] GameUi::UiPointerInput uiPointerInput(const Input::InputSystem& input, float pixelRatio,
                                                     std::uint32_t width, std::uint32_t height,
                                                     std::vector<GameUi::UiPointerEdge>& edges);
+
+/// @brief Gives actions the controls the player chose in an earlier run: `controls.<Action> = "F, PadSouth"` in the
+///        app's settings. A line that isn't a list of controls is logged and skipped.
+/// @param config  The settings.
+/// @param actions The game's actions.
+/// @param log     Receives what couldn't be read.
+void loadPlayerControls(const Config::Config& config, Input::InputActions& actions, Log::Logger& log);
+
+/// @brief Writes the controls the player chose to the app's settings, for loadPlayerControls(); an action that has the
+///        game's own again says `default`, so a later version of the game can still change them.
+/// @param actions The game's actions.
+/// @param config  The settings; the app saves them.
+void savePlayerControls(const Input::InputActions& actions, Config::Config& config);
 
 /// @brief Whether Ctrl+V was pressed this frame: the app reads its clipboard for uiNavigationInput() only then.
 /// @param input The input.

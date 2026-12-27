@@ -23,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace
@@ -222,4 +223,59 @@ TEST_F(SdlInputSourceTest, VirtualGamepad)
     frame();
     EXPECT_FALSE(isConnected());
     EXPECT_FALSE(m_input.isDown(id, GamepadButton::South));
+}
+
+// #345 T11: without a Platform (the editor), the source reads gamepads by itself and shakes them when asked.
+TEST(SdlGamepadSource, StandaloneReadsAndRumbles)
+{
+    Meow2::Log::LogSystem logSystem{{.appName = "Test", .directory = {}, .console = false}};
+    Meow2::Log::Logger log = logSystem.createLogger("Engine");
+    Meow2::Events::EventBus events{*std::pmr::new_delete_resource()};
+    InputSystem input{events};
+    Meow2::Result<SdlGamepadSource> gamepads = SdlGamepadSource::createStandalone(input, log);
+    ASSERT_TRUE(gamepads.has_value()) << std::format("{}", gamepads.error());
+    EXPECT_FALSE(SdlGamepadSource::createStandalone(input, log).has_value()) << "SDL is one per process";
+
+    std::vector<std::pair<Uint16, Uint16>> shakes;
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons = SDL_GAMEPAD_BUTTON_DPAD_RIGHT + 1;
+    desc.axis_mask = (1U << SDL_GAMEPAD_AXIS_COUNT) - 1U;
+    desc.button_mask = (1U << (SDL_GAMEPAD_BUTTON_DPAD_RIGHT + 1)) - 1U;
+    desc.name = "Meow2 Test Pad";
+    desc.userdata = &shakes;
+    desc.Rumble = [](void* userdata, Uint16 low, Uint16 high)
+    {
+        static_cast<std::vector<std::pair<Uint16, Uint16>>*>(userdata)->emplace_back(low, high);
+        return true;
+    };
+    const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+    ASSERT_NE(id, 0U) << SDL_GetError();
+    const auto frame = [&]
+    {
+        gamepads->update();
+        input.beginFrame();
+        events.dispatchQueued();
+    };
+    frame();
+    frame();
+    SDL_Joystick* joystick = SDL_GetJoystickFromID(id);
+    ASSERT_NE(joystick, nullptr) << "opened by the source";
+    ASSERT_TRUE(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, true));
+    frame();
+    frame();
+    EXPECT_TRUE(input.isDown(id, GamepadButton::South));
+    ASSERT_EQ(input.lastGamepad(), id);
+
+    input.rumble(1.0F, 0.0F, 5.0F);
+    frame();
+    ASSERT_FALSE(shakes.empty());
+    EXPECT_EQ(shakes.back(), (std::pair{Uint16{65535}, Uint16{0}}));
+    input.stopRumble();
+    frame();
+    EXPECT_EQ(shakes.back(), (std::pair{Uint16{0}, Uint16{0}}));
+    ASSERT_TRUE(SDL_DetachVirtualJoystick(id));
+    frame();
 }

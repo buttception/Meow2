@@ -17,11 +17,14 @@
 /// @see techstack.md §9, docs/wiki/Input.md
 
 #include <Meow2/Core/Events/EventBus.h>
+#include <Meow2/Platform/Input/InputControls.h>
 #include <Meow2/Platform/Input/InputEvents.h>
 #include <Meow2/Platform/Input/InputTypes.h>
 
 #include <array>
 #include <bitset>
+#include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -46,6 +49,25 @@ struct MouseButtonEdge
     bool down = false;                      ///< Pressed (`true`) or released.
     Vec2 position{};                        ///< The mouse position at that moment, in desktop units.
 };
+
+/// @brief Since when a press, a release or a movement counts.
+enum class InputStep : std::uint8_t
+{
+    Frame, ///< Since the last beginFrame(); for `update`.
+    Fixed, ///< Since the last endFixedStep(); for `fixedUpdate`.
+};
+
+/// @brief How hard a gamepad should shake, for SdlGamepadSource::update(). Plain data.
+struct RumbleRequest
+{
+    GamepadId gamepad = 0; ///< Which gamepad.
+    float low = 0.0F;      ///< The heavy, low motor, 0..1.
+    float high = 0.0F;     ///< The light, high motor, 0..1.
+    float seconds = 0.0F;  ///< For how long, 0..c_maxRumbleSeconds.
+};
+
+/// @brief The longest one rumble lasts, in seconds.
+inline constexpr float c_maxRumbleSeconds = 10.0F;
 
 /// @brief Keeps the current state of keys, mouse and gamepads, built from the raw input that sources submit.
 ///
@@ -191,6 +213,88 @@ public:
     /// @return -1..1 for sticks, 0..1 for triggers (no dead zone applied).
     [[nodiscard]] float axis(GamepadId gamepad, GamepadAxis axis) const;
 
+    /// @brief Whether a control is held, on any connected gamepad for a gamepad's.
+    ///
+    /// Sticks and triggers count as held from half way, and until they are back below 0.4, so one resting near the
+    /// middle doesn't flicker. The wheel can't be held: a turn counts as held for the frame (or fixed step) it's in.
+    /// @param control The control.
+    /// @param step    Only matters for the wheel.
+    /// @return `true` while it's down.
+    [[nodiscard]] bool isDown(InputControl control, InputStep step = InputStep::Frame) const;
+
+    /// @brief Whether a control went down.
+    /// @param control The control.
+    /// @param step    Since when.
+    /// @return `true` if it did.
+    [[nodiscard]] bool wasPressed(InputControl control, InputStep step = InputStep::Frame) const;
+
+    /// @brief Whether a control went up; also when its gamepad was unplugged while it was held.
+    /// @param control The control.
+    /// @param step    Since when.
+    /// @return `true` if it did.
+    [[nodiscard]] bool wasReleased(InputControl control, InputStep step = InputStep::Frame) const;
+
+    /// @brief How far a control is pushed: the furthest of all connected gamepads for a gamepad's.
+    /// @param control The control.
+    /// @param step    Only matters for the wheel.
+    /// @return 0..1, without a dead zone; 0 or 1 for keys and buttons.
+    [[nodiscard]] float value(InputControl control, InputStep step = InputStep::Frame) const;
+
+    /// @brief The first control pressed in the last frame, for "press a key" when the player chooses controls.
+    /// @return The control; nothing when none was pressed.
+    [[nodiscard]] std::optional<InputControl> pressedControl() const;
+
+    /// @brief Total mouse movement.
+    /// @param step Frame: in the last frame. Fixed: since the last endFixedStep(), so none is lost or seen twice.
+    /// @return Movement in desktop units, +x right, +y down.
+    [[nodiscard]] Vec2 mouseDelta(InputStep step) const;
+
+    /// @brief Total wheel scroll.
+    /// @param step Frame: in the last frame. Fixed: since the last endFixedStep().
+    /// @return Notches; positive y is away from the user.
+    [[nodiscard]] Vec2 wheelDelta(InputStep step) const;
+
+    /// @brief Whether the player last used a gamepad rather than the keyboard and mouse, to show the right hints.
+    /// @return `true` after a gamepad's button or a clear push of a stick or trigger, until a key, a click or a clear
+    ///         movement of the mouse.
+    [[nodiscard]] bool usingGamepad() const
+    {
+        return m_usingGamepad;
+    }
+
+    /// @brief The gamepad used last.
+    /// @return Its id; the first connected one when none was used yet; 0 without any.
+    [[nodiscard]] GamepadId lastGamepad() const;
+
+    /// @brief Says whether the game wants the mouse: hidden and held in the game's view, so only its movement counts.
+    ///
+    /// The app carries it out (Player: SDL's relative mode; the editor: while the game viewport is used).
+    /// @param wanted `true` to lock it, `false` to let it go.
+    void setMouseLockWanted(bool wanted)
+    {
+        m_mouseLockWanted = wanted;
+    }
+
+    /// @brief Whether the game wants the mouse locked.
+    /// @return What setMouseLockWanted() said last; `false` at first.
+    [[nodiscard]] bool mouseLockWanted() const
+    {
+        return m_mouseLockWanted;
+    }
+
+    /// @brief Shakes the gamepad used last (lastGamepad()), replacing its last rumble. Nothing without a gamepad.
+    /// @param low     The heavy, low motor, 0..1 (clamped).
+    /// @param high    The light, high motor, 0..1 (clamped).
+    /// @param seconds For how long, 0..c_maxRumbleSeconds (clamped).
+    void rumble(float low, float high, float seconds);
+
+    /// @brief Stops every gamepad's rumble.
+    void stopRumble();
+
+    /// @brief Hands over the rumbles asked for since the last call; the gamepad source carries them out.
+    /// @return The requests, oldest first.
+    [[nodiscard]] std::vector<RumbleRequest> takeRumbles();
+
 private:
     /// @brief Held state and edges for one set of buttons (keys, mouse buttons, one gamepad's buttons).
     template <std::size_t N>
@@ -212,10 +316,16 @@ private:
     {
         GamepadId id = 0;                             ///< Its id.
         ButtonSet<c_gamepadButtonCount> buttons{};    ///< Button state.
+        ButtonSet<c_halfAxisCount> halfAxes{};        ///< Sticks and triggers as buttons, by InputControl::code.
         std::array<float, c_gamepadAxisCount> axes{}; ///< Axis values.
     };
 
     void apply(const InputEvent& event);
+    /// @brief Notes that a gamepad was used.
+    void useGamepad(GamepadId gamepad);
+    /// @brief Calls `use` with the button set a control is in and its index there, for each set that has it.
+    template <class Use>
+    void forEachSet(InputControl control, const Use& use) const;
     [[nodiscard]] Gamepad* findGamepad(GamepadId id);
     [[nodiscard]] const Gamepad* findGamepad(GamepadId id) const;
 
@@ -223,12 +333,20 @@ private:
     std::vector<InputEvent> m_queue;
     ButtonSet<c_keyCount> m_keys;
     ButtonSet<c_mouseButtonCount> m_mouseButtons;
+    ButtonSet<c_wheelDirectionCount> m_wheel; ///< Turns, pressed and released at once.
     Vec2 m_mousePosition;
     Vec2 m_mouseDelta;
     Vec2 m_wheelDelta;
+    Vec2 m_fixedMouseDelta;                          ///< Since the last fixed step.
+    Vec2 m_fixedWheelDelta;                          ///< Since the last fixed step.
     std::vector<MouseButtonEdge> m_mouseButtonEdges; ///< This frame's presses and releases, in order.
     std::string m_typedText;                         ///< This frame's typed text.
     std::vector<Gamepad> m_gamepads;
+    Gamepad m_unplugged; ///< The releases of gamepads unplugged with something held; nothing in it is ever down.
     std::vector<GamepadId> m_gamepadIds;
+    std::vector<RumbleRequest> m_rumbles; ///< Not carried out yet.
+    GamepadId m_lastGamepad = 0;          ///< Used last; 0 when none was, or it's gone.
+    bool m_usingGamepad = false;          ///< See usingGamepad().
+    bool m_mouseLockWanted = false;       ///< See mouseLockWanted().
 };
 } // namespace Meow2::Input

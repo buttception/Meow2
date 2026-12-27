@@ -12,6 +12,7 @@
 #include "Meow2/Core/Log/Logger.h"
 #include "Meow2/Core/Result.h"
 #include "Meow2/Packaging/GamePackager.h"
+#include "Meow2/Platform/Input/InputActions.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -39,6 +40,8 @@ struct OpenedGame
     /// @brief The C# API's assembly the scripts were compiled against (DotNetLibrary's `packedApi`); empty for a Lua
     ///        game.
     std::vector<std::byte> apiImage{};
+    /// @brief The game's named input actions, from its project file (GameSessionDeps::actions).
+    std::vector<Input::InputAction> actions{};
 };
 
 /// @brief Opens a game package and mounts it: its project folder at c_gameMount (read-only), its cooked folder at

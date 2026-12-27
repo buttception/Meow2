@@ -203,8 +203,9 @@ Key keyFromQtKey(int qtKey)
     }
 }
 
-/// @brief The engine button for a Qt mouse button, if it's one the engine names.
-std::optional<Input::MouseButton> buttonFromQt(Qt::MouseButton button)
+} // namespace
+
+std::optional<Input::MouseButton> mouseButtonFromQt(Qt::MouseButton button)
 {
     switch (button)
     {
@@ -222,7 +223,6 @@ std::optional<Input::MouseButton> buttonFromQt(Qt::MouseButton button)
             return std::nullopt;
     }
 }
-} // namespace
 
 Input::Key keyFromWindowsScanCode(std::uint32_t scanCode)
 {
@@ -280,17 +280,46 @@ void QtInputSource::holdCursor(bool hold)
 {
     if (!hold || m_active == nullptr)
     {
-        releaseCursor();
+        if (!m_locked) // a game's lock is lockCursor()'s to end
+        {
+            releaseCursor();
+        }
         return;
     }
     if (m_holdIn == m_active)
     {
         return;
     }
+    // Back to where the drag began: the frame or two of motion before the camera started turning moved the cursor.
+    const QPointF anchor = m_pressedIn == m_active ? m_pressedAt : m_lastMouse;
+    grabCursor(anchor);
+}
+
+void QtInputSource::lockCursor(QWidget* viewport)
+{
+    if (viewport == nullptr)
+    {
+        m_lockSuspended = false; // the next game starts afresh
+    }
+    if (viewport == nullptr || viewport != m_active || m_lockSuspended)
+    {
+        if (m_locked)
+        {
+            releaseCursor();
+        }
+        return;
+    }
+    if (!m_locked)
+    {
+        grabCursor(QPointF{viewport->rect().center()});
+        m_locked = true;
+    }
+}
+
+void QtInputSource::grabCursor(const QPointF& anchor)
+{
     releaseCursor();
     m_holdIn = m_active;
-    // Back to where the drag began: the frame or two of motion before the camera started turning moved the cursor.
-    const QPointF anchor = m_pressedIn == m_holdIn ? m_pressedAt : m_lastMouse;
     m_holdAt = m_holdIn->mapToGlobal(anchor.toPoint());
     m_lastMouse = anchor;
     m_haveMouse = true;
@@ -306,6 +335,7 @@ void QtInputSource::releaseCursor()
         QGuiApplication::restoreOverrideCursor();
         m_holdIn = nullptr;
     }
+    m_locked = false;
 }
 
 void QtInputSource::watch(QWidget* viewport)
@@ -358,6 +388,7 @@ bool QtInputSource::eventFilter(QObject* watched, QEvent* event)
         case QEvent::MouseButtonDblClick:
             viewport->setFocus(Qt::MouseFocusReason); // a click gives the viewport the keyboard too
             m_active = viewport;
+            m_lockSuspended = false; // back into the game
             break;
         default:
             break;
@@ -377,6 +408,11 @@ bool QtInputSource::eventFilter(QObject* watched, QEvent* event)
             const auto* key = static_cast<QKeyEvent*>(event);
             const bool down = event->type() == QEvent::KeyPress;
             const Input::Key engineKey = keyFromQt(key->nativeScanCode(), key->key());
+            if (down && engineKey == Input::Key::Escape && m_locked)
+            {
+                m_lockSuspended = true; // the game hears the key too, e.g. to open its menu
+                releaseCursor();
+            }
             // A held key repeats as release + press pairs, both marked auto-repeat. The release isn't real: passed on,
             // it let go of the key a moment after the repeat began, and the fly camera stopped (owner report, #229).
             if (engineKey != Input::Key::Unknown && !(key->isAutoRepeat() && !down))
@@ -412,7 +448,7 @@ bool QtInputSource::eventFilter(QObject* watched, QEvent* event)
                                                    .y = static_cast<float>(position.y()),
                                                    .dx = static_cast<float>(delta.x()),
                                                    .dy = static_cast<float>(delta.y())});
-            if (const std::optional<Input::MouseButton> button = buttonFromQt(mouse->button()))
+            if (const std::optional<Input::MouseButton> button = mouseButtonFromQt(mouse->button()))
             {
                 // Without the double-click the second of two quick clicks lost its press, then its release (the
                 // button wasn't down), so rapid clicking on game UI buttons dropped every other click.

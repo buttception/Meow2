@@ -8,9 +8,12 @@
 #include <Meow2/Ai/BehaviorRunner.h>
 #include <Meow2/Animation/AnimationComponents.h>
 #include <Meow2/Assets/AssetManager.h>
+#include <Meow2/Core/Config/Config.h>
+#include <Meow2/Core/Events/EventBus.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/LogSystem.h>
+#include <Meow2/Game/GameInput.h>
 #include <Meow2/Game/GameSession.h>
 #include <Meow2/Game/GameWorld.h>
 #include <Meow2/Navigation/NavigationComponents.h>
@@ -20,6 +23,8 @@
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics2D/PhysicsLibrary2D.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
+#include <Meow2/Platform/Input/InputActions.h>
+#include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/PrefabLink.h>
 #include <Meow2/Scene/Scene.h>
@@ -38,6 +43,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <memory_resource>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -784,3 +790,61 @@ TEST_F(GameBehaviorTest, ReloadsBehaviorTrees)
         << m_session->scriptErrors().back();
 }
 } // namespace
+
+// #345 T10: a script changes an action's controls; the player's settings keep them for the next run, and what the game
+//           asked of the mouse and gamepads ends with it.
+TEST_F(GameSessionTest, ScriptsRebindActions)
+{
+    if (!Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::Lua))
+    {
+        GTEST_SKIP() << "built without Lua";
+    }
+    using Meow2::Input::InputAction;
+    using Meow2::Input::InputActions;
+    write(m_root / "Assets/Scripts/Counter.lua", R"(return { onStart = function(self)
+    input.lockMouse(true)
+    input.setControls("Fire", { "F", "PadSouth" })
+    input.setControls("Jump", {})
+end }
+)");
+    Meow2::Game::GameWorld world{
+        {.ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = m_assets, .log = m_log, .uiFont = {}}};
+    const entt::entity entity = world.scene().create("Player");
+    world.hierarchy().add(entity);
+    world.scene().registry().emplace<Meow2::Scripting::Script>(entity,
+                                                               Meow2::Scripting::Script{.scripts = {m_scriptId}});
+    Meow2::Events::EventBus events{*std::pmr::new_delete_resource()};
+    Meow2::Input::InputSystem input{events};
+    const std::vector<InputAction> project{{.name = "Fire", .controls = {*Meow2::Input::parseControl("MouseLeft")}},
+                                           {.name = "Jump", .controls = {*Meow2::Input::parseControl("Space")}},
+                                           {.name = "Aim", .controls = {*Meow2::Input::parseControl("MouseRight")}}};
+    InputActions actions{project};
+    {
+        const auto session = Meow2::Game::GameSession::start(
+            {.world = world, .jobs = m_jobs, .log = m_log, .input = &input, .actions = &actions});
+        ASSERT_TRUE(session) << session.error().message;
+        EXPECT_TRUE((*session)->warnings().empty());
+        EXPECT_TRUE(input.mouseLockWanted());
+        std::vector<Meow2::GameUi::UiPointerEdge> edges;
+        EXPECT_FALSE(Meow2::Game::uiPointerInput(input, 1.0F, 100, 100, edges).inside) << "it aims, it doesn't point";
+    }
+    EXPECT_FALSE(input.mouseLockWanted());
+
+    Meow2::Config::Config config = Meow2::Config::Config::empty(m_root / "settings.toml", m_log);
+    Meow2::Game::savePlayerControls(actions, config);
+    EXPECT_EQ(config.getString("controls.Fire", ""), "F, PadSouth");
+    EXPECT_FALSE(config.contains("controls.Aim")) << "only what the player changed";
+    InputActions next{project};
+    Meow2::Game::loadPlayerControls(config, next, m_log);
+    EXPECT_EQ(next.find("Fire")->controls, actions.find("Fire")->controls);
+    EXPECT_TRUE(next.find("Jump")->controls.empty());
+    EXPECT_FALSE(next.isChanged("Aim"));
+
+    next.resetControls();
+    Meow2::Game::savePlayerControls(next, config);
+    config.setString("controls.Aim", "Nope"); // edited by hand: skipped, not fatal
+    InputActions last{project};
+    Meow2::Game::loadPlayerControls(config, last, m_log);
+    EXPECT_FALSE(last.isChanged("Fire"));
+    EXPECT_FALSE(last.isChanged("Aim"));
+}

@@ -6,14 +6,16 @@
   - `#include <Meow2/Platform/Input/InputSystem.h>`: `InputSystem`
   - `#include <Meow2/Platform/Input/InputTypes.h>`: `Key`, `MouseButton`, `GamepadButton`, `GamepadAxis`, `GamepadId`
   - `#include <Meow2/Platform/Input/InputEvents.h>`: what sources submit, and the bus events
+  - `#include <Meow2/Platform/Input/InputControls.h>`: one key, button, trigger or stick direction by name
+  - `#include <Meow2/Platform/Input/InputActions.h>`: named actions with their controls, and rebinding
   - `#include <Meow2/Platform/Input/SdlInputSource.h>`, `SdlGamepadSource.h`: the SDL sources
 - Namespace: `Meow2::Input`.
-- Status: ✅ M2 (#89, SDL sources #91). Player and Renderer get keyboard, mouse and gamepads from SDL. The editor's viewports get keyboard and mouse from Qt (`QtInputSource`, #214).
+- Status: ✅ M2 (#89, SDL sources #91). Player and Renderer get keyboard, mouse and gamepads from SDL. The editor's viewports get keyboard and mouse from Qt (`QtInputSource`, #214), and gamepads from SDL. Named actions, the mouse lock and rumble: M17 (#345).
 
 ```
 Player / Renderer:   SDL events ───► SdlInputSource   ─┐
 Editor viewport:     Qt events  ───► QtInputSource    ─┼─► InputSystem::submit(InputEvent)
-Player / Renderer:   SDL gamepads ─► SdlGamepadSource ─┘            │
+All three:           SDL gamepads ─► SdlGamepadSource ─┘            │
                                                                     ├─► polling: isDown, wasPressed, mouseDelta, axis, …
                                                                     └─► bus events: KeyPressed, MouseMoved, GamepadConnected, …
 ```
@@ -48,6 +50,50 @@ for (const GamepadId pad : input.connectedGamepads())
 | `connectedGamepads()`, `axis(pad, axis)` | sticks -1..1, triggers 0..1, no dead zone |
 
 **Keys are physical positions.** `Key` values are USB HID usage IDs (the numbers SDL's scancodes use): `Key::W` is the key where W is on a US keyboard, which is Z on a French one, so WASD movement works on every layout. Typed **text** comes separately, as `TextEntered`, after the layout and IME.
+
+## Controls and actions
+
+An **input control** (`InputControl`) is one thing a player can press or push, with a name people can read:
+
+| Kind | Names |
+|---|---|
+| Keys | `W`, `Space`, `LeftShift`, `Up`, … (the `Key` values) |
+| Mouse | `MouseLeft`, `MouseRight`, `MouseMiddle`, `WheelUp`, `WheelDown`, … |
+| Gamepad buttons | `PadSouth` (A on Xbox, Cross on PlayStation), `PadStart`, … |
+| Triggers and sticks | `PadRightTrigger`, `PadLeftStickUp`, … one per direction |
+
+`controlName()` and `controlFromName()` convert (any case); `input.controls` lists them all in the editor. Every control answers the same questions: `isDown`, `wasPressed`, `wasReleased` and `value` (0 to 1). A trigger or stick direction counts as down from half way. A gamepad control reads whichever connected gamepad is pushed furthest.
+
+An **input action** (`InputAction`) is what the player means, "Fire", with the controls that do it and a dead zone:
+
+- Any of its controls does it. Holding one and pressing another isn't a second press, and it's released when the last is let go.
+- The **dead zone** (0.2 by default) is how far a stick or trigger moves before it counts, because sticks don't rest at exactly 0. Past it the value starts from 0 again, so slow movements stay possible.
+- A name is letters, digits and `_`, and not a control's name: scripts ask for both with the same functions.
+
+**The project's actions** are edited in the editor's Input window (Windows → Input) and kept in the project file, which ships inside the game's package:
+
+```toml
+[[actions]]
+name = "Fire"
+controls = ["MouseLeft", "PadRightTrigger"]
+```
+
+**Rebinding:** `InputActions` keeps the player's controls apart from the game's own, so `resetControls()` can go back and an update of the game that adds actions loses nothing. Scripts do it with `input.setControls`; `input.pressedControl()` names what was just pressed, for a "press a key" screen. Meow2Player keeps the player's choices in its settings (`controls.Fire = "F, PadSouth"`); in the editor they last until Stop. A choice this version doesn't know is skipped with a warning.
+
+## Aiming with the mouse
+
+`input.lockMouse(true)` in a script (`InputSystem::setMouseLockWanted()`) hides the mouse and holds it in the game, so it can move endlessly; `input.mouseDelta()` says how far it moved. The `InputSystem` only records the wish, because it knows no window:
+
+- **Meow2Player** applies it to its window (`Window::setMouseLocked()`, SDL's relative mouse mode).
+- **The editor** holds the cursor in the middle of the game view, only while that has focus. **Escape gives it back** (the game hears the key too), and a click on the game view takes it again.
+- Game UI doesn't react to a locked mouse. Unlock it to show a menu.
+- It ends when the game does, whatever the script left.
+
+In `onFixedUpdate`, `mouseDelta()` and `wheel()` give what moved since the last fixed step, so no movement is lost or counted twice.
+
+## Rumble
+
+`input.rumble(low, high, seconds)` shakes the gamepad used last: `low` is the heavy motor (impacts, engines), `high` the light one (clicks, gunfire). Nothing happens when the player last used the keyboard or mouse. A new rumble replaces the last, one lasts at most 10 seconds, and it stops with the game.
 
 ## Why there are two kinds of edges
 
@@ -112,6 +158,7 @@ Meow2::Time::GameLoop loop{clock, events, loopDesc,
 
 - **Gamepads are optional.** `SdlGamepadSource::create()` starts SDL's gamepad subsystem and returns an error if it can't; Player and Renderer then log a warning and run without gamepads. Pads already plugged in when it starts are reported like new ones.
 - **Destroy the sources before the Platform** (it asserts that no source is still registered). Declaring them after it in `main` does that.
+- **In the editor**, which has no `Platform`, `SdlGamepadSource::createStandalone()` starts only SDL's gamepad part and `update()` reads it each frame. The headless editor has no gamepads.
 - **Tests** push SDL events by hand (`SDL_PushEvent`) and attach an **SDL virtual gamepad** (`SDL_AttachVirtualJoystick`), so the gamepad path is tested without hardware, on CI too. A real pad plugged into the test machine shows up as well; the test looks for its virtual pad by id.
 
 ## The Qt source
@@ -133,11 +180,11 @@ The editor feeds the same `InputSystem` from Qt: `QtInputSource` (editor code, `
 
 ## Not yet
 
-- Gamepads in the editor (it has no Platform yet).
-- Switching text input on (`SDL_StartTextInput`), mouse capture (relative mode), rumble, an action layer ("Jump" = Space or A) with bindings in the config.
+- Telling gamepads apart, for several players on one screen: scripts read all of them as one.
+- The mouse's position in scripts; game UI gets clicks as events ([GameUi](GameUi.md)).
 
 See also: techstack.md §9, [GameLoop](GameLoop.md), [Events](Events.md), [Window](Window.md).
 
 ## Implementation summary
 
-- `SdlInputSource` (keyboard, mouse, text) and `SdlGamepadSource` (`create()` → `Result`, opens pads on `GAMEPAD_ADDED`, `GamepadId` = SDL joystick id) in `src/Platform/Input/Sdl/`; `Platform::pumpEvents()` passes non-window SDL events to registered handlers. Player and Renderer only. Tested with pushed SDL events and an SDL virtual gamepad.
+- `SdlInputSource` (keyboard, mouse, text) and `SdlGamepadSource` (`create()` → `Result`, opens pads on `GAMEPAD_ADDED`, `GamepadId` = SDL joystick id) in `src/Platform/Input/Sdl/`; `Platform::pumpEvents()` passes non-window SDL events to registered handlers. Tested with pushed SDL events and an SDL virtual gamepad.

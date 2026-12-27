@@ -14,6 +14,7 @@
 #include <Meow2/Game/GameSession.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics2D/PhysicsLibrary2D.h>
+#include <Meow2/Platform/Input/InputActions.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scripting/ScriptScene.h>
 
@@ -48,6 +49,8 @@ struct PlayModeDeps
     /// @brief The open project's script language, asked at each Play (scripts in another are reported and skipped);
     ///        empty, or returning nothing: every language runs.
     std::function<std::optional<Scripting::ScriptLanguage>()> projectLanguage{};
+    /// @brief The open project's input actions, asked at each Play; empty: the game has none.
+    std::function<std::vector<Input::InputAction>()> inputActions{};
     NavigationCommands* navigation = nullptr; ///< Shows the playing game's navigation; null: nothing does.
 };
 
@@ -139,6 +142,7 @@ private:
 
     PlayModeDeps m_deps;
     std::string m_snapshot;                       ///< The scene as it was at Play.
+    Input::InputActions m_actions;                ///< The playing game's; controls its scripts change last until Stop.
     std::unique_ptr<Game::GameSession> m_session; ///< The physics, sound and scripts while playing.
     std::vector<std::string> m_warnings;          ///< From the last start, kept for play.state after Stop.
     double m_seconds = 0.0;                       ///< How long the last Play ran (kept after Stop).
