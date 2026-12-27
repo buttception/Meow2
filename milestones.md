@@ -437,7 +437,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 
 - **Gameplay basics**, which most games need:
   - ✅ **PR 1 Prefabs** — #343 / PR #344: an entity with its children saved as an asset, with overrides per copy and prefabs inside prefabs; a prefab editor (owner request); spawned from scripts (no pools: measured, not needed)
-  - ✅ **PR 2 Input for scripts** — #345 / PR #PRNUM: mouse movement and lock, gamepads and rumble, and named actions ("Fire" = left button or right trigger) edited in the editor and rebound by players
+  - ✅ **PR 2 Input for scripts** — #345 / PR #346: mouse movement and lock, gamepads and rumble, and named actions ("Fire" = left button or right trigger) edited in the editor and rebound by players
   - Changing scenes from scripts, with values kept between them, and a loading screen
   - Save data: a script API that writes named saves to the player's folder, versioned and written whole
   - Rotation helpers, torque and spin for scripts; shape sweeps, layer filters and world-to-screen positions
@@ -543,5 +543,5 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-26 — M14: colour grading and camera effects (#339 / PR #340).
 - 2026-12-26 — M14 and M15 done (0.16.0, #341 / PR #342); M17 Gameplay foundations is next.
 - 2026-12-26 — M17 started: prefabs, with an editor of their own (owner request) and spawning from scripts (#343 / PR #344).
-- 2026-12-27 — M17 PR 2: input for scripts (#345 / PR #PRNUM).
+- 2026-12-27 — M17 PR 2: input for scripts (#345 / PR #346).
 - 2026-12-27 — M18 More graphics added (owner request): the rest of volumetric lights, subsurface scattering and volumetric clouds, after work on the game has begun.
