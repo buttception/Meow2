@@ -442,6 +442,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
   - Save data: a script API that writes named saves to the player's folder, versioned and written whole
   - Rotation helpers, torque and spin for scripts; shape sweeps, layer filters and world-to-screen positions
 - **Combat effects**: GPU particles, ribbons and trails, beams; camera shake, slow motion; a starfield or image as the 3D background; glowing edges and a grid material
+- **Nebulas and lightning** (owner request 2026-12-27, after combat effects): clouds with depth that ships fly through, ray marched at a lower resolution and averaged over frames within a measured time budget, lit from inside by lights, engines and explosions (needs 3D textures in the RHI); lightning bolts on the beam effects, with a flash that lights the cloud around them. Being struck (damage, a flickering HUD, camera shake, rumble) and hiding from missiles inside are the game's scripts; until then, coloured fog stands in
 - **UI in the world**: canvases placed in 3D, curved panels and arcs, brackets that follow entities
 - **Large battles**: steering and avoidance in open 3D space (navigation meshes cover only surfaces), swarms simulated on the GPU, and swapping them for full entities near the player
 - Later: timed sequences (cutscenes, scripted events), localisation, streaming large levels, a script debugger
@@ -452,7 +453,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 
 - **Volumetric lights**: done for the most part in M14 (#337 / PR #338: beams of the sun and the lamps in fog, cut by shadows). Left: beams from chosen lights without fogging the whole scene, and fog confined to a volume (a smoky room, a nebula)
 - **Subsurface scattering**: light that enters skin, wax, marble or leaves and comes out nearby, so they look soft instead of like painted plastic; a material setting, blurred on screen for skin, and light through thin parts (ears, leaves)
-- **Volumetric clouds**: a sky of clouds with depth that the sun lights, that move, can be flown through and cast shadows on the ground; the same ray marching could draw nebulae for a space game
+- **Volumetric clouds** in a planet's sky: lit by the sun, moving, flown through, with shadows on the ground; on the ray marching made for M17's nebulas
 
 ---
 
@@ -545,3 +546,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-26 — M17 started: prefabs, with an editor of their own (owner request) and spawning from scripts (#343 / PR #344).
 - 2026-12-27 — M17 PR 2: input for scripts (#345 / PR #346).
 - 2026-12-27 — M18 More graphics added (owner request): the rest of volumetric lights, subsurface scattering and volumetric clouds, after work on the game has begun.
+- 2026-12-27 — M17 gains nebulas to fly through and lightning, after combat effects (owner request); sky clouds stay in M18.
