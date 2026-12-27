@@ -812,7 +812,7 @@ void BehaviorTreeDock::showCharacter()
         for (const QJsonValue& one : characters)
         {
             const QString name = one[u"name"].toString();
-            m_characterBox->addItem(name.isEmpty() ? one[u"id"].toString() : name, one[u"id"].toString());
+            m_characterBox->addItem(name.isEmpty() ? u"(unnamed)"_s : name, one[u"id"].toString());
         }
         if (characters.isEmpty())
         {

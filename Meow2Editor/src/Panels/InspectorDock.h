@@ -22,6 +22,8 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
+#include <utility>
 #include <vector>
 
 class QFormLayout;
@@ -119,6 +121,19 @@ private:
     /// @brief Shows which fields and components of a copy differ from its prefab: bold names, with Revert in their
     ///        right-click menu.
     void showPrefabDifferences();
+    /// @brief Names to pick from, each with the ID behind it as text. Names are unique.
+    using Choices = std::vector<std::pair<QString, QString>>;
+    /// @brief The scene's entities by name. Ones that share a name have their parent's before it, or a number.
+    /// @return Sorted by name.
+    [[nodiscard]] Choices entityChoices() const;
+    /// @brief The assets of a kind.
+    /// @param kind As FieldDesc::assetKind names it; "" and "mesh": the meshes the scene has loaded.
+    /// @return Files by their path in the project; meshes and animations by their model's name and their own.
+    [[nodiscard]] Choices assetChoices(QStringView kind) const;
+    /// @brief What a script property holding an ID could hold instead: assets of the same kind, or entities.
+    /// @param id The ID, as text.
+    /// @return Every asset when the ID's own is gone.
+    [[nodiscard]] Choices choicesLike(const QString& id) const;
     /// @brief What a field's editor shows besides its value: the names a drop-down offers, a script's properties.
     /// @param component   The component's name.
     /// @param description The field, as `component.list` describes it.

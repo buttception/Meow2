@@ -11,10 +11,12 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 ### Added
 - Prefabs: save an entity with everything under it as an asset (`.m2prefab`), place copies that may differ from it, and change the prefab once to have the others follow. Right-click an entity → Create prefab, and drag a prefab into the Hierarchy to place it; the Inspector shows what a copy changed, with Apply and Revert. Prefabs can hold other prefabs. Agents use `prefab.*`. (#344)
 - A prefab editor: double-click a prefab to open it on its own, edit it like a small scene, and go back to the scene, where its copies have followed. (#344)
+- The Inspector names what a field refers to instead of showing an ID: a script's `prefab` is picked by name, entities that share a name are told apart by their parent or a number, and what's gone reads "(missing …)". (#344)
 - Scripts spawn prefabs while the game runs: `scene.spawn(prefab, options)` in Lua, `Scene.Spawn` in C#, with their physics, sounds and scripts, and `scene.preload` to load one ahead of time. (#344)
 
 ### Fixed
 - Entities a script destroys no longer leave an invisible collider behind, and what rested on them falls even if it was asleep. (#344)
+- An asset file deleted and made again under the same name while the editor is open no longer gets one ID in its file and another in the scenes saved with it. (#344)
 
 ## [0.16.0] — 2026-12-26
 

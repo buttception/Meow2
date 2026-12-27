@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <QAction>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -136,7 +137,10 @@ TEST_F(PrefabCommandsTest, CreateAgainAfterTheFileWasDeleted)
     std::filesystem::remove(m_project / "Assets" / "Prefabs" / "Crate.m2prefab.meta");
 
     // Another crate under the same name: its copies follow the new file, not the one the editor had read.
-    makeCrate();
+    const QString prefab = info(makeCrate()).value(u"prefab").toString();
+    QFile meta{QString::fromStdString((m_project / "Assets" / "Prefabs" / "Crate.m2prefab.meta").generic_string())};
+    ASSERT_TRUE(meta.open(QIODevice::ReadOnly));
+    EXPECT_TRUE(meta.readAll().contains(prefab.toUtf8())) << "saved scenes find it in the next session too";
     const QString copy = place();
     setLight(child(copy, u"Lid"_s), 42.0);
     const Meow2::Result<std::string> scene = m_world.snapshot();

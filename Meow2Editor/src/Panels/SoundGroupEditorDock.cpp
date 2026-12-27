@@ -166,7 +166,8 @@ void SoundGroupEditorDock::load()
     {
         const QJsonObject entry = sound.toObject();
         const QString path = entry.value(u"path").toString();
-        m_list->addItem(path.isEmpty() ? entry.value(u"id").toString() : path); // an ID when its file has gone
+        m_list->addItem(path.isEmpty() ? u"(missing sound)"_s : path);
+        m_list->item(m_list->count() - 1)->setToolTip(u"ID: "_s + entry.value(u"id").toString());
     }
     m_pick->setCurrentText(group.value(u"pick").toString());
     m_volumeVariation->setValue(group.value(u"volumeVariation").toDouble());

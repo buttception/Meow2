@@ -253,7 +253,7 @@ Result<CommandOutcome> PrefabCommands::create(const QJsonObject& parameters)
     {
         return Unexpected<Error>{prefab.error()};
     }
-    // A file deleted outside the editor and made again keeps its ID, so the library may still hold the old prefab.
+    // Read from its new file from here on; prefabs that held a deleted one of this name are looked at again too.
     m_deps.world.prefabs().clear();
     const EntityId root = scene.idOf(*entity);
     for (std::size_t i = 0; i < live.size(); ++i)

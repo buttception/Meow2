@@ -69,7 +69,8 @@ local Turret = { range = 12.5, shots = 3, team = "red", armed = true, aim = { 0,
 
 - **In the Inspector**, the Script component shows each listed script's properties with their defaults. Editing one
   stores a `name=value` entry in the component's `properties` list (shown bold, with ↺ to go back to the default);
-  flags are check boxes. Edits are commands, so they undo, and work over MCP (`component.setField Script properties`).
+  flags are check boxes. A text that holds an asset's ID, such as the `prefab` a script spawns, shows the asset's name
+  in a drop-down; an empty text has a **…** button to pick an asset. Edits are commands, so they undo, and work over MCP (`component.setField Script properties`).
 - **In the scene file** the overrides are text, so they merge like everything else:
   `properties = ["range=20", "team=blue"]`. A value reads as its default's kind: `true`/`false`, a whole number (a
   whole-number default takes `5.5` too), a number, the text as it is, or numbers separated by spaces or commas.

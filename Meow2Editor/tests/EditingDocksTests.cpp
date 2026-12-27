@@ -17,6 +17,7 @@
 #include <Meow2/Scripting/ScriptComponents.h>
 #include <Meow2/Scripting/ScriptScene.h>
 
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -34,6 +35,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QToolButton>
@@ -769,6 +771,131 @@ TEST_F(InspectorDockTest, ScriptProperties)
     EXPECT_EQ(properties(), std::vector<std::string>{"running=true"});
     EXPECT_TRUE(m_history.undo());
     EXPECT_EQ(properties(), (std::vector<std::string>{"speed=5.5", "running=true"})) << "edits are undoable";
+}
+
+// #343: a script's property that holds an ID shows the asset's name, an empty one offers assets by name, and what's
+// gone
+//       says so instead of showing its ID.
+TEST_F(InspectorDockTest, ScriptPropertiesNameAssets)
+{
+    if (!Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::Lua))
+    {
+        GTEST_SKIP() << "built without Lua (MEOW2_SCRIPTING_LUA)";
+    }
+    Meow2::Editor::AssetCommands assets{{.commands = m_commands,
+                                         .document = *m_document,
+                                         .assets = m_assets,
+                                         .world = m_world,
+                                         .jobs = m_jobs,
+                                         .log = m_log}};
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
+    const auto text = [this](const QString& command, const QJsonObject& parameters, const QString& key)
+    {
+        const Meow2::Result<QJsonValue> ran = m_commands.execute(command, parameters);
+        EXPECT_TRUE(ran) << command.toStdString() << ": " << (ran ? std::string{} : ran.error().message);
+        return ran ? ran->toObject().value(key).toString() : QString{};
+    };
+    const QString script = text(u"script.create"_s, {{u"path"_s, u"Assets/Launcher.lua"_s}}, u"id"_s);
+    {
+        std::ofstream file(m_project / "Assets" / "Launcher.lua", std::ios::binary | std::ios::trunc);
+        file << "return { prefab = '' }";
+    }
+    std::filesystem::create_directories(m_project / "Assets" / "Prefabs");
+    std::array<QString, 2> prefabs;
+    for (std::size_t i = 0; i < prefabs.size(); ++i)
+    {
+        const QString name = i == 0 ? u"Missile"_s : u"Rocket"_s;
+        std::ofstream(m_project / "Assets" / "Prefabs" / (name.toStdString() + ".m2prefab")) << "x";
+        const auto path = m_document->virtualPath(u"Assets/Prefabs/"_s + name + u".m2prefab"_s, {".m2prefab"});
+        ASSERT_TRUE(path) << path.error().message;
+        const auto id = m_assets.importSource(*path);
+        ASSERT_TRUE(id) << id.error().message;
+        prefabs[i] = QString::fromStdString(id->uuid().toString());
+    }
+    const QString id = create(m_commands, u"Turret"_s);
+    ASSERT_TRUE(m_commands.execute(u"component.add", {{u"id"_s, id}, {u"component"_s, u"Script"_s}}));
+    const auto setField = [&](const QString& field, const QString& value)
+    {
+        return m_commands
+            .execute(
+                u"component.setField",
+                {{u"id"_s, id}, {u"component"_s, u"Script"_s}, {u"field"_s, field}, {u"value"_s, QJsonArray{value}}})
+            .has_value();
+    };
+    ASSERT_TRUE(setField(u"scripts"_s, script));
+    ASSERT_TRUE(m_commands.execute(u"selection.set", {{u"ids"_s, QJsonArray{id}}}));
+    window.tick();
+    auto& dock = window.inspectorDock();
+    const auto properties = [&]
+    {
+        const entt::entity turret = *m_world.scene().find(Meow2::EntityId{*Meow2::Uuid::parse(id.toStdString())});
+        return m_world.scene().registry().get<Meow2::Scripting::Script>(turret).properties;
+    };
+
+    // Empty: text, with a menu of the project's assets.
+    ASSERT_NE(dock.findChild<QLineEdit*>(u"Script.properties.prefab"_s), nullptr);
+    auto* pick = dock.findChild<QToolButton*>(u"Script.properties.prefab.Pick"_s);
+    ASSERT_NE(pick, nullptr);
+    emit pick->menu()->aboutToShow();
+    QAction* missile = nullptr;
+    for (QAction* group : pick->menu()->actions())
+    {
+        for (QAction* asset : group->menu() != nullptr ? group->menu()->actions() : QList<QAction*>{})
+        {
+            missile = asset->text().endsWith(u"Missile.m2prefab"_s) ? asset : missile;
+        }
+    }
+    ASSERT_NE(missile, nullptr);
+    missile->trigger();
+    EXPECT_EQ(properties(), std::vector<std::string>{"prefab=" + prefabs[0].toStdString()}) << "the file keeps the ID";
+
+    // Set: a drop-down of prefabs by name.
+    window.tick();
+    auto* box = dock.findChild<QComboBox*>(u"Script.properties.prefab"_s);
+    ASSERT_NE(box, nullptr);
+    EXPECT_TRUE(box->currentText().endsWith(u"Missile.m2prefab"_s)) << box->currentText().toStdString();
+    const int rocket = box->findData(prefabs[1]);
+    ASSERT_GE(rocket, 0);
+    EXPECT_EQ(box->count(), 3) << "(none) and the two prefabs, not the script";
+    box->setCurrentIndex(rocket);
+    emit box->activated(rocket);
+    EXPECT_EQ(properties(), std::vector<std::string>{"prefab=" + prefabs[1].toStdString()});
+
+    // Gone: no ID on screen, only in the tooltip.
+    const QString gone = QString::fromStdString(m_ids.next<Meow2::IdKind::Asset>().uuid().toString());
+    ASSERT_TRUE(setField(u"properties"_s, u"prefab="_s + gone));
+    window.tick();
+    box = dock.findChild<QComboBox*>(u"Script.properties.prefab"_s);
+    ASSERT_NE(box, nullptr);
+    EXPECT_EQ(box->currentText(), u"(missing asset)"_s);
+    EXPECT_TRUE(box->toolTip().contains(gone));
+}
+
+// #343: entities that share a name are told apart by their parent, or by a number: never by a piece of an ID.
+TEST_F(InspectorDockTest, RepeatedNamesStayReadable)
+{
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    const QString left = create(m_commands, u"Left"_s);
+    const QString right = create(m_commands, u"Right"_s);
+    for (const QString& parent : {left, right})
+    {
+        const QString muzzle = create(m_commands, u"Muzzle"_s);
+        ASSERT_TRUE(m_commands.execute(u"entity.setParent", {{u"id"_s, muzzle}, {u"parent"_s, parent}}));
+    }
+    create(m_commands, u"Crate"_s);
+    create(m_commands, u"Crate"_s);
+    const QString child = create(m_commands, u"Child"_s);
+    ASSERT_TRUE(m_commands.execute(u"entity.setParent", {{u"id"_s, child}, {u"parent"_s, left}}));
+    ASSERT_TRUE(m_commands.execute(u"selection.set", {{u"ids"_s, QJsonArray{child}}}));
+    window.tick();
+    auto* box = window.inspectorDock().findChild<QComboBox*>(u"Parent.entity"_s);
+    ASSERT_NE(box, nullptr);
+    EXPECT_EQ(box->currentText(), u"Left"_s);
+    for (const QString& name : {u"Left / Muzzle"_s, u"Right / Muzzle"_s, u"Crate (1)"_s, u"Crate (2)"_s})
+    {
+        EXPECT_GE(box->findText(name), 0) << name.toStdString();
+    }
 }
 
 // #282 T16: an asset field lists the project's assets of its kind by path: an AudioSource's sound offers the sounds,

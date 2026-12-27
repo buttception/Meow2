@@ -11,18 +11,23 @@
 #include <Meow2/Ai/BehaviorTree.h>
 #include <Meow2/Assets/Font/Font.h>
 #include <Meow2/Assets/Material/MaterialFile.h>
+#include <Meow2/Assets/PrefabLibrary.h>
 #include <Meow2/Assets/Sound/SoundGroup.h>
 #include <Meow2/Assets/Sound/SoundSettings.h>
+#include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
 #include <Meow2/Navigation/NavMesh.h>
+#include <Meow2/Scene/TransformHierarchy.h>
 #include <Meow2/Scripting/ScriptComponents.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -43,6 +48,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMenu>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
@@ -94,7 +100,82 @@ QString assetKindOf(const std::string& path)
     {
         return u"font"_s;
     }
+    if (extension == Assets::c_prefabExtension)
+    {
+        return u"prefab"_s;
+    }
     return {};
+}
+
+/// @brief One group of the assets a script's property can hold, for the menu that picks one.
+struct AssetGroup
+{
+    QStringView kind;  ///< As assetKindOf() names it, or "mesh" or "animation".
+    QStringView title; ///< The menu's.
+};
+
+constexpr std::array c_assetGroups{AssetGroup{u"prefab", u"Prefabs"},
+                                   AssetGroup{u"sound", u"Sounds"},
+                                   AssetGroup{u"material", u"Materials"},
+                                   AssetGroup{u"texture", u"Textures"},
+                                   AssetGroup{u"mesh", u"Meshes"},
+                                   AssetGroup{u"animation", u"Animations"},
+                                   AssetGroup{u"behaviorTree", u"Behaviours"},
+                                   AssetGroup{u"navigation", u"Nav meshes"},
+                                   AssetGroup{u"font", u"Fonts"}};
+
+/// @brief The ID a script property's text holds.
+/// @param text The text.
+/// @return The ID, or `std::nullopt` for any other text.
+std::optional<Uuid> idIn(const QString& text)
+{
+    const Result<Uuid> id = Uuid::parse(text.trimmed().toStdString());
+    return id && id->isValid() ? std::optional{*id} : std::nullopt;
+}
+
+/// @brief Tells choices with the same name apart by a number, in the order they come: "Crate (1)", "Crate (2)".
+/// @param choices The choices; names used once stay as they are.
+void numberRepeats(std::vector<std::pair<QString, QString>>& choices)
+{
+    std::map<QString, int> total;
+    for (const auto& choice : choices)
+    {
+        ++total[choice.first];
+    }
+    std::map<QString, int> seen;
+    for (auto& choice : choices)
+    {
+        const QString name = choice.first;
+        if (total[name] > 1)
+        {
+            choice.first = u"%1 (%2)"_s.arg(name).arg(++seen[name]);
+        }
+    }
+}
+
+/// @brief Fills a drop-down with names, the ID behind each as its data, and selects the current one.
+/// @param box     The drop-down.
+/// @param none    The first row's text: nothing picked.
+/// @param choices Names and IDs.
+/// @param current The ID now; "" for none.
+/// @param what    What it names ("mesh"), for one that's gone: "(missing mesh)", with its ID in the tooltip.
+void fillChoices(QComboBox& box, const QString& none, const std::vector<std::pair<QString, QString>>& choices,
+                 const QString& current, const QString& what)
+{
+    box.addItem(none, QString{});
+    for (const auto& [name, id] : choices)
+    {
+        box.addItem(name, id);
+    }
+    int index = box.findData(current);
+    if (index < 0)
+    {
+        // Kept as a row of its own, so looking at it or picking another field doesn't lose the ID.
+        box.addItem(u"(missing %1)"_s.arg(what), current);
+        index = box.count() - 1;
+    }
+    box.setCurrentIndex(index);
+    box.setToolTip(current.isEmpty() ? u"None"_s : u"%1\nID: %2"_s.arg(box.currentText(), current));
 }
 
 /// @brief What an entity has besides its field values: its name, components, unknown ones, and the anchors (their
@@ -377,35 +458,103 @@ void InspectorDock::showPrefabDifferences()
     }
 }
 
+InspectorDock::Choices InspectorDock::entityChoices() const
+{
+    const auto& registry = m_world.scene().registry();
+    const auto nameOf = [&registry](entt::entity entity)
+    {
+        const auto* named = registry.try_get<Scene::NameComponent>(entity);
+        return named != nullptr && !named->name.empty() ? QString::fromStdString(named->name) : u"(unnamed)"_s;
+    };
+    std::map<QString, int> total;
+    const auto& entities = *registry.storage<Scene::IdComponent>();
+    for (const auto [entity, idComponent] : entities.each())
+    {
+        ++total[nameOf(entity)];
+    }
+    Choices choices;
+    for (const auto [entity, idComponent] : entities.each())
+    {
+        QString name = nameOf(entity);
+        const auto* parent = total[name] > 1 ? registry.try_get<Scene::Parent>(entity) : nullptr;
+        if (parent != nullptr && registry.valid(parent->entity))
+        {
+            name = nameOf(parent->entity) + u" / "_s + name; // the parent says which one, where it can
+        }
+        choices.emplace_back(name, QString::fromStdString(idComponent.id.uuid().toString()));
+    }
+    std::ranges::sort(choices); // the same name: by ID, which is by age, so numbers follow the order they were made
+    numberRepeats(choices);
+    return choices;
+}
+
+InspectorDock::Choices InspectorDock::assetChoices(QStringView kind) const
+{
+    Choices choices;
+    if (kind.isEmpty() || kind == u"mesh" || kind == u"animation")
+    {
+        for (const auto& [id, name] : kind == u"animation" ? m_world.animationNames() : m_world.meshNames())
+        {
+            choices.emplace_back(QString::fromStdString(name), QString::fromStdString(id.uuid().toString()));
+        }
+    }
+    else
+    {
+        // The project's files of that kind, named by their path.
+        for (const Assets::AssetRecord& record : m_world.assets().records())
+        {
+            if (assetKindOf(record.sourcePath) == kind)
+            {
+                const std::string& path = record.sourcePath;
+                choices.emplace_back(QString::fromStdString(path.substr(path.find('/') + 1)), // the mount goes
+                                     QString::fromStdString(record.id.uuid().toString()));
+            }
+        }
+        std::ranges::sort(choices); // records come in no order
+    }
+    numberRepeats(choices);
+    return choices;
+}
+
+InspectorDock::Choices InspectorDock::choicesLike(const QString& id) const
+{
+    const std::optional<Uuid> uuid = idIn(id);
+    if (uuid && uuid->kind() == IdKind::Entity)
+    {
+        return entityChoices();
+    }
+    Choices all;
+    for (const AssetGroup& group : c_assetGroups)
+    {
+        Choices choices = assetChoices(group.kind);
+        if (std::ranges::any_of(choices, [&id](const auto& choice) { return choice.second == id; }))
+        {
+            return choices;
+        }
+        std::ranges::move(choices, std::back_inserter(all));
+    }
+    return all; // its file has gone, and with it what kind it was
+}
+
 QStringList InspectorDock::sourcesOf(const QString& component, const QJsonObject& description) const
 {
     const QString type = description.value(u"type").toString();
     const QString kind = description.value(u"assetKind").toString();
     QStringList sources;
-    const auto addAssets = [&sources](const std::vector<std::pair<AssetId, std::string>>& assets)
+    const auto addChoices = [&sources](const Choices& choices)
     {
-        for (const auto& [id, name] : assets)
+        for (const auto& [name, id] : choices)
         {
-            sources << QString::fromStdString(id.uuid().toString()) << QString::fromStdString(name);
+            sources << id << name;
         }
     };
     if (type == u"entity"_s)
     {
-        const auto& registry = m_world.scene().registry();
-        for (const auto [entity, idComponent] : registry.storage<Scene::IdComponent>()->each())
-        {
-            const auto* named = registry.try_get<Scene::NameComponent>(entity);
-            sources << QString::fromStdString(idComponent.id.uuid().toString())
-                    << (named != nullptr ? QString::fromStdString(named->name) : QString{});
-        }
+        addChoices(entityChoices());
     }
-    else if ((type == u"asset"_s || type == u"assetList"_s) && kind == u"animation"_s)
+    else if (type == u"asset"_s || (type == u"assetList"_s && kind == u"animation"_s))
     {
-        addAssets(m_world.animationNames());
-    }
-    else if (type == u"asset"_s && (kind.isEmpty() || kind == u"mesh"_s))
-    {
-        addAssets(m_world.meshNames());
+        addChoices(assetChoices(kind));
     }
     else if (type == u"assetList"_s)
     {
@@ -413,18 +562,6 @@ QStringList InspectorDock::sourcesOf(const QString& component, const QJsonObject
         {
             sources << QString::fromUtf8(QJsonDocument{materials->toObject()}.toJson());
         }
-    }
-    else if (type == u"asset"_s)
-    {
-        for (const Assets::AssetRecord& record : m_world.assets().records())
-        {
-            if (assetKindOf(record.sourcePath) == kind)
-            {
-                sources << QString::fromStdString(record.id.uuid().toString())
-                        << QString::fromStdString(record.sourcePath);
-            }
-        }
-        sources.sort(); // records come in no order
     }
     const std::optional<entt::entity> entity = m_shown ? m_world.scene().find(*m_shown) : std::nullopt;
     if (type == u"assetList"_s && component == u"MeshRenderer"_s && entity)
@@ -450,6 +587,22 @@ QStringList InspectorDock::sourcesOf(const QString& component, const QJsonObject
                 sources << text
                         << (described ? QString::fromUtf8(QJsonDocument{described->toObject()}.toJson())
                                       : QString::fromStdString(described.error().message));
+                for (const QJsonValue& property :
+                     described ? described->toObject().value(u"properties").toArray() : QJsonArray{})
+                {
+                    if (const QString held = property.toObject().value(u"default").toString(); idIn(held))
+                    {
+                        addChoices(choicesLike(held.trimmed()));
+                    }
+                }
+            }
+            for (const std::string& entry : script->properties)
+            {
+                // IDs are shown by name: a renamed file must reach them.
+                if (const QString held = QString::fromStdString(entry).section(u'=', 1); idIn(held))
+                {
+                    addChoices(choicesLike(held.trimmed()));
+                }
             }
         }
     }
@@ -922,71 +1075,18 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
         // Names to pick from, the ID behind each (item data): people read names, files and commands keep IDs.
         auto* box = new QComboBox(parent);
         box->setObjectName(objectName);
-        box->addItem(u"(none)"_s, QString{});
-        std::vector<std::pair<QString, QString>> choices; // name, ID text
         const QString assetKind = field.value(u"assetKind").toString();
-        if (type == u"asset"_s && (assetKind.isEmpty() || assetKind == u"mesh"_s))
+        Choices choices = type == u"entity"_s ? entityChoices() : assetChoices(assetKind);
+        if (type == u"entity"_s && m_shown)
         {
-            for (const auto& [mesh, name] : m_world.meshNames())
-            {
-                choices.emplace_back(QString::fromStdString(name), QString::fromStdString(mesh.uuid().toString()));
-            }
+            // Not itself (its own parent, its own target).
+            std::erase_if(choices, [self = QString::fromStdString(m_shown->uuid().toString())](const auto& choice)
+                          { return choice.second == self; });
         }
-        else if (type == u"asset"_s && assetKind == u"animation"_s)
-        {
-            for (const auto& [animation, name] : m_world.animationNames())
-            {
-                choices.emplace_back(QString::fromStdString(name), QString::fromStdString(animation.uuid().toString()));
-            }
-        }
-        else if (type == u"asset"_s)
-        {
-            // The project's files of that kind (sounds, textures, scripts, materials), named by their path.
-            for (const Assets::AssetRecord& record : m_world.assets().records())
-            {
-                if (assetKindOf(record.sourcePath) == assetKind)
-                {
-                    const std::string& path = record.sourcePath;
-                    choices.emplace_back(QString::fromStdString(path.substr(path.find('/') + 1)), // the mount goes
-                                         QString::fromStdString(record.id.uuid().toString()));
-                }
-            }
-            std::ranges::sort(choices);
-        }
-        else
-        {
-            const auto& registry = m_world.scene().registry();
-            for (const auto [entity, idComponent] : registry.storage<Scene::IdComponent>()->each())
-            {
-                if (m_shown && idComponent.id == *m_shown)
-                {
-                    continue; // not itself (its own parent, its own target)
-                }
-                const auto* named = registry.try_get<Scene::NameComponent>(entity);
-                const QString name =
-                    named != nullptr && !named->name.empty() ? QString::fromStdString(named->name) : u"(unnamed)"_s;
-                choices.emplace_back(name, QString::fromStdString(idComponent.id.uuid().toString()));
-            }
-            std::ranges::sort(choices);
-        }
-        // Several entities (or meshes) can share a name: those get the start of their ID, to tell them apart.
-        for (std::size_t i = 0; i < choices.size(); ++i)
-        {
-            const bool repeated = (i > 0 && choices[i - 1].first == choices[i].first) ||
-                                  (i + 1 < choices.size() && choices[i + 1].first == choices[i].first);
-            box->addItem(repeated ? choices[i].first + u" ("_s + choices[i].second.left(8) + u')' : choices[i].first,
-                         choices[i].second);
-        }
-        const QString current = value.toString();
-        int index = box->findData(current);
-        if (index < 0)
-        {
-            // Not loaded (a mesh whose model is missing) or gone: shown by its ID, so nothing is lost on screen.
-            box->addItem(u"(not found) "_s + current, current);
-            index = box->count() - 1;
-        }
-        box->setCurrentIndex(index);
-        box->setToolTip(current.isEmpty() ? u"None"_s : u"ID: "_s + current);
+        fillChoices(*box, u"(none)"_s, choices, value.toString(),
+                    type == u"entity"_s   ? u"entity"_s
+                    : assetKind.isEmpty() ? u"mesh"_s
+                                          : assetKind);
         connect(box, &QComboBox::activated, this,
                 [this, box, component, fieldName](int chosen)
                 {
@@ -1059,7 +1159,8 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
             int index = box->findData(chosen);
             if (index < 0)
             {
-                box->addItem(u"(not found) "_s + chosen, chosen);
+                box->addItem(u"(missing material)"_s, chosen);
+                box->setItemData(box->count() - 1, u"ID: "_s + chosen, Qt::ToolTipRole);
                 index = box->count() - 1;
             }
             box->setCurrentIndex(index);
@@ -1159,25 +1260,14 @@ QWidget* InspectorDock::animationList(const QString& component, const QString& f
     list->setObjectName(objectName);
     auto* rows = new QVBoxLayout(list);
     rows->setContentsMargins(0, 0, 0, 0);
-    const auto names = m_world.animationNames();
+    const Choices names = assetChoices(u"animation");
     for (qsizetype row = 0; row <= current.size(); ++row) // the last one adds
     {
         const bool adds = row == current.size();
         auto* box = new QComboBox(list);
         box->setObjectName(objectName + u'.' + QString::number(row));
-        box->addItem(adds ? u"(add…)"_s : u"(remove)"_s, QString{});
-        for (const auto& [animation, name] : names)
-        {
-            box->addItem(QString::fromStdString(name), QString::fromStdString(animation.uuid().toString()));
-        }
-        const QString chosen = adds ? QString{} : current.at(row).toString();
-        int index = box->findData(chosen);
-        if (index < 0)
-        {
-            box->addItem(u"(not found) "_s + chosen, chosen);
-            index = box->count() - 1;
-        }
-        box->setCurrentIndex(index);
+        fillChoices(*box, adds ? u"(add…)"_s : u"(remove)"_s, names, adds ? QString{} : current.at(row).toString(),
+                    u"animation"_s);
         connect(box, &QComboBox::activated, this,
                 [this, box, component, fieldName, current, row](int picked)
                 {
@@ -1328,6 +1418,17 @@ QWidget* InspectorDock::scriptProperties(const QJsonArray& entries, const QStrin
                         [write, name](bool on) { write(name, on ? u"true"_s : u"false"_s); });
                 editor = check;
             }
+            else if (property.value(u"kind").toString() == u"string"_s && idIn(shown))
+            {
+                // A reference to an asset or an entity: picked by name, like the engine's own fields.
+                auto* pick = new QComboBox(row);
+                const QString held = shown.trimmed();
+                fillChoices(*pick, u"(none)"_s, choicesLike(held), held,
+                            idIn(held)->kind() == IdKind::Entity ? u"entity"_s : u"asset"_s);
+                connect(pick, &QComboBox::activated, this,
+                        [write, pick, name](int chosen) { write(name, pick->itemData(chosen).toString()); });
+                editor = pick;
+            }
             else
             {
                 // Text for every other kind: numbers, texts and lists read the same way the scene file holds them.
@@ -1382,12 +1483,56 @@ QWidget* InspectorDock::scriptProperties(const QJsonArray& entries, const QStrin
                 editor = edit;
             }
             editor->setObjectName(objectName + u'.' + name);
-            editor->setToolTip(u"%1, default %2"_s.arg(property.value(u"kind").toString(), fallback));
+            if (editor->toolTip().isEmpty())
+            {
+                editor->setToolTip(u"%1, default %2"_s.arg(property.value(u"kind").toString(), fallback));
+            }
             layout->addWidget(editor, 1);
+            if (property.value(u"kind").toString() == u"string"_s && shown.trimmed().isEmpty())
+            {
+                // An empty text may be meant for an asset (`prefab = ""`): one is picked here, not typed by its ID.
+                // Entities aren't offered: a text isn't followed when a prefab's copies get IDs of their own.
+                auto* pick = new QToolButton(row);
+                pick->setObjectName(objectName + u'.' + name + u".Pick"_s);
+                pick->setText(u"…"_s);
+                pick->setAutoRaise(true);
+                pick->setProperty("slim", true);
+                pick->setToolTip(u"Pick an asset"_s);
+                pick->setPopupMode(QToolButton::InstantPopup);
+                auto* menu = new QMenu(pick);
+                connect(menu, &QMenu::aboutToShow, this,
+                        [this, menu, write, name]
+                        {
+                            menu->clear();
+                            for (const AssetGroup& group : c_assetGroups)
+                            {
+                                const Choices choices = assetChoices(group.kind);
+                                if (choices.empty())
+                                {
+                                    continue;
+                                }
+                                QMenu* sub = menu->addMenu(group.title.toString());
+                                for (const auto& choice : choices)
+                                {
+                                    connect(sub->addAction(choice.first), &QAction::triggered, this,
+                                            [write, name, picked = choice.second] { write(name, picked); });
+                                }
+                            }
+                            if (menu->isEmpty())
+                            {
+                                menu->addAction(u"No assets"_s)->setEnabled(false);
+                            }
+                        });
+                pick->setMenu(menu);
+                layout->addWidget(pick);
+            }
             if (overridden)
             {
                 label->setStyleSheet(u"font-weight: 600;"_s); // set on this entity, as a prefab override would be
-                layout->addWidget(resetButton(row, name, u"Back to the script's default (%1)"_s.arg(fallback)));
+                layout->addWidget(resetButton(row, name,
+                                              idIn(fallback) || fallback.isEmpty()
+                                                  ? u"Back to the script's default"_s
+                                                  : u"Back to the script's default (%1)"_s.arg(fallback)));
             }
             rows->addRow(label, row);
         }

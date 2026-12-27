@@ -229,13 +229,13 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     m_hierarchyDock->onMenu([this](const QString& id, bool inPrefab, const QPoint& at)
                             { showEntityMenu(id, inPrefab, at); });
     m_hierarchyDock->onFilesDropped(
-        [this](const QStringList& files, const QString& parent)
+        [this](const QStringList& files, const QString& onto)
         {
             for (const QString& file : files)
             {
                 if (const QString path = m_document.projectPath(file.toStdWString()); !path.isEmpty())
                 {
-                    tryRun(u"prefab.place"_s, {{u"prefab"_s, path}, {u"parent"_s, parent}});
+                    tryRun(u"prefab.place"_s, {{u"prefab"_s, path}, {u"parent"_s, onto}});
                 }
                 else
                 {
