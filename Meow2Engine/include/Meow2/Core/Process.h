@@ -1,8 +1,8 @@
 #pragma once
 
 /// @file
-/// @brief Facts about the running process and the system it runs on (its executable's location, the fonts folder,
-///        environment variables).
+/// @brief Facts about the running process and the system it runs on (its executable's location, the fonts and
+///        saved games folders, environment variables).
 /// @par Thread safety
 /// Thread-safe: the functions only read process state.
 
@@ -24,6 +24,13 @@ namespace Meow2
 /// whose fonts sit in subfolders.
 /// @return The folder, or an empty path if it can't be determined.
 [[nodiscard]] std::filesystem::path systemFontDirectory();
+
+/// @brief The folder the player's saved games go in; each game makes its own folder there.
+///
+/// Windows' "Saved Games" (`SHGetKnownFolderPath`), wherever the player moved it; Linux `$XDG_DATA_HOME`, or
+/// `~/.local/share`.
+/// @return The folder, which may not exist yet; an empty path if it can't be determined.
+[[nodiscard]] std::filesystem::path savedGamesDirectory();
 
 /// @brief An environment variable, in the platform's own characters (wide on Windows), so paths in it keep every
 ///        character.

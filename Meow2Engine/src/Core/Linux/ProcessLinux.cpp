@@ -1,6 +1,6 @@
 /// @file
-/// @brief Linux/Android implementation of Meow2::executablePath(), Meow2::systemFontDirectory() and
-///        Meow2::environmentVariable().
+/// @brief Linux/Android implementation of Meow2::executablePath(), Meow2::systemFontDirectory(),
+///        Meow2::savedGamesDirectory() and Meow2::environmentVariable().
 
 #include "Meow2/Core/Process.h"
 
@@ -26,6 +26,17 @@ std::filesystem::path systemFontDirectory()
 {
     // Fontconfig's standard root; Android has no such folder, and its apps bundle their fonts.
     return "/usr/share/fonts";
+}
+
+std::filesystem::path savedGamesDirectory()
+{
+    // The XDG base directory specification: relative paths in the variable are to be ignored.
+    if (const std::optional<std::string> data = environmentVariable("XDG_DATA_HOME"); data && data->starts_with('/'))
+    {
+        return *data;
+    }
+    const std::optional<std::string> home = environmentVariable("HOME");
+    return home ? std::filesystem::path{*home} / ".local/share" : std::filesystem::path{};
 }
 
 std::optional<std::filesystem::path::string_type> environmentVariable(std::string_view name)

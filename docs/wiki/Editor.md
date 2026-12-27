@@ -405,6 +405,7 @@ The Play button (Ctrl+P) runs the scene's physics in the editor; pressed again (
 
 - **Play** writes the scene to text (`GameWorld::snapshot()`, the same writer as scene files), and starts a `Game::GameSession` over the scene, the same one Meow2Player plays ([Game](Game.md)): it creates a `PhysicsWorld` and a `PhysicsScene`, builds the bodies, and starts the sound and scripts. The game loop's `fixedUpdate` then steps it at the fixed rate (1/60 s), and both viewports show it moving.
 - **While playing**, the undo history is paused (nothing is recorded or undone: what happens during Play is thrown away) and the scene file commands are off, so a played scene is never saved by accident. Selecting, inspecting, moving the camera and the debug tools still work; edits you make go with the rest at Stop.
+- **Scripts change scenes** while playing (`scene.open`), save into the project's `Saves` folder and end the game (`game.quit`, the same as Stop); Stop puts back the scene you pressed Play in, unsaved edits included ([Scenes and saves](ScenesAndSaves.md)).
 - **Pause** (Ctrl+Shift+P, the button beside Play) stops the physics stepping; the scene stays as it is, still playing, to look around and inspect. Press it again to resume; Stop works from a pause too, and the next Play starts unpaused.
 - **Stop** destroys the bodies and the world, then reads the text back into a fresh scene (`GameWorld::restore()`): the same entity IDs, so the selection and the docks keep pointing at the same things, and the GPU scene just sees changed transforms.
 - **Characters walk** while playing: a `CharacterController` with `playerInput` on walks with W, A, S, D, relative to where the main camera looks (flattened onto the ground), and jumps with Space, from the game viewport's keyboard input (`PlayMode::feedPlayerInput()`). In a 2D scene a `CharacterController2D` with `playerInput` walks with A and D (or the left and right arrows) and jumps with Space ([2D scenes](Scenes2D.md#joints-and-characters)). A key pressed before Play doesn't count at its start.
@@ -418,7 +419,7 @@ The Play button (Ctrl+P) runs the scene's physics in the editor; pressed again (
 |---|---|---|---|
 | `play.start` | action | — | Starts playing; returns `bodies` and `warnings` (what couldn't be simulated). Refused while playing, or in a build without physics. |
 | `play.stop` | action | — | Stops and restores the scene. |
-| `play.state` | query | — | `playing`, `seconds` played, `bodies`, `warnings`, `voices` playing. |
+| `play.state` | query | — | `playing`, `scene` (scripts can change it), `seconds` played, `bodies`, `warnings`, `voices` playing. |
 
 ## Materials and textures
 

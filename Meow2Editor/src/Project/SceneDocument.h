@@ -103,6 +103,17 @@ public:
     SceneDocument(const SceneDocument&) = delete;            ///< Not copyable: registers commands.
     SceneDocument& operator=(const SceneDocument&) = delete; ///< Not copyable: registers commands.
 
+    /// @brief The mount the open project folder has in the file system.
+    /// @return Its name; empty without a project.
+    [[nodiscard]] const std::string& mount() const
+    {
+        return m_mount;
+    }
+
+    /// @brief The empty GPU scene for a new or opened scene, or one the playing game changes to.
+    /// @return It; null without a GPU.
+    [[nodiscard]] Renderer::GpuScene* freshGpu();
+
     /// @brief The open project folder.
     /// @return A native path.
     [[nodiscard]] const std::filesystem::path& projectFolder() const
@@ -232,8 +243,6 @@ private:
     [[nodiscard]] Result<void> saveScene(const QString& path);
     /// @brief Puts a scene at the front of the recent list and saves the config.
     void rememberScene(QString path);
-    /// @brief The empty GPU scene for a new or opened scene; null without a GPU.
-    [[nodiscard]] Renderer::GpuScene* freshGpu();
     /// @brief The GPU scene, or null.
     [[nodiscard]] Renderer::GpuScene* gpu();
     void registerCommands();

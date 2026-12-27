@@ -11,13 +11,16 @@
 #include <Meow2/Audio/SoundBank.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
+#include <Meow2/Game/GameRun.h>
 #include <Meow2/Game/GameSession.h>
+#include <Meow2/Game/GameWorld.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics2D/PhysicsLibrary2D.h>
 #include <Meow2/Platform/Input/InputActions.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scripting/ScriptScene.h>
 
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -27,6 +30,14 @@
 namespace Meow2::Editor
 {
 class NavigationCommands;
+
+/// @brief Where the project and the scene being played are. Plain data.
+struct PlayedProject
+{
+    std::string mount;            ///< The project folder's mount.
+    std::filesystem::path folder; ///< The project folder; games save in its Saves folder.
+    std::string scene;            ///< The scene's path in the project; empty when it was never saved.
+};
 
 /// @brief What PlayMode works with. Plain data; everything must outlive it.
 struct PlayModeDeps
@@ -52,6 +63,12 @@ struct PlayModeDeps
     /// @brief The open project's input actions, asked at each Play; empty: the game has none.
     std::function<std::vector<Input::InputAction>()> inputActions{};
     NavigationCommands* navigation = nullptr; ///< Shows the playing game's navigation; null: nothing does.
+    /// @brief Empties the GPU scene when a script changes the scene; unset: without a GPU.
+    Game::GameWorld::FreshGpu freshGpu{};
+    /// @brief The file system the game's saves go through; null: scripts can't save.
+    FileSystem::FileSystem* files = nullptr;
+    /// @brief Where the project and the open scene are, asked at each Play; empty: scripts can't open scenes.
+    std::function<PlayedProject()> project{};
 };
 
 /// @brief Play and Stop (owner decision 2026-11-27: Stop restores the scene, like Unity and Unreal).
@@ -71,8 +88,11 @@ struct PlayModeDeps
 ///   sound functions use; Pause pauses every voice, and Stop silences them.
 /// - **Pause** (`play.pause`, `play.resume`, Ctrl+Shift+P): the physics stops stepping and the scene stays as it is,
 ///   still playing, so it can be looked at and inspected; Stop still restores it.
+/// - **The game is a Game::GameRun**, so scripts change scenes (`scene.open`), keep values between them, save games (in
+///   the project's Saves folder) and end the game (`game.quit`, which is a Stop). Opening the scene Play started with
+///   opens it as it was then, unsaved edits included.
 /// - **Stop** (`play.stop`): the physics goes, and the scene is read back from the snapshot, with the same entity IDs,
-///   so the selection survives. The GPU keeps its meshes.
+///   so the selection survives. The GPU keeps its meshes, unless a script changed the scene.
 /// - `behaviorTree.characters` (query): the playing entities that run a behaviour tree.
 /// - `behaviorTree.state` (query): a playing entity's behaviour tree: its blackboard, and how each node stands.
 /// - `play.state` (query): whether it's playing and paused, for how long, how many bodies, and what couldn't be built.
@@ -103,21 +123,21 @@ public:
     /// @return True between start() and stop().
     [[nodiscard]] bool playing() const
     {
-        return m_session != nullptr;
+        return m_run != nullptr;
     }
 
     /// @brief How many 2D bodies are playing (RigidBody2D and Collider2D).
     /// @return The count; 0 when not playing, or without 2D physics.
     [[nodiscard]] std::size_t bodies2D() const
     {
-        return m_session != nullptr ? m_session->bodies2D() : 0;
+        return playing() ? m_run->session()->bodies2D() : 0;
     }
 
     /// @brief Whether playing is paused: the scene stays as it is, still playing (Stop still restores it).
     /// @return True between pause() and resume() or stop().
     [[nodiscard]] bool paused() const
     {
-        return playing() && m_session->paused();
+        return playing() && m_run->session()->paused();
     }
 
     /// @brief Pauses or resumes playing.
@@ -135,16 +155,21 @@ public:
     void update(float seconds);
 
 private:
+    /// @brief Puts the scene from before Play back after a script changed the scene.
+    Result<void> reopen();
+    /// @brief The playing scene's path in the project; empty when it was never saved.
+    [[nodiscard]] std::string playedScene() const;
     /// @brief Registers `play.start`, `play.stop`, `play.pause`, `play.resume` and `play.state`.
     void registerCommands();
     /// @brief Registers `behaviorTree.characters` and `behaviorTree.state`: who runs a tree, and what it does.
     void registerBehaviorState();
 
     PlayModeDeps m_deps;
-    std::string m_snapshot;                       ///< The scene as it was at Play.
-    Input::InputActions m_actions;                ///< The playing game's; controls its scripts change last until Stop.
-    std::unique_ptr<Game::GameSession> m_session; ///< The physics, sound and scripts while playing.
-    std::vector<std::string> m_warnings;          ///< From the last start, kept for play.state after Stop.
-    double m_seconds = 0.0;                       ///< How long the last Play ran (kept after Stop).
+    std::string m_snapshot;                        ///< The scene as it was at Play.
+    Input::InputActions m_actions;                 ///< The playing game's; controls its scripts change last until Stop.
+    std::unique_ptr<Scripting::SaveFiles> m_saves; ///< The playing game's saves; null when not playing.
+    std::unique_ptr<Game::GameRun> m_run;          ///< The game while playing: its scene's physics, sound and scripts.
+    std::vector<std::string> m_warnings;           ///< From the last start, kept for play.state after Stop.
+    double m_seconds = 0.0;                        ///< How long the last Play ran (kept after Stop).
 };
 } // namespace Meow2::Editor

@@ -329,7 +329,16 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                                                 .sounds = deps.sounds,
                                                 .projectLanguage = [this] { return m_document.projectLanguage(); },
                                                 .inputActions = [this] { return m_document.project().actions; },
-                                                .navigation = deps.navigation});
+                                                .navigation = deps.navigation,
+                                                .freshGpu = [this] { return m_document.freshGpu(); },
+                                                .files = &deps.world.assets().files(),
+                                                .project =
+                                                    [this]
+                                                {
+                                                    return PlayedProject{.mount = m_document.mount(),
+                                                                         .folder = m_document.projectFolder(),
+                                                                         .scene = m_document.scenePath().toStdString()};
+                                                }});
     connect(&m_gameDock->aspectRatioBox(), &QComboBox::activated, this,
             [this](int index)
             {

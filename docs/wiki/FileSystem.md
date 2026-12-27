@@ -25,6 +25,7 @@ for (const Meow2::FileSystem::DirectoryEntry& entry : *files.list("assets/levels
 | `unmount(name)`, `isMounted(name)` | |
 | `readFile(path)` / `readText(path)` | the whole file as bytes / text (unchanged: no newline or encoding conversion) |
 | `writeFile(path, bytes)` / `writeText(path, text)` | only on `ReadWrite` mounts (`AccessDenied` otherwise); creates folders; **atomic** |
+| `removeFile(path)` | deletes a file for good, only on `ReadWrite` mounts; never a folder |
 | `exists(path)`, `fileSize(path)` | |
 | `list(folder)` | entries sorted by name, each with `isDirectory`; the mount name alone lists its root |
 | `nativePath(path)` | the real path, for the editor and external tools; `Unsupported` inside a package |
@@ -40,7 +41,7 @@ Everything returns a `Result`: `InvalidArgument` for a bad path, `NotFound` for 
 
 ## Atomic writes
 
-`writeFile()` writes `name.tmp` first, then renames it over `name`. If the game crashes or the disk fills up halfway, the old file is still there, intact, instead of a half-written save. It's the same technique `Config` uses for settings files.
+`writeFile()` writes `name.tmp` first, then renames it over `name`. If the game crashes or the disk fills up halfway, the old file is still there, intact, instead of a half-written save. It's the same technique `Config` uses for settings files. On Windows a file can't be replaced while another program has it open, as an antivirus does with new files, so the rename is tried again for a quarter of a second.
 
 ## Threading
 

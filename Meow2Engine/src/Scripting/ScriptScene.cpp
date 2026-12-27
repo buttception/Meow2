@@ -157,6 +157,7 @@ struct ScriptScene::Impl
         context.ai = deps.ai;
         context.navigation = deps.navigation;
         context.prefabs = deps.prefabs;
+        context.game = deps.game;
     }
 
     /// @brief Logs a problem and adds it to a report.

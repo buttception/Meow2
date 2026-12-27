@@ -173,6 +173,36 @@ struct SceneModels
     std::vector<std::string> warnings;    ///< Meshes or models that couldn't be found or imported, one line each.
 };
 
+/// @brief The models a scene needs that a RenderMeshes doesn't have yet, found but not read. Plain data.
+struct SceneModelPlan
+{
+    std::vector<AssetId> models;       ///< Each model once.
+    std::vector<std::string> warnings; ///< Meshes and animations no model file has, one line each.
+};
+
+/// @brief Finds the models a scene needs: the first half of importSceneModels(), which touches the scene.
+/// @param scene      The scene.
+/// @param assets     Finds the models by their mesh and animation IDs.
+/// @param meshes     What's loaded already; its meshes' models are left out.
+/// @param animations Animations needed too (by AssetId).
+/// @return The models to read.
+[[nodiscard]] SceneModelPlan planSceneModels(Scene::Scene& scene, const Assets::AssetManager& assets,
+                                             const RenderMeshes& meshes, std::span<const AssetId> animations = {});
+
+/// @brief Reads the models planSceneModels() found: the second half of importSceneModels(), which touches no scene, so
+///        it may run on another thread while a scene plays.
+/// @param plan     The models.
+/// @param assets   Reads them.
+/// @param log      Receives the importer's warnings.
+/// @param jobs     Decodes images in parallel (called from one of its threads); null: one after another.
+/// @param progress Called before each model and once at the end with how much is done, 0 to 1; it returns whether to go
+///                 on. Null: all are read.
+/// @return The models read (fewer when `progress` stopped it), with the plan's warnings and new ones.
+/// @note Thread-safe, as the AssetManager and its files are.
+[[nodiscard]] SceneModels readSceneModels(const SceneModelPlan& plan, Assets::AssetManager& assets, Log::Logger& log,
+                                          Jobs::JobSystem* jobs = nullptr,
+                                          const std::function<bool(double done)>& progress = {});
+
 /// @brief What loadSceneModels() did. Plain data.
 struct SceneModelsReport
 {

@@ -21,6 +21,7 @@
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/TransformHierarchy.h>
+#include <Meow2/Scripting/SaveFiles.h>
 #include <Meow2/Scripting/ScriptApi.h>
 
 #include <algorithm>
@@ -86,6 +87,12 @@ std::optional<ScriptValue> asKind(const ScriptValue& value, ValueKind kind)
             if (const auto* numbers = std::get_if<std::vector<double>>(&value); numbers != nullptr && numbers->empty())
             {
                 return ScriptRecord{};
+            }
+            break;
+        case ValueKind::Records:
+            if (const auto* numbers = std::get_if<std::vector<double>>(&value); numbers != nullptr && numbers->empty())
+            {
+                return std::vector<ScriptRecord>{};
             }
             break;
         case ValueKind::Nil:
@@ -333,7 +340,8 @@ Result<ScriptValue> entitySet(ApiContext& context, Arguments arguments)
             {
                 using T = std::decay_t<decltype(held)>;
                 if constexpr (std::is_same_v<T, std::monostate> || std::is_same_v<T, ScriptEntity> ||
-                              std::is_same_v<T, std::vector<ScriptEntity>> || std::is_same_v<T, ScriptRecord>)
+                              std::is_same_v<T, std::vector<ScriptEntity>> || std::is_same_v<T, ScriptRecord> ||
+                              std::is_same_v<T, std::vector<ScriptRecord>>)
                 {
                     return Scene::FieldValue{}; // handled above, or not a kind fields hold
                 }
@@ -1024,6 +1032,191 @@ Result<ScriptValue> scenePreload(ApiContext& context, Arguments arguments)
     }
     return ScriptValue{};
 }
+
+Result<ScriptValue> sceneOpen(ApiContext& context, Arguments arguments)
+{
+    std::string loading;
+    if (const auto* options = std::get_if<ScriptRecord>(&arguments[1]))
+    {
+        for (const ScriptField& option : options->fields)
+        {
+            const auto* text = std::get_if<std::string>(&option.value);
+            if (option.name != "loading")
+            {
+                return fail(ErrorCode::InvalidArgument,
+                            std::format("no option '{}' (there's only loading)", option.name));
+            }
+            if (text == nullptr || text->empty())
+            {
+                return fail(ErrorCode::InvalidArgument, "loading must be a scene's path");
+            }
+            loading = *text;
+        }
+    }
+    if (!context.game.openScene)
+    {
+        return fail(ErrorCode::Unsupported, "scenes are only changed while a game runs");
+    }
+    if (const Result<void> asked = context.game.openScene(std::get<std::string>(arguments[0]), loading); !asked)
+    {
+        return Unexpected<Error>{asked.error()};
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> sceneCurrent(ApiContext& context, Arguments /*arguments*/)
+{
+    return context.game.currentScene ? context.game.currentScene() : std::string{};
+}
+
+Result<ScriptValue> sceneLoadingProgress(ApiContext& context, Arguments /*arguments*/)
+{
+    return context.game.loadingProgress ? context.game.loadingProgress() : 1.0;
+}
+
+// ---- game --------------------------------------------------------------------------------------------------------
+
+/// @brief The values that outlive a scene, or why there are none.
+Result<ScriptRecord*> keptValues(const ApiContext& context)
+{
+    if (context.game.values == nullptr)
+    {
+        return fail(ErrorCode::Unsupported, "values are only kept while a game runs");
+    }
+    return context.game.values;
+}
+
+Result<ScriptValue> gameSet(ApiContext& context, Arguments arguments)
+{
+    const Result<ScriptRecord*> values = keptValues(context);
+    if (!values)
+    {
+        return Unexpected<Error>{values.error()};
+    }
+    const auto& name = std::get<std::string>(arguments[0]);
+    if (holdsEntity(arguments[1]))
+    {
+        return fail(
+            ErrorCode::InvalidArgument,
+            std::format("'{}' holds an entity, which goes with its scene (keep its name or values instead)", name));
+    }
+    std::vector<ScriptField>& fields = (*values)->fields;
+    const auto place = std::ranges::lower_bound(fields, name, {}, &ScriptField::name);
+    const bool found = place != fields.end() && place->name == name;
+    if (std::holds_alternative<std::monostate>(arguments[1]))
+    {
+        if (found)
+        {
+            fields.erase(place);
+        }
+    }
+    else if (found)
+    {
+        place->value = arguments[1];
+    }
+    else
+    {
+        fields.insert(place, ScriptField{.name = name, .value = arguments[1]});
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> gameGet(ApiContext& context, Arguments arguments)
+{
+    const Result<ScriptRecord*> values = keptValues(context);
+    if (!values)
+    {
+        return Unexpected<Error>{values.error()};
+    }
+    const ScriptValue* value = findField(**values, std::get<std::string>(arguments[0]));
+    return value != nullptr ? *value : arguments[1];
+}
+
+Result<ScriptValue> gameClear(ApiContext& context, Arguments /*arguments*/)
+{
+    const Result<ScriptRecord*> values = keptValues(context);
+    if (!values)
+    {
+        return Unexpected<Error>{values.error()};
+    }
+    (*values)->fields.clear();
+    return ScriptValue{};
+}
+
+Result<ScriptValue> gameQuit(ApiContext& context, Arguments /*arguments*/)
+{
+    if (!context.game.quit)
+    {
+        return fail(ErrorCode::Unsupported, "there's no running game to end");
+    }
+    context.game.quit();
+    return ScriptValue{};
+}
+
+// ---- save --------------------------------------------------------------------------------------------------------
+
+/// @brief Returns why there are no saved games from the function it's used in.
+#define MEOW2_SAVES_OR_FAIL(name)                                                                                      \
+    if (context.game.saves == nullptr)                                                                                 \
+    {                                                                                                                  \
+        return fail(ErrorCode::Unsupported, "games are only saved while one runs");                                    \
+    }                                                                                                                  \
+    SaveFiles& name = *context.game.saves
+
+Result<ScriptValue> saveWrite(ApiContext& context, Arguments arguments)
+{
+    MEOW2_SAVES_OR_FAIL(saves);
+    const auto* version = std::get_if<std::int64_t>(&arguments[2]);
+    const Result<void> written =
+        saves.write(std::get<std::string>(arguments[0]),
+                    {.version = version != nullptr ? *version : 1, .values = std::get<ScriptRecord>(arguments[1])});
+    return written ? Result<ScriptValue>{ScriptValue{}} : Result<ScriptValue>{Unexpected<Error>{written.error()}};
+}
+
+Result<ScriptValue> saveRead(ApiContext& context, Arguments arguments)
+{
+    MEOW2_SAVES_OR_FAIL(saves);
+    Result<std::optional<SaveFile>> save = saves.read(std::get<std::string>(arguments[0]));
+    if (!save)
+    {
+        return Unexpected<Error>{save.error()};
+    }
+    return *save ? ScriptValue{std::move((*save)->values)} : ScriptValue{};
+}
+
+Result<ScriptValue> saveVersion(ApiContext& context, Arguments arguments)
+{
+    MEOW2_SAVES_OR_FAIL(saves);
+    const Result<std::optional<SaveFile>> save = saves.read(std::get<std::string>(arguments[0]));
+    if (!save)
+    {
+        return Unexpected<Error>{save.error()};
+    }
+    return *save ? (*save)->version : std::int64_t{0};
+}
+
+Result<ScriptValue> saveExists(ApiContext& context, Arguments arguments)
+{
+    MEOW2_SAVES_OR_FAIL(saves);
+    const Result<bool> found = saves.exists(std::get<std::string>(arguments[0]));
+    return found ? Result<ScriptValue>{*found} : Result<ScriptValue>{Unexpected<Error>{found.error()}};
+}
+
+Result<ScriptValue> saveDelete(ApiContext& context, Arguments arguments)
+{
+    MEOW2_SAVES_OR_FAIL(saves);
+    const Result<bool> removed = saves.remove(std::get<std::string>(arguments[0]));
+    return removed ? Result<ScriptValue>{*removed} : Result<ScriptValue>{Unexpected<Error>{removed.error()}};
+}
+
+Result<ScriptValue> saveList(ApiContext& context, Arguments /*arguments*/)
+{
+    MEOW2_SAVES_OR_FAIL(saves);
+    Result<std::vector<std::string>> names = saves.list();
+    return names ? Result<ScriptValue>{std::move(*names)} : Result<ScriptValue>{Unexpected<Error>{names.error()}};
+}
+
+#undef MEOW2_SAVES_OR_FAIL
 
 // ---- physics -----------------------------------------------------------------------------------------------------
 
@@ -2386,6 +2579,8 @@ std::string_view valueKindName(ValueKind kind)
             return "entities";
         case ValueKind::Record:
             return "record";
+        case ValueKind::Records:
+            return "records";
         case ValueKind::Any:
             return "any";
     }
@@ -2671,6 +2866,76 @@ std::span<const ApiFunction> scriptApi()
          {{"prefab", String}},
          Nil,
          scenePreload},
+        {"scene",
+         "open",
+         "Opens another scene of the project once this frame is over: \"Scenes/Level2.m2scene\", or just \"Level2\" "
+         "or \"Boss/Arena\" for one in Scenes/. Everything in this scene ends (onDestroy runs); what game.set keeps "
+         "stays. Options (a "
+         "record, optional): loading (a scene shown while the next one loads in the background). Opening the current "
+         "scene starts it again. An error if there's no such scene.",
+         {{"scene", String}, {"options", Record, true}},
+         Nil,
+         sceneOpen},
+        {"scene",
+         "current",
+         "The playing scene's path in the project (\"Scenes/Level2.m2scene\"); \"\" for one that was never saved.",
+         {},
+         String,
+         sceneCurrent},
+        {"scene",
+         "loadingProgress",
+         "How much of the next scene is loaded, from 0 to 1, for a loading screen's bar; 1 when none is loading.",
+         {},
+         Number,
+         sceneLoadingProgress},
+        {"game",
+         "set",
+         "Keeps a value under a name until the game ends, across scenes (score, chosen ship). Nil removes it; an "
+         "entity can't be kept, since it goes with its scene.",
+         {{"name", String}, {"value", Any, true}},
+         Nil,
+         gameSet},
+        {"game",
+         "get",
+         "A value game.set kept, or the default (nil without one) if there's none of that name.",
+         {{"name", String}, {"default", Any, true}},
+         Any,
+         gameGet},
+        {"game", "clear", "Forgets every value game.set kept, e.g. for a new game.", {}, Nil, gameClear},
+        {"game",
+         "quit",
+         "Ends the game once this frame is over: a game's window closes, the editor stops playing.",
+         {},
+         Nil,
+         gameQuit},
+        {"save",
+         "write",
+         "Saves a record of values (flags, numbers, texts, lists, records) under a name in the player's folder, "
+         "replacing the one of that name only once it's written. The version (1 if left out) is the game's own, for "
+         "when it changes what it saves.",
+         {{"name", String}, {"values", Record}, {"version", Int, true}},
+         Nil,
+         saveWrite},
+        {"save",
+         "read",
+         "The values of a saved game; nil if there's none of that name. An error if the file is damaged.",
+         {{"name", String}},
+         Record,
+         saveRead},
+        {"save",
+         "version",
+         "The version a saved game was written with; 0 if there's none of that name.",
+         {{"name", String}},
+         Int,
+         saveVersion},
+        {"save", "exists", "Whether there's a saved game of a name.", {{"name", String}}, Bool, saveExists},
+        {"save",
+         "delete",
+         "Deletes a saved game for good. Returns whether there was one.",
+         {{"name", String}},
+         Bool,
+         saveDelete},
+        {"save", "list", "The names of the saved games, sorted.", {}, Strings, saveList},
         {"input",
          "isDown",
          "Whether an action (\"Fire\") or a control is held: a key (\"W\", \"Space\"), mouse button (\"MouseLeft\"), "
@@ -2773,7 +3038,7 @@ std::span<const ApiFunction> scriptApi()
          {},
          Number,
          timeDelta},
-        {"time", "seconds", "Seconds played so far.", {}, Number, timeSeconds},
+        {"time", "seconds", "Seconds played so far in this scene.", {}, Number, timeSeconds},
         {"regex",
          "test",
          "Whether the pattern matches anywhere in the text. Patterns are the engine's linear-time regex (no "
@@ -2983,11 +3248,29 @@ const ScriptValue* findField(const ScriptRecord& record, std::string_view name)
     return found != record.fields.end() ? &found->value : nullptr;
 }
 
+bool holdsEntity(const ScriptValue& value)
+{
+    const auto inRecord = [](const ScriptRecord& record)
+    {
+        return std::ranges::any_of(record.fields, [](const ScriptField& field) { return holdsEntity(field.value); });
+    };
+    if (const auto* record = std::get_if<ScriptRecord>(&value))
+    {
+        return inRecord(*record);
+    }
+    if (const auto* records = std::get_if<std::vector<ScriptRecord>>(&value))
+    {
+        return std::ranges::any_of(*records, inRecord);
+    }
+    return std::holds_alternative<ScriptEntity>(value) || std::holds_alternative<std::vector<ScriptEntity>>(value);
+}
+
 ValueKind kindOf(const ScriptValue& value)
 {
     constexpr std::array<ValueKind, std::variant_size_v<ScriptValue>> c_kinds{
-        ValueKind::Nil,     ValueKind::Bool,    ValueKind::Int,    ValueKind::Number,   ValueKind::String,
-        ValueKind::Numbers, ValueKind::Strings, ValueKind::Entity, ValueKind::Entities, ValueKind::Record};
+        ValueKind::Nil,      ValueKind::Bool,    ValueKind::Int,     ValueKind::Number,
+        ValueKind::String,   ValueKind::Numbers, ValueKind::Strings, ValueKind::Entity,
+        ValueKind::Entities, ValueKind::Record,  ValueKind::Records};
     return c_kinds[value.index()];
 }
 
@@ -3065,6 +3348,7 @@ Result<ScriptValue> parsePropertyValue(std::string_view text, ValueKind kind)
         case ValueKind::Entity:
         case ValueKind::Entities:
         case ValueKind::Record:
+        case ValueKind::Records:
         case ValueKind::Any:
             break;
     }

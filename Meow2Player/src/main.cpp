@@ -32,6 +32,7 @@
 #include <Meow2/Core/Version.h>
 #include <Meow2/Game/GameInput.h>
 #include <Meow2/Game/GameRenderer.h>
+#include <Meow2/Game/GameRun.h>
 #include <Meow2/Game/GameSession.h>
 #include <Meow2/Game/GameWorld.h>
 #include <Meow2/GameUi/UiComponents.h>
@@ -87,6 +88,12 @@ std::optional<std::filesystem::path> packageArgument(int argc, char** argv)
         }
     }
     return std::nullopt;
+}
+
+/// @brief UTF-8 text as a path (a plain std::string would be read in Windows' ANSI code page).
+std::filesystem::path utf8Path(std::string_view text)
+{
+    return std::filesystem::path{std::u8string{text.begin(), text.end()}};
 }
 
 /// @brief A whole file's bytes; empty when it can't be read.
@@ -287,7 +294,8 @@ int main(int argc, char** argv)
     Meow2::Input::InputActions actions{game ? game->actions : std::vector<Meow2::Input::InputAction>{}};
     Meow2::Game::loadPlayerControls(config, actions, appLog);
     std::uint64_t savedControls = actions.revision();
-    std::unique_ptr<Meow2::Game::GameSession> session;
+    std::unique_ptr<Meow2::Scripting::SaveFiles> saves;
+    std::unique_ptr<Meow2::Game::GameRun> run;
     if (game)
     {
         if (const Meow2::Result<std::size_t> scanned = assets.scan(Meow2::Packaging::c_gameMount); !scanned)
@@ -303,30 +311,41 @@ int main(int argc, char** argv)
             return &renderer->scene();
         };
         Meow2::Result<Meow2::Assets::SceneReadReport> opened = world.openScene(game->startScene, freshGpu);
-        Meow2::Result<std::unique_ptr<Meow2::Game::GameSession>> started =
-            opened ? Meow2::Game::GameSession::start({.world = world,
-                                                      .jobs = jobs,
-                                                      .log = engineLog,
-                                                      .physics = &physics,
-                                                      .physics2D = &physics2D,
-                                                      .input = &input,
-                                                      .actions = &actions,
-                                                      .dotnet = &dotnet,
-                                                      .audio = audio.get(),
-                                                      .sounds = sounds.get(),
-                                                      .projectLanguage = game->manifest.scriptLanguage,
-                                                      .compiledScripts = game->compiledScripts,
-                                                      .reloadScripts = false,
-                                                      .copyText =
-                                                          [&platform](std::string_view text)
-                                                      {
-                                                          platform->setClipboardText(text);
-                                                      }})
-                   : Meow2::Result<std::unique_ptr<Meow2::Game::GameSession>>{
-                         Meow2::Unexpected<Meow2::Error>{opened.error()}};
+        // The player's saved games: in the system's folder for them, or where player.saveFolder says (the tests).
+        const std::string saveFolder = config.getString("player.saveFolder", "");
+        const std::filesystem::path savedGames = Meow2::savedGamesDirectory();
+        const std::filesystem::path folder =
+            !saveFolder.empty() ? utf8Path(saveFolder)
+                                : (savedGames.empty() ? savedGames : savedGames / utf8Path(game->manifest.name));
+        saves = std::make_unique<Meow2::Scripting::SaveFiles>(files, folder);
+        Meow2::Result<std::unique_ptr<Meow2::Game::GameRun>> started =
+            opened
+                ? Meow2::Game::GameRun::start({.session = {.world = world,
+                                                           .jobs = jobs,
+                                                           .log = engineLog,
+                                                           .physics = &physics,
+                                                           .physics2D = &physics2D,
+                                                           .input = &input,
+                                                           .actions = &actions,
+                                                           .dotnet = &dotnet,
+                                                           .audio = audio.get(),
+                                                           .sounds = sounds.get(),
+                                                           .projectLanguage = game->manifest.scriptLanguage,
+                                                           .compiledScripts = game->compiledScripts,
+                                                           .reloadScripts = false,
+                                                           .copyText =
+                                                               [&platform](std::string_view text)
+                                                           {
+                                                               platform->setClipboardText(text);
+                                                           }},
+                                               .freshGpu = freshGpu,
+                                               .saves = saves.get(),
+                                               .project = std::string{Meow2::Packaging::c_gameMount},
+                                               .startScene = game->startScene})
+                : Meow2::Result<std::unique_ptr<Meow2::Game::GameRun>>{Meow2::Unexpected<Meow2::Error>{opened.error()}};
         if (started)
         {
-            session = std::move(*started);
+            run = std::move(*started);
         }
         else
         {
@@ -400,11 +419,11 @@ int main(int argc, char** argv)
          },
          // Gameplay's fixed step goes before endFixedStep(), which ends this step's latched presses.
          .fixedUpdate =
-             [&input, &session](double seconds)
+             [&input, &run](double seconds)
          {
-             if (session)
+             if (run)
              {
-                 session->fixedUpdate(static_cast<float>(seconds));
+                 run->fixedUpdate(static_cast<float>(seconds));
              }
              input.endFixedStep();
          },
@@ -413,7 +432,7 @@ int main(int argc, char** argv)
          {
              const auto width = static_cast<std::uint32_t>(std::max(window->pixelWidth(), 1));
              const auto height = static_cast<std::uint32_t>(std::max(window->pixelHeight(), 1));
-             if (session)
+             if (run)
              {
                  // The UI is clicked on the layout the last frame drew, so what's clicked is what was seen. The SDL
                  // window reports the mouse in its units: scaled to pixels.
@@ -423,7 +442,11 @@ int main(int argc, char** argv)
                      Meow2::Game::uiPasteRequested(input) ? platform->clipboardText() : std::string{};
                  world.interactUi(Meow2::Game::uiPointerInput(input, ratio, width, height, uiEdges),
                                   Meow2::Game::uiNavigationInput(input, pasted), static_cast<float>(seconds));
-                 session->update(static_cast<float>(seconds));
+                 run->update(static_cast<float>(seconds));
+                 if (run->ended())
+                 {
+                     running = false; // game.quit, or a scene that couldn't start
+                 }
              }
              // What the scripts asked for this frame: the mouse, and controls to remember (saved at exit).
              if (input.mouseLockWanted() != mouseLocked)
@@ -480,8 +503,9 @@ int main(int argc, char** argv)
     }
     // Printed too, not only logged: the smoke tests read stdout, and Release logs to the file only.
     std::printf("Ran %llu frames\n", static_cast<unsigned long long>(clock.frameCount()));
-    if (session)
+    if (const Meow2::Game::GameSession* session = run ? run->session() : nullptr)
     {
+        std::printf("Scene: %s after %zu changes\n", run->scene().c_str(), run->sceneChanges());
         // What the smoke tests check: the scripts ran without stopping, and a C# game never loaded the compiler.
         std::printf("Scripts: %zu running, %zu stopped\n", session->scriptInstances() - session->stoppedScripts(),
                     session->stoppedScripts());

@@ -161,6 +161,55 @@ public:
     ///         scene are kept as they were.
     Result<Assets::SceneReadReport> openScene(std::string_view path, const FreshGpu& freshGpu = {});
 
+    /// @brief A scene read but not shown yet: loadScene() makes one, showScene() takes it.
+    ///
+    /// The world goes on with its scene meanwhile, so a game can play a loading screen while readModels() reads the
+    /// next scene's models on another thread.
+    /// @par Thread safety
+    /// Not thread-safe: one thread at a time.
+    struct LoadedScene;
+
+    /// @brief Frees a LoadedScene (whose type only GameWorld.cpp knows).
+    struct LoadedSceneDeleter
+    {
+        /// @brief Deletes it.
+        /// @param scene The scene; may be null.
+        void operator()(LoadedScene* scene) const;
+    };
+
+    /// @brief An owned LoadedScene; it must not outlive the world.
+    using LoadedScenePtr = std::unique_ptr<LoadedScene, LoadedSceneDeleter>;
+
+    /// @brief Reads a scene file and finds the models it needs, without touching the current scene. openScene() is
+    ///        loadScene(), readModels() and showScene().
+    /// @param path Virtual path of the `.m2scene`.
+    /// @return The scene, or the error.
+    [[nodiscard]] Result<LoadedScenePtr> loadScene(std::string_view path);
+
+    /// @brief loadScene() from text: a snapshot() of a scene that other scenes have replaced since.
+    /// @param text `.m2scene` text.
+    /// @param name What it's called in messages.
+    /// @return The scene, or the error.
+    [[nodiscard]] Result<LoadedScenePtr> loadSceneText(std::string_view text, std::string_view name);
+
+    /// @brief Reads the models a loaded scene needs from their files (the slow part). Not needed for a scene without
+    ///        models.
+    /// @param loaded   The scene; it keeps the models until it's shown.
+    /// @param assets   Reads them: the world's.
+    /// @param log      Receives warnings.
+    /// @param jobs     Decodes images in parallel; null: one after another.
+    /// @param progress As for Renderer::readSceneModels().
+    /// @note May run on any thread while the world is used on its own, as long as nothing else touches `loaded`.
+    static void readModels(LoadedScene& loaded, Assets::AssetManager& assets, Log::Logger& log,
+                           Jobs::JobSystem* jobs = nullptr, const std::function<bool(double done)>& progress = {});
+
+    /// @brief Replaces the scene with a loaded one and uploads its models.
+    /// @param loaded   The scene, after readModels().
+    /// @param freshGpu Empties the GPU scene; unset without a GPU.
+    /// @return What reading the file reported.
+    /// @pre No game session plays the current scene.
+    Assets::SceneReadReport showScene(LoadedScenePtr loaded, const FreshGpu& freshGpu = {});
+
     /// @brief Writes the scene to a `.m2scene` file.
     /// @param path Virtual path (a writable mount).
     /// @return Nothing, or the error.
@@ -570,8 +619,14 @@ private:
     void takeAnimations(const Assets::ImportedModel& model, std::span<const AssetId> meshIds,
                         std::span<const AssetId> animationIds);
 
-    /// @brief The animations a scene's Animators and AnimationBlends name that no loaded model has.
+    /// @brief The animations a scene's Animators and AnimationBlends name.
+    [[nodiscard]] static std::vector<AssetId> usedAnimations(Scene::Scene& scene);
+
+    /// @brief usedAnimations() without those a loaded model has.
     [[nodiscard]] std::vector<AssetId> missingAnimations(Scene::Scene& scene) const;
+
+    /// @brief The shared end of loadScene() and loadSceneText(): warnings logged, the models found.
+    [[nodiscard]] LoadedScenePtr finishLoading(Fresh fresh, Assets::SceneReadReport report, std::string_view name);
 
     /// @brief Whether a scene's MeshRenderers name meshes that aren't loaded and weren't tried; they count as tried
     ///        from now on.

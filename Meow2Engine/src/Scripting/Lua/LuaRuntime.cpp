@@ -97,6 +97,7 @@ void pushEntity(lua_State* state, ScriptEntity entity)
 /// @brief Pushes a value from the engine.
 void pushValue(lua_State* state, const ScriptValue& value)
 {
+    luaL_checkstack(state, 8, "a value is nested too deeply"); // records in records recurse
     std::visit(
         [state](const auto& held)
         {
@@ -130,8 +131,9 @@ void pushValue(lua_State* state, const ScriptValue& value)
                 lua_createtable(state, 0, static_cast<int>(held.fields.size()));
                 for (const ScriptField& field : held.fields)
                 {
+                    lua_pushlstring(state, field.name.data(), field.name.size());
                     pushValue(state, field.value);
-                    lua_setfield(state, -2, field.name.c_str());
+                    lua_rawset(state, -3);
                 }
             }
             else // lists: 1-based arrays
@@ -165,35 +167,32 @@ std::vector<double> namedNumbers(lua_State* state, int index, std::initializer_l
     return numbers;
 }
 
-Result<ScriptValue> toValue(lua_State* state, int index);
+/// @brief How deep tables in tables may go: past any real use, and an end for a table that holds itself.
+constexpr int c_deepestTable = 32;
 
-/// @brief Whether a table without an array part has a field that isn't a vector's or a colour's (x, y, z, w, r, g, b,
-///        a): then it's a record (options such as `{bus = "ui", volume = 0.5}`).
-bool isRecordTable(lua_State* state, int index)
+Result<ScriptValue> toValue(lua_State* state, int index, int depth = 0);
+
+/// @brief How many keys a table has, of any kind.
+std::size_t keyCount(lua_State* state, int index)
 {
-    bool record = false;
+    std::size_t count = 0;
     lua_pushnil(state);
     while (lua_next(state, index) != 0)
     {
         lua_pop(state, 1); // the value; the key stays for lua_next
-        if (lua_type(state, -1) != LUA_TSTRING)
-        {
-            continue;
-        }
-        const std::string_view key = lua_tostring(state, -1);
-        if (key.size() != 1 || std::string_view{"xyzwrgba"}.find(key[0]) == std::string_view::npos)
-        {
-            record = true;
-            lua_pop(state, 1); // the key: the walk stops here
-            break;
-        }
+        ++count;
     }
-    return record;
+    return count;
 }
 
 /// @brief A record table's fields, sorted by name (Lua's table order isn't defined, the engine's is).
-Result<ScriptValue> recordValue(lua_State* state, int index)
+Result<ScriptValue> recordValue(lua_State* state, int index, int depth)
 {
+    if (depth > c_deepestTable || lua_checkstack(state, 8) == 0)
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("tables are more than {} deep (does one hold itself?)", c_deepestTable));
+    }
     ScriptRecord record;
     lua_pushnil(state);
     while (lua_next(state, index) != 0)
@@ -203,44 +202,81 @@ Result<ScriptValue> recordValue(lua_State* state, int index)
             lua_pop(state, 2);
             return fail(ErrorCode::InvalidArgument, "a record's fields must be named");
         }
-        Result<ScriptValue> value = toValue(state, -1);
+        Result<ScriptValue> value = toValue(state, -1, depth + 1);
         if (!value)
         {
             lua_pop(state, 2);
             return value;
         }
-        // lua_tostring on a key that's a string doesn't change it, so lua_next can go on.
-        record.fields.push_back(ScriptField{.name = lua_tostring(state, -2), .value = std::move(*value)});
+        // lua_tolstring on a key that's a string doesn't change it, so lua_next can go on.
+        std::size_t size = 0;
+        const char* name = lua_tolstring(state, -2, &size);
+        record.fields.push_back(ScriptField{.name = std::string{name, size}, .value = std::move(*value)});
         lua_pop(state, 1);
     }
     std::ranges::sort(record.fields, {}, &ScriptField::name);
     return record;
 }
 
-/// @brief A Lua table as a list: numbers or texts (an array), a vector or colour by field names, or a record (other
-///        names).
-Result<ScriptValue> tableValue(lua_State* state, int index)
+/// @brief A Lua list of tables as records.
+Result<ScriptValue> recordsValue(lua_State* state, int index, std::size_t length, int depth)
+{
+    std::vector<ScriptRecord> records;
+    records.reserve(length);
+    for (std::size_t i = 1; i <= length; ++i)
+    {
+        const int type = lua_rawgeti(state, index, static_cast<lua_Integer>(i));
+        Result<ScriptValue> record =
+            type == LUA_TTABLE
+                ? recordValue(state, lua_absindex(state, -1), depth + 1)
+                : fail(ErrorCode::InvalidArgument, std::format("a list must hold only records (item {} isn't)", i));
+        lua_pop(state, 1);
+        if (!record)
+        {
+            return record;
+        }
+        records.push_back(std::get<ScriptRecord>(std::move(*record)));
+    }
+    return records;
+}
+
+/// @brief A Lua table as a list: numbers, texts or records (an array), a vector or colour by field names (exactly x, y,
+///        z, w or r, g, b, a from the first on), or a record (any other names, options such as
+///        `{bus = "ui", volume = 0.5}`).
+Result<ScriptValue> tableValue(lua_State* state, int index, int depth)
 {
     const auto length = static_cast<std::size_t>(lua_rawlen(state, index));
+    const std::size_t keys = keyCount(state, index);
     if (length == 0)
     {
-        if (isRecordTable(state, index))
+        if (keys == 0)
         {
-            return recordValue(state, index);
+            return std::vector<double>{}; // empty: callApi() takes it for an empty list of any kind, or a record
         }
-        if (std::vector<double> xyzw = namedNumbers(state, index, {"x", "y", "z", "w"}); !xyzw.empty())
+        // Every field must be one of the vector's: {x = 1, name = "a"} is a record.
+        if (std::vector<double> xyzw = namedNumbers(state, index, {"x", "y", "z", "w"}); xyzw.size() == keys)
         {
             return xyzw;
         }
-        if (std::vector<double> rgba = namedNumbers(state, index, {"r", "g", "b", "a"}); !rgba.empty())
+        if (std::vector<double> rgba = namedNumbers(state, index, {"r", "g", "b", "a"}); rgba.size() == keys)
         {
             return rgba;
         }
-        return std::vector<double>{}; // empty: callApi() takes it for an empty list of either kind
+        return recordValue(state, index, depth);
+    }
+    if (keys != length)
+    {
+        // Passing only the list would lose the rest without a word (from a saved game, too).
+        return fail(ErrorCode::InvalidArgument, "a table must be a list or have named fields, not both");
     }
     lua_rawgeti(state, index, 1);
-    const bool texts = lua_type(state, -1) == LUA_TSTRING;
+    const int first = lua_type(state, -1);
     lua_pop(state, 1);
+    if (first == LUA_TTABLE)
+    {
+        return recordsValue(state, index, length, depth);
+    }
+    const bool texts = first == LUA_TSTRING;
     std::vector<double> numbers;
     std::vector<std::string> strings;
     for (std::size_t i = 1; i <= length; ++i)
@@ -268,7 +304,7 @@ Result<ScriptValue> tableValue(lua_State* state, int index)
 }
 
 /// @brief A Lua value as a value for the engine.
-Result<ScriptValue> toValue(lua_State* state, int index)
+Result<ScriptValue> toValue(lua_State* state, int index, int depth)
 {
     switch (lua_type(state, index))
     {
@@ -296,7 +332,7 @@ Result<ScriptValue> toValue(lua_State* state, int index)
             }
             break;
         case LUA_TTABLE:
-            return tableValue(state, lua_absindex(state, index));
+            return tableValue(state, lua_absindex(state, index), depth);
         default:
             break;
     }
@@ -463,7 +499,7 @@ std::optional<ScriptValue> propertyValue(lua_State* state, int index)
             {
                 return std::nullopt;
             }
-            Result<ScriptValue> value = tableValue(state, lua_absindex(state, index));
+            Result<ScriptValue> value = tableValue(state, lua_absindex(state, index), 0);
             if (value && std::holds_alternative<std::vector<double>>(*value))
             {
                 return std::move(*value);
@@ -573,7 +609,11 @@ int LuaRuntime::Impl::dispatch(lua_State* state)
         arguments.reserve(static_cast<std::size_t>(count));
         for (int i = 1; i <= count && error.empty(); ++i)
         {
-            Result<ScriptValue> value = toValue(state, i);
+            // Where a record is wanted a table with names is one, also {x = 1}, which is a vector elsewhere.
+            const auto param = static_cast<std::size_t>(i - 1);
+            const bool record = param < function->params.size() && function->params[param].kind == ValueKind::Record &&
+                                lua_istable(state, i) && lua_rawlen(state, i) == 0;
+            Result<ScriptValue> value = record ? recordValue(state, i, 0) : toValue(state, i);
             if (value)
             {
                 arguments.push_back(std::move(*value));

@@ -56,17 +56,21 @@ foreach(game IN LISTS meow2PlayerGames)
     set_tests_properties(Player.Pack.${game} PROPERTIES LABELS "smoke" FIXTURES_SETUP Player${game})
     meow2_packer_must_not_leak(Player.Pack.${game} ${game})
 endforeach()
+# The fixture games save, start their scene again through a loading screen, and check what they kept. Each run saves in
+# a folder of its own in the build folder: never in the user's saved games.
+set(meow2PlayerSaves "${CMAKE_CURRENT_BINARY_DIR}/smoke/$<CONFIG>/Saves")
+set(meow2GameEnd "Scene: game/Scenes/Main.m2scene after 2 changes.*Scripts: 1 running, 0 stopped")
 set(meow2GameArgs
     --config "${CMAKE_CURRENT_BINARY_DIR}/smoke/$<CONFIG>/Meow2Player.toml"
     --set platform.videoDriver=offscreen --set app.quitAfterFrames=60)
 meow2_add_smoke_test(Smoke.Player.RunsLuaPackage Meow2Player
-    "Game: LuaGame.*Scripts: 1 running, 0 stopped.*C# compiler loaded: no"
-    ARGS --package "${meow2PlayerPackages}/LuaGame.m2pak" ${meow2GameArgs})
+    "Game: LuaGame.*${meow2GameEnd}.*C# compiler loaded: no"
+    ARGS --package "${meow2PlayerPackages}/LuaGame.m2pak" ${meow2GameArgs} --set "player.saveFolder=${meow2PlayerSaves}/Lua")
 set_tests_properties(Smoke.Player.RunsLuaPackage PROPERTIES FIXTURES_REQUIRED PlayerLuaGame)
 if(MEOW2_SCRIPTING_DOTNET)
     meow2_add_smoke_test(Smoke.Player.RunsCSharpPackage Meow2Player
-        "Game: CSharpGame.*Scripts: 1 running, 0 stopped.*C# compiler loaded: no"
-        ARGS --package "${meow2PlayerPackages}/CSharpGame.m2pak" ${meow2GameArgs})
+        "Game: CSharpGame.*${meow2GameEnd}.*C# compiler loaded: no"
+        ARGS --package "${meow2PlayerPackages}/CSharpGame.m2pak" ${meow2GameArgs} --set "player.saveFolder=${meow2PlayerSaves}/CSharp")
     set_tests_properties(Smoke.Player.RunsCSharpPackage PROPERTIES FIXTURES_REQUIRED PlayerCSharpGame)
 endif()
 # A file that isn't a package: refused with the reason, and the empty window still opens and closes cleanly.
@@ -89,11 +93,12 @@ foreach(game IN LISTS meow2PlayerGames)
     set_tests_properties(Player.Export.${game} PROPERTIES LABELS "smoke" FIXTURES_SETUP PlayerExport${game})
     meow2_packer_must_not_leak(Player.Export.${game} ${game})
     if(game STREQUAL "CSharpGame")
-        set(meow2ExpectScripts "Scripts: 1 running, 0 stopped.*C# compiler loaded: no.*C# runtime: .*/CSharpGame/dotnet")
+        set(meow2ExpectScripts "${meow2GameEnd}.*C# compiler loaded: no.*C# runtime: .*/CSharpGame/dotnet")
     else()
-        set(meow2ExpectScripts "Scripts: 1 running, 0 stopped")
+        set(meow2ExpectScripts "${meow2GameEnd}")
     endif()
     list(JOIN meow2GameArgs "|" meow2JoinedArgs)
+    string(APPEND meow2JoinedArgs "|--set|player.saveFolder=${meow2PlayerSaves}/Exported${game}")
     add_test(NAME Smoke.Player.RunsExported${game}
         COMMAND ${CMAKE_COMMAND}
             "-DMEOW2_EXE=${meow2PlayerExports}/${game}/My ${game}$<TARGET_FILE_SUFFIX:Meow2Player>"

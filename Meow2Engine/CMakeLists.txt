@@ -56,6 +56,7 @@ target_sources(Meow2Engine
         src/Core/Memory/TrackingAllocator.cpp
         src/Core/Profiling/Tracy/ProfileTracy.cpp
         src/Core/Time/FixedTimestep.cpp
+        src/Core/Text/FileNames.cpp
         src/Core/Text/Regex.cpp
         src/Core/Text/Utf8.cpp
         src/Core/Time/FrameClock.cpp
@@ -64,6 +65,7 @@ target_sources(Meow2Engine
         src/Core/Time/GameLoopConfig.cpp
         src/Game/GameInput.cpp
         src/Game/GameRenderer.cpp
+        src/Game/GameRun.cpp
         src/Game/GameSession.cpp
         src/Game/LightOccluders2D.cpp
         src/Game/GameWorld.cpp
@@ -218,6 +220,7 @@ target_sources(Meow2Engine
             include/Meow2/Core/Result.h
             include/Meow2/Core/SharedLibrary.h
             include/Meow2/Core/Time/FixedTimestep.h
+            include/Meow2/Core/Text/FileNames.h
             include/Meow2/Core/Text/Regex.h
             include/Meow2/Core/Text/Utf8.h
             include/Meow2/Core/Time/FrameClock.h
@@ -226,6 +229,7 @@ target_sources(Meow2Engine
             include/Meow2/Core/Time/GameLoopConfig.h
             include/Meow2/Game/GameInput.h
             include/Meow2/Game/GameRenderer.h
+            include/Meow2/Game/GameRun.h
             include/Meow2/Game/GameSession.h
             include/Meow2/Game/LightOccluders2D.h
             include/Meow2/Game/GameWorld.h
@@ -339,6 +343,7 @@ target_sources(Meow2Engine
             include/Meow2/Scene/Scene.h
             include/Meow2/Scene/TransformHierarchy.h
             include/Meow2/Scripting/DotNetRuntimeFiles.h
+            include/Meow2/Scripting/SaveFiles.h
             include/Meow2/Scripting/ScriptApi.h
             include/Meow2/Scripting/ScriptComponents.h
             include/Meow2/Scripting/ScriptScene.h
@@ -518,6 +523,7 @@ endif()
 # Scripting (M10): the shared core is always built; each language under its option (cmake/Meow2External.cmake),
 # all of them side by side, picked per script by file extension.
 target_sources(Meow2Engine PRIVATE
+    src/Scripting/SaveFiles.cpp
     src/Scripting/ScriptApi.cpp
     src/Scripting/ScriptComponents.cpp
     src/Scripting/ScriptScene.cpp)

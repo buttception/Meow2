@@ -94,6 +94,9 @@ struct GameSessionDeps
     /// editor's hot
     ///        reload. A packed game doesn't change.
     bool reloadScripts = true;
+    /// @brief The game this scene is part of, for scripts' `game.*`, `save.*` and `scene.open` (GameRun sets it);
+    ///        unset: they fail.
+    Scripting::ScriptGame game{};
     /// @brief Receives text a game UI input field copies or cuts (Ctrl+C, Ctrl+X): the app's clipboard. Null: dropped.
     std::function<void(std::string_view text)> copyText{};
 };

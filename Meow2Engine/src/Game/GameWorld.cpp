@@ -27,6 +27,24 @@ GameWorld::GameWorld(const GameWorldDeps& deps)
     adopt(makeScene());
 }
 
+/// @brief A scene read but not shown: its entities, and the models it needs, found and then read.
+struct GameWorld::LoadedScene
+{
+    std::string name;                ///< Its path, for messages.
+    Fresh fresh;                     ///< The scene.
+    Assets::SceneReadReport report;  ///< What reading it said.
+    std::vector<AssetId> animations; ///< The animations it plays.
+    Renderer::SceneModelPlan plan;   ///< The models to read.
+    Renderer::SceneModels models;    ///< The models, after readModels().
+    double readSeconds = 0.0;        ///< How long reading them took.
+};
+
+void GameWorld::LoadedSceneDeleter::operator()(LoadedScene* scene) const
+{
+    // Straight back into the unique_ptr it was made with.
+    const std::unique_ptr<LoadedScene> owned{scene};
+}
+
 GameWorld::Fresh GameWorld::makeScene() const
 {
     Fresh fresh;
@@ -56,6 +74,8 @@ void GameWorld::adopt(Fresh fresh)
     m_triedMeshes.clear();
     m_preparedPrefabs.clear();
     m_waitingUploads.clear();
+    m_uiInteraction = {}; // its entities: the new scene's may have the same handles
+    m_uiEvents.clear();
     m_instances.clear();
     m_bounds = {.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};
     ++m_revision;
@@ -418,15 +438,14 @@ Result<std::vector<entt::entity>> GameWorld::spawnPrefab(AssetId prefab, const s
     return made;
 }
 
-std::vector<AssetId> GameWorld::missingAnimations(Scene::Scene& scene) const
+std::vector<AssetId> GameWorld::usedAnimations(Scene::Scene& scene)
 {
-    std::vector<AssetId> missing;
-    const auto need = [this, &missing](AssetId animation)
+    std::vector<AssetId> used;
+    const auto need = [&used](AssetId animation)
     {
-        if (animation.isValid() && m_animationLibrary.clip(animation) == nullptr &&
-            std::ranges::find(missing, animation) == missing.end())
+        if (animation.isValid() && std::ranges::find(used, animation) == used.end())
         {
-            missing.push_back(animation);
+            used.push_back(animation);
         }
     };
     for (const auto [entity, animator] : scene.registry().view<Animation::Animator>().each())
@@ -437,6 +456,13 @@ std::vector<AssetId> GameWorld::missingAnimations(Scene::Scene& scene) const
     {
         std::ranges::for_each(blend.animations, need);
     }
+    return used;
+}
+
+std::vector<AssetId> GameWorld::missingAnimations(Scene::Scene& scene) const
+{
+    std::vector<AssetId> missing = usedAnimations(scene);
+    std::erase_if(missing, [this](AssetId id) { return m_animationLibrary.clip(id) != nullptr; });
     return missing;
 }
 
@@ -724,6 +750,17 @@ void GameWorld::newScene(const FreshGpu& freshGpu, Scene::SceneMode mode)
 
 Result<Assets::SceneReadReport> GameWorld::openScene(std::string_view path, const FreshGpu& freshGpu)
 {
+    Result<LoadedScenePtr> loaded = loadScene(path);
+    if (!loaded)
+    {
+        return Unexpected<Error>{loaded.error()};
+    }
+    readModels(**loaded, m_deps.assets, m_deps.log, &m_deps.jobs);
+    return showScene(std::move(*loaded), freshGpu);
+}
+
+Result<GameWorld::LoadedScenePtr> GameWorld::loadScene(std::string_view path)
+{
     Fresh fresh = makeScene();
     m_prefabs->clear(); // their files may have changed since the last scene
     Result<Assets::SceneReadReport> read = Assets::loadScene(m_deps.assets.files(), path, *fresh.scene,
@@ -732,34 +769,61 @@ Result<Assets::SceneReadReport> GameWorld::openScene(std::string_view path, cons
     {
         return Unexpected<Error>{read.error()};
     }
-    for (const std::string& warning : read->warnings)
+    return finishLoading(std::move(fresh), std::move(*read), path);
+}
+
+Result<GameWorld::LoadedScenePtr> GameWorld::loadSceneText(std::string_view text, std::string_view name)
+{
+    Fresh fresh = makeScene();
+    Result<Assets::SceneReadReport> read =
+        Assets::readScene(text, *fresh.scene, *fresh.hierarchy, m_deps.components, name, m_prefabs.get());
+    if (!read)
+    {
+        return Unexpected<Error>{read.error()};
+    }
+    return finishLoading(std::move(fresh), std::move(*read), name);
+}
+
+GameWorld::LoadedScenePtr GameWorld::finishLoading(Fresh fresh, Assets::SceneReadReport report, std::string_view name)
+{
+    for (const std::string& warning : report.warnings)
     {
         MEOW2_LOG_WARN(m_deps.log, "{}", warning);
     }
-    adopt(std::move(fresh));
+    LoadedScenePtr loaded{std::make_unique<LoadedScene>().release()};
+    loaded->name = name;
+    loaded->report = std::move(report);
+    // The models its MeshRenderers name, found by their stable mesh IDs in the models' .meta files. All of them: the
+    // current scene's meshes go when this one is shown.
+    loaded->animations = usedAnimations(*fresh.scene);
+    loaded->plan = Renderer::planSceneModels(*fresh.scene, m_deps.assets, {}, loaded->animations);
+    loaded->fresh = std::move(fresh);
+    return loaded;
+}
+
+void GameWorld::readModels(LoadedScene& loaded, Assets::AssetManager& assets, Log::Logger& log, Jobs::JobSystem* jobs,
+                           const std::function<bool(double done)>& progress)
+{
+    const auto start = std::chrono::steady_clock::now();
+    loaded.models = Renderer::readSceneModels(loaded.plan, assets, log, jobs, progress);
+    loaded.readSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+Assets::SceneReadReport GameWorld::showScene(LoadedScenePtr loaded, const FreshGpu& freshGpu)
+{
+    adopt(std::move(loaded->fresh));
     Renderer::GpuScene* gpu = freshGpu ? freshGpu() : nullptr; // only now: a file that can't be read keeps the old
-    using Clock = std::chrono::steady_clock;
-    const auto seconds = [](Clock::time_point from)
-    {
-        return std::chrono::duration<double>(Clock::now() - from).count();
-    };
-    const Clock::time_point importStart = Clock::now();
-    // The models its MeshRenderers name, found by their stable mesh IDs in the models' .meta files.
-    const std::vector<AssetId> animations = missingAnimations(*m_scene);
-    const Renderer::SceneModels models =
-        Renderer::importSceneModels(*m_scene, m_deps.assets, m_meshes, m_deps.log, &m_deps.jobs, animations);
-    m_triedMeshes.insert(animations.begin(), animations.end());
-    const double importSeconds = seconds(importStart);
-    const Clock::time_point uploadStart = Clock::now();
-    takeModels(models, gpu, path);
+    const auto start = std::chrono::steady_clock::now();
+    m_triedMeshes.insert(loaded->animations.begin(), loaded->animations.end());
+    takeModels(loaded->models, gpu, loaded->name);
     for (const auto [entity, renderer] : m_scene->registry().view<Renderer::MeshRenderer>().each())
     {
         m_triedMeshes.insert(renderer.mesh); // the ones that aren't there have been reported
     }
     // Where opening a scene's time goes: reading and decoding its models, then preparing and uploading them.
-    MEOW2_LOG_INFO(m_deps.log, "{}: models read in {:.2f} s, uploaded in {:.2f} s", path, importSeconds,
-                   seconds(uploadStart));
-    return read;
+    MEOW2_LOG_INFO(m_deps.log, "{}: models read in {:.2f} s, uploaded in {:.2f} s", loaded->name, loaded->readSeconds,
+                   std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    return std::move(loaded->report);
 }
 
 Result<void> GameWorld::saveScene(std::string_view path) const

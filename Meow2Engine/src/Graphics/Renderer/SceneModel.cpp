@@ -514,10 +514,16 @@ Result<std::vector<AssetId>> animationIds(Assets::AssetManager& assets, AssetId 
 SceneModels importSceneModels(Scene::Scene& scene, Assets::AssetManager& assets, const RenderMeshes& meshes,
                               Log::Logger& log, Jobs::JobSystem* jobs, std::span<const AssetId> animations)
 {
-    SceneModels report;
+    return readSceneModels(planSceneModels(scene, assets, meshes, animations), assets, log, jobs);
+}
+
+SceneModelPlan planSceneModels(Scene::Scene& scene, const Assets::AssetManager& assets, const RenderMeshes& meshes,
+                               std::span<const AssetId> animations)
+{
+    SceneModelPlan report;
     // Which models: every mesh a MeshRenderer names that isn't on the GPU yet, grouped by its model, so a model used
     // by many entities is imported once.
-    std::vector<AssetId> models;
+    std::vector<AssetId>& models = report.models;
     std::unordered_set<AssetId> missing;
     for (const auto [entity, renderer] : scene.registry().view<MeshRenderer>().each())
     {
@@ -551,8 +557,20 @@ SceneModels importSceneModels(Scene::Scene& scene, Assets::AssetManager& assets,
             models.push_back(sub->owner);
         }
     }
-    for (const AssetId modelId : models)
+    return report;
+}
+
+SceneModels readSceneModels(const SceneModelPlan& plan, Assets::AssetManager& assets, Log::Logger& log,
+                            Jobs::JobSystem* jobs, const std::function<bool(double done)>& progress)
+{
+    SceneModels report{.models = {}, .warnings = plan.warnings};
+    for (std::size_t i = 0; i < plan.models.size(); ++i)
     {
+        if (progress && !progress(static_cast<double>(i) / static_cast<double>(plan.models.size())))
+        {
+            return report;
+        }
+        const AssetId modelId = plan.models[i];
         const std::optional<Assets::AssetRecord> record = assets.find(modelId);
         if (!record)
         {
@@ -580,6 +598,10 @@ SceneModels importSceneModels(Scene::Scene& scene, Assets::AssetManager& assets,
                                  .data = std::move(*model),
                                  .meshIds = std::move(*meshIds),
                                  .animationIds = clipIds ? std::move(*clipIds) : std::vector<AssetId>{}});
+    }
+    if (progress)
+    {
+        static_cast<void>(progress(1.0));
     }
     return report;
 }

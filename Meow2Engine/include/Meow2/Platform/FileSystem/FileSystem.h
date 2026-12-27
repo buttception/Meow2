@@ -133,6 +133,12 @@ public:
     /// @return As writeFile().
     [[nodiscard]] Result<void> writeText(std::string_view path, std::string_view text);
 
+    /// @brief Deletes a file.
+    /// @param path A virtual path on a MountAccess::ReadWrite mount.
+    /// @return Nothing, or ErrorCode::InvalidArgument, ErrorCode::NotFound (no such mount or file, or it's a folder),
+    ///         ErrorCode::AccessDenied (read-only mount, or the OS refused) or ErrorCode::IoError.
+    [[nodiscard]] Result<void> removeFile(std::string_view path);
+
     /// @brief Whether a file or folder exists at a virtual path.
     /// @param path A virtual path.
     /// @return `false` for invalid paths and unknown mounts too.
