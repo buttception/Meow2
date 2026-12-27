@@ -438,7 +438,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - **Gameplay basics**, which most games need:
   - ✅ **PR 1 Prefabs** — #343 / PR #344: an entity with its children saved as an asset, with overrides per copy and prefabs inside prefabs; a prefab editor (owner request); spawned from scripts (no pools: measured, not needed)
   - ✅ **PR 2 Input for scripts** — #345 / PR #346: mouse movement and lock, gamepads and rumble, and named actions ("Fire" = left button or right trigger) edited in the editor and rebound by players
-  - ✅ **PR 3 Scenes and saves** — #347 / PR #PRNUM: changing scenes from scripts, with values kept between them and a loading screen; named saves in the player's folder, versioned and written whole
+  - ✅ **PR 3 Scenes and saves** — #347 / PR #348: changing scenes from scripts, with values kept between them and a loading screen; named saves in the player's folder, versioned and written whole
   - Rotation helpers, torque and spin for scripts; shape sweeps, layer filters and world-to-screen positions
 - **Combat effects**: GPU particles, ribbons and trails, beams; camera shake, slow motion; a starfield or image as the 3D background; glowing edges and a grid material
 - **Nebulas and lightning** (owner request 2026-12-27, after combat effects): clouds with depth that ships fly through, ray marched at a lower resolution and averaged over frames within a measured time budget, lit from inside by lights, engines and explosions (needs 3D textures in the RHI); lightning bolts on the beam effects, with a flash that lights the cloud around them. Being struck (damage, a flickering HUD, camera shake, rumble) and hiding from missiles inside are the game's scripts; until then, coloured fog stands in
@@ -546,4 +546,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-27 — M17 PR 2: input for scripts (#345 / PR #346).
 - 2026-12-27 — M18 More graphics added (owner request): the rest of volumetric lights, subsurface scattering and volumetric clouds, after work on the game has begun.
 - 2026-12-27 — M17 gains nebulas to fly through and lightning, after combat effects (owner request); sky clouds stay in M18.
-- 2026-12-27 — M17 PR 3: changing scenes and saved games (#347 / PR #PRNUM).
+- 2026-12-27 — M17 PR 3: changing scenes and saved games (#347 / PR #348).
