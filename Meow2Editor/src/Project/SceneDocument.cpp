@@ -8,10 +8,12 @@
 #include <Meow2/Ai/BehaviorTree.h>
 #include <Meow2/Assets/Font/Font.h>
 #include <Meow2/Assets/Material/MaterialFile.h>
+#include <Meow2/Assets/PrefabLibrary.h>
 #include <Meow2/Assets/SceneFile.h>
 #include <Meow2/Assets/Sound/SoundSettings.h>
 #include <Meow2/Core/Assert.h>
 #include <Meow2/Core/Process.h>
+#include <Meow2/Scene/Environment.h>
 
 #include <algorithm>
 #include <cctype>
@@ -385,6 +387,8 @@ void SceneDocument::startNewScene(Scene::SceneMode mode)
 {
     m_deps.world.newScene([this] { return freshGpu(); }, mode);
     m_scenePath.clear();
+    m_prefab = {};
+    m_returnTo.clear();
     m_deps.history.clear(); // undo steps refer to the old scene's entities
 }
 
@@ -401,6 +405,8 @@ Result<void> SceneDocument::openScene(const QString& path)
         return Unexpected<Error>{read.error()};
     }
     m_scenePath = path;
+    m_prefab = {};
+    m_returnTo.clear();
     m_deps.history.clear();
     rememberScene(path);
     MEOW2_LOG_INFO(m_deps.log, "Opened {}: {} entities ({} warnings)", toUtf8(path), read->entities,
@@ -408,8 +414,59 @@ Result<void> SceneDocument::openScene(const QString& path)
     return {};
 }
 
+Result<void> SceneDocument::openPrefabFile(const QString& path)
+{
+    Result<std::string> file = virtualPath(path, {Assets::c_prefabExtension.data()});
+    if (!file)
+    {
+        return Unexpected<Error>{file.error()};
+    }
+    if (!m_deps.files.exists(*file))
+    {
+        return fail(ErrorCode::NotFound, std::format("'{}' doesn't exist", toUtf8(path)));
+    }
+    Result<AssetId> prefab = m_deps.assets.importSource(*file);
+    if (!prefab)
+    {
+        return Unexpected<Error>{prefab.error()};
+    }
+    const std::optional<Scene::Environment> before = m_deps.world.environment();
+    if (Result<Assets::SceneReadReport> read = m_deps.world.openScene(*file, [this] { return freshGpu(); }); !read)
+    {
+        return Unexpected<Error>{read.error()};
+    }
+    // A prefab has no settings: it's lit by a plain sun and sky, or seen as 2D when it was opened from a 2D scene.
+    const bool twoD = before && before->mode == Scene::SceneMode::TwoD;
+    Scene::setEnvironment(m_deps.world.scene(), twoD ? *before : c_newSceneEnvironment);
+    m_scenePath = path;
+    m_prefab = *prefab;
+    m_deps.history.clear();
+    m_deps.world.markChanged();
+    MEOW2_LOG_INFO(m_deps.log, "Opened the prefab {}", toUtf8(path));
+    return {};
+}
+
 Result<void> SceneDocument::saveScene(const QString& path)
 {
+    if (m_prefab.isValid())
+    {
+        if (path != m_scenePath)
+        {
+            return fail(ErrorCode::InvalidArgument, "a prefab is open: prefab.close goes back to the scene first");
+        }
+        Result<std::string> prefabFile = virtualPath(path, {Assets::c_prefabExtension.data()});
+        if (!prefabFile)
+        {
+            return Unexpected<Error>{prefabFile.error()};
+        }
+        if (Result<void> saved = m_deps.world.savePrefab(*prefabFile); !saved)
+        {
+            return Unexpected<Error>{saved.error()};
+        }
+        m_deps.history.markClean();
+        MEOW2_LOG_INFO(m_deps.log, "Saved the prefab {}", toUtf8(path));
+        return {};
+    }
     Result<std::string> file = virtualPath(path, {".m2scene"});
     if (!file)
     {
@@ -745,13 +802,86 @@ void SceneDocument::registerCommands()
             return CommandOutcome{};
         });
 
+    add({.name = u"prefab.open"_s,
+         .description =
+             u"Opens a prefab (.m2prefab) on its own, to edit it like a small scene: every entity command works on it, "
+             u"and scene.save writes it. Its copies in the project's scenes follow. prefab.close goes back."_s,
+         .parameters =
+             objectSchema({{.name = u"path"_s,
+                            .schema = pathParameter(u"Relative to the project folder, ending in .m2prefab."_s),
+                            .required = true},
+                           {.name = u"discard"_s, .schema = discardParameter(), .required = false}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            if (Result<void> unsaved = checkUnsaved(parameters); !unsaved)
+            {
+                return Unexpected<Error>{unsaved.error()};
+            }
+            const QString before = m_scenePath;
+            const QString path = parameters.value(u"path").toString();
+            if (Result<void> opened = openPrefabFile(path); !opened)
+            {
+                return Unexpected<Error>{opened.error()};
+            }
+            if (path != before)
+            {
+                m_returnTo.push_back(before); // a prefab opened from a prefab goes back to that one
+            }
+            return CommandOutcome{};
+        });
+
+    add({.name = u"prefab.close"_s,
+         .description = u"Leaves a prefab opened with prefab.open: back to the scene (or prefab) open before, read "
+                        u"again, so its copies are as the prefab now is. Coming from an untitled scene, starts a new "
+                        u"one."_s,
+         .parameters = objectSchema({{.name = u"discard"_s, .schema = discardParameter(), .required = false}}),
+         .isEnabled =
+             [this]
+         {
+             return editingPrefab();
+         }},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            if (!editingPrefab())
+            {
+                return fail(ErrorCode::InvalidArgument, "no prefab is open");
+            }
+            if (Result<void> unsaved = checkUnsaved(parameters); !unsaved)
+            {
+                return Unexpected<Error>{unsaved.error()};
+            }
+            QStringList returnTo = m_returnTo;
+            const QString back = returnTo.isEmpty() ? QString{} : returnTo.takeLast();
+            if (back.endsWith(QLatin1StringView{Assets::c_prefabExtension.data()}, Qt::CaseInsensitive))
+            {
+                if (Result<void> opened = openPrefabFile(back); !opened)
+                {
+                    return Unexpected<Error>{opened.error()};
+                }
+                m_returnTo = std::move(returnTo);
+                return CommandOutcome{};
+            }
+            if (back.isEmpty())
+            {
+                startNewScene(Scene::is2D(m_deps.world.scene()) ? Scene::SceneMode::TwoD : Scene::SceneMode::ThreeD);
+                return CommandOutcome{};
+            }
+            if (Result<void> opened = openScene(back); !opened)
+            {
+                return Unexpected<Error>{opened.error()};
+            }
+            return CommandOutcome{};
+        });
+
     add({.name = u"scene.info"_s,
-         .description = u"The scene's file, whether it has unsaved changes, the project folder and recent scenes."_s,
+         .description = u"The scene's file, whether it's a prefab opened on its own (prefab), whether it has unsaved "
+                        u"changes, the project folder and recent scenes."_s,
          .kind = CommandKind::Query},
         [this](const QJsonObject&) -> Result<CommandOutcome>
         {
             return CommandOutcome{
                 .result = QJsonObject{{u"path"_s, m_scenePath},
+                                      {u"prefab"_s, editingPrefab()},
                                       {u"unsaved"_s, hasUnsavedChanges()},
                                       {u"project"_s, QString::fromStdString(m_projectFolder.string())},
                                       {u"recent"_s, QJsonArray::fromStringList(m_recent)},
@@ -760,13 +890,15 @@ void SceneDocument::registerCommands()
 
     add({.name = u"asset.list"_s,
          .description =
-             u"The project's scene files (.m2scene), models (.gltf, .glb), materials (.m2material), textures "
+             u"The project's scene files (.m2scene), prefabs (.m2prefab), models (.gltf, .glb), materials "
+             u"(.m2material), textures "
              u"(.png, .jpg), sounds (.wav, .mp3, .flac, .ogg), fonts (.ttf, .otf) and behaviour trees (.m2tree), "
              u"relative to the project."_s,
          .kind = CommandKind::Query},
         [this](const QJsonObject&) -> Result<CommandOutcome>
         {
             QStringList scenes;
+            QStringList prefabs;
             QStringList models;
             QStringList materials;
             QStringList textures;
@@ -785,6 +917,10 @@ void SceneDocument::registerCommands()
                 if (extension == Assets::c_sceneExtension)
                 {
                     scenes.push_back(projectPath(entry->path()));
+                }
+                else if (extension == Assets::c_prefabExtension)
+                {
+                    prefabs.push_back(projectPath(entry->path()));
                 }
                 else if (extension == ".gltf" || extension == ".glb")
                 {
@@ -812,6 +948,7 @@ void SceneDocument::registerCommands()
                 }
             }
             scenes.sort();
+            prefabs.sort();
             models.sort();
             materials.sort();
             textures.sort();
@@ -820,6 +957,7 @@ void SceneDocument::registerCommands()
             behaviorTrees.sort();
             return CommandOutcome{.result =
                                       QJsonObject{{u"scenes"_s, QJsonArray::fromStringList(scenes)},
+                                                  {u"prefabs"_s, QJsonArray::fromStringList(prefabs)},
                                                   {u"models"_s, QJsonArray::fromStringList(models)},
                                                   {u"materials"_s, QJsonArray::fromStringList(materials)},
                                                   {u"textures"_s, QJsonArray::fromStringList(textures)},
@@ -845,26 +983,46 @@ void SceneDocument::registerCommands()
             {
                 return Unexpected<Error>{made.error()};
             }
-            // Undo destroys what was made; redo imports again (new entities, the same meshes and mesh IDs).
-            auto entities = std::make_shared<std::vector<entt::entity>>(std::move(*made));
+            // Undo destroys what was made; redo imports again (new entities, the same meshes and mesh IDs). By ID: a
+            // scene put back from a snapshot (Stop, an applied prefab) has other handles for the same entities.
+            const auto idsOf = [this](const std::vector<entt::entity>& handles)
+            {
+                std::vector<EntityId> ids;
+                for (const entt::entity entity : handles)
+                {
+                    ids.push_back(m_deps.world.scene().idOf(entity));
+                }
+                return ids;
+            };
+            auto entities = std::make_shared<std::vector<EntityId>>(idsOf(*made));
             const std::string file = *source;
-            const QString root =
-                m_deps.world.scene().registry().get<Scene::NameComponent>(entities->front()).name.c_str();
+            const QString root = m_deps.world.scene().registry().get<Scene::NameComponent>(made->front()).name.c_str();
             return CommandOutcome{
-                .result = QJsonObject{{u"root"_s, QString::fromStdString(
-                                                      m_deps.world.scene().idOf(entities->front()).uuid().toString())},
+                .result = QJsonObject{{u"root"_s, QString::fromStdString(entities->front().uuid().toString())},
                                       {u"entities"_s, static_cast<qint64>(entities->size())}},
-                .undoStep = UndoStep{.label = u"Import "_s + root,
-                                     .undo = [this, entities] { m_deps.world.destroyEntities(*entities); },
-                                     .redo =
-                                         [this, entities, file]
+                .undoStep =
+                    UndoStep{.label = u"Import "_s + root,
+                             .undo =
+                                 [this, entities]
+                             {
+                                 std::vector<entt::entity> handles;
+                                 for (const EntityId id : *entities)
+                                 {
+                                     if (const std::optional<entt::entity> entity = m_deps.world.scene().find(id))
                                      {
-                                         if (Result<std::vector<entt::entity>> again =
-                                                 m_deps.world.importModel(file, gpu()))
-                                         {
-                                             *entities = std::move(*again);
-                                         }
-                                     }}};
+                                         handles.push_back(*entity);
+                                     }
+                                 }
+                                 m_deps.world.destroyEntities(handles);
+                             },
+                             .redo =
+                                 [this, entities, file, idsOf]
+                             {
+                                 if (Result<std::vector<entt::entity>> again = m_deps.world.importModel(file, gpu()))
+                                 {
+                                     *entities = idsOf(*again);
+                                 }
+                             }}};
         });
 }
 } // namespace Meow2::Editor

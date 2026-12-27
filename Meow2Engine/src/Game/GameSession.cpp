@@ -119,10 +119,13 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
                                                                               .heightMapOf = shapes.heightMapOf});
         warnings = parts.physicsScene->build();
     }
-    // 2D bodies (RigidBody2D, Collider2D) in their own world, when the scene has any.
+    // 2D bodies (RigidBody2D, Collider2D) in their own world: in a 2D scene, where a script may spawn some, or when
+    // there are any.
     auto& registry = world.scene().registry();
+    const std::optional<Scene::Environment> environment = world.environment();
+    const bool is2D = environment && environment->mode == Scene::SceneMode::TwoD;
     if (deps.physics2D != nullptr &&
-        (!registry.view<Physics2D::RigidBody2D>().empty() || !registry.view<Physics2D::Collider2D>().empty()))
+        (is2D || !registry.view<Physics2D::RigidBody2D>().empty() || !registry.view<Physics2D::Collider2D>().empty()))
     {
         Result<std::unique_ptr<Physics2D::PhysicsWorld2D>> world2D =
             Physics2D::PhysicsWorld2D::create({.library = *deps.physics2D, .jobs = deps.jobs, .log = deps.log}, {});
@@ -257,6 +260,15 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
         .animation = Scripting::ScriptAnimation{.system = &world.animations(), .library = &world.animationLibrary()},
         .ai = parts.ai.get(),
         .navigation = parts.navigation.get(),
+        .prefabs =
+            Scripting::
+                ScriptPrefabs{.spawn = [playing = session.get()](AssetId prefab, const Scripting::PrefabPlace& place)
+                              { return playing->spawnPrefab(prefab, place); },
+                              .preload =
+                                  [playing = session.get()](AssetId prefab)
+                              {
+                                  return playing->preloadPrefab(prefab);
+                              }},
         // Scripts come from the project, and a required path never leaves its requiring file's mount (LuaRuntime),
         // so everything read here is the project's.
         .readFile = [&world](std::string_view path) -> Result<std::string>
@@ -269,6 +281,102 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
     MEOW2_LOG_INFO(deps.log, "Playing: {} bodies, {} 2D bodies, {} script instances", session->bodies(),
                    session->bodies2D(), session->scriptInstances());
     return session;
+}
+
+Result<entt::entity> GameSession::spawnPrefab(AssetId prefab, const Scripting::PrefabPlace& place)
+{
+    Parts& parts = *m_parts;
+    if (parts.scripts == nullptr)
+    {
+        return fail(ErrorCode::Cancelled, "the game is ending"); // an onDestroy: what it makes would be left behind
+    }
+    const Result<std::vector<entt::entity>> made =
+        m_deps.world.spawnPrefab(prefab, place.position, place.rotation, place.parent);
+    if (!made)
+    {
+        return Unexpected<Error>{made.error()};
+    }
+    auto& registry = m_deps.world.scene().registry();
+    bool solid = false;
+    bool solid2D = false;
+    for (const entt::entity entity : *made)
+    {
+        solid = solid ||
+                registry.any_of<Physics::RigidBody, Physics::Collider, Physics::Joint, Physics::CharacterController>(
+                    entity);
+        solid2D = solid2D || registry.any_of<Physics2D::RigidBody2D, Physics2D::Collider2D, Physics2D::Joint2D,
+                                             Physics2D::CharacterController2D>(entity);
+    }
+    // Now rather than before the next step, so the script can push what it spawned at once.
+    if (solid && parts.physicsScene)
+    {
+        static_cast<void>(parts.physicsScene->add(*made)); // what was skipped is logged
+    }
+    if (solid2D && parts.physicsScene2D)
+    {
+        static_cast<void>(parts.physicsScene2D->add(*made));
+    }
+    else if (solid2D && !m_said2D)
+    {
+        m_said2D = true;
+        MEOW2_LOG_WARN(m_deps.log, "A spawned prefab has 2D bodies, but this scene isn't 2D and started without any: "
+                                   "they won't move");
+    }
+    if (parts.audioScene)
+    {
+        parts.audioScene->startNew(*made);
+    }
+    parts.scripts->add(*made);
+    return made->front();
+}
+
+Result<void> GameSession::preloadPrefab(AssetId prefab)
+{
+    if (const Result<void> ready = m_deps.world.preparePrefab(prefab); !ready)
+    {
+        return ready;
+    }
+    const Result<std::shared_ptr<const Assets::Prefab>> loaded = m_deps.world.prefabs().load(prefab);
+    if (!loaded || m_parts->scripts == nullptr)
+    {
+        return {};
+    }
+    std::vector<AssetId> scripts;
+    const auto assetOf = [](std::string_view text)
+    {
+        const Result<Uuid> id = Uuid::parse(text);
+        return id && id->kind() == IdKind::Asset ? AssetId{*id} : AssetId{};
+    };
+    for (const Scene::EntityRecord& record : (*loaded)->entities)
+    {
+        for (const auto& [name, fields] : record.components)
+        {
+            if (name == "Script")
+            {
+                const auto found = fields.find("scripts");
+                const auto* ids =
+                    found != fields.end() ? std::get_if<std::vector<std::string>>(&found->second) : nullptr;
+                for (const std::string& id : ids != nullptr ? *ids : std::vector<std::string>{})
+                {
+                    if (const AssetId script = assetOf(id); script.isValid())
+                    {
+                        scripts.push_back(script);
+                    }
+                }
+            }
+            else if (name == "AudioSource" && m_deps.sounds != nullptr)
+            {
+                const auto found = fields.find("sound");
+                const auto* id = found != fields.end() ? std::get_if<std::string>(&found->second) : nullptr;
+                if (const AssetId sound = id != nullptr ? assetOf(*id) : AssetId{}; sound.isValid())
+                {
+                    static_cast<void>(m_deps.sounds->get(sound)); // a sound group or a missing file: said when played
+                }
+            }
+        }
+    }
+    m_parts->scripts->preload(scripts);
+    return {};
 }
 
 std::size_t GameSession::bodies() const

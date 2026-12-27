@@ -21,6 +21,7 @@ target_sources(Meow2Engine
         src/Assets/Gltf/GltfAnimation.cpp
         src/Assets/Gltf/GltfImporter.cpp
         src/Assets/LibraryMemory.h
+        src/Assets/PrefabLibrary.cpp
         src/Assets/SceneFile.cpp
         src/Assets/Material/MaterialFile.cpp
         src/Assets/Shader/ShaderAsset.cpp
@@ -145,7 +146,9 @@ target_sources(Meow2Engine
         src/Platform/Window/WindowConfig.cpp
         src/Scene/Camera.cpp
         src/Scene/ComponentRegistry.cpp
+        src/Scene/EntityRecord.cpp
         src/Scene/Environment.cpp
+        src/Scene/PrefabLink.cpp
         src/Scene/Scene.cpp
         src/Scene/TransformHierarchy.cpp
     PUBLIC
@@ -168,6 +171,7 @@ target_sources(Meow2Engine
             include/Meow2/Assets/Font/Font.h
             include/Meow2/Assets/Gltf/GltfImporter.h
             include/Meow2/Assets/Material/MaterialFile.h
+            include/Meow2/Assets/PrefabLibrary.h
             include/Meow2/Assets/SceneFile.h
             include/Meow2/Assets/Shader/ShaderAsset.h
             include/Meow2/Assets/Shader/ShaderCooker.h
@@ -324,8 +328,10 @@ target_sources(Meow2Engine
             include/Meow2/Platform/Window/WindowEvents.h
             include/Meow2/Scene/Camera.h
             include/Meow2/Scene/ComponentRegistry.h
+            include/Meow2/Scene/EntityRecord.h
             include/Meow2/Scene/Environment.h
             include/Meow2/Scene/Light.h
+            include/Meow2/Scene/PrefabLink.h
             include/Meow2/Scene/Scene.h
             include/Meow2/Scene/TransformHierarchy.h
             include/Meow2/Scripting/DotNetRuntimeFiles.h

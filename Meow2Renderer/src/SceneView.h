@@ -8,6 +8,7 @@
 #include <Meow2/Animation/AnimationLibrary.h>
 #include <Meow2/Animation/AnimationSystem.h>
 #include <Meow2/Assets/AssetManager.h>
+#include <Meow2/Assets/PrefabLibrary.h>
 #include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
@@ -274,6 +275,7 @@ private:
 
     SceneViewDeps m_deps;
     std::string m_name;
+    std::unique_ptr<Assets::PrefabLibrary> m_prefabs; ///< What a scene file has copies of.
     std::unique_ptr<Scene::Scene> m_world;
     std::unique_ptr<Scene::TransformHierarchy> m_hierarchy;
     Renderer::RenderMeshes m_meshes;

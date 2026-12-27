@@ -100,11 +100,16 @@ void AudioScene::applyMix()
 void AudioScene::start()
 {
     update(); // the listener in place before anything is heard
-    auto& registry = m_deps.scene.registry();
-    for (const entt::entity entity : inIdOrder<AudioSource>(registry))
+    startNew(inIdOrder<AudioSource>(m_deps.scene.registry()));
+}
+
+void AudioScene::startNew(std::span<const entt::entity> entities)
+{
+    const auto& registry = m_deps.scene.registry();
+    for (const entt::entity entity : entities)
     {
-        const AudioSource& source = registry.get<AudioSource>(entity);
-        if (source.playOnStart && source.sound.isValid())
+        const auto* source = registry.try_get<AudioSource>(entity);
+        if (source != nullptr && source->playOnStart && source->sound.isValid())
         {
             static_cast<void>(play(entity)); // failures are logged by play()
         }

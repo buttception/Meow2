@@ -103,6 +103,23 @@ TEST_F(AssetManagerTest, ImportCreatesMetaOnce)
     EXPECT_EQ(m_assets.importSource("assets/Nothing.hlsl").error().code, ErrorCode::NotFound);
 }
 
+TEST_F(AssetManagerTest, RemakingADeletedFileIsANewAsset)
+{
+    write("assets/A.txt", "a");
+    const AssetId old = *m_assets.importSource("assets/A.txt");
+    fs::remove(m_directory / "root" / "A.txt");
+    fs::remove(m_directory / "root" / "A.txt.meta");
+
+    write("assets/A.txt", "another");
+    const AssetId now = *m_assets.importSource("assets/A.txt");
+    EXPECT_NE(now, old);
+    EXPECT_FALSE(m_assets.find(old).has_value());
+    EXPECT_EQ(m_assets.findBySource("assets/A.txt"), now);
+    AssetManager fresh{m_files, m_ids, m_log};
+    ASSERT_TRUE(fresh.scan("assets").has_value());
+    EXPECT_EQ(fresh.findBySource("assets/A.txt"), now) << "the ID handed out is the one in the file";
+}
+
 TEST_F(AssetManagerTest, ScanFindsNestedAssets)
 {
     write("assets/A.txt", "a");

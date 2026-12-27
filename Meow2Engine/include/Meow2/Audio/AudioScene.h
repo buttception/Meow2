@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -60,6 +61,10 @@ public:
 
     /// @brief Plays every AudioSource with `playOnStart` (once, when the game starts).
     void start();
+
+    /// @brief Plays the sources with `playOnStart` among entities made while the game runs.
+    /// @param entities The new entities, with their world transforms in place.
+    void startNew(std::span<const entt::entity> entities);
 
     /// @brief Places the listener, follows spatial voices, forgets finished ones. Once a frame.
     void update();

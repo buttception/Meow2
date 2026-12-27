@@ -15,11 +15,14 @@
 #include <format>
 #include <string>
 #include <unordered_set>
+#include <utility>
 
 namespace Meow2::Game
 {
 GameWorld::GameWorld(const GameWorldDeps& deps)
     : m_deps(deps)
+    , m_prefabs(std::make_unique<Assets::PrefabLibrary>(Assets::PrefabLibraryDeps{
+          .assets = deps.assets, .components = deps.components, .ids = deps.ids, .jobs = deps.jobs, .log = deps.log}))
 {
     adopt(makeScene());
 }
@@ -51,6 +54,8 @@ void GameWorld::adopt(Fresh fresh)
     m_materialGpu = nullptr;
     m_models.clear();
     m_triedMeshes.clear();
+    m_preparedPrefabs.clear();
+    m_waitingUploads.clear();
     m_instances.clear();
     m_bounds = {.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};
     ++m_revision;
@@ -297,16 +302,15 @@ std::optional<Math::MinMax> spriteBounds(const Scene::Scene& scene, const Render
 
 void GameWorld::loadMissingModels(Renderer::GpuScene* gpu)
 {
-    bool missing = false;
-    for (const auto [entity, renderer] : m_scene->registry().view<Renderer::MeshRenderer>().each())
+    if (gpu != nullptr)
     {
-        if (renderer.mesh.isValid() && m_meshes.find(renderer.mesh).empty() &&
-            m_triedMeshes.insert(renderer.mesh).second)
+        for (const Renderer::SceneModels& models : std::exchange(m_waitingUploads, {}))
         {
-            missing = true;
+            uploadModels(models, *gpu, "A prefab");
         }
     }
-    std::vector<AssetId> animations = missingAnimations();
+    const bool missing = takeMissingMeshes(*m_scene);
+    std::vector<AssetId> animations = missingAnimations(*m_scene);
     std::erase_if(animations, [this](AssetId id) { return !m_triedMeshes.insert(id).second; });
     if (!missing && animations.empty())
     {
@@ -318,7 +322,103 @@ void GameWorld::loadMissingModels(Renderer::GpuScene* gpu)
     ++m_revision; // the Inspector shows the meshes' names and material slots
 }
 
-std::vector<AssetId> GameWorld::missingAnimations() const
+bool GameWorld::takeMissingMeshes(Scene::Scene& scene)
+{
+    bool missing = false;
+    for (const auto [entity, renderer] : scene.registry().view<Renderer::MeshRenderer>().each())
+    {
+        if (renderer.mesh.isValid() && m_meshes.find(renderer.mesh).empty() &&
+            m_triedMeshes.insert(renderer.mesh).second)
+        {
+            missing = true;
+        }
+    }
+    return missing;
+}
+
+Result<void> GameWorld::preparePrefab(AssetId prefab)
+{
+    if (m_preparedPrefabs.contains(prefab))
+    {
+        return {};
+    }
+    const Result<std::shared_ptr<const Assets::Prefab>> loaded = m_prefabs->load(prefab);
+    if (!loaded)
+    {
+        return Unexpected<Error>{loaded.error()};
+    }
+    m_preparedPrefabs.insert(prefab);
+    // In a scene of its own: the importer finds models by what a scene's components name.
+    const Fresh fresh = makeScene();
+    std::vector<std::string> ignored; // said when a copy is made
+    if (const Result<std::vector<entt::entity>> made =
+            Scene::createEntities(*fresh.scene, *fresh.hierarchy, m_deps.components, (*loaded)->entities, ignored);
+        !made)
+    {
+        return Unexpected<Error>{made.error()};
+    }
+    const bool missing = takeMissingMeshes(*fresh.scene);
+    std::vector<AssetId> animations = missingAnimations(*fresh.scene);
+    std::erase_if(animations, [this](AssetId id) { return !m_triedMeshes.insert(id).second; });
+    if (missing || !animations.empty())
+    {
+        Renderer::SceneModels models =
+            Renderer::importSceneModels(*fresh.scene, m_deps.assets, m_meshes, m_deps.log, &m_deps.jobs, animations);
+        takeModels(models, nullptr, "A prefab");
+        m_waitingUploads.push_back(std::move(models));
+        ++m_revision; // the Inspector shows the meshes' names and material slots
+    }
+    return {};
+}
+
+Result<std::vector<entt::entity>> GameWorld::spawnPrefab(AssetId prefab, const std::optional<Math::Vec3>& position,
+                                                         const std::optional<Math::Quat>& rotation, entt::entity parent)
+{
+    auto& registry = m_scene->registry();
+    if (parent != entt::null && (!registry.valid(parent) || !registry.all_of<Scene::LocalTransform>(parent)))
+    {
+        return fail(ErrorCode::NotFound, "the parent is gone or has no transform");
+    }
+    if (const Result<void> ready = preparePrefab(prefab); !ready)
+    {
+        return Unexpected<Error>{ready.error()};
+    }
+    const Result<std::shared_ptr<const Assets::Prefab>> loaded = m_prefabs->load(prefab);
+    if (!loaded)
+    {
+        return Unexpected<Error>{loaded.error()};
+    }
+    std::vector<std::string> warnings;
+    Result<std::vector<entt::entity>> made =
+        Scene::createEntities(*m_scene, *m_hierarchy, m_deps.components,
+                              Assets::copyPrefab(**loaded, newEntityId(), m_deps.components), warnings);
+    if (!made)
+    {
+        return made;
+    }
+    for (const std::string& warning : warnings)
+    {
+        MEOW2_LOG_WARN(m_deps.log, "A copy of {}: {}", (*loaded)->entities.front().name, warning);
+    }
+    const entt::entity root = made->front();
+    if (auto* local = registry.try_get<Scene::LocalTransform>(root))
+    {
+        local->value.position = position.value_or(Math::Vec3{});
+        if (rotation)
+        {
+            local->value.rotation = *rotation;
+        }
+        if (parent != entt::null)
+        {
+            m_hierarchy->setParent(root, parent);
+        }
+        m_hierarchy->markDirty(root);
+        m_hierarchy->placeNew(*made);
+    }
+    return made;
+}
+
+std::vector<AssetId> GameWorld::missingAnimations(Scene::Scene& scene) const
 {
     std::vector<AssetId> missing;
     const auto need = [this, &missing](AssetId animation)
@@ -329,11 +429,11 @@ std::vector<AssetId> GameWorld::missingAnimations() const
             missing.push_back(animation);
         }
     };
-    for (const auto [entity, animator] : m_scene->registry().view<Animation::Animator>().each())
+    for (const auto [entity, animator] : scene.registry().view<Animation::Animator>().each())
     {
         need(animator.animation);
     }
-    for (const auto [entity, blend] : m_scene->registry().view<Animation::AnimationBlend>().each())
+    for (const auto [entity, blend] : scene.registry().view<Animation::AnimationBlend>().each())
     {
         std::ranges::for_each(blend.animations, need);
     }
@@ -372,12 +472,17 @@ void GameWorld::takeModels(const Renderer::SceneModels& models, Renderer::GpuSce
     }
     if (gpu != nullptr)
     {
-        if (Result<void> uploaded =
-                Renderer::uploadSceneModels(*gpu, models, m_meshes, m_deps.ids, m_deps.log, {.jobs = &m_deps.jobs});
-            !uploaded)
-        {
-            MEOW2_LOG_ERROR(m_deps.log, "{}: its models can't all be drawn: {}", what, uploaded.error());
-        }
+        uploadModels(models, *gpu, what);
+    }
+}
+
+void GameWorld::uploadModels(const Renderer::SceneModels& models, Renderer::GpuScene& gpu, std::string_view what)
+{
+    if (Result<void> uploaded =
+            Renderer::uploadSceneModels(gpu, models, m_meshes, m_deps.ids, m_deps.log, {.jobs = &m_deps.jobs});
+        !uploaded)
+    {
+        MEOW2_LOG_ERROR(m_deps.log, "{}: its models can't all be drawn: {}", what, uploaded.error());
     }
 }
 
@@ -620,8 +725,9 @@ void GameWorld::newScene(const FreshGpu& freshGpu, Scene::SceneMode mode)
 Result<Assets::SceneReadReport> GameWorld::openScene(std::string_view path, const FreshGpu& freshGpu)
 {
     Fresh fresh = makeScene();
-    Result<Assets::SceneReadReport> read =
-        Assets::loadScene(m_deps.assets.files(), path, *fresh.scene, *fresh.hierarchy, m_deps.components);
+    m_prefabs->clear(); // their files may have changed since the last scene
+    Result<Assets::SceneReadReport> read = Assets::loadScene(m_deps.assets.files(), path, *fresh.scene,
+                                                             *fresh.hierarchy, m_deps.components, m_prefabs.get());
     if (!read)
     {
         return Unexpected<Error>{read.error()};
@@ -639,7 +745,7 @@ Result<Assets::SceneReadReport> GameWorld::openScene(std::string_view path, cons
     };
     const Clock::time_point importStart = Clock::now();
     // The models its MeshRenderers name, found by their stable mesh IDs in the models' .meta files.
-    const std::vector<AssetId> animations = missingAnimations();
+    const std::vector<AssetId> animations = missingAnimations(*m_scene);
     const Renderer::SceneModels models =
         Renderer::importSceneModels(*m_scene, m_deps.assets, m_meshes, m_deps.log, &m_deps.jobs, animations);
     m_triedMeshes.insert(animations.begin(), animations.end());
@@ -658,7 +764,29 @@ Result<Assets::SceneReadReport> GameWorld::openScene(std::string_view path, cons
 
 Result<void> GameWorld::saveScene(std::string_view path) const
 {
-    return Assets::saveScene(m_deps.assets.files(), path, *m_scene, m_deps.components);
+    return Assets::saveScene(m_deps.assets.files(), path, *m_scene, m_deps.components, {.prefabs = m_prefabs.get()});
+}
+
+Result<void> GameWorld::savePrefab(std::string_view path) const
+{
+    if (Result<entt::entity> root = Assets::prefabRoot(*m_scene); !root)
+    {
+        return Unexpected<Error>{root.error()};
+    }
+    Result<void> saved = Assets::saveScene(m_deps.assets.files(), path, *m_scene, m_deps.components,
+                                           {.componentVersions = {}, .settings = false, .prefabs = m_prefabs.get()});
+    m_prefabs->clear();
+    return saved;
+}
+
+Result<std::string> GameWorld::writePrefab(const std::vector<Scene::EntityRecord>& records) const
+{
+    return Assets::writePrefab(records, m_deps.components, *m_prefabs, m_deps.ids, m_deps.jobs);
+}
+
+Result<Assets::AppliedPrefab> GameWorld::applyToPrefab(entt::entity root) const
+{
+    return Assets::applyToPrefab(*m_scene, root, m_deps.components, *m_prefabs, m_deps.assets, m_deps.ids, m_deps.jobs);
 }
 
 Result<std::vector<entt::entity>> GameWorld::importModel(std::string_view source, Renderer::GpuScene* gpu)
@@ -793,14 +921,14 @@ void GameWorld::keepCollisionMeshes(const Assets::ImportedModel& model, std::spa
 
 Result<std::string> GameWorld::snapshot() const
 {
-    return Assets::writeScene(*m_scene, m_deps.components);
+    return Assets::writeScene(*m_scene, m_deps.components, {.prefabs = m_prefabs.get()});
 }
 
 Result<void> GameWorld::restore(std::string_view text)
 {
     Fresh fresh = makeScene();
-    Result<Assets::SceneReadReport> read =
-        Assets::readScene(text, *fresh.scene, *fresh.hierarchy, m_deps.components, "the scene before Play");
+    Result<Assets::SceneReadReport> read = Assets::readScene(text, *fresh.scene, *fresh.hierarchy, m_deps.components,
+                                                             "the scene's snapshot", m_prefabs.get());
     if (!read)
     {
         return Unexpected<Error>{read.error()};
@@ -815,6 +943,8 @@ Result<void> GameWorld::restore(std::string_view text)
     m_hierarchy = std::move(fresh.hierarchy); // the old hierarchy goes before its scene
     m_scene = std::move(fresh.scene);
     m_instances.clear();
+    m_preparedPrefabs.clear(); // a prefab may have changed since
+    ++m_sceneCount;            // whatever points into the old scene must go
     ++m_revision;
     return {};
 }

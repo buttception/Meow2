@@ -250,6 +250,10 @@ Result<void> AssetManager::registerMeta(const std::string& metaPath)
         return fail(ErrorCode::AlreadyExists,
                     std::format("{} and {} have the same ID", existing->second.metaPath, metaPath));
     }
+    // A file deleted and made again under its old name is another asset with an ID of its own. The old record would
+    // answer for its path, and whatever is saved next would refer to an ID no file has.
+    std::erase_if(m_records,
+                  [&](const auto& entry) { return entry.second.metaPath == metaPath && entry.first != *id; });
     m_records.insert_or_assign(*id, std::move(record));
     for (std::size_t i = 0; i < meshes.size(); ++i)
     {

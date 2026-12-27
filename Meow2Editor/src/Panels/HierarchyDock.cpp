@@ -6,14 +6,18 @@
 #include "Panels/TreeBranches.h"
 
 #include <functional>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QHBoxLayout>
 #include <QJsonArray>
+#include <QMimeData>
 #include <QPushButton>
 #include <QSet>
 #include <QSignalBlocker>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace Meow2::Editor
@@ -24,6 +28,8 @@ namespace
 {
 /// @brief The entity ID an item stands for.
 constexpr int c_idRole = Qt::UserRole;
+/// @brief Whether it's part of a prefab's copy.
+constexpr int c_prefabRole = Qt::UserRole + 1;
 
 /// @brief A tree whose drops become commands: Qt's own move would change the tree but not the scene.
 class HierarchyTree final : public QTreeWidget
@@ -34,7 +40,8 @@ public:
     {
     }
 
-    std::function<void(const QStringList&, const QString&)> onDrop; ///< Dragged IDs and the target's (empty: root).
+    std::function<void(const QStringList&, const QString&)> onDrop;  ///< Dragged IDs and the target's (empty: root).
+    std::function<void(const QStringList&, const QString&)> onFiles; ///< Dropped prefab files, and the target's ID.
 
 protected:
     /// @brief Does nothing: Qt's trees jump to the item whose name starts with a typed letter, so W/E/R or F with
@@ -47,8 +54,40 @@ protected:
         drawTreeBranch(*this, *painter, rect, index);
     }
 
+    void dragEnterEvent(QDragEnterEvent* event) override
+    {
+        if (prefabFiles(*event).isEmpty())
+        {
+            QTreeWidget::dragEnterEvent(event);
+            return;
+        }
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+    }
+
+    void dragMoveEvent(QDragMoveEvent* event) override
+    {
+        QTreeWidget::dragMoveEvent(event); // marks the row under the mouse
+        if (!prefabFiles(*event).isEmpty())
+        {
+            event->setDropAction(Qt::CopyAction);
+            event->accept();
+        }
+    }
+
     void dropEvent(QDropEvent* event) override
     {
+        if (const QStringList files = prefabFiles(*event); !files.isEmpty())
+        {
+            const QTreeWidgetItem* onto = itemAt(event->position().toPoint());
+            event->setDropAction(Qt::CopyAction);
+            event->accept();
+            if (onFiles)
+            {
+                onFiles(files, onto != nullptr ? onto->data(0, c_idRole).toString() : QString{});
+            }
+            return;
+        }
         QStringList ids;
         for (const QTreeWidgetItem* item : selectedItems())
         {
@@ -62,6 +101,21 @@ protected:
         {
             onDrop(ids, target != nullptr ? target->data(0, c_idRole).toString() : QString{});
         }
+    }
+
+private:
+    /// @brief The prefab files a drag from the Assets dock (or Explorer) carries.
+    static QStringList prefabFiles(const QDropEvent& event)
+    {
+        QStringList files;
+        for (const QUrl& url : event.mimeData()->urls())
+        {
+            if (const QString file = url.toLocalFile(); file.endsWith(u".m2prefab"_s, Qt::CaseInsensitive))
+            {
+                files.push_back(file);
+            }
+        }
+        return files;
     }
 };
 } // namespace
@@ -93,13 +147,33 @@ HierarchyDock::HierarchyDock(EditorCommandRegistry& commands, const SceneEditor&
     m_tree->setObjectName(u"HierarchyTree"_s);
     m_tree->setHeaderHidden(true);
     m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_tree->setDragDropMode(QAbstractItemView::InternalMove);
+    // Not InternalMove, which refuses prefabs dragged in from the Assets dock; entities still only move (dropEvent()).
+    m_tree->setDragDropMode(QAbstractItemView::DragDrop);
+    m_tree->setDefaultDropAction(Qt::MoveAction);
     // F2 renames; a double-click frames the entity in the editor viewport (as in Unity), so it doesn't rename too.
     m_tree->setEditTriggers(QAbstractItemView::EditKeyPressed);
     tree->onDrop = [this](const QStringList& ids, const QString& target)
     {
         reparent(ids, target);
     };
+    tree->onFiles = [this](const QStringList& files, const QString& target)
+    {
+        if (m_onFiles)
+        {
+            m_onFiles(files, target);
+        }
+    };
+    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_tree, &QTreeWidget::customContextMenuRequested, this,
+            [this](const QPoint& at)
+            {
+                const QTreeWidgetItem* item = m_tree->itemAt(at);
+                if (item != nullptr && m_onMenu)
+                {
+                    m_onMenu(item->data(0, c_idRole).toString(), item->data(0, c_prefabRole).toBool(),
+                             m_tree->viewport()->mapToGlobal(at));
+                }
+            });
     layout->addWidget(m_tree, 1);
     setWidget(content);
 
@@ -164,6 +238,13 @@ void HierarchyDock::addItems(const QJsonObject& entity, QTreeWidgetItem* parent)
     const QString name = entity.value(u"name").toString();
     item->setText(0, name.isEmpty() ? u"(unnamed)"_s : name);
     item->setData(0, c_idRole, entity.value(u"id").toString());
+    if (const bool inPrefab = !entity.value(u"prefab").toString().isEmpty(); inPrefab)
+    {
+        // Copies of a prefab stand out, as Unity's blue ones do: what's done to them can be taken back or applied.
+        item->setData(0, c_prefabRole, true);
+        item->setForeground(0, QColor(0x7F, 0xB4, 0xE6));
+        item->setToolTip(0, u"Part of a prefab's copy"_s);
+    }
     item->setFlags(item->flags() | Qt::ItemIsEditable | Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled);
     for (const QJsonValue& child : entity.value(u"children").toArray())
     {

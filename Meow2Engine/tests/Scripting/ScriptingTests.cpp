@@ -16,6 +16,8 @@
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
 #include <Meow2/GameUi/UiComponents.h>
+#include <Meow2/Math/Quaternion.h>
+#include <Meow2/Math/Scalar.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics/PhysicsScene.h>
@@ -134,6 +136,7 @@ protected:
                             .physics = m_physics,
                             .audio = m_scriptAudio,
                             .animation = m_scriptAnimation,
+                            .prefabs = m_prefabs,
                             .readFile = [this](std::string_view path) -> Result<std::string>
                             {
                                 const auto found = m_files.find(std::string{path});
@@ -174,6 +177,7 @@ protected:
     ScriptPhysics m_physics{};                       ///< The physics scripts see (set by the physics tests).
     ScriptAudio m_scriptAudio{};                     ///< The sound scripts hear (set by the audio tests).
     ScriptAnimation m_scriptAnimation{};             ///< What plays animations (set by the animation tests).
+    ScriptPrefabs m_prefabs{};                       ///< What makes copies of prefabs (set by the spawn tests).
     std::unique_ptr<DotNetLibrary> m_dotnet;         ///< C# fixtures' runtime (started by the first C# script).
     std::optional<ScriptLanguage> m_projectLanguage; ///< The project's one language; unset: every language runs.
 };
@@ -2695,6 +2699,201 @@ public class Hero : Script
     public void OnAnimationEnd(string name) => Entity.SetName(seen + " " + name);
 }
 )"));
+}
+
+// #343 T8: a spawned copy's scripts start after the function that spawned it, and before their first update.
+TEST_F(LuaScriptTest, SpawnedEntitiesRunTheirScripts)
+{
+    const AssetId prefab = m_ids.next<IdKind::Asset>();
+    const AssetId bullet = addScript("Scripts/Bullet.lua", R"(
+local Bullet = {}
+function Bullet:onStart()
+    self.updates = 0
+    self.entity:setName(self.entity:name() .. " started")
+end
+function Bullet:onUpdate(dt)
+    self.updates = self.updates + 1
+    self.entity:setName(self.entity:name() .. " " .. self.updates)
+end
+return Bullet
+)");
+    const AssetId gun = addScript("Scripts/Gun.lua", std::format(R"(
+local Gun = {{}}
+function Gun:onStart() scene.preload("{0}") end
+function Gun:onUpdate(dt)
+    if scene.find("done") then return end
+    local made = scene.spawn("{0}", {{ position = {{0, 0, 2}}, at = self.entity }})
+    assert(made:name() == "Bullet", "its script started inside the running function")
+    scene.create("done")
+end
+return Gun
+)",
+                                                                 prefab.uuid()));
+    const entt::entity holder = make("Gun", {gun});
+    m_scene.registry().get<Scene::LocalTransform>(holder).value = {
+        .position = {10.0F, 0.0F, 0.0F},
+        .rotation = Math::fromEuler({0.0F, Math::toRadians(90.0F), 0.0F}),
+        .scale = {3.0F, 3.0F, 3.0F}};
+    std::unique_ptr<ScriptScene> scene;
+    entt::entity made = entt::null;
+    PrefabPlace asked;
+    int preloads = 0;
+    m_prefabs = {.spawn = [&](AssetId id, const PrefabPlace& place) -> Result<entt::entity>
+                 {
+                     EXPECT_EQ(id, prefab);
+                     asked = place;
+                     made = make("Bullet", {bullet});
+                     scene->add(std::vector<entt::entity>{made});
+                     return made;
+                 },
+                 .preload = [&](AssetId id) -> Result<void>
+                 {
+                     EXPECT_EQ(id, prefab);
+                     ++preloads;
+                     return {};
+                 }};
+    scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    EXPECT_EQ(preloads, 1);
+    const auto name = [&]
+    {
+        return m_scene.registry().get<Scene::NameComponent>(made).name;
+    };
+    scene->update(c_step);
+    ASSERT_TRUE(made != entt::null) << (scene->errors().empty() ? "" : scene->errors().front());
+    EXPECT_EQ(name(), "Bullet started") << "onStart once the running functions are done, no onUpdate in this one";
+    scene->update(c_step);
+    EXPECT_EQ(name(), "Bullet started 1");
+    EXPECT_EQ(scene->instanceCount(), 2U);
+    // Two in front of the gun, which looks along +X: its scale of 3 isn't taken over.
+    ASSERT_TRUE(asked.position && asked.rotation);
+    EXPECT_NEAR(asked.position->x, 12.0F, 1e-4F);
+    EXPECT_NEAR(asked.position->z, 0.0F, 1e-4F);
+    EXPECT_NEAR(Math::toEuler(*asked.rotation).y, Math::toRadians(90.0F), 1e-4F);
+    m_scene.destroy(made);
+    scene->update(c_step);
+    EXPECT_EQ(scene->instanceCount(), 1U);
+    EXPECT_TRUE(scene->errors().empty());
+}
+
+TEST_F(CSharpScriptTest, SpawnedEntitiesRunTheirScripts)
+{
+    const AssetId prefab = m_ids.next<IdKind::Asset>();
+    const AssetId bullet = addScript("Scripts/Bullet.cs", R"(
+public class Bullet : Script
+{
+    int updates;
+    public void OnStart() => Entity.SetName(Entity.Name() + " started");
+    public void OnUpdate(float dt)
+    {
+        updates++;
+        Entity.SetName(Entity.Name() + " " + updates);
+    }
+}
+)");
+    const AssetId gun = addScript("Scripts/Gun.cs", std::format(R"(
+public class Gun : Script
+{{
+    public void OnStart() => Scene.Preload("{0}");
+    public void OnUpdate(float dt)
+    {{
+        if (!Scene.Find("done").IsNone) return;
+        Entity made = Scene.Spawn("{0}", new Record {{ {{ "position", new[] {{ 0.0, 0.0, 2.0 }} }}, {{ "at", Entity }} }});
+        if (made.Name() != "Bullet") throw new Exception("its script started inside the running function");
+        Scene.Create("done");
+    }}
+}}
+)",
+                                                                prefab.uuid()));
+    const entt::entity holder = make("Gun", {gun});
+    m_scene.registry().get<Scene::LocalTransform>(holder).value = {
+        .position = {10.0F, 0.0F, 0.0F},
+        .rotation = Math::fromEuler({0.0F, Math::toRadians(90.0F), 0.0F}),
+        .scale = {3.0F, 3.0F, 3.0F}};
+    std::unique_ptr<ScriptScene> scene;
+    entt::entity made = entt::null;
+    PrefabPlace asked;
+    int preloads = 0;
+    m_prefabs = {.spawn = [&](AssetId id, const PrefabPlace& place) -> Result<entt::entity>
+                 {
+                     EXPECT_EQ(id, prefab);
+                     asked = place;
+                     made = make("Bullet", {bullet});
+                     scene->add(std::vector<entt::entity>{made});
+                     return made;
+                 },
+                 .preload = [&](AssetId id) -> Result<void>
+                 {
+                     EXPECT_EQ(id, prefab);
+                     ++preloads;
+                     return {};
+                 }};
+    scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    EXPECT_EQ(preloads, 1);
+    const auto name = [&]
+    {
+        return m_scene.registry().get<Scene::NameComponent>(made).name;
+    };
+    scene->update(c_step);
+    ASSERT_TRUE(made != entt::null) << (scene->errors().empty() ? "" : scene->errors().front());
+    EXPECT_EQ(name(), "Bullet started") << "onStart once the running functions are done, no onUpdate in this one";
+    scene->update(c_step);
+    EXPECT_EQ(name(), "Bullet started 1");
+    EXPECT_EQ(scene->instanceCount(), 2U);
+    // Two in front of the gun, which looks along +X: its scale of 3 isn't taken over.
+    ASSERT_TRUE(asked.position && asked.rotation);
+    EXPECT_NEAR(asked.position->x, 12.0F, 1e-4F);
+    EXPECT_NEAR(asked.position->z, 0.0F, 1e-4F);
+    EXPECT_NEAR(Math::toEuler(*asked.rotation).y, Math::toRadians(90.0F), 1e-4F);
+    m_scene.destroy(made);
+    scene->update(c_step);
+    EXPECT_EQ(scene->instanceCount(), 1U);
+    EXPECT_TRUE(scene->errors().empty());
+}
+
+// #343: what scene.spawn refuses, and why.
+TEST_F(ScriptTest, SpawnChecksItsArguments)
+{
+    const entt::entity entity = make("Box");
+    ApiContext context{.scene = m_scene,
+                       .transforms = m_transforms,
+                       .components = m_components,
+                       .log = m_log,
+                       .input = nullptr,
+                       .phase = ScriptPhase::Update,
+                       .delta = 0.0F,
+                       .seconds = 0.0,
+                       .script = {}};
+    const std::string id = m_ids.next<IdKind::Asset>().uuid().toString();
+    const auto error = [&](std::vector<ScriptValue> arguments)
+    {
+        const Result<ScriptValue> result = callApi(*findApi("scene", "spawn"), context, arguments);
+        return result ? std::string{} : result.error().message;
+    };
+    const auto option = [](std::string name, ScriptValue value)
+    {
+        return ScriptValue{ScriptRecord{{{.name = std::move(name), .value = std::move(value)}}}};
+    };
+    EXPECT_NE(error({std::string{"Bullet"}}).find("isn't a prefab asset's ID"), std::string::npos);
+    EXPECT_NE(error({id}).find("while a game runs"), std::string::npos);
+    context.prefabs.spawn = [entity](AssetId, const PrefabPlace&) -> Result<entt::entity>
+    {
+        return entity;
+    };
+    EXPECT_EQ(error({id}), "");
+    EXPECT_EQ(error({id, option("rotation", std::vector<double>{0.0, 90.0, 0.0})}), "");
+    EXPECT_NE(error({id, option("place", 1.0)}).find("no option \"place\""), std::string::npos);
+    EXPECT_NE(error({id, option("position", std::vector<double>{1.0})}).find("3 numbers"), std::string::npos);
+    EXPECT_NE(error({id, option("rotation", std::vector<double>{0.0, 0.0, 0.0, 0.0})}).find("zeros"),
+              std::string::npos);
+    EXPECT_NE(error({id, option("parent", 1.0)}).find("must be an entity"), std::string::npos);
+    EXPECT_NE(error({id, ScriptRecord{{{.name = "parent", .value = ScriptEntity{entity}},
+                                       {.name = "at", .value = ScriptEntity{entity}}}}})
+                  .find("don't go together"),
+              std::string::npos);
 }
 
 // #325 T12: callFunction() returns what a script's function returned, tells apart a missing function and an error, and

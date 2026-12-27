@@ -122,6 +122,7 @@ struct ScriptSceneDeps
     Ai::AiScene* ai = nullptr;                  ///< What scripts' behaviour tree functions use; null: they fail.
     /// @brief What scripts' navigation functions use; null: they fail.
     Navigation::NavigationScene* navigation = nullptr;
+    ScriptPrefabs prefabs{};         ///< What `scene.spawn` and `scene.preload` use; unset: they fail.
     ReadScriptFile readFile{};       ///< Reads files scripts `require`; unset: require fails.
     DotNetLibrary* dotnet = nullptr; ///< Runs C# scripts (started at the first one); null: they fail.
     /// @brief The project's one script language (owner decision 2026-12-13): scripts in another are reported and make
@@ -148,8 +149,9 @@ struct ScriptSceneDeps
 ///   per build(). reloadChanged() reloads every script when a required file changed.
 /// - **Physics:** with ScriptSceneDeps::physics, scripts push bodies and query the worlds, and
 ///   dispatchPhysicsEvents() calls their contact and sensor callbacks.
-/// - **Entities** destroyed while playing lose their instances (after `onDestroy`). Script components added while
-///   playing don't make instances.
+/// - **Entities** destroyed while playing lose their instances (after `onDestroy`). Entities
+///   made while playing get theirs through add(): made and started before the next phase. Script components added
+///   otherwise don't make instances.
 /// - The API scripts call is scriptApi(), the same in every language.
 /// @par Thread safety
 /// Not thread-safe: the scene's owner thread (the main thread).
@@ -170,6 +172,15 @@ public:
     /// @return What went wrong, one line each (also logged): scripts that couldn't be read or loaded, unknown
     ///         languages, errors in `onStart`; empty when everything runs.
     std::vector<std::string> build();
+
+    /// @brief Gives entities made while playing their scripts. Safe while a script runs: the instances are made, and
+    ///        their `onStart` called, once the running functions are done, before any other function of theirs.
+    /// @param entities The new entities; those without a Script are ignored.
+    void add(std::span<const entt::entity> entities);
+
+    /// @brief Reads and compiles scripts before an entity needs them, once the running functions are done.
+    /// @param scripts The script assets.
+    void preload(std::span<const AssetId> scripts);
 
     /// @brief One fixed step: `onFixedUpdate(seconds)` of every running instance.
     /// @param seconds The step, > 0.

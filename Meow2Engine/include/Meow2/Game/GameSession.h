@@ -9,6 +9,7 @@
 #include <Meow2/Core/Result.h>
 #include <Meow2/Game/GameWorld.h>
 #include <Meow2/Physics2D/PhysicsScene2D.h>
+#include <Meow2/Scripting/ScriptApi.h>
 #include <Meow2/Scripting/ScriptScene.h>
 
 #include <cstddef>
@@ -97,8 +98,8 @@ struct GameSessionDeps
 ///        its scripts until it's destroyed.
 ///
 /// - **start():** a PhysicsWorld and PhysicsScene from the RigidBody, Collider, Joint and CharacterController
-///   components, a 2D world when the scene has 2D bodies, an AudioScene that plays the `playOnStart` sources, then
-///   the scripts (each `onStart`, after the bodies exist). What can't be built is a warning (warnings()), not a
+///   components, a 2D world when the scene is 2D or has 2D bodies, an AudioScene that plays the `playOnStart` sources,
+///   then the scripts (each `onStart`, after the bodies exist). What can't be built is a warning (warnings()), not a
 ///   refusal: a game with a broken script still runs.
 /// - **fixedUpdate():** player input to `playerInput` characters, the scripts' `onFixedUpdate`, the behaviour trees,
 ///   the characters finding their way (NavigationScene), the physics steps, then the steps' contact and sensor events
@@ -137,6 +138,18 @@ public:
     /// @brief Pauses or resumes: nothing steps or runs, and the voices pause.
     /// @param paused True to pause.
     void setPaused(bool paused);
+
+    /// @brief Makes a copy of a prefab in the running game (`scene.spawn`): its bodies and sounds at once, its scripts
+    ///        before the next step or frame; behaviour trees and agents pick it up in theirs.
+    /// @param prefab The `.m2prefab` asset.
+    /// @param place  Where it goes.
+    /// @return Its root; or GameWorld::spawnPrefab()'s error, or ErrorCode::Cancelled while the session ends.
+    Result<entt::entity> spawnPrefab(AssetId prefab, const Scripting::PrefabPlace& place = {});
+
+    /// @brief Loads what a prefab's copies need (`scene.preload`): its models, scripts and sounds.
+    /// @param prefab The `.m2prefab` asset.
+    /// @return Nothing, or why the prefab can't be read.
+    Result<void> preloadPrefab(AssetId prefab);
 
     /// @brief Whether it's paused.
     /// @return True after setPaused(true).
@@ -217,6 +230,7 @@ private:
     std::vector<std::string> m_warnings; ///< From start().
     double m_seconds = 0.0;              ///< Played so far.
     double m_sinceReload = 0.0;          ///< Seconds since the scripts were last checked for changes.
+    bool m_said2D = false;               ///< Said once that a spawned copy's 2D bodies can't move here.
     bool m_paused = false;               ///< setPaused().
 };
 } // namespace Meow2::Game

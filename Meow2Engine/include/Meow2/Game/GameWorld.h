@@ -8,6 +8,7 @@
 #include <Meow2/Animation/AnimationLibrary.h>
 #include <Meow2/Animation/AnimationSystem.h>
 #include <Meow2/Assets/AssetManager.h>
+#include <Meow2/Assets/PrefabLibrary.h>
 #include <Meow2/Assets/SceneFile.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
@@ -164,6 +165,40 @@ public:
     /// @param path Virtual path (a writable mount).
     /// @return Nothing, or the error.
     Result<void> saveScene(std::string_view path) const;
+
+    /// @brief Writes the scene to a `.m2prefab` file: the scene of a prefab opened on its own. The library forgets
+    ///        what it had read, so copies made from now on are of the saved prefab.
+    /// @param path Virtual path (a writable mount).
+    /// @return Nothing, or the error; InvalidArgument unless everything is under one root entity.
+    Result<void> savePrefab(std::string_view path) const;
+
+    /// @brief Assets::writePrefab() with this world's components and library: entities as a prefab file's text.
+    /// @param records The entities, with IDs of their own.
+    /// @return The text, or the error.
+    [[nodiscard]] Result<std::string> writePrefab(const std::vector<Scene::EntityRecord>& records) const;
+
+    /// @brief Assets::applyToPrefab() for a copy in the scene: its prefab's text with the copy's changes in it.
+    /// @param root The copy's root.
+    /// @return The text and the entities the prefab gets, or the error; nothing is written.
+    [[nodiscard]] Result<Assets::AppliedPrefab> applyToPrefab(entt::entity root) const;
+
+    /// @brief Makes a copy of a prefab in the scene, its world transforms in place, loading its models first if
+    ///        preparePrefab() hasn't.
+    /// @param prefab   The `.m2prefab` asset.
+    /// @param position Its root's position, in its parent's space; unset: (0, 0, 0).
+    /// @param rotation Its root's rotation; unset: the prefab's own.
+    /// @param parent   What it goes under (with a LocalTransform); null: nothing.
+    /// @return The entities made, the root first; or the library's error, or ErrorCode::NotFound for a parent that's
+    ///         gone.
+    Result<std::vector<entt::entity>> spawnPrefab(AssetId prefab, const std::optional<Math::Vec3>& position = {},
+                                                  const std::optional<Math::Quat>& rotation = {},
+                                                  entt::entity parent = entt::null);
+
+    /// @brief Loads the models a prefab's copies draw, collide with and animate by, so the first one appears without a
+    ///        hitch. They're uploaded by the next update() with a GPU scene. Only the first call per scene does work.
+    /// @param prefab The `.m2prefab` asset.
+    /// @return Nothing, or why the prefab can't be read; models that can't be loaded are logged.
+    Result<void> preparePrefab(AssetId prefab);
 
     /// @brief Brings a glTF model into the scene: a root entity named after the file, the model's nodes under it, its
     ///        meshes with stable IDs from its `.meta` (made on first import).
@@ -402,6 +437,14 @@ public:
         return m_collisionMeshes;
     }
 
+    /// @brief The prefabs this world's scenes have copies of, read once and kept. After a `.m2prefab` file changed:
+    ///        snapshot(), clear() the library, restore(), and the scene's copies follow.
+    /// @return The library.
+    [[nodiscard]] Assets::PrefabLibrary& prefabs() const
+    {
+        return *m_prefabs;
+    }
+
     /// @brief The scene as `.m2scene` text: Play's snapshot.
     /// @return The text, or the writer's error.
     [[nodiscard]] Result<std::string> snapshot() const;
@@ -527,8 +570,15 @@ private:
     void takeAnimations(const Assets::ImportedModel& model, std::span<const AssetId> meshIds,
                         std::span<const AssetId> animationIds);
 
-    /// @brief The animations the scene's Animators and AnimationBlends name that no loaded model has.
-    [[nodiscard]] std::vector<AssetId> missingAnimations() const;
+    /// @brief The animations a scene's Animators and AnimationBlends name that no loaded model has.
+    [[nodiscard]] std::vector<AssetId> missingAnimations(Scene::Scene& scene) const;
+
+    /// @brief Whether a scene's MeshRenderers name meshes that aren't loaded and weren't tried; they count as tried
+    ///        from now on.
+    [[nodiscard]] bool takeMissingMeshes(Scene::Scene& scene);
+
+    /// @brief Uploads imported models' meshes, logging what couldn't be.
+    void uploadModels(const Renderer::SceneModels& models, Renderer::GpuScene& gpu, std::string_view what);
 
     /// @brief Starts watching a model's folder for reloadChangedModels(); once per model.
     /// @param source  The model's virtual path (a folder mount, so it has a native path).
@@ -547,7 +597,8 @@ private:
     void nameMeshes(std::string_view source, const Assets::ImportedModel& model, std::span<const AssetId> meshIds);
 
     GameWorldDeps m_deps;
-    std::unique_ptr<Scene::Scene> m_scene;                                  ///< Behind a pointer: Scene can't move.
+    std::unique_ptr<Assets::PrefabLibrary> m_prefabs; ///< Behind a pointer: saving, which is const, reads prefabs too.
+    std::unique_ptr<Scene::Scene> m_scene;            ///< Behind a pointer: Scene can't move.
     std::unique_ptr<Scene::TransformHierarchy> m_hierarchy;                 ///< Likewise; destroyed before the scene.
     Animation::AnimationLibrary m_animationLibrary;                         ///< animationLibrary().
     std::unique_ptr<Animation::AnimationSystem> m_animations;               ///< The scene's; destroyed before it.
@@ -586,8 +637,10 @@ private:
     std::vector<std::uint32_t> m_selectedSprites;              ///< selectedSprites().
     Renderer::SpriteList m_sprites;                            ///< sprites().
     Renderer::SpriteGatherer m_spriteGatherer;                 ///< Fills m_sprites, tilemaps built only when changed.
-    std::unordered_set<AssetId> m_triedMeshes; ///< Meshes and animations loadMissingModels() needn't look at again.
-    std::unordered_set<AssetId> m_failedSpriteTextures; ///< Sprite textures that can't be loaded (reported once).
+    std::unordered_set<AssetId> m_triedMeshes;     ///< Meshes and animations loadMissingModels() needn't look at again.
+    std::unordered_set<AssetId> m_preparedPrefabs; ///< preparePrefab() has seen them in this scene.
+    std::vector<Renderer::SceneModels> m_waitingUploads; ///< From preparePrefab(), until update() has a GPU scene.
+    std::unordered_set<AssetId> m_failedSpriteTextures;  ///< Sprite textures that can't be loaded (reported once).
     std::chrono::steady_clock::time_point m_spriteClock = std::chrono::steady_clock::now(); ///< Animations' start.
     Math::Sphere m_bounds{.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};
     std::uint64_t m_revision = 0;   ///< revision().

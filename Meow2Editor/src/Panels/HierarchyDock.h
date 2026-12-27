@@ -10,9 +10,13 @@
 #include <Meow2/Core/Log/Logger.h>
 
 #include <cstdint>
+#include <functional>
 #include <QDockWidget>
 #include <QJsonObject>
+#include <QPoint>
 #include <QString>
+#include <QStringList>
+#include <utility>
 
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -32,6 +36,10 @@ namespace Meow2::Editor
 class HierarchyDock final : public QDockWidget
 {
 public:
+    /// @brief What a right-click on an entity does: its ID, whether it's part of a prefab's copy, and where the menu
+    ///        opens, in global coordinates.
+    using MenuHandler = std::function<void(const QString& id, bool inPrefab, const QPoint& at)>;
+
     /// @brief An empty dock; refresh() fills it.
     /// @param commands Runs what the user does.
     /// @param editor   The selection.
@@ -56,6 +64,20 @@ public:
     /// @param parent The entity dropped on, or empty for the root.
     void reparent(const QStringList& ids, const QString& parent);
 
+    /// @brief Sets who shows the menu of a right-clicked entity (the window: it needs file names).
+    /// @param handler Called with the entity.
+    void onMenu(MenuHandler handler)
+    {
+        m_onMenu = std::move(handler);
+    }
+
+    /// @brief Sets who places files dropped from the Assets dock (the window: it knows the project folder).
+    /// @param handler Called with the files' native paths and the entity dropped on (empty: the root).
+    void onFilesDropped(std::function<void(const QStringList& files, const QString& parent)> handler)
+    {
+        m_onFiles = std::move(handler);
+    }
+
 private:
     /// @brief Runs a command; a failure is logged.
     void run(const QString& command, const QJsonObject& parameters);
@@ -68,8 +90,10 @@ private:
     const SceneEditor& m_editor;
     const GameWorld& m_world;
     Log::Logger& m_log;
-    QTreeWidget* m_tree;                               ///< Owned by Qt (parent–child).
-    std::uint64_t m_shownRevision = ~std::uint64_t{0}; ///< The world revision the tree shows.
-    bool m_updating = false;                           ///< Set while the tree is changed from code, not the user.
+    QTreeWidget* m_tree;                                               ///< Owned by Qt (parent–child).
+    MenuHandler m_onMenu;                                              ///< See onMenu().
+    std::function<void(const QStringList&, const QString&)> m_onFiles; ///< See onFilesDropped().
+    std::uint64_t m_shownRevision = ~std::uint64_t{0};                 ///< The world revision the tree shows.
+    bool m_updating = false; ///< Set while the tree is changed from code, not the user.
 };
 } // namespace Meow2::Editor

@@ -69,7 +69,8 @@ local Turret = { range = 12.5, shots = 3, team = "red", armed = true, aim = { 0,
 
 - **In the Inspector**, the Script component shows each listed script's properties with their defaults. Editing one
   stores a `name=value` entry in the component's `properties` list (shown bold, with ↺ to go back to the default);
-  flags are check boxes. Edits are commands, so they undo, and work over MCP (`component.setField Script properties`).
+  flags are check boxes. A text that holds an asset's ID, such as the `prefab` a script spawns, shows the asset's name
+  in a drop-down; an empty text has a **…** button to pick an asset. Edits are commands, so they undo, and work over MCP (`component.setField Script properties`).
 - **In the scene file** the overrides are text, so they merge like everything else:
   `properties = ["range=20", "team=blue"]`. A value reads as its default's kind: `true`/`false`, a whole number (a
   whole-number default takes `5.5` too), a number, the text as it is, or numbers separated by spaces or commas.
@@ -170,7 +171,7 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 |---|---|
 | `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `blackboard(key)`, `setBlackboard(key, value)`, `restartBehavior()`, `moveTo(x, y[, z])`, `stopMoving()`, `isMoving()`, `playAnimation(name[, options])`, `stopAnimation([fade])`, `isPlayingAnimation([name])`, `animationLength(name)`, `setAnimationBlend(value)`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `walk(x[, z])`, `jump()`, `isOnGround()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)`, `options()`, `setOptions(list)` ([GameUi](GameUi.md)). `get` and `set` reach every component's fields, e.g. `set("Light", "intensity", 4)` ([Lights](Lights.md)) |
 | `regex` | `test(pattern, text[, flags])`, `match(pattern, text[, flags])` (the whole match and its groups, empty when none), `findAll(pattern, text[, flags])`, `replace(pattern, text, replacement[, flags])` (`$1`, `${name}`, ``text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)` ([GameUi](GameUi.md)) |`, `$`), `split(pattern, text[, flags])`; flags `i`, `m`, `s`. The engine's linear-time [regex](Regex.md), the same in every language; a bad pattern is an error naming where |
-| `scene` | `find(name)`, `findById(id)`, `create(name)` |
+| `scene` | `find(name)`, `findById(id)`, `create(name)`, `spawn(prefab[, options])`, `preload(prefab)` ([Prefabs](Prefabs.md#from-scripts)) |
 | `input` | `isDown(key)`, `wasPressed(key)`, `wasReleased(key)` |
 | `time` | `delta()`, `seconds()` |
 | `log` | `info(text)`, `warn(text)`, `error(text)`; `print` writes to the log too |

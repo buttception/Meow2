@@ -21,6 +21,7 @@
 #include <Meow2/Physics2D/PhysicsLibrary2D.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scene/PrefabLink.h>
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 #include <Meow2/Scripting/DotNetLibrary.h>
@@ -30,13 +31,16 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iostream>
 #include <memory>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace
 {
@@ -154,6 +158,155 @@ TEST_F(GameSessionTest, PlaysPhysicsAndScripts)
 
     session->reset();
     EXPECT_FALSE(world.playing());
+}
+
+// #343 T9: a script spawns copies of a prefab: with a body that falls, a script that runs, a child under it; what's
+// destroyed is gone from the physics; a prefab made of the first is spawned whole; an unknown one is the script's
+// error.
+TEST_F(GameSessionTest, SpawnsPrefabs)
+{
+    if (!Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::Lua) ||
+        !Meow2::Physics::physicsAvailable())
+    {
+        GTEST_SKIP() << "built without Lua or physics";
+    }
+    const AssetId prefab = m_ids.next<Meow2::IdKind::Asset>();
+    const AssetId gun = m_ids.next<Meow2::IdKind::Asset>();
+    write(m_root / "Assets/Rock.m2prefab.meta", std::format("id = \"{}\"\n", prefab.uuid()));
+    write(m_root / "Assets/Scripts/Gun.lua.meta", std::format("id = \"{}\"\n", gun.uuid()));
+    write(m_root / "Assets/Scripts/Gun.lua", std::format(R"(
+local Gun = {{ missing = "" }}
+function Gun:onStart()
+    scene.preload("{0}")
+    self.steps = 0
+end
+function Gun:onFixedUpdate(dt)
+    self.steps = self.steps + 1
+    if self.steps == 1 then
+        self.first = scene.spawn("{0}", {{ position = {{0, 5, 0}} }})
+        self.second = scene.spawn("{0}", {{ position = {{4, 5, 0}} }})
+        self.second:setVelocity(3, 0, 0)
+    elseif self.steps == 31 then
+        self.first:destroy()
+    end
+end
+return Gun
+)",
+                                                         prefab.uuid()));
+    write(m_root / "Assets/Rock.m2prefab", ""); // so the scan sees it
+    ASSERT_TRUE(m_assets.scan("game").has_value());
+
+    Meow2::Game::GameWorld world{
+        {.ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = m_assets, .log = m_log, .uiFont = {}}};
+    world.newScene();
+    {
+        Meow2::Scene::Scene& scene = world.scene();
+        std::vector<entt::entity> everything;
+        for (const auto [entity] : scene.registry().storage<entt::entity>().each())
+        {
+            everything.push_back(entity);
+        }
+        for (const entt::entity entity : everything)
+        {
+            if (scene.registry().valid(entity))
+            {
+                scene.destroy(entity);
+            }
+        }
+        const entt::entity rock = scene.create("Rock");
+        world.hierarchy().add(rock);
+        scene.registry().emplace<Meow2::Physics::RigidBody>(rock);
+        scene.registry().emplace<Meow2::Physics::Collider>(rock);
+        scene.registry().emplace<Meow2::Scripting::Script>(rock, Meow2::Scripting::Script{.scripts = {m_scriptId}});
+        const entt::entity chip = scene.create("Chip");
+        world.hierarchy().add(chip, {}, rock);
+        const Meow2::Result<void> saved = world.savePrefab("game/Assets/Rock.m2prefab");
+        ASSERT_TRUE(saved.has_value()) << std::format("{}", saved.error());
+    }
+    world.newScene();
+    Meow2::Scene::Scene& scene = world.scene();
+    const entt::entity holder = scene.create("Gun");
+    world.hierarchy().add(holder);
+    scene.registry().emplace<Meow2::Scripting::Script>(holder, Meow2::Scripting::Script{.scripts = {gun}});
+    Meow2::Result<std::unique_ptr<Meow2::Game::GameSession>> session =
+        Meow2::Game::GameSession::start({.world = world,
+                                         .jobs = m_jobs,
+                                         .log = m_log,
+                                         .physics = &m_physics,
+                                         .physics2D = &m_physics2D,
+                                         .projectLanguage = Meow2::Scripting::ScriptLanguage::Lua,
+                                         .reloadScripts = false});
+    ASSERT_TRUE(session.has_value()) << std::format("{}", session.error());
+    const auto copies = [&scene]
+    {
+        std::vector<entt::entity> roots;
+        for (const auto [entity, link] : scene.registry().view<Meow2::Scene::PrefabLink>().each())
+        {
+            if (scene.idOf(entity) == link.root)
+            {
+                roots.push_back(entity);
+            }
+        }
+        std::ranges::sort(roots, {}, [&scene](entt::entity entity) { return scene.idOf(entity); });
+        return roots;
+    };
+    constexpr float c_step = 1.0F / 60.0F;
+    const auto run = [&](int frames)
+    {
+        for (int frame = 0; frame < frames; ++frame)
+        {
+            (*session)->fixedUpdate(c_step);
+            (*session)->update(c_step);
+            world.update(nullptr);
+        }
+    };
+    run(30);
+    EXPECT_TRUE((*session)->scriptErrors().empty()) << (*session)->scriptErrors().front();
+    std::vector<entt::entity> roots = copies();
+    ASSERT_EQ(roots.size(), 2U);
+    const auto placeOf = [&scene](entt::entity entity)
+    {
+        return scene.registry().get<Meow2::Scene::LocalTransform>(entity).value.position;
+    };
+    EXPECT_LT(placeOf(roots[0]).y, 4.5F) << "it fell";
+    EXPECT_NEAR(placeOf(roots[0]).x, 0.0F, 0.01F);
+    EXPECT_NEAR(placeOf(roots[1]).x, 5.5F, 0.1F) << "pushed right after it was spawned";
+    EXPECT_EQ(scene.registry().get<Meow2::Scene::NameComponent>(roots[0]).name, "updates 30");
+    EXPECT_EQ((*session)->bodies(), 2U);
+    EXPECT_EQ((*session)->scriptInstances(), 3U);
+    run(2);
+    roots = copies();
+    ASSERT_EQ(roots.size(), 1U);
+    EXPECT_EQ((*session)->bodies(), 1U);
+    EXPECT_EQ((*session)->scriptInstances(), 2U);
+    std::size_t chips = 0;
+    for (const auto [entity, name] : scene.registry().view<Meow2::Scene::NameComponent>().each())
+    {
+        chips += name.name == "Chip" ? 1U : 0U;
+    }
+    EXPECT_EQ(chips, 1U) << "children go with their root";
+
+    // From C++, under a parent; and an asset that isn't there.
+    const Meow2::Result<entt::entity> held =
+        (*session)->spawnPrefab(prefab, {.position = Meow2::Math::Vec3{1.0F, 2.0F, 3.0F}, .parent = holder});
+    ASSERT_TRUE(held.has_value()) << std::format("{}", held.error());
+    EXPECT_EQ(scene.registry().get<Meow2::Scene::Parent>(*held).entity, holder);
+    EXPECT_FALSE((*session)->spawnPrefab(m_ids.next<Meow2::IdKind::Asset>()).has_value());
+
+    // What a copy costs, for the record: decides whether copies need to be kept and reused.
+    const auto before = std::chrono::steady_clock::now();
+    constexpr int c_count = 200;
+    for (int i = 0; i < c_count; ++i)
+    {
+        ASSERT_TRUE((*session)->spawnPrefab(
+            prefab, {.position = Meow2::Math::Vec3{0.0F, 50.0F + 2.0F * static_cast<float>(i), 20.0F}}));
+    }
+    const std::chrono::duration<double, std::micro> spent = std::chrono::steady_clock::now() - before;
+    RecordProperty("microsecondsPerCopy", std::to_string(spent.count() / c_count));
+    std::cout << "a copy of 2 entities with a body and a script: " << spent.count() / c_count << " us\n";
+    run(1);
+    EXPECT_EQ((*session)->bodies(), 202U);
+    session->reset();
 }
 
 // #312: a saved scene with an animated model, opened as a game opens it: the model's animations are loaded from what

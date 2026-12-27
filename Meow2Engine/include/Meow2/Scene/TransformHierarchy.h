@@ -24,6 +24,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace Meow2::Jobs
@@ -148,6 +149,12 @@ public:
     ///
     /// Call it once per fixed step (after gameplay moved things) and before rendering.
     void update();
+
+    /// @brief Gives entities just added their world transforms now (the previous ones too), without visiting the rest
+    ///        of the scene as update() does. For the few that appear while the game runs; the next update() counts
+    ///        them as changed.
+    /// @param entities The new entities; those without a LocalTransform are skipped.
+    void placeNew(std::span<const entt::entity> entities);
 
     /// @brief Copies every world transform to PreviousWorldTransform: the start of a fixed step.
     void savePrevious();

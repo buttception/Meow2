@@ -9,6 +9,7 @@
 #include "Editing/AssetCommands.h"
 #include "Editing/NavigationCommands.h"
 #include "Editing/PlayMode.h"
+#include "Editing/PrefabCommands.h"
 #include "Editing/SceneEditor.h"
 #include "Editing/TilemapCommands.h"
 #include "Editing/TilePainter.h"
@@ -349,6 +350,10 @@ int main(int argc, char** argv)
     Meow2::Editor::TilemapCommands tilemaps{commands, world};
     // The Tile palette (tilePalette.*): painting the selected Tilemap in the editor viewport, through tilemaps.
     Meow2::Editor::TilePainter tilePainter{commands, editor, world, appLog};
+
+    // The prefab commands (prefab.*); prefab.open and prefab.close are the document's.
+    Meow2::Editor::PrefabCommands prefabs{
+        {.commands = commands, .document = document, .world = world, .components = components, .log = appLog}};
 
     // The navigation commands (navigation.*), and the mesh in the editor viewport.
     Meow2::Editor::NavigationCommands navigation{{.commands = commands,

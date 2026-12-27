@@ -79,7 +79,8 @@ public:
     ///         ErrorCode::OutOfMemory when the world holds PhysicsWorldDesc::maxBodies.
     [[nodiscard]] Result<BodyId> createBody(const BodyDesc& desc);
 
-    /// @brief Removes a body and destroys it. Its touches end (End events in the next step).
+    /// @brief Removes a body and destroys it. Its touches end (End events in the next step), and what touched it or was
+    ///        joined to it wakes up.
     /// @param body The body.
     /// @return Nothing, or ErrorCode::NotFound if it isn't in this world (never was, or already destroyed).
     Result<void> destroyBody(BodyId body);

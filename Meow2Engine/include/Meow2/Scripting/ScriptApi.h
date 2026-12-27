@@ -3,12 +3,16 @@
 /// @file
 /// @brief The script API: one language-neutral table of the functions scripts can call, which every language binds.
 
+#include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Math/Types.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Scene.h>
 
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -172,6 +176,24 @@ struct ScriptAnimation
     const Animation::AnimationLibrary* library = nullptr; ///< The loaded models' animations.
 };
 
+/// @brief Where a prefab's copy goes (`scene.spawn`). Plain data.
+struct PrefabPlace
+{
+    std::optional<Math::Vec3> position{}; ///< Its root's position, in its parent's space; unset: (0, 0, 0).
+    std::optional<Math::Quat> rotation{}; ///< Its root's rotation; unset: the prefab's own.
+    entt::entity parent = entt::null;     ///< What it goes under; null: nothing.
+};
+
+/// @brief The prefabs scripts reach: what makes copies while the game runs. Unset functions (a scene that isn't played
+///        by a game session): `scene.spawn` and `scene.preload` fail. Plain data.
+struct ScriptPrefabs
+{
+    /// @brief Makes a copy, with its bodies, sounds and scripts, and returns its root.
+    std::function<Result<entt::entity>(AssetId prefab, const PrefabPlace& place)> spawn{};
+    /// @brief Loads what a prefab's copies need, so the first one appears without a hitch.
+    std::function<Result<void>(AssetId prefab)> preload{};
+};
+
 /// @brief What API functions work on: the scene, its transforms and components, input, time and the log. Set by
 ///        ScriptScene before each call into a script. Plain data (references).
 struct ApiContext
@@ -190,6 +212,7 @@ struct ApiContext
     ScriptAnimation animation{};                       ///< What the animation functions use.
     Ai::AiScene* ai = nullptr;                         ///< What the behaviour tree functions use; null: they fail.
     Navigation::NavigationScene* navigation = nullptr; ///< What the navigation functions use; null: they fail.
+    ScriptPrefabs prefabs{};                           ///< What `scene.spawn` and `scene.preload` use.
 };
 
 /// @brief One parameter of an API function. Plain data.

@@ -24,9 +24,12 @@ class FileSystem;
 
 namespace Meow2::Assets
 {
+class PrefabLibrary;
+
 /// @brief The scene file format's version: raised only when the layout of the file itself changes (components carry
 ///        their own versions). A file from a newer format is refused rather than misread.
-inline constexpr std::uint32_t c_sceneFormatVersion = 1;
+///        Version 2 added copies of prefabs; a scene without any is still written as version 1, for older builds.
+inline constexpr std::uint32_t c_sceneFormatVersion = 2;
 
 /// @brief The extension of scene files.
 inline constexpr std::string_view c_sceneExtension = ".m2scene";
@@ -37,6 +40,11 @@ struct SceneWriteOptions
     /// @brief Component name → the version to write it in, older than the current one (down migrations), so a
     ///        teammate on an older build can open the file. Components not listed are written in their current version.
     std::map<std::string, std::uint32_t, std::less<>> componentVersions{};
+    /// @brief Whether the scene's settings (Environment, the audio buses) are written; a prefab file has none.
+    bool settings = true;
+    /// @brief The prefabs the scene has copies of, so a copy is saved as what differs from its prefab. Null, or a
+    ///        prefab it can't read: that copy's entities are written whole, as ordinary ones.
+    PrefabLibrary* prefabs = nullptr;
 };
 
 /// @brief What reading a scene found. Plain data.
@@ -53,6 +61,7 @@ struct SceneReadReport
 /// Deterministic: entities in EntityId order, each in one block (`[[entity]]` then a table per component, components
 /// by name, fields in their descriptor's order), so the same scene always gives the same text and edits to different
 /// entities merge. Transient entities (no EntityId) aren't written; references to them are written as "".
+/// A copy of a prefab is its root's block, naming the prefab, and one block per entity that differs from it.
 /// Components the registry doesn't know but the entity carries as UnknownComponents are written back as they were.
 /// @param scene    The scene.
 /// @param registry The components to write; others an entity has (runtime state, such as WorldTransform) are skipped.
@@ -72,12 +81,15 @@ struct SceneReadReport
 /// @param hierarchy The scene's transform hierarchy.
 /// @param registry  The components this app knows.
 /// @param source    The file's name, for messages.
+/// @param prefabs   The prefabs the file has copies of. A copy whose prefab isn't found (or with null, any copy) is
+///                  only its root, with a MissingPrefab that keeps what the file said about it, and a warning.
 /// @return What was read, or an error, with nothing added, when the file isn't a scene this build can read: broken
 ///         TOML, another format, a newer format version, an entity without a valid ID, or an ID used twice or already
 ///         in the scene.
 [[nodiscard]] Result<SceneReadReport> readScene(std::string_view text, Scene::Scene& scene,
                                                 Scene::TransformHierarchy& hierarchy,
-                                                const Scene::ComponentRegistry& registry, std::string_view source = {});
+                                                const Scene::ComponentRegistry& registry, std::string_view source = {},
+                                                PrefabLibrary* prefabs = nullptr);
 
 /// @brief writeScene() into a file, replaced atomically.
 /// @param files    The file system.
@@ -95,8 +107,10 @@ struct SceneReadReport
 /// @param scene     Where the entities go.
 /// @param hierarchy The scene's transform hierarchy.
 /// @param registry  The components this app knows.
+/// @param prefabs   The prefabs the file has copies of, as for readScene().
 /// @return What was read, or the error.
 [[nodiscard]] Result<SceneReadReport> loadScene(FileSystem::FileSystem& files, std::string_view path,
                                                 Scene::Scene& scene, Scene::TransformHierarchy& hierarchy,
-                                                const Scene::ComponentRegistry& registry);
+                                                const Scene::ComponentRegistry& registry,
+                                                PrefabLibrary* prefabs = nullptr);
 } // namespace Meow2::Assets

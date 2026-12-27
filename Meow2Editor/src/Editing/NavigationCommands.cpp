@@ -267,6 +267,10 @@ void NavigationCommands::setBaked(AssetId baked)
 
 Result<CommandOutcome> NavigationCommands::bake()
 {
+    if (m_deps.document.editingPrefab())
+    {
+        return fail(ErrorCode::Unsupported, "a prefab has no navigation mesh of its own: bake the scenes it stands in");
+    }
     const QString scenePath = m_deps.document.scenePath();
     if (scenePath.isEmpty())
     {

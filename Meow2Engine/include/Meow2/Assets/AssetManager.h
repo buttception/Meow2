@@ -175,6 +175,9 @@ public:
     [[nodiscard]] Result<std::size_t> scan(std::string_view folder);
 
     /// @brief Registers one source file, creating its `.meta` with a new ID if it has none.
+    ///
+    /// A file that was deleted with its `.meta` and made again under the same path is a new asset: the old ID is
+    /// forgotten.
     /// @param sourcePath Virtual path of the source; its mount must be writable if a `.meta` has to be created.
     /// @return The asset's ID, the existing one if it has a `.meta` already.
     [[nodiscard]] Result<AssetId> importSource(std::string_view sourcePath);

@@ -74,6 +74,8 @@ struct SceneDocumentDeps
 /// | `scene.open` | action | `path`, `discard` | Opens a `.m2scene` of the project |
 /// | `scene.save` | action | — | Saves to the scene's file (fails for an untitled scene) |
 /// | `scene.saveAs` | action | `path` | Saves to a `.m2scene` of the project, which becomes the scene's file |
+/// | `prefab.open` | action | `path`, `discard` | Opens a `.m2prefab` on its own, to edit it like a small scene |
+/// | `prefab.close` | action | `discard` | Back to the scene (or prefab) that was open before |
 /// | `scene.info` | query | — | The scene's file, whether it has unsaved changes, the project, the recent scenes |
 /// | `asset.list` | query | — | The project's scenes and models |
 /// | `asset.importModel` | action | `path` | Brings a `.gltf`/`.glb` of the project into the scene (undoable) |
@@ -81,6 +83,9 @@ struct SceneDocumentDeps
 /// Paths are relative to the project folder (`Levels/Main.m2scene`); absolute paths and `..` are refused, so nothing
 /// outside the project is read or written. Commands that would drop unsaved changes refuse unless `discard` is true:
 /// the window asks the user first, and an agent has to say so.
+///
+/// While a prefab is open it's the document: `scene.save` writes the prefab, and every copy of it in the project
+/// follows when its scene is opened (the one gone back to with `prefab.close` at once).
 /// @par Thread safety
 /// Not thread-safe; the GUI thread.
 class SceneDocument
@@ -142,6 +147,20 @@ public:
         return m_scenePath;
     }
 
+    /// @brief Whether a prefab is open on its own rather than a scene.
+    /// @return True from `prefab.open` until a scene is opened.
+    [[nodiscard]] bool editingPrefab() const
+    {
+        return m_prefab.isValid();
+    }
+
+    /// @brief The prefab open on its own.
+    /// @return Its asset, or an invalid ID while a scene is open.
+    [[nodiscard]] AssetId openPrefab() const
+    {
+        return m_prefab;
+    }
+
     /// @brief Whether the scene changed since it was opened, started or saved.
     /// @return True when there are unsaved changes.
     [[nodiscard]] bool hasUnsavedChanges() const
@@ -198,6 +217,8 @@ private:
     /// @brief Starts a new, untitled scene.
     /// @param mode A 3D scene, or a 2D one (GameWorld::newScene()).
     void startNewScene(Scene::SceneMode mode = Scene::SceneMode::ThreeD);
+    /// @brief Opens a prefab of the project on its own (already checked).
+    [[nodiscard]] Result<void> openPrefabFile(const QString& path);
     /// @brief Opens a scene file of the project (already checked).
     [[nodiscard]] Result<void> openScene(const QString& path);
     /// @brief Saves to a scene file of the project (already checked) and makes it the scene's file.
@@ -216,6 +237,8 @@ private:
     std::string m_projectFile;             ///< The project file's name in the folder (`<name>.m2project`).
     Packaging::ProjectFile m_project;      ///< What the project file says.
     QString m_scenePath;                   ///< Relative to the project; empty for an untitled scene.
+    AssetId m_prefab;                      ///< The prefab open on its own; invalid while a scene is.
+    QStringList m_returnTo;                ///< Where prefab.close goes, the last one first back; empty: untitled.
     QStringList m_recent;                  ///< Newest first.
     std::vector<QString> m_commandNames;   ///< What it registered.
 };

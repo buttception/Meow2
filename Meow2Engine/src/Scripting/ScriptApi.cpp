@@ -9,6 +9,9 @@
 #include <Meow2/Core/Text/Regex.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/GameUi/UiWidgets.h>
+#include <Meow2/Math/Quaternion.h>
+#include <Meow2/Math/Scalar.h>
+#include <Meow2/Math/Transform.h>
 #include <Meow2/Navigation/NavigationScene.h>
 #include <Meow2/Physics/PhysicsScene.h>
 #include <Meow2/Physics/PhysicsWorld.h>
@@ -808,6 +811,163 @@ Result<ScriptValue> logWarn(ApiContext& context, Arguments arguments)
 Result<ScriptValue> logError(ApiContext& context, Arguments arguments)
 {
     MEOW2_LOG_ERROR(context.log, "{}: {}", context.script, std::get<std::string>(arguments[0]));
+    return ScriptValue{};
+}
+
+// ---- prefabs -----------------------------------------------------------------------------------------------------
+
+/// @brief A prefab argument: its asset's ID as text.
+Result<AssetId> prefabArgument(const ScriptValue& value)
+{
+    const auto& text = std::get<std::string>(value);
+    const Result<Uuid> id = Uuid::parse(text);
+    if (!id || id->kind() != IdKind::Asset)
+    {
+        return fail(ErrorCode::InvalidArgument, std::format("\"{}\" isn't a prefab asset's ID", text));
+    }
+    return AssetId{*id};
+}
+
+/// @brief Where an entity is in the world now, from its local transforms: its WorldTransform is from the last update,
+///        before what this step's scripts moved.
+Math::Transform worldNow(const Scene::Scene& scene, entt::entity entity)
+{
+    const auto& registry = scene.registry();
+    Math::Transform world{};
+    for (entt::entity at = entity; at != entt::null && registry.valid(at);)
+    {
+        if (const auto* local = registry.try_get<Scene::LocalTransform>(at))
+        {
+            world = Math::combine(world, local->value);
+        }
+        const auto* parent = registry.try_get<Scene::Parent>(at);
+        at = parent != nullptr ? parent->entity : entt::null;
+    }
+    return world;
+}
+
+/// @brief scene.spawn's options, read from a record: position, rotation, parent, at.
+Result<PrefabPlace> placeOptions(const ApiContext& context, const ScriptValue& value)
+{
+    PrefabPlace place;
+    const auto* record = std::get_if<ScriptRecord>(&value);
+    if (record == nullptr)
+    {
+        return place;
+    }
+    entt::entity at = entt::null;
+    for (const auto& [name, field] : record->fields)
+    {
+        if (name == "position" || name == "rotation")
+        {
+            const auto* numbers = std::get_if<std::vector<double>>(&field);
+            const bool turn = name == "rotation" && numbers != nullptr && numbers->size() == 4;
+            if (numbers == nullptr || (!turn && numbers->size() != 3) ||
+                !std::ranges::all_of(*numbers, [](double number) { return std::isfinite(number); }))
+            {
+                return fail(ErrorCode::InvalidArgument,
+                            name == "position" ? "option position must be a list of 3 numbers"
+                                               : "option rotation must be 3 angles in degrees (pitch, yaw, roll) or "
+                                                 "a quaternion's 4 numbers");
+            }
+            const auto part = [numbers](std::size_t i)
+            {
+                return static_cast<float>((*numbers)[i]);
+            };
+            if (name == "position")
+            {
+                place.position = Math::Vec3{part(0), part(1), part(2)};
+            }
+            else if (!turn)
+            {
+                place.rotation =
+                    Math::fromEuler({Math::toRadians(part(0)), Math::toRadians(part(1)), Math::toRadians(part(2))});
+            }
+            else
+            {
+                const Math::Quat rotation{part(0), part(1), part(2), part(3)};
+                if (rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z +
+                        rotation.w * rotation.w <
+                    1e-12F)
+                {
+                    return fail(ErrorCode::InvalidArgument, "option rotation must not be all zeros");
+                }
+                place.rotation = Math::normalize(rotation);
+            }
+            continue;
+        }
+        if (name != "parent" && name != "at")
+        {
+            return fail(ErrorCode::InvalidArgument, std::format("no option \"{}\"", name));
+        }
+        if (!std::holds_alternative<ScriptEntity>(field))
+        {
+            return fail(ErrorCode::InvalidArgument, std::format("option {} must be an entity", name));
+        }
+        MEOW2_ENTITY_OR_FAIL(entity, field);
+        if (!context.scene.registry().all_of<Scene::LocalTransform>(entity))
+        {
+            return fail(ErrorCode::InvalidArgument, std::format("option {}: the entity has no LocalTransform", name));
+        }
+        (name == "at" ? at : place.parent) = entity;
+    }
+    if (at == entt::null)
+    {
+        return place;
+    }
+    if (place.parent != entt::null)
+    {
+        return fail(ErrorCode::InvalidArgument, "options at and parent don't go together");
+    }
+    // Position and rotation are then relative to that entity, but its scale isn't taken over: a missile from a ship
+    // scaled up is still a missile's size.
+    Math::Transform origin = worldNow(context.scene, at);
+    origin.scale = {1.0F, 1.0F, 1.0F};
+    place.position = Math::transformPoint(origin, place.position.value_or(Math::Vec3{}));
+    place.rotation =
+        place.rotation ? Math::normalize(Math::combine(*place.rotation, origin.rotation)) : origin.rotation;
+    return place;
+}
+
+Result<ScriptValue> sceneSpawn(ApiContext& context, Arguments arguments)
+{
+    const Result<AssetId> prefab = prefabArgument(arguments[0]);
+    if (!prefab)
+    {
+        return Unexpected<Error>{prefab.error()};
+    }
+    const Result<PrefabPlace> place = placeOptions(context, arguments[1]);
+    if (!place)
+    {
+        return Unexpected<Error>{place.error()};
+    }
+    if (!context.prefabs.spawn)
+    {
+        return fail(ErrorCode::Unsupported, "prefabs are only spawned while a game runs");
+    }
+    const Result<entt::entity> root = context.prefabs.spawn(*prefab, *place);
+    if (!root)
+    {
+        return Unexpected<Error>{root.error()};
+    }
+    return ScriptEntity{*root};
+}
+
+Result<ScriptValue> scenePreload(ApiContext& context, Arguments arguments)
+{
+    const Result<AssetId> prefab = prefabArgument(arguments[0]);
+    if (!prefab)
+    {
+        return Unexpected<Error>{prefab.error()};
+    }
+    if (!context.prefabs.preload)
+    {
+        return fail(ErrorCode::Unsupported, "prefabs are only spawned while a game runs");
+    }
+    if (const Result<void> loaded = context.prefabs.preload(*prefab); !loaded)
+    {
+        return Unexpected<Error>{loaded.error()};
+    }
     return ScriptValue{};
 }
 
@@ -2440,6 +2600,23 @@ std::span<const ApiFunction> scriptApi()
          {{"name", String}},
          Entity,
          sceneCreate},
+        {"scene",
+         "spawn",
+         "Makes a copy of a prefab (its asset ID) and returns its root: its bodies are there at once, its scripts "
+         "start after the running functions. Options (a record, optional): position {x, y, z}, rotation (degrees "
+         "{pitch, yaw, roll} or a quaternion {x, y, z, w}), parent (an entity to put it under, position and rotation "
+         "then in its space) or at (an entity whose place and rotation it starts from, position and rotation then "
+         "relative to it).",
+         {{"prefab", String}, {"options", Record, true}},
+         Entity,
+         sceneSpawn},
+        {"scene",
+         "preload",
+         "Loads what a prefab's copies need (models, scripts, sounds), so the first one appears without a hitch. Call "
+         "it in onStart.",
+         {{"prefab", String}},
+         Nil,
+         scenePreload},
         {"input",
          "isDown",
          "Whether a key (\"W\", \"Space\", \"Left\", ...) or mouse button (\"MouseLeft\", ...) is held.",

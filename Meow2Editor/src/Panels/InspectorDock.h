@@ -22,6 +22,8 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
+#include <utility>
 #include <vector>
 
 class QFormLayout;
@@ -113,6 +115,25 @@ private:
     /// @brief Replaces the editors of the fields that changed, leaving the others, the focus and the scrolling alone.
     /// @return False if more than values changed (components came or went, the name): build() is needed.
     [[nodiscard]] bool updateFields();
+    /// @brief The bar of an entity that's part of a prefab's copy: the prefab's name, Open, Apply and Revert.
+    /// @param id The entity's ID.
+    void addPrefabBar(const QString& id);
+    /// @brief Shows which fields and components of a copy differ from its prefab: bold names, with Revert in their
+    ///        right-click menu.
+    void showPrefabDifferences();
+    /// @brief Names to pick from, each with the ID behind it as text. Names are unique.
+    using Choices = std::vector<std::pair<QString, QString>>;
+    /// @brief The scene's entities by name. Ones that share a name have their parent's before it, or a number.
+    /// @return Sorted by name.
+    [[nodiscard]] Choices entityChoices() const;
+    /// @brief The assets of a kind.
+    /// @param kind As FieldDesc::assetKind names it; "" and "mesh": the meshes the scene has loaded.
+    /// @return Files by their path in the project; meshes and animations by their model's name and their own.
+    [[nodiscard]] Choices assetChoices(QStringView kind) const;
+    /// @brief What a script property holding an ID could hold instead: assets of the same kind, or entities.
+    /// @param id The ID, as text.
+    /// @return Every asset when the ID's own is gone.
+    [[nodiscard]] Choices choicesLike(const QString& id) const;
     /// @brief What a field's editor shows besides its value: the names a drop-down offers, a script's properties.
     /// @param component   The component's name.
     /// @param description The field, as `component.list` describes it.
@@ -127,14 +148,15 @@ private:
     /// @return The editor.
     [[nodiscard]] QWidget* fieldEditor(const QString& component, const QJsonObject& field, const QJsonValue& value,
                                        QWidget* parent, QLabel& nameLabel);
-    /// @brief A list of animations (AnimationBlend): a drop-down per entry, which also removes it, and one that adds.
+    /// @brief A list of assets (a Script's scripts, AnimationBlend's animations): a drop-down per entry, which also
+    ///        removes it, and one that adds. A mesh's materials aren't one: their rows are the mesh's slots.
     /// @param component  The component's name.
-    /// @param fieldName  The list's.
-    /// @param current    The animations' IDs now.
+    /// @param field      The list, as `component.list` describes it.
+    /// @param current    The assets' IDs now.
     /// @param objectName The editor's object name (its rows are `objectName.<index>`).
     /// @param parent     Owns the editor.
-    [[nodiscard]] QWidget* animationList(const QString& component, const QString& fieldName, const QJsonArray& current,
-                                         const QString& objectName, QWidget* parent);
+    [[nodiscard]] QWidget* assetList(const QString& component, const QJsonObject& field, const QJsonArray& current,
+                                     const QString& objectName, QWidget* parent);
     /// @brief The Script component's `properties`: each listed script's properties (script.describe) with their
     ///        defaults; an edited one becomes a `name=value` entry (shown bold, with a reset button).
     /// @param entries    The field's entries now.
@@ -156,10 +178,11 @@ private:
     /// @brief Euler angles (degrees) the user typed, by "<entity> <component>.<field>", kept while they still give
     ///        the stored rotation.
     std::map<QString, Math::Vec3> m_typedAngles;
-    std::vector<FieldRow> m_rows; ///< The fields shown.
-    QJsonObject m_outline;        ///< What the shown entity has besides field values (outlineOf()).
-    QSet<QString> m_edited;       ///< Fields ("<component>.<field>") edited here since the last refresh: shown again
-                                  ///< even if the value is the old one, as a refused or rounded entry would stay.
-    QSet<QString> m_folded;       ///< Component types folded shut, kept across rebuilds.
+    std::vector<FieldRow> m_rows;        ///< The fields shown.
+    std::map<QString, QLabel*> m_titles; ///< The component cards' titles, by component.
+    QJsonObject m_outline;               ///< What the shown entity has besides field values (outlineOf()).
+    QSet<QString> m_edited; ///< Fields ("<component>.<field>") edited here since the last refresh: shown again
+                            ///< even if the value is the old one, as a refused or rounded entry would stay.
+    QSet<QString> m_folded; ///< Component types folded shut, kept across rebuilds.
 };
 } // namespace Meow2::Editor

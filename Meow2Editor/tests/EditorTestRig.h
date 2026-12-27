@@ -10,6 +10,7 @@
 #include "Commands/EditorSettings.h"
 #include "Commands/UndoStack.h"
 #include "Editing/NavigationCommands.h"
+#include "Editing/PrefabCommands.h"
 #include "Editing/SceneEditor.h"
 #include "Editing/TilemapCommands.h"
 #include "Editing/TilePainter.h"
@@ -106,6 +107,11 @@ protected:
                                                                                        .files = m_files,
                                                                                        .assets = m_assets,
                                                                                        .log = m_log});
+        m_prefabs = std::make_unique<Editor::PrefabCommands>(Editor::PrefabCommandsDeps{.commands = m_commands,
+                                                                                        .document = *m_document,
+                                                                                        .world = m_world,
+                                                                                        .components = m_components,
+                                                                                        .log = m_log});
         m_navigation =
             std::make_unique<Editor::NavigationCommands>(Editor::NavigationCommandsDeps{.commands = m_commands,
                                                                                         .settings = m_settings,
@@ -200,6 +206,7 @@ protected:
     Editor::TilePainter m_tilePainter{m_commands, m_sceneEditor, m_world, m_log}; ///< The Tile palette.
     std::filesystem::path m_project;                          ///< The project folder (temporary, per test).
     std::unique_ptr<Editor::SceneDocument> m_document;        ///< Made in the constructor, after the project is set.
+    std::unique_ptr<Editor::PrefabCommands> m_prefabs;        ///< The prefab commands, over the document.
     std::unique_ptr<Editor::NavigationCommands> m_navigation; ///< The navigation commands, over the document.
 
 private:
