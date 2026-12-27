@@ -148,6 +148,10 @@ Result<std::unique_ptr<SceneView>> SceneView::openScene(const SceneViewDeps& dep
     {
         return Unexpected<Error>{uploaded.error()};
     }
+    if (Result<void> sign = Renderer::addMissingMesh(*view->m_world, *view->m_gpu, view->m_meshes); !sign)
+    {
+        return Unexpected<Error>{sign.error()};
+    }
     for (const Renderer::SceneModelImport& model : models.models)
     {
         view->m_animationLibrary.addModel(model.data, model.meshIds, model.animationIds);

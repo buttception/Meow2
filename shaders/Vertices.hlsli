@@ -63,18 +63,35 @@ float4 sampleHit(uint texture, uint sampler, float2 uv, float lod)
     return image.SampleLevel(heapSampler(NonUniformResourceIndex(sampler)), uv, lod);
 }
 
-/// What a material shows when a texture it names can't be loaded: a pink and black checker, 8 squares per unit of UV.
-/// Worked out here rather than read from a texture, so there's nothing that could be missing as well.
-/// width: how much UV a pixel covers. The checker is averaged over it, or far surfaces would flicker.
-float3 missingTexture(float2 uv, float2 width)
+/// The pink of missingTexture()'s squares.
+static const float3 c_missingTexture = float3(1.0, 0.0, 1.0);
+
+/// What a material shows when a texture it names can't be loaded: glowing pink and black squares. They're cut through
+/// the object like a solid checkerboard, along its own axes, so they move with it, are the same size all over it and
+/// don't need UVs: a model that lost its texture may have none worth using. Worked out here rather than read from a
+/// texture, so there's nothing that could be missing as well.
+/// world: the point, in the instances' space. dx, dy: how far it moves from a pixel to the next, across and down; the
+/// squares are averaged over that, or far surfaces would flicker.
+float3 missingTexture(InstanceTransform transform, MeshDraw mesh, float3 world, float3 dx, float3 dy)
 {
-    const float2 cell = uv * 8.0;
-    const float2 span = max(width * 8.0, 0.01);
+    // The object's axes in the world: their lengths are its scale, which must not stretch the squares.
+    const float3 a = float3(transform.world0.x, transform.world1.x, transform.world2.x);
+    const float3 b = float3(transform.world0.y, transform.world1.y, transform.world2.y);
+    const float3 c = float3(transform.world0.z, transform.world1.z, transform.world2.z);
+    const float3 scale = max(float3(length(a), length(b), length(c)), 1e-6);
+    const float3x3 axes = float3x3(a / scale.x, b / scale.y, c / scale.z);
+    // A quarter of a metre, or six along the longest side of something small.
+    const float3 size = mesh.boundsExtents.xyz * scale * 2.0;
+    const float square = clamp(max(size.x, max(size.y, size.z)) / 6.0, 1e-5, 0.25);
+    const float3 origin = float3(transform.world0.w, transform.world1.w, transform.world2.w);
+    // Moved a little: flat sides often lie on round numbers, where rounding would pick either colour per pixel.
+    const float3 cell = mul(axes, world - origin) / square + 0.37;
+    const float3 span = max(max(abs(mul(axes, dx)), abs(mul(axes, dy))) / square, 0.01);
     // The integral of a square wave is a triangle wave: the wave's average over the pixel is a difference of two.
-    const float2 average = 2.0 *
+    const float3 average = 2.0 *
                            (abs(frac((cell - 0.5 * span) * 0.5) - 0.5) - abs(frac((cell + 0.5 * span) * 0.5) - 0.5)) /
                            span;
-    return float3(1.0, 0.0, 1.0) * (0.5 + 0.5 * average.x * average.y);
+    return c_missingTexture * (0.5 + 0.5 * average.x * average.y * average.z);
 }
 
 /// Whether a ray's candidate on an alpha-masked surface is really there, as psShadow decides it for the shadow maps.

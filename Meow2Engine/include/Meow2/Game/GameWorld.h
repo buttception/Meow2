@@ -694,6 +694,8 @@ private:
     Renderer::SpriteGatherer m_spriteGatherer;                 ///< Fills m_sprites, tilemaps built only when changed.
     std::unordered_set<AssetId> m_triedMeshes;     ///< Meshes and animations loadMissingModels() needn't look at again.
     std::unordered_set<AssetId> m_preparedPrefabs; ///< preparePrefab() has seen them in this scene.
+    bool m_checkMissing = true; ///< Whether meshes that aren't there may need the ERROR sign: the scene or its models
+                                ///< changed.
     std::vector<Renderer::SceneModels> m_waitingUploads; ///< From preparePrefab(), until update() has a GPU scene.
     std::unordered_set<AssetId> m_failedSpriteTextures;  ///< Sprite textures that can't be loaded (reported once).
     std::chrono::steady_clock::time_point m_spriteClock = std::chrono::steady_clock::now(); ///< Animations' start.

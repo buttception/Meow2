@@ -23,6 +23,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Meow2::Renderer
@@ -70,6 +71,28 @@ public:
     /// @return Its parts; empty if it isn't known.
     [[nodiscard]] std::span<const GpuSubmesh> find(AssetId mesh) const;
 
+    /// @brief Whether a mesh is known, one without any parts (a model of lines only) included.
+    /// @param mesh The mesh.
+    /// @return True if add() was called for it.
+    [[nodiscard]] bool contains(AssetId mesh) const
+    {
+        return m_meshes.contains(mesh);
+    }
+
+    /// @brief Sets what's drawn for meshes that aren't known (addMissingMesh()).
+    /// @param sign Its parts.
+    void setMissing(std::vector<GpuSubmesh> sign)
+    {
+        m_missing = std::move(sign);
+    }
+
+    /// @brief What's drawn for meshes that aren't known.
+    /// @return The sign's parts, or none if nothing is.
+    [[nodiscard]] std::span<const GpuSubmesh> missing() const
+    {
+        return m_missing;
+    }
+
     /// @brief How many meshes it knows.
     /// @return The count.
     [[nodiscard]] std::size_t size() const
@@ -79,7 +102,39 @@ public:
 
 private:
     std::unordered_map<AssetId, std::vector<GpuSubmesh>> m_meshes;
+    std::vector<GpuSubmesh> m_missing; ///< setMissing().
 };
+
+/// @brief The word ERROR as a mesh of solid letters, 1.52 units wide and centred, readable from -Z and from +Z when a
+///        plate stands between the two (addMissingMesh() adds one).
+/// @return The mesh.
+[[nodiscard]] MeshData makeErrorSign();
+
+/// @brief Uploads the ERROR sign, in the glowing squares of missingTextureMaterial(), gatherInstances() draws where an
+/// entity's model doesn't exist, if some
+///        MeshRenderer of the scene needs it and it isn't there yet. Call it once the scene's models are uploaded.
+/// @param scene  The scene. Not changed.
+/// @param gpu    Where to upload.
+/// @param meshes The meshes that are there; receives the sign.
+/// @return An error if the GPU scene is full or the device refused.
+[[nodiscard]] Result<void> addMissingMesh(Scene::Scene& scene, GpuScene& gpu, RenderMeshes& meshes);
+
+/// @brief What to draw for an entity's mesh, and where. Plain data.
+struct PlacedParts
+{
+    std::span<const GpuSubmesh> parts{}; ///< The mesh's parts, or the ERROR sign; valid as long as the RenderMeshes.
+    Math::Mat4 world{};                  ///< Object to world.
+    bool missing = false;                ///< Whether it's the sign.
+};
+
+/// @brief An entity's mesh parts at its place. A mesh that isn't there gives the ERROR sign: floating a little above
+///        the entity's position, upright and always the same size, because models are often scaled a hundredfold.
+/// @param meshes   The meshes.
+/// @param renderer The entity's MeshRenderer.
+/// @param world    Its world matrix.
+/// @return The parts; none for a MeshRenderer that names no mesh.
+[[nodiscard]] PlacedParts placedParts(const RenderMeshes& meshes, const MeshRenderer& renderer,
+                                      const Math::Mat4& world);
 
 /// @brief How uploadModel() cooks a model's textures. Plain data.
 struct TextureCooking

@@ -74,6 +74,7 @@ void GameWorld::adopt(Fresh fresh)
     m_triedMeshes.clear();
     m_preparedPrefabs.clear();
     m_waitingUploads.clear();
+    m_checkMissing = true;
     m_uiInteraction = {}; // its entities: the new scene's may have the same handles
     m_uiEvents.clear();
     m_instances.clear();
@@ -339,6 +340,7 @@ void GameWorld::loadMissingModels(Renderer::GpuScene* gpu)
     const Renderer::SceneModels models =
         Renderer::importSceneModels(*m_scene, m_deps.assets, m_meshes, m_deps.log, &m_deps.jobs, animations);
     takeModels(models, gpu, "The scene");
+    m_checkMissing = true;
     ++m_revision; // the Inspector shows the meshes' names and material slots
 }
 
@@ -520,6 +522,13 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
     if (gpu == nullptr)
     {
         return;
+    }
+    if (std::exchange(m_checkMissing, false))
+    {
+        if (Result<void> sign = Renderer::addMissingMesh(*m_scene, *gpu, m_meshes); !sign)
+        {
+            MEOW2_LOG_WARN(m_deps.log, "The sign for missing models can't be drawn: {}", sign.error());
+        }
     }
     // Material overrides: the library loads the material assets the scene uses into this GPU scene.
     if (m_materialLibrary == nullptr || m_materialGpu != gpu)
@@ -1044,14 +1053,15 @@ std::optional<Math::Sphere> GameWorld::boundsOf(entt::entity entity) const
         {
             continue;
         }
-        for (const Renderer::GpuSubmesh& part : m_meshes.find(renderer.mesh))
+        const Renderer::PlacedParts placed = Renderer::placedParts(m_meshes, renderer, world->matrix);
+        for (const Renderer::GpuSubmesh& part : placed.parts)
         {
             const std::optional<Renderer::PosedPart> posed =
-                m_poser != nullptr ? m_poser->find(at, part.mesh) : std::nullopt;
+                m_poser != nullptr && !placed.missing ? m_poser->find(at, part.mesh) : std::nullopt;
             const Math::MinMax box =
                 Math::toMinMax(posed ? Math::transformAabb({.center = {}, .extents = {1.0F, 1.0F, 1.0F}},
                                                            Math::load(posed->pose.world))
-                                     : Math::transformAabb(part.bounds, Math::load(world->matrix)));
+                                     : Math::transformAabb(part.bounds, Math::load(placed.world)));
             low = any ? Math::Vec3{std::min(low.x, box.min.x), std::min(low.y, box.min.y), std::min(low.z, box.min.z)}
                       : box.min;
             high =

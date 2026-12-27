@@ -4071,15 +4071,47 @@ TEST_F(GpuSceneTest, SceneFileLoadsTheModelsItUses)
     EXPECT_FLOAT_EQ(instances[0].world._41, savedInstances[0].world._41) << "the same place as before saving";
     EXPECT_FLOAT_EQ(instances[0].world._41, -0.5F) << "glTF is right-handed: the importer negates X";
 
-    // Loading again uploads nothing new; a mesh no model lists is reported and skipped.
+    // Loading again uploads nothing new; a mesh no model lists is reported, and a glowing ERROR sign
+    // stands in for it: upright and of its own size, above where the entity is.
     const Result<SceneModelsReport> again = loadSceneModels(*m_scene, world, assets, meshes, m_ids, m_log);
     ASSERT_TRUE(again);
     EXPECT_EQ(again->models, 0U);
     const entt::entity stray = world.create("Stray");
     world.registry().emplace<MeshRenderer>(stray, MeshRenderer{.mesh = m_ids.next<IdKind::Asset>()});
+    hierarchy.add(stray, {.position = {0.0F, -0.75F, 3.0F},
+                          .rotation = Math::fromEuler(Math::Vec3{0.5F, 1.0F, 0.0F}),
+                          .scale = {100.0F, 100.0F, 100.0F}});
+    const entt::entity empty = world.create("No mesh chosen");
+    world.registry().emplace<MeshRenderer>(empty);
+    hierarchy.add(empty, {});
     const Result<SceneModelsReport> missing = loadSceneModels(*m_scene, world, assets, meshes, m_ids, m_log);
     ASSERT_TRUE(missing);
     EXPECT_EQ(missing->warnings.size(), 1U);
+    hierarchy.update();
+    static_cast<void>(gatherInstances(world, meshes, instances));
+    ASSERT_EQ(instances.size(), 3U)
+        << "the model, the sign's letters and its plate; nothing for the entity without a mesh";
+    std::erase_if(instances,
+                  [&meshes](const InstanceDesc& instance)
+                  {
+                      return std::ranges::none_of(meshes.missing(), [&instance](const GpuSubmesh& part)
+                                                  { return part.mesh == instance.mesh; });
+                  });
+    ASSERT_EQ(instances.size(), 2U);
+    EXPECT_FLOAT_EQ(instances[0].world._11, 1.0F) << "neither turned nor scaled";
+    m_scene->setInstances(instances);
+    Math::Frustum frustum{};
+    ASSERT_EQ(runFrame(frustum), 2U);
+    int letters = 0;
+    for (std::uint32_t y = 0; y < c_size; ++y)
+    {
+        for (std::uint32_t x = 0; x < c_size; ++x)
+        {
+            const auto pixel = pixelAt(x, y);
+            letters += pixel[0] > 150 && pixel[1] < 120 && pixel[2] > 150 ? 1 : 0;
+        }
+    }
+    EXPECT_GT(letters, 5) << "pink squares";
     fs::remove_all(folder, ignored);
 }
 
