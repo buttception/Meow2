@@ -13,6 +13,10 @@ name = "csSkyView"
 stage = "compute"
 
 [[entry]]
+name = "csNightMap"
+stage = "compute"
+
+[[entry]]
 name = "csEnvironment"
 stage = "compute"
 

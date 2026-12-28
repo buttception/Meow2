@@ -4,6 +4,7 @@
 // g_push.frameBuffer.
 #include "Common.hlsli"
 #include "Atmosphere.hlsli"
+#include "NightSky.hlsli"
 
 static const uint c_prefilterSamples = 64;
 
@@ -184,6 +185,65 @@ void csSkyView(uint3 id : SV_DispatchThreadID)
     output[id.xy] = float4(scattered.luminance, 1.0);
 }
 
+// ---- Night sky -----------------------------------------------------------------------------------------------------
+
+/// One mip level of the night map: the Milky Way and the nebulas over the whole sphere, in the stars' space, so turning
+/// it paints nothing again. Every level is worked out by itself, without detail finer than its texels.
+[numthreads(8, 8, 1)]
+void csNightMap(uint3 id : SV_DispatchThreadID)
+{
+    const uint size = g_push.frameBuffer;
+    if (any(id.xy >= size))
+    {
+        return;
+    }
+    const SkyConstants sky = skyConstants();
+    const float3 direction = octahedralDirection((float2(id.xy) + 0.5) / size);
+    const float texel = sqrt(4.0 * c_pi) / size;
+    float3 light = 0.0;
+    if (sky.night.y > 0.0)
+    {
+        light += milkyWay(sky, direction, texel) * sky.night.y;
+    }
+    if (sky.night.z > 0.0)
+    {
+        light += nebulas(sky, direction, texel) * sky.night.z;
+    }
+    RWTexture2D<float4> output = ResourceDescriptorHeap[g_push.instance];
+    output[id.xy] = float4(light, 1.0);
+}
+
+/// How far above the horizon a direction looks, from 0 (the ground) to 1 a little above it.
+float aboveHorizon(float viewHeight, float3 direction)
+{
+    const float horizonCos = -sqrt(1.0 - (c_bottomRadius / viewHeight) * (c_bottomRadius / viewHeight));
+    return smoothstep(horizonCos, horizonCos + 0.004, direction.y);
+}
+
+/// The sky without the sun's disc, single stars or the moon's face: what the scene is lit with, and what those are drawn
+/// over.
+/// @param nightLevel Mip level of the night map.
+float3 smoothSky(SkyConstants sky, float viewHeight, float3 direction, float nightLevel)
+{
+    if ((sky.skyFlags & MEOW2_SKY_SPACE) != 0)
+    {
+        return nightGlow(sky, direction, nightLevel);
+    }
+    float3 luminance =
+        sampleSkyView(sky.skyViewLut, sky.linearSampler, viewHeight, direction, sky.sunDirection.xyz);
+    if ((sky.skyFlags & MEOW2_SKY_NIGHT) != 0)
+    {
+        const float above = aboveHorizon(viewHeight, direction);
+        const float3 through = sampleTransmittance(sky.transmittanceLut, sky.linearSampler, viewHeight, direction.y);
+        luminance += (nightGlow(sky, direction, nightLevel) * through + moonlitAir(sky, direction)) * above;
+        const float3 moonlight = sky.moonLight.rgb * saturate(sky.moonDirection.y) *
+                                 sampleTransmittance(sky.transmittanceLut, sky.linearSampler, viewHeight,
+                                                     sky.moonDirection.y);
+        luminance += sky.groundAlbedo.rgb / c_pi * moonlight * (1.0 - above);
+    }
+    return luminance;
+}
+
 // ---- Environment and image-based lighting --------------------------------------------------------------------------
 
 /// One mip level of the environment map: the sky (without the sun's disc, which the shading adds as a light) in an
@@ -199,9 +259,9 @@ void csEnvironment(uint3 id : SV_DispatchThreadID)
     }
     const SkyConstants sky = skyConstants();
     const float3 direction = octahedralDirection((float2(id.xy) + 0.5) / size);
-    const float3 luminance = sampleSkyView(sky.skyViewLut, sky.linearSampler,
-                                           viewHeightFromAltitude(sky.sunIlluminance.w), direction,
-                                           sky.sunDirection.xyz);
+    // The night map's level with texels as large as this one's.
+    const float3 luminance = smoothSky(sky, viewHeightFromAltitude(sky.sunIlluminance.w), direction,
+                                       log2(float(c_nightMapSize) / float(size)));
     RWTexture2D<float4> output = ResourceDescriptorHeap[g_push.instance];
     output[id.xy] = float4(luminance, 1.0);
 }
@@ -394,16 +454,37 @@ float4 psSky(SkyVertex input) : SV_Target
     const float3 direction = normalize(farPoint.xyz / farPoint.w - nearPoint.xyz / nearPoint.w);
     const float viewHeight = viewHeightFromAltitude(sky.sunIlluminance.w);
     const float3 sun = sky.sunDirection.xyz;
-    float3 luminance = sampleSkyView(sky.skyViewLut, sky.linearSampler, viewHeight, direction, sun);
+    const bool space = (sky.skyFlags & MEOW2_SKY_SPACE) != 0;
+    float3 luminance = smoothSky(sky, viewHeight, direction, 0.0);
+    if ((sky.skyFlags & MEOW2_SKY_NIGHT) != 0)
+    {
+        const float pixel = max(length(ddx(direction)), length(ddy(direction)));
+        float3 lights = sky.stars.x > 0.0 ? starsIn(sky, direction, pixel) : 0.0;
+        const float4 moon = moonFace(sky, direction, pixel);
+        if (space)
+        {
+            luminance = luminance * (1.0 - moon.a) + lights * (1.0 - moon.a) + moon.rgb * moon.a;
+        }
+        else
+        {
+            // A bright sky drowns the stars, first where the sun has just set.
+            const float brightness = dot(luminance, float3(0.2126, 0.7152, 0.0722));
+            lights /= 1.0 + 60.0 * brightness * brightness / (0.02 + brightness);
+            luminance += (lights * (1.0 - moon.a) + moon.rgb * moon.a) * aboveHorizon(viewHeight, direction) *
+                         sampleTransmittance(sky.transmittanceLut, sky.linearSampler, viewHeight, direction.y);
+        }
+    }
     // The sun's light, dimmed and reddened by the air in front of it: its disc, unless the ground is in the way, and
     // the glare around it, which fades as the disc sinks below the horizon. The angle comes from the distance between
     // the two directions, because a cosine this close to 1 has lost most of its digits.
     const float angularRadius = sky.sunDirection.w;
     const float angle = 2.0 * asin(min(0.5 * length(direction - sun), 1.0));
     const float3 sunlight = sky.sunIlluminance.rgb *
-                            sampleTransmittance(sky.transmittanceLut, sky.linearSampler, viewHeight, sun.y);
+                            (space ? 1.0
+                                   : sampleTransmittance(sky.transmittanceLut, sky.linearSampler, viewHeight, sun.y));
     const float horizonCos = -sqrt(1.0 - (c_bottomRadius / viewHeight) * (c_bottomRadius / viewHeight));
-    const float risen = saturate((sun.y - horizonCos) / (2.0 * angularRadius) + 0.5); // how much of the disc is up
+    // How much of the disc is up; in space there's no horizon to be below.
+    const float risen = space ? 1.0 : saturate((sun.y - horizonCos) / (2.0 * angularRadius) + 0.5);
     const float3 glare = sunlight * sunGlare(angle, angularRadius) * risen;
     // Film, sensors and eyes burn out to white. The tone curve keeps the hue until far brighter, which would leave an
     // orange ring around the white core, so the glare loses its colour as it passes what the screen can show.
@@ -411,7 +492,7 @@ float4 psSky(SkyVertex input) : SV_Target
     const float exposed = peak * frame.sunColor.w;
     luminance += lerp(glare, peak.xxx, exposed / (exposed + 1.0));
     const float3 origin = float3(0.0, viewHeight, 0.0);
-    if (angle < angularRadius && raySphereNearest(origin, direction, c_bottomRadius) < 0.0)
+    if (angle < angularRadius && (space || raySphereNearest(origin, direction, c_bottomRadius) < 0.0))
     {
         luminance += sunlight / (c_pi * angularRadius * angularRadius);
     }

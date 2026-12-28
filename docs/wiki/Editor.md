@@ -180,6 +180,8 @@ What belongs to the scene rather than to an entity: today the `Environment`, the
 |---|---|---|---|
 | `scene.settings` | query | — | The settings and their values |
 | `scene.setSetting` | action | `setting` (`Environment`), `field`, `value`, optional `preview` and `from` | Sets one field (undoable). `preview` applies it without an undo step, while dragging; `from` is the value undo goes back to |
+| `scene.setSky` | action | `preset` (`day`, `sunset`, `night`, `space`) | A ready-made [sky](Sky.md) in one undo step; also buttons at the top of the Environment setting |
+| `scene.randomizeSky` | action | `seed` (left out: random), `keepColors` | Stars, nebulas and colours [made up from a number](Sky.md) in one undo step; returns the seed |
 
 `component.list` lists the settings' fields under `settings`.
 

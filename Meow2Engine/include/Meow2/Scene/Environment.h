@@ -38,6 +38,25 @@ enum class BounceTracing : std::uint8_t
               ///< quarter of a metre near the camera may let light through).
 };
 
+/// @brief What surrounds a 3D scene.
+enum class SkyKind : std::uint8_t
+{
+    Planet, ///< Standing on a planet: air that turns blue by day and red at sunset, and ground below the horizon.
+    Space,  ///< Open space: no air, no horizon and no ground, the stars all the way round, with the sun up too.
+};
+
+/// @brief A ready-made sky (skyPreset()).
+enum class SkyPreset : std::uint8_t
+{
+    Day,    ///< The sun high in a blue sky.
+    Sunset, ///< The sun just above the horizon, the first stars opposite it.
+    Night,  ///< Stars, the Milky Way and a full moon that lights the scene.
+    Space,  ///< Stars and nebulas all round, and a bright sun.
+};
+
+/// @brief The ready-made skies' names in commands, by value.
+inline constexpr std::array<std::string_view, 4> c_skyPresetNames{"day", "sunset", "night", "space"};
+
 /// @brief A scene's sun, sky light and exposure: a scene setting (environment(), setEnvironment()), one per scene,
 ///        saved as the scene file's `[settings.Environment]`. Plain data.
 ///
@@ -116,7 +135,78 @@ struct Environment
     bool motionBlur = false;     ///< 3D: what moves fast smears, the camera's turning included.
     float motionBlurAmount = 0.5F; ///< How long the smears are: 1 is a film camera (1/48 s), up to 2. The same at any
                                    ///< frame rate.
+    SkyKind sky = SkyKind::Planet; ///< 3D: a planet's sky with ground below, or open space.
+    float stars = 0.0F; ///< How bright the stars are; 1 is a clear night, 0 none. On a planet they come out as the
+                        ///< sun sets, as does everything below.
+    float starDensity = 1.0F;   ///< How many there are, 0 to 3.
+    float starTwinkle = 0.5F;   ///< How much they flicker, 0 to 1; never in space, where no air moves.
+    float starTurn = 0.0F;      ///< Degrees the stars, the Milky Way and the nebulas are turned about the pole.
+    float starTurnSpeed = 0.0F; ///< Degrees they turn per second by themselves (the real sky: 0.004).
+    float milkyWay = 0.0F;      ///< How bright the Milky Way's band is; 1 is a clear night far from any city.
+    float nebula = 0.0F;        ///< How bright the painted nebulas are; 0 none.
+    Math::Color nebulaColor{0.55F, 0.1F, 0.4F, 1.0F};    ///< The first of the nebulas' three colours, linear.
+    Math::Color nebulaColor2{0.05F, 0.25F, 0.6F, 1.0F};  ///< The second: they flow into each other.
+    Math::Color nebulaColor3{0.05F, 0.45F, 0.35F, 1.0F}; ///< The third, in fewer places.
+    Math::Color starColor{1.0F, 0.72F, 0.48F, 1.0F};     ///< The colour of some of the stars, linear; most are paler.
+    Math::Color starColor2{1.0F, 1.0F, 1.0F, 1.0F};      ///< The colour most stars are close to.
+    Math::Color starColor3{0.62F, 0.76F, 1.0F, 1.0F};    ///< The colour of others.
+    std::uint32_t skySeed = 0; ///< Where the stars, the nebulas and the Milky Way are: another number, another sky.
+                               ///< Up to 16777215 (24 bits); larger ones repeat.
+    float moon = 0.0F; ///< How brightly a full moon lights the scene, in the sun's units; 0: no moon. It takes over
+                       ///< from the sun once that has set, shadows included. In space it's only seen.
+    float moonElevation = 40.0F; ///< Degrees above the horizon, as the sun's.
+    float moonAzimuth = 200.0F;  ///< Degrees around +Y from +Z, as the sun's.
+    float moonPhase = 0.5F;      ///< 0 and 1: a new moon, 0.25 and 0.75: half, 0.5: full.
+    float moonSize = 1.5F;       ///< Degrees across its disc (the real one: 0.53, smaller than people remember it).
+    Math::Color moonColor{0.75F, 0.85F, 1.0F, 1.0F}; ///< Its light's colour, linear.
+    float moonByDay = 1.0F; ///< How brightly its pale face shows in a day sky; 1 as a real one, 0 only at night.
 };
+
+/// @brief The one light that shines on a scene from outside: the sun, or the moon once the sun has set. Plain data.
+struct KeyLight
+{
+    Math::Vec3 direction{0.0F, 1.0F, 0.0F};    ///< Unit vector towards it.
+    Math::Color color{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear colour.
+    float intensity = 0.0F;                    ///< Multiplies the colour.
+    float sizeDegrees = 0.0F;                  ///< Across its disc: how soft its shadows are.
+    bool moon = false;                         ///< It's the moon.
+};
+
+/// @brief How much of the night sky shows, 0 (day) to 1: it comes out as the sun sinks from the horizon to 10° below
+///        it, and always shows in space or without a sun.
+/// @param environment The sky.
+/// @return 0..1.
+[[nodiscard]] float nightAmount(const Environment& environment);
+
+/// @brief How much of the moon's face is lit.
+/// @param phase Environment::moonPhase.
+/// @return 0 (new) to 1 (full).
+[[nodiscard]] float moonLitFraction(float phase);
+
+/// @brief The light the scene is lit by, with its shadows.
+/// @param environment The sky.
+/// @return The sun as set; on a planet with a moon, the sun fades out as it sets and the moon fades in after it.
+[[nodiscard]] KeyLight keyLight(const Environment& environment);
+
+/// @brief Changes only the sky of an environment to a ready-made one: the sun, the stars, the moon and the exposure.
+///        Fog, bloom, grading and the rest stay.
+/// @param preset      Which.
+/// @param environment What to start from.
+/// @return The changed copy.
+[[nodiscard]] Environment skyPreset(SkyPreset preset, Environment environment);
+
+/// @brief Makes up a sky from a number: where everything is, colours that go together, how many stars and how much
+///        nebula. The sky's kind, the sun, the moon and everything else stay.
+/// @param seed        Any number; the same one always gives the same sky, on every machine.
+/// @param environment What to start from.
+/// @param keepColors  Only change where everything is, and keep the colours and amounts.
+/// @return The changed copy; its skySeed is the seed's lowest 24 bits.
+[[nodiscard]] Environment randomSky(std::uint32_t seed, Environment environment, bool keepColors = false);
+
+/// @brief The unit direction towards the moon.
+/// @param environment The angles.
+/// @return The direction (left-handed, +Y up).
+[[nodiscard]] Math::Vec3 moonDirection(const Environment& environment);
 
 /// @brief The unit direction towards the sun.
 /// @param environment The angles.

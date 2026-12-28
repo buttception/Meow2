@@ -301,6 +301,8 @@ The rotation's direction is the one Khronos' TextureTransformTest checks: rows (
 
 ### Sky and image-based lighting
 
+This is the daytime sky. Stars, the moon and open space are in [Sky](Sky.md).
+
 `Renderer::SkyAtmosphere` is a physically based sky built with Sébastien Hillaire's method ("A Scalable and Production Ready Sky and Atmosphere Rendering Technique", EGSR 2020; Unreal Engine's sky atmosphere). The atmosphere is an Earth-like shell 100 km thick around a 6360 km planet, with three things in it:
 
 | Medium | Does | Look |
@@ -363,7 +365,7 @@ The sun casts **cascaded shadow maps** (`GpuScene::setShadows()`, `shaders/Shado
 
 ## Not yet
 
-- Aerial perspective, clouds, a night sky.
+- Aerial perspective, clouds.
 - Cooking at import time (with M7's asset files) rather than on first load; BC6H for HDR images.
 - Rotated texture transforms don't rotate the tangent frame, so a rotated normal map is lit slightly wrong (rare in practice).
 - Exact MikkTSpace tangents (needs a library, with approval).

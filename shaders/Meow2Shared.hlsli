@@ -299,6 +299,9 @@ struct PackedVertex
     uint color;   ///< Linear RGBA8 vertex colour, red in the low byte; white when the mesh has none.
 };
 
+#define MEOW2_SKY_SPACE 1 ///< SkyConstants::skyFlags: open space, without air or ground.
+#define MEOW2_SKY_NIGHT 2 ///< SkyConstants::skyFlags: stars, moon or night map show; without it nothing of them runs.
+
 /// What the sky's passes read (SkyAtmosphere, shaders/Sky.hlsl), once per frame.
 struct SkyConstants
 {
@@ -316,8 +319,22 @@ struct SkyConstants
     uint irradianceStorage;        ///< Heap index (write) of the spherical-harmonic buffer.
     uint linearSampler;            ///< Sampler heap index: linear, clamped, mipmapped.
     uint environmentLevels;        ///< Mip levels of the environment map.
-    uint padding0;                 ///< Pads to 16 bytes.
-    uint padding1;                 ///< Pads to 16 bytes.
+    uint nightMap;                 ///< Heap index (read) of the baked Milky Way and nebulas; 0: there are none.
+    uint skyFlags;                 ///< MEOW2_SKY_SPACE, MEOW2_SKY_NIGHT.
+    float4 stars;                  ///< x: brightness (0 by day); y: density; z: twinkle; w: seconds, for the twinkle.
+    float4 night;                  ///< x: how much of the night map shows, 0..1; y: Milky Way; z: nebula; w: the seed.
+    float4 nebulaColor;            ///< rgb: one of the nebulas' colours.
+    float4 nebulaColor2;           ///< rgb: another.
+    float4 nebulaColor3;           ///< rgb: the third, in fewer places.
+    float4 starColor;              ///< rgb: some of the stars' colour.
+    float4 starColor2;             ///< rgb: most stars'.
+    float4 starColor3;             ///< rgb: others'.
+    float4 starsX;                 ///< World direction → the stars' own space, first row; w unused.
+    float4 starsY;                 ///< Second row.
+    float4 starsZ;                 ///< Third row.
+    float4 moonDirection;          ///< xyz: unit direction towards the moon; w: its angular radius in radians.
+    float4 moonDisc;               ///< rgb: luminance of its lit face, 0 without one; w: its phase in radians.
+    float4 moonLight;              ///< rgb: its illuminance above the air, 0 by day and in space; w: unused.
 };
 
 /// How Meow2Renderer's texture inspector shows a texture (shaders/DebugTexture.hlsl): a value range mapped to 0..1, and

@@ -1009,7 +1009,9 @@ int main(int argc, char** argv)
                 frame.viewProjection = matrices.viewProjection;
                 frame.cameraPosition = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
                 // The sun from the Stats window's sliders, the same for the sky and the shading.
-                const Meow2::Math::Vec3 sunDirection = Meow2::RendererApp::sunDirection(sun);
+                const Meow2::Scene::Environment skyEnvironment = Meow2::RendererApp::environmentFrom(sun);
+                const Meow2::Scene::KeyLight key =
+                    Meow2::Scene::keyLight(skyEnvironment); // the sun, or the moon at night
                 view->gpu().setMeshlets(
                     Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_meshletsSetting)); // read each frame
                 view->gpu().setDeferred(Meow2::RendererApp::readSetting(config, Meow2::RendererApp::c_deferredSetting));
@@ -1044,20 +1046,22 @@ int main(int argc, char** argv)
                 {
                     autoExposure->reset(); // turned on again: start from what's seen then
                 }
-                view->gpu().setLighting({.sunDirection = sunDirection,
-                                         .sunIntensity = sun.intensity,
+                view->gpu().setLighting({.sunDirection = key.direction,
+                                         .sunColor = key.color,
+                                         .sunIntensity = key.intensity,
                                          .exposure = exposure,
-                                         .sunAngle = Meow2::Math::toRadians(sun.environment.sunSize)});
+                                         .sunAngle = Meow2::Math::toRadians(key.sizeDegrees)});
                 if (sky)
                 {
                     // Scenes are in metres; the atmosphere in kilometres, measured from the ground at y = 0.
-                    sky->setView(device.frameSlot(),
-                                 {.sunDirection = sunDirection,
-                                  .sunIlluminance = {sun.intensity, sun.intensity, sun.intensity, 1.0F},
-                                  .sunAngularRadius = std::max(Meow2::Math::toRadians(sun.environment.sunSize) * 0.5F,
-                                                               Meow2::Renderer::c_sunAngularRadius),
-                                  .cameraAltitudeKm = 0.05F + std::max(camera.position.y, 0.0F) * 0.001F},
-                                 matrices.viewProjection);
+                    sky->setView(
+                        device.frameSlot(),
+                        Meow2::Renderer::skySettings(
+                            skyEnvironment, 0.05F + std::max(camera.position.y, 0.0F) * 0.001F,
+                            static_cast<float>(std::fmod(
+                                clock.totalSeconds() * static_cast<double>(skyEnvironment.starTurnSpeed), 360.0)),
+                            static_cast<float>(clock.totalSeconds())),
+                        matrices.viewProjection);
                     sky->addPasses(graph, device.frameSlot());
                 }
                 Meow2::Math::Frustum frustum = Meow2::Math::frustumFromCamera(matrices);
