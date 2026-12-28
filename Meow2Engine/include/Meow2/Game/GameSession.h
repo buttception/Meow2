@@ -7,6 +7,7 @@
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Core/Time/TimeScale.h>
 #include <Meow2/Game/GameWorld.h>
 #include <Meow2/Physics2D/PhysicsScene2D.h>
 #include <Meow2/Scripting/ScriptApi.h>
@@ -113,6 +114,9 @@ struct GameSessionDeps
 ///   to the scripts.
 /// - **update():** the game UI's events (clicks, value changes) to the scripts, `onUpdate`, the sound sources and
 ///   listener moved where the frame left them, and (with `reloadScripts`) changed scripts reloaded.
+/// - **Slow motion** (Time::TimeScale, set by scripts through `time`): both are given real seconds and pass on fewer.
+///   Below Time::TimeScale::c_frozenBelow the fixed steps are left out and update() goes on with 0 seconds. The game
+///   UI, the sounds' own speed and the camera's shake keep real time.
 /// - **Paused** (setPaused()): nothing steps or runs, the voices pause, and the UI's events are dropped.
 /// - **Destroyed:** the scripts' `onDestroy` first (while the bodies and sounds still exist), then the voices stop and
 ///   the physics goes. The scene itself stays as the session left it: the editor puts it back from its snapshot.
@@ -134,13 +138,13 @@ public:
     GameSession(const GameSession&) = delete;            ///< Not copyable: owns the scene's physics and scripts.
     GameSession& operator=(const GameSession&) = delete; ///< Not copyable.
 
-    /// @brief One fixed step of the game (nothing while paused).
-    /// @param seconds The step (the game loop's fixed step).
-    void fixedUpdate(float seconds);
+    /// @brief One fixed step of the game (nothing while paused or frozen()).
+    /// @param realSeconds The step (the game loop's fixed step), before slow motion.
+    void fixedUpdate(float realSeconds);
 
     /// @brief One frame of the game (nothing but dropping the UI's events while paused).
-    /// @param seconds The frame's time (the game loop's clamped delta).
-    void update(float seconds);
+    /// @param realSeconds The frame's time (the game loop's clamped delta), before slow motion.
+    void update(float realSeconds);
 
     /// @brief Pauses or resumes: nothing steps or runs, and the voices pause.
     /// @param paused True to pause.
@@ -165,8 +169,23 @@ public:
         return m_paused;
     }
 
+    /// @brief How fast it runs (1 is normal), as its scripts left it.
+    /// @return The scale; starts at 1 with every session.
+    [[nodiscard]] float timeScale() const
+    {
+        return m_time.scale();
+    }
+
+    /// @brief Whether slow motion is so slow that fixedUpdate() does nothing: the app then leaves the fixed step's key
+    ///        presses for the next step that runs (Input::InputSystem::endFixedStep()).
+    /// @return True in a freeze frame; false while paused.
+    [[nodiscard]] bool frozen() const
+    {
+        return !m_paused && m_time.frozen();
+    }
+
     /// @brief How long it has played, not counting pauses.
-    /// @return Seconds of fixed steps.
+    /// @return Seconds of fixed steps, as the game sees them: slow motion counts for less.
     [[nodiscard]] double seconds() const
     {
         return m_seconds;
@@ -238,6 +257,7 @@ private:
     GameSessionDeps m_deps;
     std::unique_ptr<Parts> m_parts;      ///< Physics, sound and scripts.
     std::vector<std::string> m_warnings; ///< From start().
+    Time::TimeScale m_time;              ///< Slow motion, set by the scripts.
     double m_seconds = 0.0;              ///< Played so far.
     double m_sinceReload = 0.0;          ///< Seconds since the scripts were last checked for changes.
     bool m_said2D = false;               ///< Said once that a spawned copy's 2D bodies can't move here.

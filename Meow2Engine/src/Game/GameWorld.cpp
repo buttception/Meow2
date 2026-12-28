@@ -56,12 +56,25 @@ GameWorld::Fresh GameWorld::makeScene() const
     return fresh;
 }
 
+std::optional<ViewportCamera> GameWorld::gameCamera()
+{
+    const std::optional<entt::entity> main = Scene::findMainCamera(*m_scene);
+    const std::optional<Math::Transform> transform = main ? Scene::cameraTransform(*m_scene, *main) : std::nullopt;
+    if (!transform)
+    {
+        return std::nullopt;
+    }
+    const Math::CameraLens lens = m_scene->registry().get<Scene::Camera>(*main).lens;
+    return ViewportCamera{.transform = m_cameraShake.apply(*transform, lens), .lens = lens};
+}
+
 void GameWorld::adopt(Fresh fresh)
 {
     // The old hierarchy goes before its scene (it's connected to the scene's signals).
     m_animations = std::move(fresh.animations);
     m_animationLibrary.clear();
     m_effects.clear(); // its entities: the new scene's may have the same handles
+    m_cameraShake.clear();
     m_poser.reset();
     m_hierarchy = std::move(fresh.hierarchy);
     m_scene = std::move(fresh.scene);

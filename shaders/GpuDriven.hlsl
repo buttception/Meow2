@@ -983,6 +983,29 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
                                   transformUv(material.normalUv0, material.normalUv1, input.uv), material.parameters.w,
                                   normal, tangent, bitangentSign);
         }
+        if (material.glow != 0)
+        {
+            const MaterialGlow glow = heapBuffer(frame.materialBuffer).Load<MaterialGlow>(material.glow);
+            const float3 toCamera = normalize(frame.cameraPosition.xyz - input.worldPosition);
+            const float edge = any(glow.edge.rgb > 0.0) ? pow(1.0 - saturate(dot(normal, toCamera)), glow.edge.w) : 0.0;
+            float grid = 0.0;
+            if (any(glow.grid.rgb > 0.0))
+            {
+                const CullConstants cull = loadElement<CullConstants>(frame.cullBuffer, 0);
+                grid = gridCoverage(loadElement<InstanceTransform>(cull.instanceBuffer, input.mirrored >> 1),
+                                    input.worldPosition, ddx(input.worldPosition), ddy(input.worldPosition),
+                                    geometricNormal, glow.grid.w, glow.gridWidth);
+            }
+            float3 light = glow.edge.rgb * edge + glow.grid.rgb * grid;
+            if ((material.flags & (MEOW2_MATERIAL_BLEND | MEOW2_MATERIAL_IGNORE_ALPHA)) == MEOW2_MATERIAL_BLEND)
+            {
+                // Blending multiplies by alpha, and a shield that's only its outline has none: the surface is as solid
+                // as it glows, and the light is as bright as it would be on a solid one.
+                baseColor.a = lerp(baseColor.a, 1.0, max(edge, grid));
+                light /= max(baseColor.a, 1e-4);
+            }
+            emissive += light;
+        }
         coating = material.coating;
         glassRecord = material.glass;
         g_blended = (material.flags & MEOW2_MATERIAL_BLEND) != 0;

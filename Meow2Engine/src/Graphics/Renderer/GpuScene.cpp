@@ -67,13 +67,21 @@ constexpr DrawListRange c_plainLists{.first = 0, .count = MEOW2_DRAW_LIST_COUNT}
 constexpr DrawListRange c_allLists{.first = 0, .count = MEOW2_DRAW_LIST_SLOTS};
 constexpr DrawListRange c_coatedLists{.first = MEOW2_DRAW_LIST_COATED, .count = MEOW2_DRAW_LIST_COUNT};
 
+/// @brief Whether a colour gives no light.
+bool isBlack(const Math::Color& color)
+{
+    return color.r <= 0.0F && color.g <= 0.0F && color.b <= 0.0F;
+}
+
+/// @brief Whether a material has a MaterialGlow.
+bool hasGlow(const MaterialDesc& material)
+{
+    return !isBlack(material.edgeColor) || !isBlack(material.gridColor);
+}
+
 /// @brief Whether a material has a MaterialCoating: anything that isn't what every plain material has.
 bool isCoated(const MaterialDesc& material)
 {
-    const auto black = [](const Math::Color& color)
-    {
-        return color.r <= 0.0F && color.g <= 0.0F && color.b <= 0.0F;
-    };
     const auto white = [](const Math::Color& color)
     {
         return color.r == 1.0F && color.g == 1.0F && color.b == 1.0F;
@@ -81,7 +89,7 @@ bool isCoated(const MaterialDesc& material)
     const bool plainReflections = material.specular == 1.0F && material.specularTexture.texture < 0 &&
                                   white(material.specularColor) && material.specularColorTexture.texture < 0 &&
                                   material.ior == 1.5F;
-    return material.clearCoat > 0.0F || !black(material.sheenColor) || !plainReflections;
+    return material.clearCoat > 0.0F || !isBlack(material.sheenColor) || !plainReflections;
 }
 
 /// @brief Whether light passes through a material: glass, liquids.
@@ -491,7 +499,7 @@ Result<void> GpuScene::createBuffers(Rhi::IRhiDevice& device)
                      Rhi::RhiMemory::Upload, "Meshes"),
           makeBuffer(device, m_materialBuffer,
                      std::uint64_t{c_maxMaterials} * (sizeof(Shader::MaterialData) + sizeof(Shader::MaterialCoating) +
-                                                      sizeof(Shader::MaterialGlass)),
+                                                      sizeof(Shader::MaterialGlass) + sizeof(Shader::MaterialGlow)),
                      Rhi::RhiMemory::Upload, "Materials")})
     {
         if (!made)
@@ -1134,6 +1142,22 @@ void GpuScene::writeMaterial(Rhi::IRhiDevice& device, std::uint32_t index)
         data.glass = c_maxMaterials * static_cast<std::uint32_t>(sizeof(data) + sizeof(Shader::MaterialCoating)) +
                      index * static_cast<std::uint32_t>(sizeof(glass));
         std::memcpy(mapped + data.glass, &glass, sizeof(glass));
+    }
+    if (hasGlow(material))
+    {
+        Shader::MaterialGlow glow{};
+        // The light falls off from the outline as a power of how squarely the surface faces the camera.
+        glow.edge = {material.edgeColor.r, material.edgeColor.g, material.edgeColor.b,
+                     1.0F / std::clamp(material.edgeWidth, 0.02F, 1.0F)};
+        const float size = std::max(material.gridSize, 1e-3F);
+        glow.grid = {material.gridColor.r, material.gridColor.g, material.gridColor.b, size};
+        glow.gridWidth = std::clamp(material.gridWidth, 0.0F, size);
+        const float dark = 1.0F - glow.gridWidth / size;
+        glow.gridShare = 1.0F - dark * dark; // two sets of lines cross on a flat side
+        data.glow = c_maxMaterials * static_cast<std::uint32_t>(sizeof(data) + sizeof(Shader::MaterialCoating) +
+                                                                sizeof(Shader::MaterialGlass)) +
+                    index * static_cast<std::uint32_t>(sizeof(glow));
+        std::memcpy(mapped + data.glow, &glow, sizeof(glow));
     }
     std::memcpy(mapped + std::size_t{index} * sizeof(data), &data, sizeof(data));
 }

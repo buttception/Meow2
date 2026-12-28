@@ -427,7 +427,11 @@ int main(int argc, char** argv)
              {
                  run->fixedUpdate(static_cast<float>(seconds));
              }
-             input.endFixedStep();
+             if (const Meow2::Game::GameSession* session = run ? run->session() : nullptr;
+                 session == nullptr || !session->frozen())
+             {
+                 input.endFixedStep(); // in a freeze frame no step ran, so a press waits for the next one that does
+             }
          },
          .update =
              [&](double seconds)
@@ -482,16 +486,7 @@ int main(int argc, char** argv)
                  }
                  renderer->setUi(*viewport, std::move(ui));
                  std::array<std::optional<Meow2::Game::ViewportCamera>, 1> cameras{};
-                 Meow2::Scene::Scene& scene = world.scene();
-                 if (const std::optional<entt::entity> main = Meow2::Scene::findMainCamera(scene))
-                 {
-                     if (const std::optional<Meow2::Math::Transform> transform =
-                             Meow2::Scene::cameraTransform(scene, *main))
-                     {
-                         cameras.at(*viewport) = Meow2::Game::ViewportCamera{
-                             .transform = *transform, .lens = scene.registry().get<Meow2::Scene::Camera>(*main).lens};
-                     }
-                 }
+                 cameras.at(*viewport) = world.gameCamera();
                  if (const Meow2::Result<void> drawn = renderer->renderFrame(cameras); !drawn)
                  {
                      MEOW2_LOG_ERROR(appLog, "Drawing the game failed: {}", drawn.error());

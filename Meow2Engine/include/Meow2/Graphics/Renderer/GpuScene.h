@@ -316,7 +316,13 @@ struct MaterialDesc
     MaterialTexture thicknessTexture{};    ///< Linear texture.
     Math::Color attenuationColor{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear RGB: white light after `attenuationDistance`.
     float attenuationDistance = 0.0F;                     ///< World units; 0: the inside stays clear.
-    bool missingTexture = false; ///< Draws a pink and black checker (missingTextureMaterial()).
+    // Glow the shader works out itself (see Assets::MaterialParameters): at the outline, and as a grid of lines.
+    Math::Color edgeColor{0.0F, 0.0F, 0.0F, 1.0F}; ///< Linear RGB; black: none.
+    float edgeWidth = 0.3F;                        ///< 0..1: how far it reaches in from the outline.
+    Math::Color gridColor{0.0F, 0.0F, 0.0F, 1.0F}; ///< Linear RGB; black: none.
+    float gridSize = 1.0F;                         ///< Metres from line to line, above 0.
+    float gridWidth = 0.03F;                       ///< Metres.
+    bool missingTexture = false;                   ///< Draws a pink and black checker (missingTextureMaterial()).
 };
 
 /// @brief The material drawn instead of one whose texture can't be found or read: a pink and black checker the shader

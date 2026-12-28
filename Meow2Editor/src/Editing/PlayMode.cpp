@@ -197,7 +197,9 @@ void PlayMode::fixedUpdate(float seconds)
         // No markChanged(): the docks would rebuild every step. The viewports gather transforms every frame anyway.
     }
     // The fixed-step key presses are used up (techstack §9): a Space pressed before Play mustn't jump at its start.
-    if (m_deps.input != nullptr)
+    // Not in a freeze frame: no step ran, so a press waits for the next one that does.
+    const Game::GameSession* session = m_run ? m_run->session() : nullptr;
+    if (m_deps.input != nullptr && (session == nullptr || !session->frozen()))
     {
         m_deps.input->endFixedStep();
     }

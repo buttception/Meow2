@@ -38,6 +38,8 @@ These work on the entity and everything under it, so one call starts a whole exp
 
 C# has the same as `PlayEffect`, `StopEffect`, `IsPlayingEffect` and `EmitParticles`. Everything else is a field: `entity:set("ParticleEmitter", "rate", 200)`.
 
+To shake the camera and slow time with the explosion, see [Game feel](GameFeel.md).
+
 A **laser** only draws. The script finds what it hits and sets how far it reaches:
 
 ```lua

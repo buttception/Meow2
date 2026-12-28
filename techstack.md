@@ -149,7 +149,7 @@ ctest --preset windows-msvc-debug -L unit
 | Log | `Logger`, `LogSink` | spdlog | §7 |
 | Crash | `CrashHandler` | Win32 minidumps; Linux/Android later (e.g. crashpad/breakpad) | §8 |
 | Config | `Config` | TOML via **toml++** | defaults (in code) → `Meow2<App>.toml` next to the exe (`--config`) → `--set key=value`; write-back on change |
-| Time | `FrameClock` | `std::chrono::steady_clock` | §23 |
+| Time | `FrameClock`, `TimeScale` | `std::chrono::steady_clock` | §23 |
 | Events | `EventBus` | in-house | §22 |
 | Jobs | `JobSystem` | **enkiTS** | §19 |
 | Profiling | `MEOW2_PROFILE_*` macros | **Tracy** | Debug/RelWithDebInfo only; compiled out of Release |
@@ -391,6 +391,7 @@ All three:           SDL gamepads ─► SdlGamepadSource ─┘            │
 - **Fog** (M14): cells along the view (froxels, 64 slices) lit in compute through the shadow maps and light tiles, averaged over frames, summed up from the camera; an exact formula for height fog beyond them. A flat texture of slices, since the RHI has no 3D textures. Drawn after the sky; blended surfaces and glass look it up themselves. Off by default ([Fog](docs/wiki/Fog.md)).
 - **Colour grading and camera effects** (M14, owner request): our own compute passes on the HDR picture between upscaling and the tone map: depth of field (one spiral gather, two layers), motion blur (tiles, by time rather than frame), then bloom, then one pass for the lens and the grading. Scene settings, off by default; the editor's scene view shows only the grading ([CameraEffects](docs/wiki/CameraEffects.md)).
 - **Particles, trails and beams** (M17): particles live only on the GPU, in a ring per emitter, moved once a frame in compute; the CPU decides every birth, so it knows which may be alive and needs no readback or indirect draw. One draw per emitter, sorted against each other but not inside; soft edges from the scene's depth. Unlit, no collisions ([Effects](docs/wiki/Effects.md)).
+- **Glow without textures** (M17): a material's outline and grid lines are worked out in the surface shader from the view angle and the object's axes, in a third record per material, so other materials pay one comparison ([Materials](docs/wiki/Materials.md#glow-outline-and-grid)).
 - **Night sky and space** (M17, owner request 2026-12-28): made from numbers in the sky's shaders: stars per pixel, the Milky Way and nebulas painted into a map only when they change. The scene has one light from outside, the sun or, after sunset, the moon, so there's one set of shadows. A planet keeps its ground; only `space` covers the whole sphere. Off for scenes saved before it ([Sky](docs/wiki/Sky.md)).
 - **Several suns** (M17, owner request 2026-12-28): `Star` entities; per view the brightest at the camera is the one light with shadows and the rest are lamps in the light grid that reach everywhere, so no shader has a second sun to handle ([Sky](docs/wiki/Sky.md#suns-of-every-kind)).
 - **2D lighting and bloom** (M14, owner request 2026-12-20): 2D scenes light `lit` sprites and tilemaps where they're drawn (Forward+, one draw call in sorting order), from a light grid in the world's XY plane and one 1D shadow map per light (1 / distance for 1024 directions, from `Collider2D` outlines), both built on the CPU; percentage-closer soft shadows along the circle. Bloom is Call of Duty: Advanced Warfare's (13-tap halvings, tent upsampling), in compute, added by the tone map; off by default ([Lights2D](docs/wiki/Lights2D.md)).
@@ -683,6 +684,7 @@ void Application::tick()
 - **`fixedUpdate`** runs 0..n times per frame at a constant rate (`c_fixedDt` = 1/60 s by default, configurable in `config.toml`). Physics needs a constant step to be stable and deterministic.
 - **`update`** runs once per frame with the real (clamped) delta.
 - **`render(alpha)`** interpolates between the previous and current fixed-step state, so motion is smooth when the frame rate and the fixed rate don't line up.
+- **Slow motion** (M17) keeps the number of fixed steps and makes each shorter, since nothing interpolates between steps: fewer steps would jerk. At most normal speed; UI and camera shake run in real time ([GameFeel](docs/wiki/GameFeel.md)).
 - **`tick()`, not `run()`:** Player and Renderer call `while (app.isRunning()) app.tick();`. The editor calls `tick()` from a Qt timer, because Qt owns its event loop.
 - **Threading:** the phases run in order on the main thread, and the parallelism is inside them (jobs, §19). There's no render thread or double-buffered simulation for now. The **extract step** (M5) copies what the renderer needs into a frame packet allocated from the frame arena, and the renderer reads only the packet. If a render thread is added later, the packet becomes the hand-off, and nothing else changes.
 
@@ -883,3 +885,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-12-28 — §2/§3/§11: an `Effects` subsystem: particles on the GPU, trails and beams (M17 PR 4).
 - 2026-12-28 — §11: a procedural night sky and space (M17 PR 5).
 - 2026-12-28 — §11: several suns, one with shadows per view (M17 PR 6).
+- 2026-12-28 — §11/§23: slow motion by shorter fixed steps, camera shake on the drawn camera only, glowing outlines and grids in materials (M17 PR 7).

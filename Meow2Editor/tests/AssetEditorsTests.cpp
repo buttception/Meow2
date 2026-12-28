@@ -512,6 +512,41 @@ TEST_F(MaterialEditor, EditsGlass)
         m_commands.execute(u"material.set", {{u"material"_s, id}, {u"param"_s, u"thickness"_s}, {u"value"_s, -1.0}}));
 }
 
+// #356, T7: likewise the glowing outline and grid.
+TEST_F(MaterialEditor, EditsGlow)
+{
+    const QString id = ok(u"material.create", {{u"path"_s, u"Assets/Shield.m2material"_s}}).value(u"id").toString();
+    Meow2::Editor::MaterialEditorDock editor{m_commands, u"Assets/Shield.m2material"_s,
+                                             [this] { return m_assetCommands.revision(); }, m_log};
+    const auto preview = [&]
+    {
+        return ok(u"material.preview", {{u"material"_s, id}, {u"size"_s, 64}});
+    };
+    QJsonObject before = preview();
+    const std::array<std::pair<MaterialParam, QJsonValue>, 5> edits{
+        {{MaterialParam::EdgeColor, QJsonArray{0.0, 2.0, 4.0, 1.0}},
+         {MaterialParam::EdgeWidth, 0.8},
+         {MaterialParam::GridColor, QJsonArray{4.0, 0.0, 1.0, 1.0}},
+         {MaterialParam::GridSize, 0.2},
+         {MaterialParam::GridWidth, 0.1}}};
+    for (const auto& [param, value] : edits)
+    {
+        const QString name = QString::fromUtf8(Meow2::Assets::materialParams()[static_cast<std::size_t>(param)].name);
+        editor.setValue(param, value);
+        EXPECT_FALSE(ok(u"material.get", {{u"material"_s, id}}).value(u"values").toObject().value(name).isUndefined());
+        EXPECT_NE(preview(), before) << name.toStdString() << " shows in the preview";
+        before = preview();
+    }
+    ok(u"edit.undo");
+    editor.refresh();
+    EXPECT_NEAR(static_cast<QDoubleSpinBox&>(editor.editorOf(MaterialParam::GridWidth)).value(), 0.03, 1e-6);
+
+    EXPECT_FALSE(
+        m_commands.execute(u"material.set", {{u"material"_s, id}, {u"param"_s, u"gridSize"_s}, {u"value"_s, 0.0}}));
+    EXPECT_FALSE(
+        m_commands.execute(u"material.set", {{u"material"_s, id}, {u"param"_s, u"edgeWidth"_s}, {u"value"_s, 2.0}}));
+}
+
 // T10: the window makes materials and instances in the project, and opens a window per asset, once.
 TEST_F(AssetsDockMaterials, CreateMaterialAndInstance)
 {

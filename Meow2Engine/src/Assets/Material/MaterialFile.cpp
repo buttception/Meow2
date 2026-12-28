@@ -138,6 +138,21 @@ void visitValue(Values& values, MaterialParam param, Function&& function)
         case MaterialParam::AttenuationDistance:
             function(values.attenuationDistance);
             return;
+        case MaterialParam::EdgeColor:
+            function(values.edgeColor);
+            return;
+        case MaterialParam::EdgeWidth:
+            function(values.edgeWidth);
+            return;
+        case MaterialParam::GridColor:
+            function(values.gridColor);
+            return;
+        case MaterialParam::GridSize:
+            function(values.gridSize);
+            return;
+        case MaterialParam::GridWidth:
+            function(values.gridWidth);
+            return;
         case MaterialParam::Count:
             return;
     }
@@ -161,7 +176,7 @@ bool isUnitRange(MaterialParam param)
            param == MaterialParam::OcclusionStrength || param == MaterialParam::AlphaCutoff ||
            param == MaterialParam::ClearCoat || param == MaterialParam::ClearCoatRoughness ||
            param == MaterialParam::SheenRoughness || param == MaterialParam::Specular ||
-           param == MaterialParam::Transmission;
+           param == MaterialParam::Transmission || param == MaterialParam::EdgeWidth;
 }
 
 /// @brief What's wrong with a number for `param`, or empty when it's in range.
@@ -179,7 +194,13 @@ std::string_view rangeProblem(MaterialParam param, float value)
     {
         return "expected a number of 1 or more"; // light is never faster than in a vacuum
     }
-    if ((param == MaterialParam::Thickness || param == MaterialParam::AttenuationDistance) && value < 0.0F)
+    if (param == MaterialParam::GridSize && value <= 0.0F)
+    {
+        return "expected a number above 0";
+    }
+    if ((param == MaterialParam::Thickness || param == MaterialParam::AttenuationDistance ||
+         param == MaterialParam::GridWidth) &&
+        value < 0.0F)
     {
         return "expected a number of 0 or more";
     }
@@ -377,6 +398,11 @@ const std::array<MaterialParamInfo, static_cast<std::size_t>(MaterialParam::Coun
         {"thicknessTexture", MaterialValueKind::Texture},
         {"attenuationColor", MaterialValueKind::Color},
         {"attenuationDistance", MaterialValueKind::Float},
+        {"edgeColor", MaterialValueKind::Color},
+        {"edgeWidth", MaterialValueKind::Float},
+        {"gridColor", MaterialValueKind::Color},
+        {"gridSize", MaterialValueKind::Float},
+        {"gridWidth", MaterialValueKind::Float},
     }};
     return c_params;
 }

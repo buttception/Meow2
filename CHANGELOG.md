@@ -35,6 +35,9 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Colours in Scene settings have a swatch that opens a colour picker. (#352)
 - Ready-made skies (Day, Sunset, Night, Space) at the top of Scene settings, and `scene.setSky` for agents. (#352)
 - Scripts read and change the scene's settings, such as the sun, the sky and the fog: `scene.setting` and `scene.setSetting`. (#352)
+- Slow motion and freeze frames from scripts: `time.slow(0.2, 0.5)` slows the whole game for a moment and brings it back smoothly; `time.setScale` keeps it slow. (#357)
+- Camera shake from scripts: `camera.shake(1, { position = … })`, weaker with distance. (#357)
+- Materials with a glowing outline, for shields and highlights, and with a grid of glowing lines, for neon arenas and holograms. Neither needs textures. (#357)
 
 ### Fixed
 - The editor's and Meow2Renderer's grid no longer breaks up when the camera is far from the origin. (#354)

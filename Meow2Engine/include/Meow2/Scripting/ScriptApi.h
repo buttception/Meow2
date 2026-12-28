@@ -27,6 +27,7 @@ class InputSystem;
 
 namespace Meow2::Scene
 {
+class CameraShake;
 class TransformHierarchy;
 } // namespace Meow2::Scene
 
@@ -41,6 +42,11 @@ namespace Meow2::Physics2D
 class PhysicsScene2D;
 class PhysicsWorld2D;
 } // namespace Meow2::Physics2D
+
+namespace Meow2::Time
+{
+class TimeScale;
+} // namespace Meow2::Time
 
 namespace Meow2::Effects
 {
@@ -242,6 +248,8 @@ struct ApiContext
     ScriptAudio audio{};                               ///< What `audio.*` and the sound functions use.
     ScriptAnimation animation{};                       ///< What the animation functions use.
     Effects::EffectScene* effects = nullptr;           ///< What the effect functions use; null: they fail.
+    Time::TimeScale* time = nullptr;                   ///< What `time.slow` and its like change; null: they fail.
+    Scene::CameraShake* cameraShake = nullptr;         ///< What `camera.shake` adds to; null: it fails.
     Ai::AiScene* ai = nullptr;                         ///< What the behaviour tree functions use; null: they fail.
     Navigation::NavigationScene* navigation = nullptr; ///< What the navigation functions use; null: they fail.
     ScriptPrefabs prefabs{};                           ///< What `scene.spawn` and `scene.preload` use.

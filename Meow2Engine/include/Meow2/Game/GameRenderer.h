@@ -9,6 +9,7 @@
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Game/ViewportCamera.h>
 #include <Meow2/Graphics/Renderer/AutoExposure.h>
 #include <Meow2/Graphics/Renderer/Bloom.h>
 #include <Meow2/Graphics/Renderer/Bounce2D.h>
@@ -84,13 +85,6 @@ struct GameRendererDesc
     std::uint32_t instanceCapacity = 65536;            ///< The GPU scene's most instances.
     bool readBackOffscreen = false;                    ///< Copy offscreen viewports to the CPU each frame (tests).
     std::string appName = "Meow2";                     ///< The app's name, as graphics debuggers and drivers see it.
-};
-
-/// @brief Where one viewport is seen from this frame. Plain data.
-struct ViewportCamera
-{
-    Math::Transform transform{}; ///< The camera's place and direction (+Z forward, +Y up).
-    Math::CameraLens lens{};     ///< Its projection.
 };
 
 /// @brief One surface under the cursor at a pick. Plain data.

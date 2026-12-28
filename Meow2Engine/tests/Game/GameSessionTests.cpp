@@ -17,6 +17,7 @@
 #include <Meow2/Game/GameInput.h>
 #include <Meow2/Game/GameSession.h>
 #include <Meow2/Game/GameWorld.h>
+#include <Meow2/Math/Quaternion.h>
 #include <Meow2/Navigation/NavigationComponents.h>
 #include <Meow2/Navigation/NavigationScene.h>
 #include <Meow2/Navigation/NavMesh.h>
@@ -26,6 +27,7 @@
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputActions.h>
 #include <Meow2/Platform/Input/InputSystem.h>
+#include <Meow2/Scene/Camera.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/PrefabLink.h>
 #include <Meow2/Scene/Scene.h>
@@ -166,6 +168,90 @@ TEST_F(GameSessionTest, PlaysPhysicsAndScripts)
 
     session->reset();
     EXPECT_FALSE(world.playing());
+}
+
+// #356 T3: a script's slow motion makes every step and frame shorter; a freeze frame stops everything but the frames
+// and the camera's shake; only what's drawn shakes; a new session starts at normal speed without shakes.
+TEST_F(GameSessionTest, SlowMotionAndCameraShake)
+{
+    if (!Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::Lua))
+    {
+        GTEST_SKIP() << "built without Lua";
+    }
+    write(m_root / "Assets/Scripts/Counter.lua", R"(
+local Feel = {}
+function Feel:onStart() self.steps, self.frames, self.stepped, self.passed = 0, 0, 0, 0 end
+function Feel:onFixedUpdate(dt) self.steps, self.stepped = self.steps + 1, self.stepped + dt end
+function Feel:onUpdate(dt)
+    self.frames, self.passed = self.frames + 1, self.passed + dt
+    if self.frames == 10 then time.setScale(0.5) end
+    if self.frames == 20 then time.slow(0, 0.095, 0) camera.shake(1, { seconds = 5 }) end
+    self.entity:setName(string.format("%d %.2f %d %.2f", self.steps, self.stepped, self.frames, self.passed))
+end
+return Feel
+)");
+    Meow2::Game::GameWorld world{
+        {.ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = m_assets, .log = m_log, .uiFont = {}}};
+    world.newScene();
+    Meow2::Scene::Scene& scene = world.scene();
+    const entt::entity eye = scene.create("Eye");
+    world.hierarchy().add(eye, {});
+    scene.registry().emplace<Meow2::Scene::Camera>(eye, Meow2::Scene::Camera{.lens = {}, .main = true});
+    scene.registry().emplace<Meow2::Scripting::Script>(eye, Meow2::Scripting::Script{.scripts = {m_scriptId}});
+    const auto play = [&]
+    {
+        return Meow2::Game::GameSession::start({.world = world,
+                                                .jobs = m_jobs,
+                                                .log = m_log,
+                                                .physics = &m_physics,
+                                                .physics2D = &m_physics2D,
+                                                .projectLanguage = Meow2::Scripting::ScriptLanguage::Lua,
+                                                .reloadScripts = false});
+    };
+    Meow2::Result<std::unique_ptr<Meow2::Game::GameSession>> session = play();
+    ASSERT_TRUE(session.has_value()) << std::format("{}", session.error());
+    const auto frames = [&](int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            (*session)->fixedUpdate(0.02F);
+            (*session)->update(0.02F);
+            world.update(nullptr);
+        }
+    };
+    const auto turned = [&]
+    {
+        const std::optional<Meow2::Game::ViewportCamera> seen = world.gameCamera();
+        return seen ? Meow2::Math::angleBetween(seen->transform.rotation, {0.0F, 0.0F, 0.0F, 1.0F}) : -1.0F;
+    };
+    const auto& name = scene.registry().get<Meow2::Scene::NameComponent>(eye).name;
+    frames(20);
+    EXPECT_EQ(name, "20 0.30 20 0.30") << "ten at normal speed, ten at half";
+    EXPECT_NEAR((*session)->seconds(), 0.3, 1e-4);
+    EXPECT_TRUE((*session)->frozen());
+    frames(4);
+    EXPECT_EQ(name, "20 0.30 24 0.30") << "frozen: frames without time, and no steps";
+    EXPECT_GT(turned(), 0.0F) << "a freeze frame still shakes";
+    EXPECT_NEAR(Meow2::Math::angleBetween(scene.registry().get<Meow2::Scene::LocalTransform>(eye).value.rotation,
+                                          {0.0F, 0.0F, 0.0F, 1.0F}),
+                0.0F, 1e-6F)
+        << "the camera's entity stays where it is";
+    (*session)->setPaused(true);
+    const float held = turned();
+    frames(3);
+    EXPECT_EQ(turned(), held) << "paused, the shake holds still too";
+    EXPECT_FALSE((*session)->frozen());
+    (*session)->setPaused(false);
+    frames(3);
+    EXPECT_FLOAT_EQ((*session)->timeScale(), 0.5F) << "back to what setScale left";
+    EXPECT_TRUE((*session)->scriptErrors().empty());
+
+    session->reset();
+    EXPECT_EQ(world.cameraShake().count(), 0U);
+    EXPECT_EQ(turned(), 0.0F);
+    session = play();
+    ASSERT_TRUE(session.has_value());
+    EXPECT_FLOAT_EQ((*session)->timeScale(), 1.0F);
 }
 
 // #343 T9: a script spawns copies of a prefab: with a body that falls, a script that runs, a child under it; what's

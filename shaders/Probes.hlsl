@@ -280,6 +280,13 @@ HitSurface hitSurface(FrameConstants frame, ProbeConstants probes, RayHit hit, f
                 0.0, 0.0);
             missing = color.rgb;
         }
+        if (material.glow != 0)
+        {
+            // The lines' average: rays are too few to hit thin ones evenly. The outline depends on who looks, so it lights
+            // nothing.
+            const MaterialGlow lines = heapBuffer(frame.materialBuffer).Load<MaterialGlow>(material.glow);
+            missing += lines.grid.rgb * lines.gridShare;
+        }
         surface.emissive = material.emissiveFactor.rgb *
                            sampleHit(material.emissiveTexture, material.emissiveSampler,
                                      transformUv(material.emissiveUv0, material.emissiveUv1, uv), 2.0).rgb +
@@ -988,6 +995,13 @@ void csVoxelize(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
         if ((material.flags & MEOW2_MATERIAL_DOUBLE_SIDED) != 0)
         {
             flags |= MEOW2_VOXEL_DOUBLE_SIDED;
+        }
+        if (material.glow != 0)
+        {
+            // The lines' average: rays are too few to hit thin ones evenly. The outline depends on who looks, so it lights
+            // nothing.
+            const MaterialGlow lines = heapBuffer(frame.materialBuffer).Load<MaterialGlow>(material.glow);
+            missing += lines.grid.rgb * lines.gridShare;
         }
         glow = material.emissiveFactor.rgb *
                sampleHit(material.emissiveTexture, material.emissiveSampler,
