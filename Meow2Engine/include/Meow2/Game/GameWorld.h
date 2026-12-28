@@ -18,6 +18,7 @@
 #include <Meow2/Game/AnimationAudience.h>
 #include <Meow2/Game/LightOccluders2D.h>
 #include <Meow2/Game/MeshPoser.h>
+#include <Meow2/Game/ViewportCamera.h>
 #include <Meow2/GameUi/UiDraw.h>
 #include <Meow2/GameUi/UiLayout.h>
 #include <Meow2/GameUi/UiWidgets.h>
@@ -28,6 +29,7 @@
 #include <Meow2/Graphics/Renderer/Sprites.h>
 #include <Meow2/Math/Bounds.h>
 #include <Meow2/Physics/CollisionMeshes.h>
+#include <Meow2/Scene/CameraShake.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/Scene.h>
@@ -521,6 +523,7 @@ public:
     void setPlaying(bool playing)
     {
         m_playing = playing;
+        m_cameraShake.clear();
         m_uiInteraction.reset(); // hover, press and focus belong to one run
         m_uiEvents.clear();
     }
@@ -568,6 +571,18 @@ public:
     {
         m_effectSeconds += seconds;
     }
+
+    /// @brief What shakes the game's camera: scripts add to it, the session lets its time pass.
+    /// @return It; empty while editing, since playing starts and ends without shakes.
+    [[nodiscard]] Scene::CameraShake& cameraShake()
+    {
+        return m_cameraShake;
+    }
+
+    /// @brief What the game is seen through: the scene's main camera (Scene::findMainCamera()), shaken by
+    ///        cameraShake(). Only for drawing: the camera entity itself stays where it is.
+    /// @return It; std::nullopt when the scene has no camera.
+    [[nodiscard]] std::optional<ViewportCamera> gameCamera();
 
     /// @brief The scene's stars as of the last update().
     /// @return Them; none in a 2D scene.
@@ -697,6 +712,7 @@ private:
     std::optional<std::vector<Viewer>> m_viewers;             ///< setViewers().
     Effects::EffectScene m_effects;                           ///< effects().
     float m_effectSeconds = 0.0F;                             ///< advanceEffects() since the last update().
+    Scene::CameraShake m_cameraShake;                         ///< cameraShake().
     float m_animationSeconds = 0.0F;                          ///< Of the last updateAnimations().
     std::unique_ptr<MeshPoser> m_poser;                       ///< Bends meshes in m_materialGpu.
     Renderer::RenderMeshes m_meshes;                          ///< Mesh AssetId → GPU mesh and material.

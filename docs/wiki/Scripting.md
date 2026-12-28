@@ -175,7 +175,8 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 | `game` | `set(name, value)`, `get(name[, default])`, `clear()`, `quit()`: values kept between scenes ([Scenes and saves](ScenesAndSaves.md#values-kept-between-scenes)) |
 | `save` | `write(name, values[, version])`, `read(name)`, `version(name)`, `exists(name)`, `delete(name)`, `list()` ([Scenes and saves](ScenesAndSaves.md#saving-the-game)) |
 | `input` | `isDown(name)`, `wasPressed(name)`, `wasReleased(name)`, `value(name)`, `axis(negative, positive)`, `vector(left, right, down, up)`, `mouseDelta()`, `wheel()`, `lockMouse(locked)`, `isMouseLocked()`, `gamepadConnected()`, `usingGamepad()`, `rumble(low, high, seconds)`, `controls(action)`, `setControls(action, controls)`, `resetControls([action])`, `pressedControl()` ([below](#input)) |
-| `time` | `delta()`, `seconds()` |
+| `time` | `delta()`, `seconds()`, `slow(scale, seconds[, fade])`, `setScale(scale[, fade])`, `scale()`, `realDelta()` ([Game feel](GameFeel.md#slow-motion)) |
+| `camera` | `shake(strength[, options])` ([Game feel](GameFeel.md#camera-shake)) |
 | `log` | `info(text)`, `warn(text)`, `error(text)`; `print` writes to the log too |
 | `physics` | `raycast(origin, direction, distance[, ignore])`, `overlapSphere(center, radius)` |
 | `physics2d` | `raycast(origin, direction, distance[, ignore])`, `overlapCircle(center, radius)` |

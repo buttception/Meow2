@@ -75,6 +75,26 @@ Values for what light passes through (glTF's `KHR_materials_transmission` and `K
 
 How it's drawn, and what it can't show, is in [Rendering → Glass and liquids](Rendering.md#glass-and-liquids).
 
+## Glow: outline and grid
+
+Light the shader works out by itself, without textures or UVs. It's added to `emissive`, and like it gets a halo with [bloom](Lights2D.md) on, from colours brighter than white (the "×" box beside the colour).
+
+| Value | Default | Meaning |
+|---|---|---|
+| `edgeColor` | black (none) | Light where the surface turns away from the camera: the outline of a force field or a highlighted ship. |
+| `edgeWidth` | 0.3 | 0 to 1: how far it reaches in from the outline. |
+| `gridColor` | black (none) | Glowing lines all over the object: a neon arena, a hologram. |
+| `gridSize` | 1 | Metres from line to line. |
+| `gridWidth` | 0.03 | How wide the lines are, in metres. |
+
+- **A shield:** `alpha = "blend"`, a `baseColor` with an alpha of 0, and an `edgeColor`: only the outline is there. **A hologram:** the same with a grid. The surface is as solid as it glows, so see-through materials glow as brightly as solid ones, and the lines and outline of the far side show through.
+- **The outline suits round shapes.** On a box, a whole side is at the same angle to the camera, so it lights up as a whole or not at all.
+- **The lines** are cut across the object's own axes, one through its middle on each. They turn and move with it, and are as far apart however it's scaled. On an animated character they stay in place while the limbs move through them.
+- **Far lines blend** into an even glow instead of flickering.
+- **Bounced light** ([BouncedLight](BouncedLight.md)) sees the grid as an even glow of the same strength. The outline lights nothing around it, because it's in another place for everyone who looks.
+
+To highlight something while the game runs, give it a material with an outline: `entity:set("MeshRenderer", "materials", …)`.
+
 ## Material instances
 
 An instance names a **parent** and lists only the values it changes:
@@ -181,6 +201,7 @@ Materials and textures are named by their asset ID or their path in the project.
 | `Assets.MaterialFile.InstanceOverrides` | An instance changes only what it overrides; the parent's edits and the defaults show through, two levels deep. |
 | `Assets.MaterialFile.BadFiles` | Broken files, wrong types, out-of-range values, unknown keys, a loop and a missing parent are refused with a message. |
 | `Assets.MaterialFile.GlassRoundTrip` | So do glass values. |
+| `Assets.MaterialFile.GlowRoundTrip` | So do the outline and grid; an instance overrides the last value alone. |
 | `Assets.MaterialFile.CoatingsRoundTrip` | Coatings survive a round trip, out-of-range ones are refused, and an instance overrides the last value alone. |
 | `Assets.TextureSettingsTest.MetaRoundTrip` | Settings in a `.meta` keep its ID and other keys; bad values are refused. |
 | `Assets.TextureSettingsTest.CookFollowsSettings` | Colour is sRGB RGBA8, data linear, mipmaps off keeps one level, a compressed normal map is BC5. |
@@ -192,6 +213,8 @@ Materials and textures are named by their asset ID or their path in the project.
 | `Editor.TextureChannels.MasksChannels` | All channels share the picture, none is nothing, one is opaque grey, some keep their colours and show alpha only when chosen; other formats are converted. |
 | `Editor.MaterialEditor.EditsSaveAndUndo` | Edits are saved and undoable, the preview follows, an instance inherits and overrides. |
 | `Editor.MaterialEditor.EditsGlass` | Glass is shown, edited and undone in the window, and changes the preview. |
+| `RhiGpu.GpuSceneTest.EdgeGlowLightsTheOutline`, `GridGlowDrawsLines` (and D3D12) | Outline and lines are where they should be, deferred and forward, solid and see-through; a larger copy has more lines. |
+| `Editor.MaterialEditor.EditsGlow` | The outline and grid are edited and undone in the window, and change the preview. |
 | `Editor.MaterialEditor.EditsCoatings` | Coatings are shown, edited and undone in the window; each changes the preview; out-of-range values are refused. |
 | `Editor.AssetsDockMaterials.CreateMaterialAndInstance` | Materials get `.meta` IDs and are listed; one window per asset. |
 | `Editor.MaterialOverrides.MaterialOverrideCommand` | `MeshRenderer.materials` set and undone through commands, described as an asset list. |

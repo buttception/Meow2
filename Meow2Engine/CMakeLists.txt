@@ -63,6 +63,7 @@ target_sources(Meow2Engine
         src/Core/Time/FrameTimes.cpp
         src/Core/Time/GameLoop.cpp
         src/Core/Time/GameLoopConfig.cpp
+        src/Core/Time/TimeScale.cpp
         src/Effects/EffectComponents.cpp
         src/Effects/EffectScene.cpp
         src/Game/GameInput.cpp
@@ -153,6 +154,7 @@ target_sources(Meow2Engine
         src/Platform/Window/Sdl/WindowSdl.cpp
         src/Platform/Window/WindowConfig.cpp
         src/Scene/Camera.cpp
+        src/Scene/CameraShake.cpp
         src/Scene/ComponentRegistry.cpp
         src/Scene/EntityRecord.cpp
         src/Scene/Environment.cpp
@@ -231,6 +233,7 @@ target_sources(Meow2Engine
             include/Meow2/Core/Time/FrameTimes.h
             include/Meow2/Core/Time/GameLoop.h
             include/Meow2/Core/Time/GameLoopConfig.h
+            include/Meow2/Core/Time/TimeScale.h
             include/Meow2/Effects/EffectComponents.h
             include/Meow2/Effects/EffectScene.h
             include/Meow2/Game/GameInput.h
@@ -242,6 +245,7 @@ target_sources(Meow2Engine
             include/Meow2/Game/AnimationAudience.h
             include/Meow2/Game/MeshPoser.h
             include/Meow2/Game/SceneShapes.h
+            include/Meow2/Game/ViewportCamera.h
             include/Meow2/GameUi/UiComponents.h
             include/Meow2/GameUi/UiDraw.h
             include/Meow2/GameUi/UiLayout.h
@@ -343,6 +347,7 @@ target_sources(Meow2Engine
             include/Meow2/Platform/Window/WindowConfig.h
             include/Meow2/Platform/Window/WindowEvents.h
             include/Meow2/Scene/Camera.h
+            include/Meow2/Scene/CameraShake.h
             include/Meow2/Scene/ComponentRegistry.h
             include/Meow2/Scene/EntityRecord.h
             include/Meow2/Scene/Environment.h

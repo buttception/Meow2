@@ -104,7 +104,12 @@ Result<MaterialDesc> MaterialLibrary::build(AssetId material, Entry& entry)
                       .thickness = values->thickness,
                       .thicknessTexture = slot(values->thicknessTexture),
                       .attenuationColor = values->attenuationColor,
-                      .attenuationDistance = values->attenuationDistance};
+                      .attenuationDistance = values->attenuationDistance,
+                      .edgeColor = values->edgeColor,
+                      .edgeWidth = values->edgeWidth,
+                      .gridColor = values->gridColor,
+                      .gridSize = values->gridSize,
+                      .gridWidth = values->gridWidth};
     if (!failed)
     {
         // Drawn as a pink and black checker until the texture is back (textureChanged()) or the material changes.

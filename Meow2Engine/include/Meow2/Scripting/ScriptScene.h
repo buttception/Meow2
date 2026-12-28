@@ -122,6 +122,8 @@ struct ScriptSceneDeps
     ScriptAudio audio{};                        ///< What scripts' sound functions use; none: they do nothing.
     ScriptAnimation animation{};                ///< What scripts' animation functions use; none: they fail.
     Effects::EffectScene* effects = nullptr;    ///< What scripts' effect functions use; null: they fail.
+    Time::TimeScale* time = nullptr;            ///< What `time.slow` and its like change; null: they fail.
+    Scene::CameraShake* cameraShake = nullptr;  ///< What `camera.shake` adds to; null: it fails.
     Ai::AiScene* ai = nullptr;                  ///< What scripts' behaviour tree functions use; null: they fail.
     /// @brief What scripts' navigation functions use; null: they fail.
     Navigation::NavigationScene* navigation = nullptr;

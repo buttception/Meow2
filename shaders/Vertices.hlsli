@@ -66,6 +66,42 @@ float4 sampleHit(uint texture, uint sampler, float2 uv, float lod)
 /// The pink of missingTexture()'s squares.
 static const float3 c_missingTexture = float3(1.0, 0.0, 1.0);
 
+/// The object's axes in the world, one per row, without its scale.
+/// scale: the lengths they had.
+float3x3 objectAxes(InstanceTransform transform, out float3 scale)
+{
+    const float3 a = float3(transform.world0.x, transform.world1.x, transform.world2.x);
+    const float3 b = float3(transform.world0.y, transform.world1.y, transform.world2.y);
+    const float3 c = float3(transform.world0.z, transform.world1.z, transform.world2.z);
+    scale = max(float3(length(a), length(b), length(c)), 1e-6);
+    return float3x3(a / scale.x, b / scale.y, c / scale.z);
+}
+
+/// How much of a pixel is covered by a material's grid, 0..1. The lines are planes across the object's own axes, seen
+/// where they cut its surface: so they move with it, are as far apart however it's scaled, and need no UVs. One line
+/// goes through its middle on every axis.
+/// world: the point, in the instances' space. dx, dy: how far it moves from a pixel to the next, across and down; the
+/// lines are averaged over that, or far ones would flicker. normal: the surface's, without a normal map.
+float gridCoverage(InstanceTransform transform, float3 world, float3 dx, float3 dy, float3 normal, float size,
+                   float width)
+{
+    float3 scale;
+    const float3x3 axes = objectAxes(transform, scale);
+    const float3 cell = mul(axes, world - float3(transform.world0.w, transform.world1.w, transform.world2.w)) / size;
+    const float3 span = max(max(abs(mul(axes, dx)), abs(mul(axes, dy))) / size, 0.002);
+    // A plane that cuts the surface at a flat angle leaves a wide stripe, and one that lies in it covers it: made as
+    // narrower as the angle is flat, every line is equally wide and a box's sides don't glow as a whole.
+    const float3 facing = mul(axes, normal);
+    const float3 slant = sqrt(saturate(1.0 - facing * facing));
+    const float3 share = saturate(width / size) * slant * smoothstep(0.02, 0.1, slant);
+    // The average of lines over the pixel is the difference of their integral at its two ends.
+    const float3 from = cell + 0.5 * share - 0.5 * span;
+    const float3 to = from + span;
+    const float3 covered = saturate(((floor(to) - floor(from)) * share + min(frac(to), share) - min(frac(from), share)) /
+                                    span);
+    return 1.0 - (1.0 - covered.x) * (1.0 - covered.y) * (1.0 - covered.z);
+}
+
 /// What a material shows when a texture it names can't be loaded: glowing pink and black squares. They're cut through
 /// the object like a solid checkerboard, along its own axes, so they move with it, are the same size all over it and
 /// don't need UVs: a model that lost its texture may have none worth using. Worked out here rather than read from a
@@ -74,12 +110,8 @@ static const float3 c_missingTexture = float3(1.0, 0.0, 1.0);
 /// squares are averaged over that, or far surfaces would flicker.
 float3 missingTexture(InstanceTransform transform, MeshDraw mesh, float3 world, float3 dx, float3 dy)
 {
-    // The object's axes in the world: their lengths are its scale, which must not stretch the squares.
-    const float3 a = float3(transform.world0.x, transform.world1.x, transform.world2.x);
-    const float3 b = float3(transform.world0.y, transform.world1.y, transform.world2.y);
-    const float3 c = float3(transform.world0.z, transform.world1.z, transform.world2.z);
-    const float3 scale = max(float3(length(a), length(b), length(c)), 1e-6);
-    const float3x3 axes = float3x3(a / scale.x, b / scale.y, c / scale.z);
+    float3 scale; // must not stretch the squares
+    const float3x3 axes = objectAxes(transform, scale);
     // A quarter of a metre, or six along the longest side of something small.
     const float3 size = mesh.boundsExtents.xyz * scale * 2.0;
     const float square = clamp(max(size.x, max(size.y, size.z)) / 6.0, 1e-5, 0.25);

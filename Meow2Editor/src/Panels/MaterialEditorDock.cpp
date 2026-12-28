@@ -67,7 +67,12 @@ constexpr std::array<const char*, static_cast<std::size_t>(Assets::MaterialParam
     "Thickness",
     "Thickness texture",
     "Tint inside",
-    "Tint distance"};
+    "Tint distance",
+    "Edge glow",
+    "Edge width",
+    "Grid glow",
+    "Grid spacing",
+    "Grid line width"};
 
 /// @brief What a value does, where its name doesn't say it; empty for the others.
 QString tipOf(Assets::MaterialParam param)
@@ -92,6 +97,18 @@ QString tipOf(Assets::MaterialParam param)
             return u"What white light becomes after the tint distance inside"_s;
         case Assets::MaterialParam::AttenuationDistance:
             return u"How far light goes inside before it has the tint; 0 keeps it clear"_s;
+        case Assets::MaterialParam::EdgeColor:
+            return u"Light at the outline, as on a force field or a highlighted object; best on round shapes; black "
+                   u"for "
+                   u"none"_s;
+        case Assets::MaterialParam::EdgeWidth:
+            return u"How far the edge glow reaches in from the outline"_s;
+        case Assets::MaterialParam::GridColor:
+            return u"Glowing lines all over it, as on a neon arena or a hologram; needs no textures; black for none"_s;
+        case Assets::MaterialParam::GridSize:
+            return u"Metres from line to line, however the object is scaled"_s;
+        case Assets::MaterialParam::GridWidth:
+            return u"How wide the lines are, in metres"_s;
         default:
             return {};
     }
@@ -106,6 +123,8 @@ const char* headingAt(Assets::MaterialParam param)
             return "<b>Coatings and reflections</b>";
         case Assets::MaterialParam::Transmission:
             return "<b>Glass and liquids</b>";
+        case Assets::MaterialParam::EdgeColor:
+            return "<b>Glow</b>";
         default:
             return nullptr;
     }
@@ -121,12 +140,36 @@ double largest(Assets::MaterialParam param)
             return 10.0;
         case Assets::MaterialParam::Ior: // models can ask for full reflections with a very high one
         case Assets::MaterialParam::Thickness:
+        case Assets::MaterialParam::GridSize:
             return 1000.0;
+        case Assets::MaterialParam::GridWidth:
+            return 100.0;
         case Assets::MaterialParam::AttenuationDistance:
             return 100000.0;
         default:
             return 1.0;
     }
+}
+
+/// @brief The smallest number a value can be set to here.
+double smallest(Assets::MaterialParam param)
+{
+    switch (param)
+    {
+        case Assets::MaterialParam::Ior:
+            return 1.0;
+        case Assets::MaterialParam::GridSize:
+            return 0.01;
+        default:
+            return 0.0;
+    }
+}
+
+/// @brief Whether a colour is light the material gives off, which can be brighter than white.
+bool isLight(Assets::MaterialParam param)
+{
+    return param == Assets::MaterialParam::Emissive || param == Assets::MaterialParam::EdgeColor ||
+           param == Assets::MaterialParam::GridColor;
 }
 
 /// @brief Linear 0..1 to an sRGB-encoded 0..255 channel, for swatches.
@@ -241,7 +284,7 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                                 this, u"Colour"_s, QColorDialog::ShowAlphaChannel);
                             if (picked.isValid())
                             {
-                                // The picker works in sRGB; materials hold linear light. Emissive keeps its brightness.
+                                // The picker works in sRGB; materials hold linear light. Glows keep their brightness.
                                 setValue(param, QJsonArray{linearOf(static_cast<double>(picked.redF())) * brightness,
                                                            linearOf(static_cast<double>(picked.greenF())) * brightness,
                                                            linearOf(static_cast<double>(picked.blueF())) * brightness,
@@ -249,7 +292,7 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                             }
                         });
                 row.editor = swatch;
-                if (param == Assets::MaterialParam::Emissive)
+                if (isLight(param))
                 {
                     auto* brightness = new QDoubleSpinBox(content);
                     brightness->setRange(0.0, 1000.0);
@@ -257,18 +300,19 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                     brightness->setPrefix(u"× "_s);
                     brightness->setToolTip(u"Brightness: light can be brighter than white"_s);
                     // The colour with the box's brightness; white if it had none.
-                    const auto scaled = [this, brightness]
+                    const auto scaled = [this, param, brightness]
                     {
-                        const Rgba now = rgbaOf(m_shown.value(u"values").toObject().value(u"emissive"));
+                        const Rgba now = rgbaOf(m_shown.value(u"values").toObject().value(
+                            QString::fromUtf8(Assets::materialParams()[static_cast<std::size_t>(param)].name)));
                         const double old = std::max({now.r, now.g, now.b});
                         const double scale = old > 0.0 ? brightness->value() / old : 0.0;
                         return old > 0.0
                                    ? QJsonArray{now.r * scale, now.g * scale, now.b * scale, now.a}
                                    : QJsonArray{brightness->value(), brightness->value(), brightness->value(), 1.0};
                     };
-                    const auto save = [this, scaled]
+                    const auto save = [this, param, scaled]
                     {
-                        setValue(Assets::MaterialParam::Emissive, scaled());
+                        setValue(param, scaled());
                     };
                     connect(brightness, &QDoubleSpinBox::editingFinished, this,
                             [this, save]
@@ -280,10 +324,9 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                             });
                     scrubValue(
                         param, *brightness, c_numberScrubStep,
-                        [this, scaled]
+                        [this, param, scaled]
                         {
-                            static_cast<void>(Assets::setMaterialValue(m_values, Assets::MaterialParam::Emissive,
-                                                                       colorOf(QJsonValue{scaled()})));
+                            static_cast<void>(Assets::setMaterialValue(m_values, param, colorOf(QJsonValue{scaled()})));
                         },
                         save);
                     row.extra = brightness;
@@ -293,7 +336,7 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
             case Assets::MaterialValueKind::Float:
             {
                 auto* number = new QDoubleSpinBox(content);
-                number->setRange(param == Assets::MaterialParam::Ior ? 1.0 : 0.0, largest(param));
+                number->setRange(smallest(param), largest(param));
                 number->setSingleStep(0.05);
                 number->setDecimals(3);
                 connect(number, &QDoubleSpinBox::editingFinished, this,

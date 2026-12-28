@@ -26,6 +26,7 @@ meow2_add_test_suite(
         Core/Time/FixedTimestepTests.cpp
         Core/Time/FrameClockTests.cpp
         Core/Time/GameLoopTests.cpp
+        Core/Time/TimeScaleTests.cpp
         Core/VersionTests.cpp)
 
 # The expected version comes straight from CMake, independently of the generated
@@ -336,6 +337,7 @@ meow2_add_test_suite(
     TARGET    Meow2EngineSceneTests
     MODULE    Scene
     SOURCES
+        Scene/CameraShakeTests.cpp
         Scene/CameraTests.cpp
         Scene/ComponentRegistryTests.cpp
         Scene/SceneTests.cpp

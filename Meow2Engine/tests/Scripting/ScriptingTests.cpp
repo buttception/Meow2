@@ -15,6 +15,7 @@
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/Core/Time/TimeScale.h>
 #include <Meow2/Effects/EffectScene.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Math/Quaternion.h>
@@ -30,6 +31,7 @@
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputActions.h>
 #include <Meow2/Platform/Input/InputSystem.h>
+#include <Meow2/Scene/CameraShake.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/Light.h>
@@ -141,6 +143,8 @@ protected:
                             .audio = m_scriptAudio,
                             .animation = m_scriptAnimation,
                             .effects = m_scriptEffects,
+                            .time = m_scriptTime,
+                            .cameraShake = m_scriptShake,
                             .prefabs = m_prefabs,
                             .readFile = [this](std::string_view path) -> Result<std::string>
                             {
@@ -214,6 +218,8 @@ protected:
     ScriptPhysics m_physics{};                       ///< The physics scripts see (set by the physics tests).
     ScriptAudio m_scriptAudio{};                     ///< The sound scripts hear (set by the audio tests).
     ScriptAnimation m_scriptAnimation{};             ///< What plays animations (set by the animation tests).
+    Time::TimeScale* m_scriptTime = nullptr;         ///< Slow motion (set by the feel tests).
+    Scene::CameraShake* m_scriptShake = nullptr;     ///< The camera's shake (likewise).
     Effects::EffectScene* m_scriptEffects = nullptr; ///< The effects (set by the effect tests).
     ScriptPrefabs m_prefabs{};                       ///< What makes copies of prefabs (set by the spawn tests).
     std::unique_ptr<DotNetLibrary> m_dotnet;         ///< C# fixtures' runtime (started by the first C# script).
@@ -246,8 +252,8 @@ protected:
 TEST(ScriptApi, EveryFunctionDescribed)
 {
     std::set<std::pair<std::string_view, std::string_view>> names;
-    const std::set<std::string_view> modules{"entity",    "scene",      "input", "time",  "log",  "physics",
-                                             "physics2d", "navigation", "audio", "regex", "game", "save"};
+    const std::set<std::string_view> modules{"entity",     "scene", "input", "time", "log",  "physics", "physics2d",
+                                             "navigation", "audio", "regex", "game", "save", "camera"};
     ASSERT_FALSE(scriptApi().empty());
     for (const ApiFunction& function : scriptApi())
     {
@@ -2743,6 +2749,141 @@ public class Gun : Script
         if (frame == 2) { seen += " after:" + Say(Entity.IsPlayingEffect()); Entity.StopEffect(); }
         if (frame == 3) Entity.EmitParticles(5);
         if (frame == 6) Entity.SetName(seen + " end:" + Say(Entity.IsPlayingEffect()));
+    }
+}
+)"));
+}
+
+// ---- slow motion and camera shake (#356) ----------------------------------------------------------------------------
+
+namespace
+{
+/// @brief Scripts with a TimeScale and a CameraShake.
+class FeelScriptTest : public ScriptTest
+{
+protected:
+    void registerMore() override
+    {
+        m_scriptTime = &m_time;
+        m_scriptShake = &m_shake;
+    }
+
+    /// @brief What both languages' scripts must do: slow the game, shake the camera, and be refused bad values.
+    void check(AssetId script)
+    {
+        const entt::entity entity = make("Feel", {script});
+        std::unique_ptr<ScriptScene> scene = scripts();
+        const std::vector<std::string> report = scene->build();
+        ASSERT_TRUE(report.empty()) << report.front();
+        EXPECT_FLOAT_EQ(m_time.scale(), 0.25F);
+        ASSERT_EQ(m_shake.count(), 2U);
+        Math::Transform beside;
+        beside.position = {10.0F, 0.0F, 0.0F};
+        EXPECT_NEAR(m_shake.strengthAt(beside, {}), 0.7F, 1e-4F) << "0.2 everywhere, and 1 half as strong here";
+        scene->update(m_time.scaled(0.1F));
+        EXPECT_TRUE(scene->errors().empty());
+        EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "refused:8 scale:0.25 delta:25 real:100");
+        m_time.advance(1.0F);
+        EXPECT_NEAR(m_time.scale(), 0.625F, 1e-4F) << "half way back";
+        m_time.advance(2.0F);
+        scene->update(0.1F);
+        EXPECT_FLOAT_EQ(m_time.scale(), 0.5F) << "setScale stays";
+    }
+
+    Time::TimeScale m_time;
+    Scene::CameraShake m_shake;
+};
+
+/// @brief The contract in Lua.
+class LuaFeelTest : public FeelScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::Lua;
+    }
+};
+
+/// @brief The contract in C#.
+class CSharpFeelTest : public FeelScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::CSharp;
+    }
+};
+} // namespace
+
+// #356 T4: scripts slow the game down and shake the camera; values out of range and unknown options are refused.
+TEST_F(LuaFeelTest, ScriptsSlowTimeAndShakeTheCamera)
+{
+    check(addScript("Scripts/Feel.lua", R"(
+local Feel = {}
+function Feel:onStart()
+    self.frame = 0
+    self.refused = 0
+    local function refuse(f, ...) if not pcall(f, ...) then self.refused = self.refused + 1 end end
+    refuse(time.slow, 2, 1)
+    refuse(time.slow, 0.5, -1)
+    refuse(time.setScale, -0.1)
+    refuse(camera.shake, 3)
+    refuse(camera.shake, 1, { second = 1 })
+    refuse(camera.shake, 1, { seconds = 0 })
+    refuse(camera.shake, 1, { radius = 5 })
+    refuse(camera.shake, 1, { position = { 1 } })
+    time.slow(0.25, 0.5, 1)
+    camera.shake(0.2)
+    camera.shake(1, { position = { 0, 0, 0 }, radius = 20, seconds = 2, frequency = 8 })
+end
+function Feel:onUpdate(dt)
+    self.frame = self.frame + 1
+    if self.frame == 1 then
+        self.entity:setName(string.format("refused:%d scale:%.2f delta:%.0f real:%.0f", self.refused, time.scale(),
+            time.delta() * 1000, time.realDelta() * 1000))
+    else
+        time.setScale(0.5)
+    end
+end
+return Feel
+)"));
+}
+
+TEST_F(CSharpFeelTest, ScriptsSlowTimeAndShakeTheCamera)
+{
+    check(addScript("Scripts/Feel.cs", R"(
+public class Feel : Script
+{
+    int frame, refused;
+    void Refuse(Action action)
+    {
+        try { action(); } catch (Exception) { ++refused; }
+    }
+    public void OnStart()
+    {
+        Refuse(() => Time.Slow(2, 1));
+        Refuse(() => Time.Slow(0.5, -1));
+        Refuse(() => Time.SetScale(-0.1));
+        Refuse(() => Camera.Shake(3));
+        Refuse(() => Camera.Shake(1, new Record { { "second", 1.0 } }));
+        Refuse(() => Camera.Shake(1, new Record { { "seconds", 0.0 } }));
+        Refuse(() => Camera.Shake(1, new Record { { "radius", 5.0 } }));
+        Refuse(() => Camera.Shake(1, new Record { { "position", new[] { 1.0 } } }));
+        Time.Slow(0.25, 0.5, 1);
+        Camera.Shake(0.2);
+        Camera.Shake(1, new Record { { "position", new[] { 0.0, 0.0, 0.0 } }, { "radius", 20.0 }, { "seconds", 2.0 } });
+    }
+    public void OnUpdate(float dt)
+    {
+        if (++frame == 1)
+        {
+            Entity.SetName(FormattableString.Invariant(
+                $"refused:{refused} scale:{Time.Scale():F2} delta:{Time.Delta() * 1000:F0} real:{Time.RealDelta() * 1000:F0}"));
+        }
+        else
+        {
+            Time.SetScale(0.5);
+        }
     }
 }
 )"));

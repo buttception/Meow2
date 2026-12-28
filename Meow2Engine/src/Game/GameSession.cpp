@@ -267,6 +267,8 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
         .audio = Scripting::ScriptAudio{.scene = parts.audioScene.get(), .system = deps.audio},
         .animation = Scripting::ScriptAnimation{.system = &world.animations(), .library = &world.animationLibrary()},
         .effects = &world.effects(),
+        .time = &session->m_time,
+        .cameraShake = &world.cameraShake(),
         .ai = parts.ai.get(),
         .navigation = parts.navigation.get(),
         .prefabs =
@@ -447,12 +449,14 @@ void GameSession::setPaused(bool paused)
     }
 }
 
-void GameSession::fixedUpdate(float seconds)
+void GameSession::fixedUpdate(float realSeconds)
 {
-    if (m_paused)
+    if (m_paused || m_time.frozen())
     {
-        return;
+        return; // frozen, a step would be too short for the physics
     }
+    // Shorter steps rather than fewer: each frame still moves everything, so slow motion stays smooth.
+    const float seconds = m_time.scaled(realSeconds);
     if (m_deps.input != nullptr)
     {
         feedPlayerInput();
@@ -472,7 +476,7 @@ void GameSession::fixedUpdate(float seconds)
     m_seconds += static_cast<double>(seconds);
 }
 
-void GameSession::update(float seconds)
+void GameSession::update(float realSeconds)
 {
     if (m_paused)
     {
@@ -480,6 +484,9 @@ void GameSession::update(float seconds)
         static_cast<void>(m_deps.world.takeUiEvents());
         return;
     }
+    m_time.advance(realSeconds);
+    m_deps.world.cameraShake().advance(realSeconds); // before the scripts, so a new shake is drawn from its start
+    const float seconds = m_time.scaled(realSeconds);
     destroyFinishedEffects();
     // The game UI's clicks and value changes of this frame, before onUpdate, as Unity's EventSystem runs first.
     const std::vector<GameUi::UiEvent> uiEvents = m_deps.world.takeUiEvents();
@@ -505,7 +512,7 @@ void GameSession::update(float seconds)
         return;
     }
     // Hot reload: reading every script file twice a second is cheap next to a frame, and needs no file watcher.
-    m_sinceReload += static_cast<double>(seconds);
+    m_sinceReload += static_cast<double>(realSeconds);
     if (m_sinceReload >= c_scriptReloadSeconds)
     {
         m_sinceReload = 0.0;

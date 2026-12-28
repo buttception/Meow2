@@ -155,6 +155,8 @@ struct ScriptScene::Impl
         context.audio = deps.audio;
         context.animation = deps.animation;
         context.effects = deps.effects;
+        context.time = deps.time;
+        context.cameraShake = deps.cameraShake;
         context.ai = deps.ai;
         context.navigation = deps.navigation;
         context.prefabs = deps.prefabs;

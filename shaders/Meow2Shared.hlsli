@@ -431,7 +431,7 @@ struct MaterialData
     uint normalSampler;            ///< Sampler heap index.
     uint occlusionSampler;         ///< Sampler heap index.
     uint emissiveSampler;          ///< Sampler heap index.
-    uint padding2;                 ///< Pads to 16 bytes.
+    uint glow;                     ///< Byte offset of its MaterialGlow in this buffer; 0: only emissiveFactor glows.
     uint padding3;                 ///< Pads to 16 bytes.
     uint padding4;                 ///< Pads to 16 bytes.
     // KHR_texture_transform per texture, in the same order: uv' = (dot(row0.xyz, (u, v, 1)), dot(row1.xyz, (u, v, 1))),
@@ -504,6 +504,18 @@ struct MaterialGlass
     float4 transmissionUv1;    ///< Row 1 of its UV transform.
     float4 thicknessUv0;       ///< Row 0 of its UV transform.
     float4 thicknessUv1;       ///< Row 1 of its UV transform.
+};
+
+/// The glow a material has without textures. In the same buffer, after the MaterialGlass array, and only read for
+/// materials that have one.
+struct MaterialGlow
+{
+    float4 edge;     ///< rgb: light at the outline; w: how fast it fades inwards, as a power.
+    float4 grid;     ///< rgb: light of the lines; w: metres from line to line.
+    float gridWidth; ///< Metres, at most the distance between lines.
+    float gridShare; ///< How much of a flat side the lines cover, 0..1: what bounced light sees of them.
+    uint padding0;   ///< Pads to 16 bytes.
+    uint padding1;   ///< Pads to 16 bytes.
 };
 
 /// One mesh, in a buffer shaders read by index.

@@ -92,6 +92,28 @@ float coatFresnel(float cosine)
     return 0.04F + 0.96F * std::pow(1.0F - cosine, 5.0F);
 }
 
+/// @brief How much of a pixel a material's grid covers on the preview's sphere, which is 1 m wide: the shader's
+///        gridCoverage() (Vertices.hlsli).
+float gridCoverage(const V3& normal, float metresPerPixel, float size, float width)
+{
+    float dark = 1.0F;
+    for (const float n : {normal.x, normal.y, normal.z})
+    {
+        const float slant = std::sqrt(std::max(0.0F, 1.0F - n * n));
+        const float share = slant < 0.05F ? 0.0F : std::clamp(width / size, 0.0F, 1.0F) * slant;
+        const float span = std::max(metresPerPixel * slant / size, 0.002F);
+        const float from = n * 0.5F / size + 0.5F * share - 0.5F * span;
+        const float to = from + span;
+        const auto within = [share](float t)
+        {
+            return std::min(t - std::floor(t), share);
+        };
+        const float covered = ((std::floor(to) - std::floor(from)) * share + within(to) - within(from)) / span;
+        dark *= 1.0F - std::clamp(covered, 0.0F, 1.0F);
+    }
+    return 1.0F - dark;
+}
+
 /// @brief The checkerboard behind the sphere and through transparent materials, linear.
 V3 background(float x, float y)
 {
@@ -151,7 +173,7 @@ QImage renderMaterialPreview(const Assets::MaterialParameters& material, const P
                 const std::array<float, 4> base = sample(baseTexture, u, v);
                 const V3 albedo = V3{material.baseColor.r, material.baseColor.g, material.baseColor.b} *
                                   V3{toLinear(base[0]), toLinear(base[1]), toLinear(base[2])};
-                const float alpha = material.baseColor.a * base[3];
+                float alpha = material.baseColor.a * base[3];
                 const std::array<float, 4> mr = sample(mrTexture, u, v);
                 const float roughness = std::clamp(material.roughness * mr[1], 0.04F, 1.0F);
                 const float metallic = std::clamp(material.metallic * mr[2], 0.0F, 1.0F);
@@ -198,8 +220,29 @@ QImage renderMaterialPreview(const Assets::MaterialParameters& material, const P
                 const V3 direct = (diffuse + specular) * (sun * nDotL);
                 const V3 ambient = (scattering + f0 * 0.5F) * (sky * occlusion);
                 const std::array<float, 4> glow = sample(emissiveTexture, u, v);
-                const V3 emissive = V3{material.emissive.r, material.emissive.g, material.emissive.b} *
-                                    V3{toLinear(glow[0]), toLinear(glow[1]), toLinear(glow[2])};
+                V3 emissive = V3{material.emissive.r, material.emissive.g, material.emissive.b} *
+                              V3{toLinear(glow[0]), toLinear(glow[1]), toLinear(glow[2])};
+                const auto gives = [](const Math::Color& color)
+                {
+                    return color.r > 0.0F || color.g > 0.0F || color.b > 0.0F;
+                };
+                const float outline = gives(material.edgeColor) ? std::pow(std::max(0.0F, 1.0F - dot(n, view)),
+                                                                           1.0F / std::max(material.edgeWidth, 0.02F))
+                                                                : 0.0F;
+                const float lines = gives(material.gridColor)
+                                        ? gridCoverage(normal, 0.5F / radius, material.gridSize, material.gridWidth)
+                                        : 0.0F;
+                if (outline > 0.0F || lines > 0.0F)
+                {
+                    V3 added = V3{material.edgeColor.r, material.edgeColor.g, material.edgeColor.b} * outline +
+                               V3{material.gridColor.r, material.gridColor.g, material.gridColor.b} * lines;
+                    if (material.alpha == Assets::MaterialAlpha::Blend)
+                    {
+                        alpha += (1.0F - alpha) * std::max(outline, lines); // as solid as it glows, as in the shader
+                        added = added * (1.0F / std::max(alpha, 1e-4F));
+                    }
+                    emissive = emissive + added;
+                }
                 V3 lit = direct + ambient;
                 if (through > 0.0F)
                 {

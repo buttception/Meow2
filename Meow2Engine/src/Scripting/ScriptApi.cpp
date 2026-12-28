@@ -7,6 +7,7 @@
 #include <Meow2/Audio/AudioScene.h>
 #include <Meow2/Audio/AudioSystem.h>
 #include <Meow2/Core/Text/Regex.h>
+#include <Meow2/Core/Time/TimeScale.h>
 #include <Meow2/Effects/EffectScene.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/GameUi/UiWidgets.h>
@@ -20,6 +21,7 @@
 #include <Meow2/Physics2D/PhysicsWorld2D.h>
 #include <Meow2/Platform/Input/InputActions.h>
 #include <Meow2/Platform/Input/InputSystem.h>
+#include <Meow2/Scene/CameraShake.h>
 #include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 #include <Meow2/Scripting/SaveFiles.h>
@@ -1738,6 +1740,10 @@ Result<ScriptValue> physicsOverlapCircle(ApiContext& context, Arguments argument
 /// @brief An optional number argument (nil: `fallback`).
 float numberOr(const ScriptValue& value, float fallback)
 {
+    if (const auto* whole = std::get_if<std::int64_t>(&value)) // what "8" is in Lua, where "8.0" is a double
+    {
+        return static_cast<float>(*whole);
+    }
     const double* number = std::get_if<double>(&value);
     return number != nullptr ? static_cast<float>(*number) : fallback;
 }
@@ -2353,6 +2359,144 @@ Result<ScriptValue> entitySetAnimationBlend(ApiContext& context, Arguments argum
         return fail(ErrorCode::InvalidArgument, "the value must be a number");
     }
     blend->value = static_cast<float>(value);
+    return ScriptValue{};
+}
+
+// ---- slow motion and camera shake (#356) --------------------------------------------------------------------------
+
+/// @brief A speed or a number of seconds from an argument (optional ones: `otherwise`), refused outside its range.
+Result<float> rangedArgument(const ScriptValue& value, std::string_view name, float otherwise, float largest)
+{
+    const float number = numberOr(value, otherwise);
+    if (!(number >= 0.0F && number <= largest))
+    {
+        return fail(ErrorCode::InvalidArgument, std::format("{} must be from 0 to {}", name, largest));
+    }
+    return number;
+}
+
+/// @brief The longest slow-down, shake or fade in seconds: longer ones are mistakes (milliseconds, say).
+constexpr float c_longestFeel = 60.0F;
+
+Result<ScriptValue> timeSlow(ApiContext& context, Arguments arguments)
+{
+    if (context.time == nullptr)
+    {
+        return fail(ErrorCode::Unsupported, "time is only slowed while a game runs");
+    }
+    const Result<float> scale = rangedArgument(arguments[0], "scale", 1.0F, 1.0F);
+    const Result<float> seconds = rangedArgument(arguments[1], "seconds", 0.0F, c_longestFeel);
+    const Result<float> fade = rangedArgument(arguments[2], "fade", 0.2F, c_longestFeel);
+    for (const Result<float>* argument : {&scale, &seconds, &fade})
+    {
+        if (!*argument)
+        {
+            return Unexpected<Error>{argument->error()};
+        }
+    }
+    context.time->slow(*scale, *seconds, *fade);
+    return ScriptValue{};
+}
+
+Result<ScriptValue> timeSetScale(ApiContext& context, Arguments arguments)
+{
+    if (context.time == nullptr)
+    {
+        return fail(ErrorCode::Unsupported, "time is only slowed while a game runs");
+    }
+    const Result<float> scale = rangedArgument(arguments[0], "scale", 1.0F, 1.0F);
+    const Result<float> fade = rangedArgument(arguments[1], "fade", 0.0F, c_longestFeel);
+    for (const Result<float>* argument : {&scale, &fade})
+    {
+        if (!*argument)
+        {
+            return Unexpected<Error>{argument->error()};
+        }
+    }
+    context.time->setScale(*scale, *fade);
+    return ScriptValue{};
+}
+
+Result<ScriptValue> timeScale(ApiContext& context, Arguments /*arguments*/)
+{
+    return Scene::Detail::floatToDouble(context.time != nullptr ? context.time->scale() : 1.0F);
+}
+
+Result<ScriptValue> timeRealDelta(ApiContext& context, Arguments /*arguments*/)
+{
+    return Scene::Detail::floatToDouble(context.time != nullptr ? context.time->realSeconds() : context.delta);
+}
+
+/// @brief camera.shake's options, read from a record: seconds, frequency, position, radius. Unknown names are refused,
+///        so a typo doesn't go unnoticed.
+Result<Scene::ShakeDesc> shakeOptions(const ScriptValue& value)
+{
+    Scene::ShakeDesc shake;
+    const auto* record = std::get_if<ScriptRecord>(&value);
+    if (record == nullptr)
+    {
+        return shake;
+    }
+    bool hasRadius = false;
+    for (const auto& [name, field] : record->fields)
+    {
+        if (name == "position")
+        {
+            if (!std::holds_alternative<std::vector<double>>(field))
+            {
+                return fail(ErrorCode::InvalidArgument, "option position must be a list of 3 numbers (2 in 2D)");
+            }
+            const Result<Math::Vec3> position = vectorArgument(field, "option position", true);
+            if (!position)
+            {
+                return Unexpected<Error>{position.error()};
+            }
+            shake.position = *position;
+            continue;
+        }
+        float* number = name == "seconds"     ? &shake.seconds
+                        : name == "frequency" ? &shake.frequency
+                        : name == "radius"    ? &shake.radius
+                                              : nullptr;
+        if (number == nullptr)
+        {
+            return fail(ErrorCode::InvalidArgument,
+                        std::format("no option \"{}\" (use seconds, frequency, position or radius)", name));
+        }
+        const float largest = name == "radius" ? 1.0e6F : c_longestFeel;
+        *number = numberOr(field, -1.0F); // anything but a number is refused with those out of range
+        if (!(*number > 0.0F && *number <= largest))
+        {
+            return fail(ErrorCode::InvalidArgument,
+                        std::format("option {} must be a number above 0, at most {}", name, largest));
+        }
+        hasRadius = hasRadius || name == "radius";
+    }
+    if (hasRadius && !shake.position)
+    {
+        return fail(ErrorCode::InvalidArgument, "option radius needs a position");
+    }
+    return shake;
+}
+
+Result<ScriptValue> cameraShake(ApiContext& context, Arguments arguments)
+{
+    if (context.cameraShake == nullptr)
+    {
+        return fail(ErrorCode::Unsupported, "the camera is only shaken while a game runs");
+    }
+    const Result<float> strength = rangedArgument(arguments[0], "strength", 0.0F, 1.0F);
+    if (!strength)
+    {
+        return Unexpected<Error>{strength.error()};
+    }
+    Result<Scene::ShakeDesc> shake = shakeOptions(arguments[1]);
+    if (!shake)
+    {
+        return Unexpected<Error>{shake.error()};
+    }
+    shake->strength = *strength;
+    context.cameraShake->add(*shake);
     return ScriptValue{};
 }
 
@@ -3229,11 +3373,48 @@ std::span<const ApiFunction> scriptApi()
          inputPressedControl},
         {"time",
          "delta",
-         "This step's seconds: the fixed step in onFixedUpdate, the frame's in onUpdate.",
+         "This step's seconds: the fixed step in onFixedUpdate, the frame's in onUpdate. Slow motion makes it "
+         "shorter; it's 0 in a freeze frame.",
          {},
          Number,
          timeDelta},
-        {"time", "seconds", "Seconds played so far in this scene.", {}, Number, timeSeconds},
+        {"time",
+         "seconds",
+         "Seconds played so far in this scene, as the game sees them: slow motion counts for less.",
+         {},
+         Number,
+         timeSeconds},
+        {"time",
+         "slow",
+         "Slow motion for a moment: the whole game runs at `scale` (0 to 1; 0 is a freeze frame) for `seconds` real "
+         "seconds, then goes back to normal over `fade` real seconds (optional, 0.2). The slowest of several wins. "
+         "Sounds and the game UI keep their speed.",
+         {{"scale", Number}, {"seconds", Number}, {"fade", Number, true}},
+         Nil,
+         timeSlow},
+        {"time",
+         "setScale",
+         "Runs the whole game at `scale` (0 to 1, normal) until it's set again, changing over `fade` real seconds "
+         "(optional, at once). At 0 only onUpdate still runs, with a delta of 0. A new scene starts at 1.",
+         {{"scale", Number}, {"fade", Number, true}},
+         Nil,
+         timeSetScale},
+        {"time", "scale", "How fast the game runs now: 1 is normal, 0 stands still.", {}, Number, timeScale},
+        {"time",
+         "realDelta",
+         "This step's seconds as they really passed, whatever the slow motion: for what mustn't slow down.",
+         {},
+         Number,
+         timeRealDelta},
+        {"camera",
+         "shake",
+         "Shakes the game's camera, dying down by itself. strength: 0.3 a hit, 1 an explosion next to it. Options (a "
+         "record, optional): seconds (0.5), frequency (changes per second, 15), position {x, y, z} to make it weaker "
+         "with the camera's distance, radius (metres it reaches, 50). Only the picture shakes: the camera's entity "
+         "stays where it is.",
+         {{"strength", Number}, {"options", Record, true}},
+         Nil,
+         cameraShake},
         {"regex",
          "test",
          "Whether the pattern matches anywhere in the text. Patterns are the engine's linear-time regex (no "

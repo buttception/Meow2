@@ -1229,15 +1229,7 @@ void ViewportController::tick(float deltaSeconds)
     {
         renderer->setRenderScale(*m_gameViewport, static_cast<float>(renderScalePercent()) / 100.0F);
         renderer->setUpscaling(*m_gameViewport, upscaling());
-        Scene::Scene& scene = m_deps.world.scene();
-        if (const std::optional<entt::entity> main = Scene::findMainCamera(scene))
-        {
-            if (const std::optional<Math::Transform> transform = Scene::cameraTransform(scene, *main))
-            {
-                cameras.at(*m_gameViewport) =
-                    ViewportCamera{.transform = *transform, .lens = scene.registry().get<Scene::Camera>(*main).lens};
-            }
-        }
+        cameras.at(*m_gameViewport) = m_deps.world.gameCamera();
         // The game UI in the game viewport's pixels; the selected elements framed while editing (not in Play).
         const auto [width, height] = sizeOf(m_deps.gameViewport);
         if (m_deps.world.playing())

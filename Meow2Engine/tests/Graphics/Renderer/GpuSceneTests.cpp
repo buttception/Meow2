@@ -1633,6 +1633,104 @@ TEST_F(GpuSceneTest, SheenBrightensTheEdges)
     }
 }
 
+// #356, T6: a glowing outline lights a sphere's edges and not its middle, on solid and see-through materials.
+TEST_F(GpuSceneTest, EdgeGlowLightsTheOutline)
+{
+    m_withDeferred = true;
+    makeScene(4);
+    m_scene->setLighting({.sunDirection = {0.0F, 0.0F, -1.0F}});
+    const Result<std::uint32_t> sphere = m_scene->addMesh(makeSphere(32, 64));
+    MaterialDesc desc{
+        .baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .roughness = 1.0F, .specular = 0.0F};
+    desc.edgeColor = {1.0F, 0.0F, 0.0F, 1.0F};
+    const Result<std::uint32_t> solid = m_scene->addMaterial(desc);
+    desc.baseColorFactor.a = 0.0F;
+    desc.blend = true;
+    const Result<std::uint32_t> shield = m_scene->addMaterial(desc);
+    ASSERT_TRUE(sphere && solid && shield);
+    for (const bool deferred : {false, true})
+    {
+        std::array<int, 2> outline{};
+        for (const std::size_t i : {std::size_t{0}, std::size_t{1}})
+        {
+            SCOPED_TRACE(std::format("{} {}", deferred ? "deferred" : "forward", i == 0 ? "solid" : "see-through"));
+            m_scene->setDeferred(deferred);
+            m_scene->setInstances(
+                std::vector<InstanceDesc>{instanceOf(at({0.0F, 0.0F, 3.0F}), *sphere, i == 0 ? *solid : *shield)});
+            Math::Frustum frustum{};
+            (void)runFrame(frustum);
+            std::string row;
+            for (std::uint32_t x = 0; x < c_size; ++x)
+            {
+                outline[i] += pixelAt(x, c_size / 2)[0];
+                row += std::format("{} ", pixelAt(x, c_size / 2)[0]);
+            }
+            EXPECT_GT(outline[i], 400) << row;
+            EXPECT_LT(pixelAt(c_size / 2, c_size / 2)[0], 5) << "nothing in the middle";
+        }
+        // Without a surface under it it's no darker, and the far side's outline shows through as well.
+        EXPECT_GT(outline[1], outline[0]);
+        EXPECT_LT(outline[1], 2 * outline[0]);
+    }
+}
+
+// #356, T6: grid lines are where they should be, as far apart on a larger copy, and a side they lie in isn't filled.
+TEST_F(GpuSceneTest, GridGlowDrawsLines)
+{
+    m_withDeferred = true;
+    makeScene(4);
+    m_scene->setLighting({.sunDirection = {0.0F, 0.0F, -1.0F}});
+    const Result<std::uint32_t> quad = m_scene->addMesh(makeQuad());
+    MaterialDesc desc{
+        .baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .roughness = 1.0F, .specular = 0.0F};
+    desc.gridColor = {1.0F, 0.0F, 0.0F, 1.0F};
+    desc.gridSize = 1.0F;
+    desc.gridWidth = 0.2F;
+    const Result<std::uint32_t> solid = m_scene->addMaterial(desc);
+    desc.baseColorFactor.a = 0.0F;
+    desc.blend = true;
+    const Result<std::uint32_t> hologram = m_scene->addMaterial(desc);
+    ASSERT_TRUE(quad && solid && hologram);
+    // The most separate lines any row of the picture crosses.
+    const auto linesAcross = [&]
+    {
+        int most = 0;
+        for (std::uint32_t y = 0; y < c_size; ++y)
+        {
+            int lines = 0;
+            bool inLine = false;
+            for (std::uint32_t x = 0; x < c_size; ++x)
+            {
+                const bool lit = pixelAt(x, y)[0] > 100;
+                lines += lit && !inLine ? 1 : 0;
+                inLine = lit;
+            }
+            most = std::max(most, lines);
+        }
+        return most;
+    };
+    for (const bool deferred : {false, true})
+    {
+        for (const std::uint32_t material : {*solid, *hologram})
+        {
+            SCOPED_TRACE(std::format("{} material {}", deferred ? "deferred" : "forward", material));
+            m_scene->setDeferred(deferred);
+            Math::Frustum frustum{};
+            // The quad faces along Z, and the line through its middle on that axis lies in it.
+            m_scene->setInstances(std::vector<InstanceDesc>{instanceOf(at({0.0F, 0.0F, 3.0F}), *quad, material)});
+            (void)runFrame(frustum);
+            EXPECT_GT(pixelAt(c_size / 2, c_size / 2)[0], 100) << "lines cross in the middle";
+            EXPECT_EQ(linesAcross(), 3) << "2 m wide: the sides and the middle";
+            // Twice as large and twice as far: the same on screen, but for its lines.
+            Math::Transform large = at({0.0F, 0.0F, 6.0F});
+            large.scale = {2.0F, 2.0F, 2.0F};
+            m_scene->setInstances(std::vector<InstanceDesc>{instanceOf(large, *quad, material)});
+            (void)runFrame(frustum);
+            EXPECT_EQ(linesAcross(), 5) << "4 m wide";
+        }
+    }
+}
+
 // #331, T5: the strength of a non-metal's reflections and its index of refraction; metals ignore both.
 TEST_F(GpuSceneTest, SpecularChangesReflections)
 {

@@ -700,6 +700,8 @@ void AssetCommands::registerCommands()
              u"a sheen (sheenColor, as on cloth), the strength of non-metals' reflections (specular, ior), and glass "
              u"and liquids (transmission: how much light passes through; roughness frosts it, thickness and ior bend "
              u"what's behind it, attenuationColor and attenuationDistance tint the inside). "
+             u"Glow without textures: edgeColor and edgeWidth light the outline (shields, highlights), gridColor, "
+             u"gridSize and gridWidth draw glowing lines over it (metres); like emissive, brighter than 1 with bloom. "
              u"Undoable."_s,
          .parameters = objectSchema(
              {{.name = u"material"_s, .schema = assetParameter(u"The material."_s), .required = true},

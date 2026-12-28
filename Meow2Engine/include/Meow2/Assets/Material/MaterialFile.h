@@ -79,6 +79,14 @@ struct MaterialParameters
     AssetId thicknessTexture{};                           ///< Linear texture: multiplies it, in G.
     Math::Color attenuationColor{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear RGB: white light after `attenuationDistance`.
     float attenuationDistance = 0.0F; ///< How far light goes until it has that colour, world units; 0: it stays clear.
+
+    // Glow worked out by the shader, without textures: added to `emissive`, and seen on see-through materials too.
+    Math::Color edgeColor{0.0F, 0.0F, 0.0F, 1.0F}; ///< Linear RGB: light at the outline, where the surface turns away
+                                                   ///< from the camera; may be brighter than white; black: none.
+    float edgeWidth = 0.3F;                        ///< 0..1: how far that light reaches in from the outline.
+    Math::Color gridColor{0.0F, 0.0F, 0.0F, 1.0F}; ///< Linear RGB: glowing lines along the object's axes; black: none.
+    float gridSize = 1.0F;                         ///< Metres from line to line, above 0, whatever the object's scale.
+    float gridWidth = 0.03F;                       ///< How wide the lines are, in metres.
 };
 
 /// @brief One value of MaterialParameters, for overrides and editors.
@@ -119,6 +127,11 @@ enum class MaterialParam : std::uint8_t
     ThicknessTexture,          ///< MaterialParameters::thicknessTexture.
     AttenuationColor,          ///< MaterialParameters::attenuationColor.
     AttenuationDistance,       ///< MaterialParameters::attenuationDistance.
+    EdgeColor,                 ///< MaterialParameters::edgeColor.
+    EdgeWidth,                 ///< MaterialParameters::edgeWidth.
+    GridColor,                 ///< MaterialParameters::gridColor.
+    GridSize,                  ///< MaterialParameters::gridSize.
+    GridWidth,                 ///< MaterialParameters::gridWidth.
     Count,                     ///< The number of values, not one of them.
 };
 

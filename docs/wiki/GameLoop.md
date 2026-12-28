@@ -75,6 +75,7 @@ Frames don't all take the same time: 7 ms, then 23 ms, then 16 ms. If physics st
 - **Callbacks, not inheritance.** `GameLoopCallbacks` is a struct of `std::function`s, so an app passes lambdas and the loop needs no virtual interface (techstack.md §3).
 - **The clock and the event bus are injected** (techstack.md §18). Tests use a `FrameClock` started at a fixed time and call `tick(time)`, so every step count and alpha is exact.
 - **Two dispatch points** (techstack.md §22): after the pump, so a resize is handled before simulating, and after `update`, so whatever the frame raised is handled before drawing.
+- **Slow motion** isn't the loop's business: it always gives real time, and the game that runs in it takes less ([Game feel](GameFeel.md#how-it-works)).
 - **Profiling:** Tracy zones `Events`, `Fixed update`, `Update` and `Render`, and the frame mark at the end of each tick (techstack.md §3).
 - **No frame pacing yet.** Player and Renderer still sleep up to 16 ms in `pumpEvents` while idle; the swapchain's vsync (M5) takes over pacing.
 
