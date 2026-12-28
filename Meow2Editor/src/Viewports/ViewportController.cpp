@@ -14,7 +14,9 @@
 #include <Meow2/GameUi/UiDraw.h>
 #include <Meow2/GameUi/UiRectEdit.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
+#include <Meow2/Math/Quaternion.h>
 #include <Meow2/Scene/Camera.h>
+#include <Meow2/Scene/TransformHierarchy.h>
 
 #include <algorithm>
 #include <array>
@@ -25,6 +27,7 @@
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QStyleHints>
 #include <QWidget>
 #include <utility>
 #include <vector>
@@ -95,10 +98,10 @@ ViewportController::ViewportController(const ViewportControllerDeps& deps)
 
 ViewportController::~ViewportController()
 {
-    for (const auto* name :
-         {u"viewport.focus", u"viewport.setCameraMode", u"viewport.setRenderScale", u"viewport.info",
-          u"viewport.setGizmo", u"viewport.viewFrom", u"viewport.screenshot", u"viewport.screenshotResult",
-          u"viewport.set2DView", u"viewport.setUiView", u"viewport.setUpscaling", u"viewport.setAspectRatio"})
+    for (const auto* name : {u"viewport.focus", u"viewport.follow", u"viewport.setCameraMode",
+                             u"viewport.setRenderScale", u"viewport.info", u"viewport.setGizmo", u"viewport.viewFrom",
+                             u"viewport.screenshot", u"viewport.screenshotResult", u"viewport.set2DView",
+                             u"viewport.setUiView", u"viewport.setUpscaling", u"viewport.setAspectRatio"})
     {
         m_deps.commands.remove(QStringView{name});
     }
@@ -203,6 +206,13 @@ void ViewportController::addViewports()
     }
 }
 
+namespace
+{
+/// @brief How far the mouse may move between press and release, or between two clicks, and still be in one place
+///        (logical pixels).
+constexpr float c_clickSlop = 4.0F;
+} // namespace
+
 void ViewportController::handleClicks()
 {
     using Input::Key;
@@ -221,11 +231,14 @@ void ViewportController::handleClicks()
     // A click, not a drag: released within a few pixels of where it went down.
     const Input::Vec2 at = input.mousePosition();
     const Input::Vec2 from = *std::exchange(m_press, std::nullopt);
-    constexpr float c_clickSlop = 4.0F; // logical pixels
     if (std::abs(at.x - from.x) > c_clickSlop || std::abs(at.y - from.y) > c_clickSlop)
     {
         return;
     }
+    m_lastClick = m_pressToggle ? std::nullopt : std::optional{Click{.at = at, .seconds = m_seconds}};
+    m_clicked.reset();
+    m_pickPending = false;
+    m_followPicked = false;
     // Qt's positions are logical; the viewport's pixels are scaled by the display.
     const double ratio = m_deps.editorViewport.devicePixelRatioF();
     // An icon first (a camera): those entities have no mesh, so the GPU pick can't find them.
@@ -237,6 +250,7 @@ void ViewportController::handleClicks()
                          static_cast<float>(static_cast<double>(at.y) * ratio)))
         {
             selectClicked(*hit, m_pressToggle);
+            m_clicked = m_deps.world.scene().idOf(*hit);
             return;
         }
     }
@@ -250,6 +264,7 @@ void ViewportController::handleClicks()
     };
     m_deps.renderer->requestPick(*m_editorViewport, pixel(at.x), pixel(at.y));
     m_pickToggle = m_pressToggle;
+    m_pickPending = true;
 }
 
 void ViewportController::applyPick(const PickResult& result)
@@ -263,6 +278,8 @@ void ViewportController::applyPick(const PickResult& result)
                                            : m_deps.world.instanceEntity(hit.instance));
     }
     const std::vector<EntityId> hits = ClickSelection::resolve(m_deps.world.scene(), entities);
+    m_clicked = hits.empty() ? std::nullopt : std::optional{hits.front()};
+    m_pickPending = false;
     const std::vector<EntityId> current = m_deps.sceneEditor.selection();
     const std::vector<EntityId> next = m_clicks.click(current, hits, result.x, result.y, m_pickToggle);
     if (next == current)
@@ -468,6 +485,14 @@ bool ViewportController::handleGizmo(bool editorFocused)
         const std::optional<GizmoView> view = gizmoView();
         if (!editorFocused || !input.isDown(MouseButton::Left) || !target || !view)
         {
+            // Released without moving anything: a click on the selected entity, maybe the first of a double-click.
+            if (editorFocused && target && !m_dragLast && input.wasReleased(MouseButton::Left))
+            {
+                m_lastClick = Click{.at = input.mousePosition(), .seconds = m_seconds};
+                m_clicked = m_dragEntity;
+                m_pickPending = false;
+                m_followPicked = false;
+            }
             finishGizmoDrag(); // released, focus lost, or the entity went away (an undo, an agent)
             return true;
         }
@@ -639,8 +664,133 @@ void ViewportController::updateGizmoLines()
     m_deps.renderer->setOverlay(*m_editorViewport, std::move(overlay));
 }
 
+Result<std::optional<EntityId>> ViewportController::targetOf(const QJsonObject& parameters) const
+{
+    if (!parameters.contains(u"id"))
+    {
+        const std::vector<EntityId> selection = m_deps.sceneEditor.selection();
+        return selection.empty() ? std::nullopt : std::optional{selection.back()};
+    }
+    const Result<Uuid> uuid = Uuid::parse(parameters.value(u"id").toString().toStdString());
+    if (!uuid)
+    {
+        return fail(ErrorCode::InvalidArgument, "id: " + uuid.error().message);
+    }
+    const Result<EntityId> id = EntityId::fromUuid(*uuid);
+    if (!id)
+    {
+        return fail(ErrorCode::InvalidArgument, "id: " + id.error().message);
+    }
+    return std::optional{*id};
+}
+
+Result<void> ViewportController::frame(const std::optional<EntityId>& target)
+{
+    const Scene::Scene& scene = m_deps.world.scene();
+    const std::optional<entt::entity> entity = target ? scene.find(*target) : std::nullopt;
+    if (entity && scene.registry().any_of<GameUi::UiRect, GameUi::UiCanvas>(*entity))
+    {
+        setUiView(true);
+        m_frameUi = true;
+        return {};
+    }
+    setUiView(false);
+    Math::Sphere bounds = m_deps.world.bounds();
+    if (target)
+    {
+        const std::optional<Math::Sphere> around = entity ? m_deps.world.boundsOf(*entity) : std::nullopt;
+        if (!around)
+        {
+            return fail(ErrorCode::NotFound, "no entity with a transform has that ID");
+        }
+        bounds = *around;
+    }
+    m_followed.reset();
+    // The orbit stands far enough back for the whole sphere to fit the view (EditorCamera::focus).
+    m_camera.focus(bounds.center, bounds.radius);
+    return {};
+}
+
+void ViewportController::followClicked()
+{
+    if (!m_clicked)
+    {
+        return;
+    }
+    const QString id = QString::fromStdString(m_clicked->uuid().toString());
+    const auto run = [this](const QString& command, const QJsonObject& parameters)
+    {
+        if (const Result<QJsonValue> ran = m_deps.commands.execute(command, parameters); !ran)
+        {
+            MEOW2_LOG_WARN(m_deps.log, "{}: {}", command.toStdString(), ran.error());
+        }
+    };
+    // The first click may have selected something behind it (it steps on when clicked at the same spot again).
+    if (m_deps.sceneEditor.selection() != std::vector<EntityId>{*m_clicked})
+    {
+        run(u"selection.set"_s, {{u"ids"_s, QJsonArray{id}}});
+    }
+    run(u"viewport.follow"_s, {{u"id"_s, id}});
+}
+
+bool ViewportController::handleDoubleClick()
+{
+    using Input::Key;
+    const Input::InputSystem& input = m_deps.input;
+    if (!m_lastClick || !input.wasPressed(Input::MouseButton::Left))
+    {
+        return false;
+    }
+    const Click first = *std::exchange(m_lastClick, std::nullopt);
+    const Input::Vec2 at = input.mousePosition();
+    const bool modified = input.isDown(Key::LeftAlt) || input.isDown(Key::RightAlt) || input.isDown(Key::LeftCtrl) ||
+                          input.isDown(Key::RightCtrl);
+    if (modified || std::abs(at.x - first.at.x) > c_clickSlop || std::abs(at.y - first.at.y) > c_clickSlop ||
+        (m_seconds - first.seconds) * 1000.0 >
+            static_cast<double>(QGuiApplication::styleHints()->mouseDoubleClickInterval()))
+    {
+        return false;
+    }
+    if (m_pickPending)
+    {
+        m_followPicked = true; // the GPU hasn't said yet what the first click hit
+    }
+    else
+    {
+        followClicked();
+    }
+    return true;
+}
+
+void ViewportController::followEntity()
+{
+    if (!m_followed)
+    {
+        return;
+    }
+    const Scene::Scene& scene = m_deps.world.scene();
+    const std::optional<entt::entity> entity = scene.find(m_followed->entity);
+    const auto* world = entity ? scene.registry().try_get<Scene::WorldTransform>(*entity) : nullptr;
+    if (world == nullptr)
+    {
+        m_followed.reset(); // deleted, or another scene was opened
+        return;
+    }
+    const Math::Vec3 at{world->matrix._41, world->matrix._42, world->matrix._43};
+    if (!std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z))
+    {
+        return; // a script's mistake mustn't lose the camera for good
+    }
+    m_camera.shift({at.x - m_followed->at.x, at.y - m_followed->at.y, at.z - m_followed->at.z});
+    m_followed->at = at;
+}
+
 void ViewportController::setUiView(bool enabled)
 {
+    if (enabled)
+    {
+        m_followed.reset(); // the scene isn't shown
+    }
     if (m_gizmo.dragged() != GizmoHandle::None)
     {
         finishGizmoDrag(); // a drag in progress keeps what it did, as one step
@@ -778,7 +928,6 @@ void ViewportController::tickUiView(bool editorFocused)
         }
         const std::optional<GameUi::UiRect> rect =
             m_rectTool.drag(m_page, x, y, {.snap = ctrl, .symmetric = alt, .keepAspect = shift});
-        constexpr float c_clickSlop = 4.0F; // logical pixels: less than that from the press is still a click
         const Input::Vec2 at = input.mousePosition();
         const bool moved = !m_uiPress || std::abs(at.x - m_uiPress->x) > c_clickSlop ||
                            std::abs(at.y - m_uiPress->y) > c_clickSlop || m_rectLast.has_value();
@@ -840,7 +989,6 @@ void ViewportController::tickUiView(bool editorFocused)
     {
         const Input::Vec2 at = input.mousePosition();
         const Input::Vec2 from = *std::exchange(m_uiPress, std::nullopt);
-        constexpr float c_clickSlop = 4.0F; // logical pixels
         if (std::abs(at.x - from.x) <= c_clickSlop && std::abs(at.y - from.y) <= c_clickSlop)
         {
             pickUi(x, y, m_uiPressToggle);
@@ -886,6 +1034,7 @@ void ViewportController::tick(float deltaSeconds)
     // The editor camera moves only while its viewport has focus: input meant for the game view or a dock stays there.
     m_deps.input.beginFrame();
     m_drew = false;
+    m_seconds += static_cast<double>(deltaSeconds);
     m_debugTools.addFrame(deltaSeconds); // the Stats dock's frame times
     const bool editorFocused = m_deps.inputSource.activeViewport() == &m_deps.editorViewport;
     // A 2D scene: in the 2D view (the default), the camera looks at the XY plane from the front and the gizmo moves
@@ -898,6 +1047,7 @@ void ViewportController::tick(float deltaSeconds)
         // Entering a 2D scene: back in the 2D view, framed on what's in it (the origin, 5 m around, in an empty one).
         // set2D() first, so the framing is the 2D view's and not converted from the 3D camera's.
         m_view2D = true;
+        m_followed.reset();
         m_camera.set2D(true);
         const Math::Sphere bounds = m_deps.world.bounds();
         m_camera.focus(bounds.center, bounds.radius);
@@ -912,7 +1062,13 @@ void ViewportController::tick(float deltaSeconds)
     static_cast<void>(viewportWidth);
     m_camera.setViewportHeight(static_cast<float>(viewportHeight));
     // In the UI view the wheel and buttons are the page's: the camera stays where it was.
-    m_camera.update(editorFocused && !m_uiView ? cameraInputFrom(m_deps.input) : Math::CameraInput{}, deltaSeconds);
+    const Math::CameraInput cameraInput =
+        editorFocused && !m_uiView ? cameraInputFrom(m_deps.input) : Math::CameraInput{};
+    if (m_camera.movedBy(cameraInput))
+    {
+        m_followed.reset(); // moved by hand: it stays where it's put from here on
+    }
+    m_camera.update(cameraInput, deltaSeconds);
     // The cursor stays where the drag began while the camera turns (owner request), as in Unity and Unreal.
     m_deps.inputSource.holdCursor(editorFocused && !m_uiView && m_camera.turning());
     // A playing game that aims with the mouse has it while the game view has focus.
@@ -933,6 +1089,10 @@ void ViewportController::tick(float deltaSeconds)
         m_press.reset();
     }
     else if (painting && editorFocused && !alt && paint())
+    {
+        m_press.reset();
+    }
+    else if (!painting && editorFocused && handleDoubleClick())
     {
         m_press.reset();
     }
@@ -980,6 +1140,7 @@ void ViewportController::tick(float deltaSeconds)
         m_deps.world.advanceEffects(deltaSeconds); // the preview; a game's time comes from its session
     }
     m_deps.world.update(renderer != nullptr ? &renderer->scene() : nullptr, selection);
+    followEntity();
     if (std::exchange(m_frameAfterUpdate, false) && m_camera.is2D())
     {
         const Math::Sphere bounds = m_deps.world.bounds();
@@ -1006,6 +1167,10 @@ void ViewportController::tick(float deltaSeconds)
         if (const std::optional<PickResult> picked = renderer->takePickResult())
         {
             applyPick(*picked);
+            if (std::exchange(m_followPicked, false))
+            {
+                followClicked();
+            }
         }
         updateGizmoLines(); // after the update: the gizmo sits where the entity is this frame
     }
@@ -1099,52 +1264,57 @@ void ViewportController::registerCommands()
          .parameters = objectSchema({{.name = u"id"_s, .schema = propertySchema(u"string"_s, u"The entity's ID."_s)}})},
         [this](const QJsonObject& parameters) -> Result<CommandOutcome>
         {
-            // Which entity: the one named, else the last selected one.
-            std::optional<EntityId> target;
-            if (parameters.contains(u"id"))
+            const Result<std::optional<EntityId>> target = targetOf(parameters);
+            if (!target)
             {
-                const Result<Uuid> uuid = Uuid::parse(parameters.value(u"id").toString().toStdString());
-                if (!uuid)
-                {
-                    return fail(ErrorCode::InvalidArgument, "id: " + uuid.error().message);
-                }
-                const Result<EntityId> id = EntityId::fromUuid(*uuid);
-                if (!id)
-                {
-                    return fail(ErrorCode::InvalidArgument, "id: " + id.error().message);
-                }
-                target = *id;
+                return Unexpected<Error>{target.error()};
             }
-            else if (const std::vector<EntityId> selection = m_deps.sceneEditor.selection(); !selection.empty())
+            if (const Result<void> framed = frame(*target); !framed)
             {
-                target = selection.back();
+                return Unexpected<Error>{framed.error()};
             }
-            // A UI element is framed in the UI view (the page fitted to the viewport); anything else leaves it.
-            if (target)
+            return CommandOutcome{};
+        });
+
+    [[maybe_unused]] const Result<void> follow = commands.add(
+        {.name = u"viewport.follow"_s,
+         .description = u"Frames an entity (id, or the last selected) in the editor viewport, seen from the side the "
+                        u"camera is on, and moves the camera along with it (a double-click on it). It ends when the "
+                        u"user moves the camera, something else is framed, the entity is gone, or with enabled false. "
+                        u"A UI element is only framed."_s,
+         .parameters = objectSchema(
+             {{.name = u"id"_s, .schema = propertySchema(u"string"_s, u"The entity's ID."_s)},
+              {.name = u"enabled"_s, .schema = propertySchema(u"boolean"_s, u"False stops following."_s)}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            if (!parameters.value(u"enabled").toBool(true))
             {
-                const Scene::Scene& scene = m_deps.world.scene();
-                if (const std::optional<entt::entity> entity = scene.find(*target);
-                    entity && scene.registry().any_of<GameUi::UiRect, GameUi::UiCanvas>(*entity))
-                {
-                    setUiView(true);
-                    m_frameUi = true;
-                    return CommandOutcome{};
-                }
+                m_followed.reset();
+                return CommandOutcome{};
             }
-            setUiView(false);
-            Math::Sphere bounds = m_deps.world.bounds();
-            if (target)
+            const Result<std::optional<EntityId>> target = targetOf(parameters);
+            if (!target)
             {
-                const std::optional<entt::entity> entity = m_deps.world.scene().find(*target);
-                const std::optional<Math::Sphere> around = entity ? m_deps.world.boundsOf(*entity) : std::nullopt;
-                if (!around)
-                {
-                    return fail(ErrorCode::NotFound, "no entity with a transform has that ID");
-                }
-                bounds = *around;
+                return Unexpected<Error>{target.error()};
             }
-            // The orbit stands far enough back for the whole sphere to fit the view (EditorCamera::focus).
-            m_camera.focus(bounds.center, bounds.radius);
+            if (!*target)
+            {
+                return fail(ErrorCode::InvalidArgument, "nothing to follow: give an id or select an entity");
+            }
+            const Math::Vec3 forward = Math::rotate(m_camera.transform().rotation, Math::c_forward);
+            if (const Result<void> framed = frame(*target); !framed)
+            {
+                return Unexpected<Error>{framed.error()};
+            }
+            m_camera.viewAlong(forward); // framing looks from the front; whoever follows keeps their side
+            const Scene::Scene& scene = m_deps.world.scene();
+            const std::optional<entt::entity> entity = scene.find(**target);
+            const auto* world = entity ? scene.registry().try_get<Scene::WorldTransform>(*entity) : nullptr;
+            if (world != nullptr && !m_uiView)
+            {
+                m_followed =
+                    Followed{.entity = **target, .at = {world->matrix._41, world->matrix._42, world->matrix._43}};
+            }
             return CommandOutcome{};
         });
 
@@ -1167,6 +1337,7 @@ void ViewportController::registerCommands()
             {
                 if (name == QString::fromUtf16(candidate))
                 {
+                    m_followed.reset();
                     m_camera.viewAlong({-direction.x, -direction.y, -direction.z});
                     return CommandOutcome{};
                 }
@@ -1372,6 +1543,8 @@ void ViewportController::registerCommands()
                     {u"cameraPosition"_s,
                      QJsonArray{static_cast<double>(camera.position.x), static_cast<double>(camera.position.y),
                                 static_cast<double>(camera.position.z)}},
+                    {u"following"_s,
+                     m_followed ? QString::fromStdString(m_followed->entity.uuid().toString()) : QString{}},
                     {u"aspectRatio"_s, aspectRatio()},
                     {u"renderScale"_s, renderScalePercent()},
                     {u"upscaling"_s, describeUpscaling()},

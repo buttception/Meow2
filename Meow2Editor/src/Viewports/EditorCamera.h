@@ -50,6 +50,17 @@ public:
     /// @param radius Its radius; > 0.
     void focus(const Math::Vec3& center, float radius);
 
+    /// @brief Moves the camera and what it looks at by the same amount, e.g. along with an entity it follows. It keeps
+    ///        looking the same way, from as far; in 2D it moves in the plane.
+    /// @param offset How far, in world units.
+    void shift(const Math::Vec3& offset);
+
+    /// @brief Whether an input moves or turns the camera by hand: a drag, or the movement keys while flying. The wheel
+    ///        doesn't count: it zooms (or, flying, sets the speed).
+    /// @param input The frame's input.
+    /// @return True when it does.
+    [[nodiscard]] bool movedBy(const Math::CameraInput& input) const;
+
     /// @brief Changes the mode, keeping where the camera is and where it looks.
     /// @param mode The new mode.
     void setMode(CameraMode mode);

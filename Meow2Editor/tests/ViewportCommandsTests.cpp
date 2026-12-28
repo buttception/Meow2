@@ -13,6 +13,7 @@
 #include <QAction>
 #include <QComboBox>
 #include <QJsonArray>
+#include <QMouseEvent>
 
 namespace
 {
@@ -55,6 +56,121 @@ TEST_F(ViewportCommandsTest, RenderScaleAndModes)
     EXPECT_EQ((*info)[u"renderScale"].toInt(), 25);
     EXPECT_FALSE((*info)[u"game"][u"drawn"].toBool()) << "no GPU in the tests, so nothing is drawn";
     EXPECT_EQ((*info)[u"cameraPosition"].toArray().size(), 3);
+}
+
+// Owner request 2026-12-28: a double-click on an entity makes the camera follow it, until the user moves the camera.
+TEST_F(ViewportCommandsTest, FollowsADoubleClickedEntity)
+{
+    ASSERT_TRUE(m_commands.execute(u"scene.new"));
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    window.resize(1600, 900);
+    window.show();
+    window.activateWindow(); // focus, which the clicks need, goes only to an active window, offscreen too
+    QCoreApplication::processEvents();
+    const Meow2::Result<QJsonValue> made = m_commands.execute(u"entity.create", {{u"name"_s, u"Lamp"_s}});
+    ASSERT_TRUE(made) << made.error().message;
+    const QString id = (*made)[u"id"].toString();
+    // A light: its icon can be clicked without a GPU.
+    ASSERT_TRUE(m_commands.execute(u"component.add", {{u"id"_s, id}, {u"component"_s, u"Light"_s}}));
+    const auto place = [&](double x)
+    {
+        ASSERT_TRUE(
+            m_commands.execute(u"entity.setTransform", {{u"id"_s, id}, {u"position"_s, QJsonArray{x, 2.0, 3.0}}}));
+    };
+    const auto following = [this]
+    {
+        const Meow2::Result<QJsonValue> info = m_commands.execute(u"viewport.info");
+        return info ? (*info)[u"following"].toString() : u"no info"_s;
+    };
+    const auto cameraX = [&window]
+    {
+        return window.viewports().camera().transform().position.x;
+    };
+    const auto tick = [&window](float seconds = 0.016F)
+    {
+        window.tick(seconds);
+        QCoreApplication::processEvents();
+    };
+    QWidget& view = window.viewport();
+    QPointF at;
+    // The panels change size as the selection does, and the viewport with them: wait for that, then frame and aim.
+    const auto aim = [&]
+    {
+        for (int i = 0; i < 4; ++i)
+        {
+            tick(5.0F); // and long enough that the next click doesn't belong to the last one
+        }
+        ASSERT_TRUE(m_commands.execute(u"viewport.focus", {{u"id"_s, id}}));
+        at = view.rect().center();
+    };
+    const auto mouse = [&view, &at](QEvent::Type type, Qt::MouseButton button)
+    {
+        QMouseEvent event{
+            type,          at, view.mapToGlobal(at), button, type == QEvent::MouseButtonRelease ? Qt::NoButton : button,
+            Qt::NoModifier};
+        QCoreApplication::sendEvent(&view, &event);
+    };
+    const auto click = [&](QEvent::Type press)
+    {
+        mouse(press, Qt::LeftButton);
+        tick();
+        mouse(QEvent::MouseButtonRelease, Qt::LeftButton);
+        tick();
+    };
+    place(10.0);
+    ASSERT_TRUE(m_commands.execute(u"selection.set", {{u"ids"_s, QJsonArray{}}}));
+    aim();
+
+    // Two clicks far apart in time select; two quick ones follow, though the gizmo is under the cursor by then.
+    click(QEvent::MouseButtonPress);
+    ASSERT_EQ(m_sceneEditor.selection().size(), 1U) << "the first click selects";
+    tick(5.0F);
+    click(QEvent::MouseButtonPress);
+    EXPECT_TRUE(following().isEmpty()) << "too slow for a double-click";
+    click(QEvent::MouseButtonDblClick);
+    EXPECT_EQ(following(), id);
+
+    const float before = cameraX();
+    place(60.0);
+    tick();
+    EXPECT_NEAR(cameraX() - before, 50.0F, 1e-2F) << "moved along";
+
+    // Moving the camera ends it, and it stays where it is.
+    mouse(QEvent::MouseButtonPress, Qt::RightButton);
+    tick();
+    mouse(QEvent::MouseButtonRelease, Qt::RightButton);
+    tick();
+    EXPECT_TRUE(following().isEmpty());
+    place(10.0);
+    tick();
+    EXPECT_NEAR(cameraX() - before, 50.0F, 1e-2F) << "no longer moves along";
+
+    // A selected entity's gizmo is on top of it: two quick clicks there follow it too.
+    ASSERT_EQ(m_sceneEditor.selection().size(), 1U);
+    aim();
+    click(QEvent::MouseButtonPress);
+    EXPECT_TRUE(following().isEmpty()) << "one click";
+    click(QEvent::MouseButtonDblClick);
+    EXPECT_EQ(following(), id);
+
+    // As a command; something else framed, enabled false or a deleted entity end it.
+    const auto follow = [&]
+    {
+        ASSERT_TRUE(m_commands.execute(u"viewport.follow", {{u"id"_s, id}}));
+        EXPECT_EQ(following(), id);
+    };
+    follow();
+    ASSERT_TRUE(m_commands.execute(u"viewport.focus"));
+    EXPECT_TRUE(following().isEmpty());
+    follow();
+    ASSERT_TRUE(m_commands.execute(u"viewport.follow", {{u"enabled"_s, false}}));
+    EXPECT_TRUE(following().isEmpty());
+    follow();
+    ASSERT_TRUE(m_commands.execute(u"entity.delete", {{u"id"_s, id}}));
+    tick();
+    EXPECT_TRUE(following().isEmpty());
+    EXPECT_FALSE(m_commands.execute(u"viewport.follow", {{u"id"_s, id}})) << "it's gone";
+    EXPECT_FALSE(m_commands.execute(u"viewport.follow")) << "nothing selected";
 }
 
 // Owner request 2026-12-26: a fixed shape for the game view, or free to follow its window.

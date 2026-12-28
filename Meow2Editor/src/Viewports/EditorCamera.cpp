@@ -88,6 +88,31 @@ void EditorCamera::focus(const Math::Vec3& center, float radius)
     m_flying = m_mode == CameraMode::Fly;
 }
 
+void EditorCamera::shift(const Math::Vec3& offset)
+{
+    // All three, so switching to another later starts from what's followed.
+    const auto move = [&offset](Math::Vec3& point)
+    {
+        point = {point.x + offset.x, point.y + offset.y, point.z + offset.z};
+    };
+    move(m_orbit.target);
+    move(m_fly.position);
+    m_center2D = {m_center2D.x + offset.x, m_center2D.y + offset.y};
+}
+
+bool EditorCamera::movedBy(const Math::CameraInput& input) const
+{
+    if (input.rightDrag)
+    {
+        return true; // flies in 3D, pans in 2D
+    }
+    if (!m_2d && m_mode == CameraMode::Fly)
+    {
+        return input.move.x != 0.0F || input.move.y != 0.0F || input.move.z != 0.0F;
+    }
+    return input.leftDrag || input.middleDrag;
+}
+
 void EditorCamera::viewAlong(const Math::Vec3& forward)
 {
     if (m_2d)

@@ -73,8 +73,9 @@ struct ViewportControllerDeps
 /// step; a gizmo under the cursor wins over picking. Snapping is on with `viewport.setGizmo {snap}` or while Ctrl is
 /// held, in the steps of `editor.snap.*`.
 /// A viewport whose widget isn't visible (a hidden or tabbed-away dock) isn't drawn. Its commands:
-/// - `viewport.focus {id}`: frames an entity and everything under it (a double-click in the Hierarchy), or the
-///   selection, or the whole scene (F);
+/// - `viewport.focus {id}`: frames an entity and everything under it, or the selection, or the whole scene (F);
+/// - `viewport.follow {id, enabled}`: frames an entity and moves along with it (a double-click on it, in the Hierarchy
+///   or the editor viewport), until the user moves the camera, something else is framed or the entity is gone;
 /// - `viewport.setCameraMode {mode}`: `orbit` or `fly`;
 /// - `viewport.setRenderScale {percent}`: the game viewport's render scale, 25..100, saved as
 ///   `editor.gameRenderScale`;
@@ -88,8 +89,8 @@ struct ViewportControllerDeps
 /// - `viewport.set2DView {enabled}`: in a 2D scene, the 2D view (front, orthographic, planar gizmo) or the 3D camera
 ///   and full gizmo, to see and change depth; it keeps the framing either way;
 /// - `viewport.setUiView {enabled}`: the UI view (below), or back to the scene;
-/// - query `viewport.info` (with `uiView` and the UI view's `page`): each viewport's size, visibility, whether it drew,
-/// the camera mode and the render scale.
+/// - query `viewport.info` (with `following`, `uiView` and the UI view's `page`): each viewport's size, visibility,
+/// whether it drew, the camera mode and the render scale.
 /// - query `viewport.screenshot {viewport, maxSize}`: a PNG of a viewport, deferred (an MCP call waits for it):
 ///   the renderer copies the next frame of it back (GameRenderer::requestScreenshot()), and the query
 ///   `viewport.screenshotResult {serial}` answers `{waiting: true}` until it has come back and been encoded.
@@ -268,6 +269,23 @@ private:
     /// @brief Turns the UI view on or off; on, it frames the page at the next tick.
     /// @param enabled On or off.
     void setUiView(bool enabled);
+    /// @brief The entity a command's `id` names, or without one the last selected.
+    /// @param parameters The command's parameters.
+    /// @return The entity; none without an `id` and a selection; InvalidArgument for a malformed ID.
+    [[nodiscard]] Result<std::optional<EntityId>> targetOf(const QJsonObject& parameters) const;
+    /// @brief Frames an entity with everything under it, or the whole scene. A UI element is framed in the UI view;
+    ///        anything else leaves that view. Stops following.
+    /// @param target The entity; none: the scene.
+    /// @return NotFound when it isn't in the scene or has no transform.
+    Result<void> frame(const std::optional<EntityId>& target);
+    /// @brief Starts following the entity last clicked in the viewport, selecting it if it isn't the selection.
+    void followClicked();
+    /// @brief Takes the second press of a double-click in the editor viewport, before the gizmo (which the first click
+    ///        put under the cursor) or a click (which would select what's behind) can.
+    /// @return True when this frame's press was one.
+    bool handleDoubleClick();
+    /// @brief Moves the camera as far as the followed entity moved since the last frame. Call after the world's update.
+    void followEntity();
     /// @brief Encodes a screenshot that came back from the renderer as m_shot (a PNG, scaled to m_shotMaxSize).
     void takeScreenshot();
     /// @brief A viewport widget's size in pixels; the fixed size when headless.
@@ -301,16 +319,34 @@ private:
     EditorCamera m_camera;
     std::optional<ViewportId> m_editorViewport; ///< In the renderer; unset without one (or without native windows).
     std::optional<ViewportId> m_gameViewport;
-    ClickSelection m_clicks;                       ///< Steps through the surfaces under repeated clicks.
-    std::optional<Input::Vec2> m_press;            ///< Where the left button went down (logical pixels), for a click.
-    bool m_pressToggle = false;                    ///< Ctrl was held at that press.
-    bool m_pickToggle = false;                     ///< Ctrl was held for the pick in flight.
-    Gizmo m_gizmo;                                 ///< The editor viewport's gizmo.
-    bool m_drew = false;                           ///< drewLastFrame().
-    bool m_snap = false;                           ///< `viewport.setGizmo {snap}`.
-    bool m_view2D = true;                          ///< `viewport.set2DView`: a 2D scene seen in the 2D view.
-    bool m_scene2D = false;                        ///< The scene was 2D last frame (to notice one being entered).
-    bool m_frameAfterUpdate = false;               ///< A 2D scene was entered: frame it once the world has updated.
+    ClickSelection m_clicks;            ///< Steps through the surfaces under repeated clicks.
+    std::optional<Input::Vec2> m_press; ///< Where the left button went down (logical pixels), for a click.
+    bool m_pressToggle = false;         ///< Ctrl was held at that press.
+    bool m_pickToggle = false;          ///< Ctrl was held for the pick in flight.
+    /// @brief A click, to notice a second one.
+    struct Click
+    {
+        Input::Vec2 at;       ///< Where (logical pixels).
+        double seconds = 0.0; ///< When (m_seconds).
+    };
+    /// @brief What the editor camera moves along with.
+    struct Followed
+    {
+        EntityId entity; ///< By its saved ID, so Stop, which restores the scene, doesn't end it.
+        Math::Vec3 at;   ///< Where it was last frame, world space.
+    };
+    double m_seconds = 0.0;             ///< Time so far: the sum of the ticks'.
+    std::optional<Click> m_lastClick;   ///< The last plain click in the editor viewport.
+    std::optional<EntityId> m_clicked;  ///< The nearest entity under it; none: nothing, or its pick isn't back yet.
+    bool m_pickPending = false;         ///< A click's pick isn't back yet.
+    bool m_followPicked = false;        ///< Double-clicked before it was: follow what it finds.
+    std::optional<Followed> m_followed; ///< `viewport.follow`.
+    Gizmo m_gizmo;                      ///< The editor viewport's gizmo.
+    bool m_drew = false;                ///< drewLastFrame().
+    bool m_snap = false;                ///< `viewport.setGizmo {snap}`.
+    bool m_view2D = true;               ///< `viewport.set2DView`: a 2D scene seen in the 2D view.
+    bool m_scene2D = false;             ///< The scene was 2D last frame (to notice one being entered).
+    bool m_frameAfterUpdate = false;    ///< A 2D scene was entered: frame it once the world has updated.
     GizmoHandle m_hover = GizmoHandle::None;       ///< The handle under the cursor this frame.
     std::optional<Math::Vec3> m_axisHover;         ///< The view-axis gizmo's ball under the cursor.
     EntityId m_dragEntity{};                       ///< What the drag moves.

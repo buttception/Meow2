@@ -246,6 +246,25 @@ TEST_P(DebugOverlayTest, GridShowsBelowTheHorizon)
     EXPECT_GT(image.drawnIn(c_size / 2 + 4, c_size), std::size_t{c_size} * 4) << "grid lines on the ground";
 }
 
+// Owner report 2026-12-28: the lines broke up when the camera was far from the origin.
+TEST_P(DebugOverlayTest, GridIsTheSameFarFromTheOrigin)
+{
+    // Whole cells apart, and both far enough from the axes not to see their colours: the same picture.
+    const Math::Vec3 forward{0.3F, -0.5F, 1.0F};
+    const HdrImage home = draw(cameraAt({500.0F, 2.0F, 500.0F}, forward), 0.0F, true);
+    const HdrImage away = draw(cameraAt({200000.0F, 2.0F, -300000.0F}, forward), 0.0F, true);
+    std::size_t different = 0;
+    for (std::uint32_t y = 0; y < c_size; ++y)
+    {
+        for (std::uint32_t x = 0; x < c_size; ++x)
+        {
+            different += home.drawn(x, y) != away.drawn(x, y) ? 1U : 0U;
+        }
+    }
+    EXPECT_GT(home.drawnIn(0, c_size), 200U);
+    EXPECT_LT(different, std::size_t{c_size} * c_size / 50) << "2 % for lines on a pixel's edge";
+}
+
 TEST_P(DebugOverlayTest, GridHidesBehindGeometry)
 {
     // Depth 1 is the near plane (reversed Z): something right in front of the camera everywhere.
