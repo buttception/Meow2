@@ -6,6 +6,7 @@
 #include "Panels/TreeBranches.h"
 
 #include <QAbstractFileIconProvider>
+#include <QCollator>
 #include <QFileInfo>
 #include <QFileSystemModel>
 #include <QHash>
@@ -110,12 +111,48 @@ public:
 private:
     mutable QHash<QString, QIcon> m_icons; ///< By icon name, made on first use.
 };
+
+/// @brief What the Assets tree shows of the file model, in order: folders first, then by name, numbers by their value.
+///
+/// The file model sorts too, but only some time after it has listed files in the disk's order, which is any order on
+/// Linux. Here each file goes to its place as it appears.
+class AssetOrder final : public QSortFilterProxyModel
+{
+public:
+    /// @brief Orders the files of `files`.
+    /// @param files  The model to show; must outlive this.
+    /// @param parent Qt parent, which deletes this.
+    AssetOrder(QFileSystemModel& files, QObject* parent)
+        : QSortFilterProxyModel(parent)
+        , m_files(files)
+    {
+        m_names.setNumericMode(true);
+        m_names.setCaseSensitivity(Qt::CaseInsensitive);
+        setSourceModel(&files);
+        sort(0);
+    }
+
+protected:
+    [[nodiscard]] bool lessThan(const QModelIndex& left, const QModelIndex& right) const override
+    {
+        const bool folder = m_files.isDir(left);
+        if (folder != m_files.isDir(right))
+        {
+            return folder;
+        }
+        return m_names.compare(m_files.fileName(left), m_files.fileName(right)) < 0;
+    }
+
+private:
+    QFileSystemModel& m_files; ///< The source model, by its own type.
+    QCollator m_names;         ///< "slot 2" before "slot 10".
+};
 } // namespace
 
 AssetsDock::AssetsDock(QWidget* parent)
     : QDockWidget(u"Assets"_s, parent)
     , m_model(new QFileSystemModel(this)) // Qt parent–child ownership
-    , m_shown(new QSortFilterProxyModel(this))
+    , m_shown(new AssetOrder(*m_model, this))
     , m_tree(new ArrowTreeView(this))
 {
     setObjectName(u"AssetsDock"_s); // QMainWindow::saveState() keys docks by object name
@@ -125,7 +162,6 @@ AssetsDock::AssetsDock(QWidget* parent)
     // the editor writes one beside each asset, and they'd double the list.
     m_shown->setFilterRegularExpression(
         QRegularExpression(u"^(?!.*\\.meta$)"_s, QRegularExpression::CaseInsensitiveOption));
-    m_shown->setSourceModel(m_model);
     m_tree->setModel(m_shown);
     m_tree->setObjectName(u"AssetsTree"_s);
     m_tree->setHeaderHidden(true);

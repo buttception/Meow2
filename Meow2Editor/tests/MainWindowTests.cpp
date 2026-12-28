@@ -279,7 +279,12 @@ TEST_F(MainWindowTest, AssetsDockOpensScenes)
 TEST_F(MainWindowTest, AssetsDockListsEveryFile)
 {
     std::filesystem::create_directories(m_project / "Saves");
-    std::ofstream{m_project / "Saves" / "slot 1.m2save"} << "format = 1\n";
+    // Disks list names in an order of their own: "slot 10" before "slot 2" on Windows, any order on Linux.
+    for (const char* const name : {"slot 10.m2save", "slot 2.m2save", "Slot 1.m2save"})
+    {
+        std::ofstream{m_project / "Saves" / name} << "format = 1\n";
+    }
+    std::filesystem::create_directories(m_project / "Saves" / "zone");
     std::ofstream{m_project / "Saves" / "notes.xyz"} << "unknown\n";
     std::ofstream{m_project / "Saves" / "notes.xyz.meta"} << "not listed\n";
     Meow2::Editor::EditorMainWindow window{windowDeps()};
@@ -307,9 +312,13 @@ TEST_F(MainWindowTest, AssetsDockListsEveryFile)
         }
     }
     ASSERT_TRUE(saves.isValid());
-    ASSERT_EQ(files.rowCount(saves), 2);
-    EXPECT_EQ(files.index(0, 0, saves).data().toString(), u"notes.xyz"_s);
-    EXPECT_EQ(files.index(1, 0, saves).data().toString(), u"slot 1.m2save"_s);
+    QStringList names;
+    for (int row = 0; row < files.rowCount(saves); ++row)
+    {
+        names.push_back(files.index(row, 0, saves).data().toString());
+    }
+    // Folders first, then by name, numbers by their value: from the moment they appear.
+    EXPECT_EQ(names.join(u'|').toStdString(), "zone|notes.xyz|Slot 1.m2save|slot 2.m2save|slot 10.m2save");
 }
 
 // #302 (owner request): the first layout is Unity's, every other window closed; Reset layout goes back to it, and a
