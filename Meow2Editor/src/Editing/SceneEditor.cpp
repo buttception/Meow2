@@ -8,6 +8,7 @@
 
 #include <Meow2/Core/Assert.h>
 #include <Meow2/Math/Quaternion.h>
+#include <Meow2/Math/Random.h>
 #include <Meow2/Math/Scalar.h>
 #include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/Light.h>
@@ -1385,6 +1386,80 @@ void SceneEditor::registerCommands()
                                      {
                                          static_cast<void>(setValue(after, true));
                                      }}};
+        });
+    add({.name = u"scene.randomizeSky"_s,
+         .description = u"Makes up the scene's stars, nebulas and their colours from a number, in one undo step; the "
+                        u"kind of sky, the sun and the moon stay. Returns the seed: the same one gives the same sky."_s,
+         .parameters = objectSchema(
+             {{.name = u"seed"_s, .schema = propertySchema(u"integer"_s, u"0 to 16777215; left out: a random one."_s)},
+              {.name = u"keepColors"_s,
+               .schema = propertySchema(u"boolean"_s, u"Only move everything; keep the colours and amounts."_s)}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            constexpr double c_mostSeed = 16777215.0;
+            const QJsonValue given = parameters.value(u"seed");
+            const double number = given.toDouble();
+            if (number < 0.0 || number > c_mostSeed)
+            {
+                return fail(ErrorCode::InvalidArgument, "the seed goes from 0 to 16777215");
+            }
+            const std::uint32_t seed =
+                given.isUndefined() ? Math::Random::fromEntropy().nextU32() >> 8U : static_cast<std::uint32_t>(number);
+            const Scene::Environment before = Scene::environment(m_deps.world.scene());
+            const Scene::Environment after =
+                Scene::randomSky(seed, before, parameters.value(u"keepColors").toBool(false));
+            const auto apply = [this](const Scene::Environment& environment)
+            {
+                Scene::setEnvironment(m_deps.world.scene(), environment);
+                m_deps.world.markChanged();
+            };
+            apply(after);
+            return CommandOutcome{.result = QJsonObject{{u"seed"_s, static_cast<double>(seed)}},
+                                  .undoStep = UndoStep{.label = u"Random sky"_s,
+                                                       .undo = [apply, before] { apply(before); },
+                                                       .redo =
+                                                           [apply, after]
+                                                       {
+                                                           apply(after);
+                                                       }}};
+        });
+    QJsonObject presetSchema = propertySchema(u"string"_s, u"Which sky."_s);
+    QJsonArray presetNames;
+    for (const std::string_view name : Scene::c_skyPresetNames)
+    {
+        presetNames.append(QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size())));
+    }
+    presetSchema.insert(u"enum", presetNames);
+    add({.name = u"scene.setSky"_s,
+         .description = u"Gives the scene a ready-made sky in one undo step: the sun, stars, Milky Way, nebulas, moon "
+                        u"and exposure of the Environment setting. Everything else in it stays; change single values "
+                        u"with scene.setSetting afterwards."_s,
+         .parameters = objectSchema({{.name = u"preset"_s, .schema = presetSchema, .required = true}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            const std::string name = parameters.value(u"preset").toString().toStdString();
+            const auto found = std::ranges::find(Scene::c_skyPresetNames, name);
+            if (found == Scene::c_skyPresetNames.end())
+            {
+                return fail(ErrorCode::InvalidArgument, std::format("no ready-made sky '{}'", name));
+            }
+            const auto preset = static_cast<Scene::SkyPreset>(found - Scene::c_skyPresetNames.begin());
+            const Scene::Environment before = Scene::environment(m_deps.world.scene());
+            const Scene::Environment after = Scene::skyPreset(preset, before);
+            const auto apply = [this](const Scene::Environment& environment)
+            {
+                Scene::setEnvironment(m_deps.world.scene(), environment);
+                m_deps.world.markChanged();
+            };
+            apply(after);
+            return CommandOutcome{.result = {},
+                                  .undoStep = UndoStep{.label = QString::fromStdString(std::format("Sky: {}", name)),
+                                                       .undo = [apply, before] { apply(before); },
+                                                       .redo =
+                                                           [apply, after]
+                                                       {
+                                                           apply(after);
+                                                       }}};
         });
 }
 } // namespace Meow2::Editor

@@ -35,6 +35,7 @@
 #include <Meow2/Math/Transform.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/Light.h>
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
@@ -203,7 +204,7 @@ protected:
         frame.jitter = {m_jitter.x, m_jitter.y, 0.0F, 0.0F};
         if (m_sky)
         {
-            m_sky->setView(slot, {.sunDirection = m_sun}, matrices.viewProjection);
+            m_sky->setView(slot, m_skySettings.value_or(SkySettings{.sunDirection = m_sun}), matrices.viewProjection);
         }
         m_scene->setView(slot, frame, frustum);
     }
@@ -363,8 +364,9 @@ protected:
     Jobs::JobSystem m_jobs;
     std::unique_ptr<RenderDevice> m_render;
     std::unique_ptr<PipelineLibrary> m_library;
-    std::unique_ptr<SkyAtmosphere> m_sky; ///< Optional: declared before the scene, which refers to it.
-    Math::Vec3 m_sun{0.4F, 0.8F, -0.6F};  ///< The sky's sun: the same as the fixture's scene lighting.
+    std::unique_ptr<SkyAtmosphere> m_sky;     ///< Optional: declared before the scene, which refers to it.
+    std::optional<SkySettings> m_skySettings; ///< A whole sky instead of m_sun alone.
+    Math::Vec3 m_sun{0.4F, 0.8F, -0.6F};      ///< The sky's sun: the same as the fixture's scene lighting.
     std::unique_ptr<GpuScene> m_scene;
     std::unique_ptr<OffscreenTarget> m_target;
     Rhi::TextureHandle m_depth;
@@ -2271,6 +2273,161 @@ TEST_F(GpuSceneTest, SunGlowsInTheSky)
     m_sun = {0.0F, std::sin(Math::toRadians(-3.0F)), std::cos(Math::toRadians(-3.0F))};
     static_cast<void>(runFrame(frustum));
     EXPECT_LT(sumOf(skyAt(0.0F, 2.0F)), sumOf(low) / 2) << "no glare from a sun that has set";
+}
+
+namespace
+{
+/// @brief What a picture of the sky holds.
+struct SkyCount
+{
+    int stars = 0;      ///< Pixels clearly brighter than their surroundings.
+    double light = 0.0; ///< Average of a pixel's red + green + blue.
+    int red = 0;        ///< Pixels far redder than they are green or blue.
+};
+} // namespace
+
+// #351: on a planet the stars come out at night above the horizon only; in space they're all round.
+TEST_F(GpuSceneTest, StarsOnAPlanetAndInSpace)
+{
+    m_size = 512; // stars are small: a coarser picture spreads them thin
+    makeScene(1);
+    makeSky();
+    m_scene->setLighting({.exposure = 4.0F});
+    Math::Frustum frustum{};
+    const auto look = [&](float pitchDegrees, const Scene::Environment& environment)
+    {
+        m_cameraRotation = Math::fromAxisAngle({1.0F, 0.0F, 0.0F}, Math::toRadians(-pitchDegrees));
+        m_skySettings = skySettings(environment, 0.05F, 0.0F, 0.0F);
+        static_cast<void>(runFrame(frustum));
+        const auto sum = [this](std::uint32_t x, std::uint32_t y)
+        {
+            const auto rgb = pixelAt(x, y);
+            return rgb[0] + rgb[1] + rgb[2];
+        };
+        SkyCount count;
+        for (std::uint32_t y = 4; y < m_size - 4; ++y)
+        {
+            for (std::uint32_t x = 4; x < m_size - 4; ++x)
+            {
+                const int here = sum(x, y);
+                count.light += static_cast<double>(here);
+                const auto pixel = pixelAt(x, y);
+                count.red += pixel[0] > pixel[1] + 60 && pixel[0] > pixel[2] + 60 ? 1 : 0;
+                const int around = std::max({sum(x - 4, y), sum(x + 4, y), sum(x, y - 4), sum(x, y + 4)});
+                count.stars += here > around + 24 ? 1 : 0;
+            }
+        }
+        count.light /= static_cast<double>(m_size - 8) * static_cast<double>(m_size - 8);
+        return count;
+    };
+    Scene::Environment sky{.sunElevation = 50.0F, .sunAzimuth = 180.0F, .stars = 1.0F};
+    EXPECT_EQ(look(45.0F, sky).stars, 0) << "none by day";
+    sky.sunElevation = -30.0F;
+    const SkyCount up = look(45.0F, sky);
+    EXPECT_GT(up.stars, 50) << "at night";
+    EXPECT_EQ(look(-60.0F, sky).stars, 0) << "never in front of the ground";
+    // The same picture twice: nothing is left to chance. Another seed: other stars.
+    EXPECT_EQ(look(45.0F, sky).light, up.light);
+    sky.skySeed = 3;
+    const SkyCount seeded = look(45.0F, sky);
+    EXPECT_GT(seeded.stars, 50);
+    EXPECT_NE(seeded.light, up.light);
+    sky.skySeed = 0;
+    // Turning by parts of a pixel (0.12 degrees here) must not make stars blink.
+    for (const float step : {0.03F, 0.06F, 0.09F})
+    {
+        EXPECT_NEAR(look(45.0F + step, sky).light, up.light, up.light * 0.05) << step << " degrees";
+    }
+    // Stars take the scene's colours.
+    sky.starColor = sky.starColor2 = sky.starColor3 = {1.0F, 0.0F, 0.0F, 1.0F};
+    EXPECT_GT(look(45.0F, sky).red, up.red + 30);
+    sky.starColor = sky.starColor2 = sky.starColor3 = {1.0F, 1.0F, 1.0F, 1.0F};
+
+    sky.sky = Scene::SkyKind::Space;
+    sky.sunElevation = 0.0F; // behind the camera
+    for (const float pitch : {80.0F, 0.0F, -45.0F, -80.0F})
+    {
+        EXPECT_GT(look(pitch, sky).stars, 50) << "in space, looking " << pitch << " degrees up";
+    }
+    const SkyCount black = look(-45.0F, sky);
+    sky.nebula = 1.0F;
+    EXPECT_GT(look(-45.0F, sky).light, black.light + 1.0) << "nebulas glow below too";
+    sky.stars = 0.0F;
+    sky.nebula = 0.0F;
+    EXPECT_NEAR(look(-45.0F, sky).light, 0.0, 0.01) << "space without anything in it is black: no ground, no air";
+}
+
+// #351: the moon is drawn with its phase, hides the stars behind it, and lights the sky and the scene.
+TEST_F(GpuSceneTest, TheMoonLightsTheScene)
+{
+    m_size = 256;
+    makeScene(2);
+    makeSky();
+    Math::Frustum frustum{};
+    Scene::Environment sky{.sunElevation = -30.0F,
+                           .moon = 0.15F,
+                           .moonElevation = 20.0F,
+                           .moonAzimuth = 0.0F,
+                           .moonPhase = 0.5F,
+                           .moonSize = 6.0F};
+    float exposure = 4.0F;
+    const auto render = [&]
+    {
+        const Scene::KeyLight key = Scene::keyLight(sky);
+        m_scene->setLighting({.sunDirection = key.direction,
+                              .sunColor = key.color,
+                              .sunIntensity = key.intensity,
+                              .exposure = exposure});
+        m_skySettings = skySettings(sky, 0.05F, 0.0F, 0.0F);
+        static_cast<void>(runFrame(frustum));
+    };
+    const auto draw = [&](float side)
+    {
+        render();
+        const float yaw = Math::toRadians(side);
+        const float pitch = Math::toRadians(20.0F);
+        const Math::Vec3 point{1000.0F * std::sin(yaw) * std::cos(pitch), 1000.0F * std::sin(pitch),
+                               1000.0F * std::cos(yaw) * std::cos(pitch)};
+        const auto at = pixelFrom(m_cameraRotation, point, m_size);
+        const auto pixel = pixelAt(at[0], at[1]);
+        return pixel[0] + pixel[1] + pixel[2];
+    };
+    EXPECT_GT(draw(0.0F), 200) << "the full moon's face";
+    const int beside = draw(12.0F);
+    EXPECT_GT(beside, 0) << "it lights the air";
+    EXPECT_GT(draw(0.0F), beside + 100);
+    sky.moonPhase = 0.25F; // a half moon: one side lit, the other dark
+    EXPECT_GT(std::abs(draw(2.0F) - draw(-2.0F)), 60);
+
+    // By day it's a pale face in a blue sky, unless the scene doesn't want one.
+    sky.moonPhase = 0.5F;
+    sky.sunElevation = 50.0F;
+    sky.sunAzimuth = 180.0F;
+    sky.sunIntensity = 3.0F;
+    exposure = 1.0F;
+    const int dayMoon = draw(0.0F);
+    sky.moonByDay = 0.0F;
+    const int daySky = draw(0.0F);
+    EXPECT_GT(daySky, 30) << "a day sky";
+    EXPECT_GT(dayMoon, daySky + 20);
+    sky.moonByDay = 1.0F;
+    sky.sunElevation = -30.0F;
+    exposure = 4.0F;
+
+    // Ground below the camera, seen by the moon's light and without it.
+    sky.moonPhase = 0.5F;
+    m_scene->setInstances(std::vector<InstanceDesc>{placed({0.0F, -1.5F, 6.0F}, {8.0F, 0.1F, 8.0F})});
+    m_cameraRotation = c_lookingDown;
+    const auto ground = [&]
+    {
+        render();
+        const auto pixel = pixelAt(m_size / 2, m_size / 2);
+        return pixel[0] + pixel[1] + pixel[2];
+    };
+    const int moonlit = ground();
+    sky.moon = 0.0F;
+    sky.sunIntensity = 0.0F;
+    EXPECT_GT(moonlit, ground() + 20);
 }
 
 // #302: a box under a spot light shadows the ground behind it, the same in forward and deferred shading.

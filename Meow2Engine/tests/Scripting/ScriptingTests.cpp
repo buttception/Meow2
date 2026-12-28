@@ -31,6 +31,7 @@
 #include <Meow2/Platform/Input/InputActions.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 #include <Meow2/Scene/ComponentRegistry.h>
+#include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/Light.h>
 #include <Meow2/Scene/Scene.h>
 #include <Meow2/Scene/TransformHierarchy.h>
@@ -462,6 +463,39 @@ return Flicker
     EXPECT_FALSE(light.enabled);
     EXPECT_EQ(light.type, Scene::LightType::Spot);
     EXPECT_EQ(scene->errors().size(), 0U);
+}
+
+// #351: scripts read and change the scene's settings, such as the sky.
+TEST_F(LuaScriptTest, ChangesSceneSettings)
+{
+    const AssetId warp = addScript("Scripts/Warp.lua", R"(
+local Warp = {}
+function Warp:onUpdate(dt)
+    scene.setSetting("Environment", "sunElevation", scene.setting("Environment", "sunElevation") - 10)
+    scene.setSetting("Environment", "sky", "space")
+    scene.setSetting("Environment", "nebulaColor", { 1, 0.5, 0.25, 1 })
+    assert(scene.setting("Environment", "sky") == "space")
+    scene.randomizeSky(5, true)
+    assert(scene.setting("Environment", "skySeed") == 5)
+    assert(not pcall(scene.randomizeSky, -1))
+    assert(not pcall(scene.setSetting, "Environment", "sky", "ocean"))
+    assert(not pcall(scene.setSetting, "Environment", "sky", self.entity))
+    assert(not pcall(scene.setting, "Environment", "nope"))
+    assert(not pcall(scene.setting, "Light", "intensity"))
+end
+return Warp
+)");
+    static_cast<void>(make("Ship", {warp}));
+    Scene::setEnvironment(m_scene, Scene::Environment{.sunElevation = 40.0F});
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    scene->update(0.5F);
+    ASSERT_EQ(scene->errors().size(), 0U) << scene->errors().front();
+    const Scene::Environment sky = Scene::environment(m_scene);
+    EXPECT_FLOAT_EQ(sky.sunElevation, 30.0F);
+    EXPECT_EQ(sky.sky, Scene::SkyKind::Space);
+    EXPECT_FLOAT_EQ(sky.nebulaColor.g, 0.5F);
 }
 
 TEST_F(LuaScriptTest, CreatesAndDestroysEntities)

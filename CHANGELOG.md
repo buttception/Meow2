@@ -25,6 +25,13 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - A glowing ERROR sign in the same pink and black squares floats where a model doesn't exist. (#348)
 - Particle effects, trails and beams: explosions, fire, smoke, sparks, engine exhausts, missile trails, lasers and electric arcs, ready-made in Edit → Create effect and running in the viewport while you change them. (#350)
 - Scripts start and stop effects (`entity:playEffect()`, `stopEffect()`, `emitParticles(count)`), and a spawned explosion removes itself once it's over. (#350)
+- A night sky: stars that twinkle, the Milky Way and a moon with phases come out as the sun sets, and the moon lights the scene with its own shadows. (#352)
+- A sky for space: stars and coloured nebulas all the way round, below too, without air or ground. (#352)
+- Skies made up from a number: *Randomize stars* in Scene settings, `scene.randomizeSky` for agents and scripts, with three nebula and three star colours to choose yourself. (#352)
+- The moon also shows, pale, in a daytime sky. (#352)
+- Colours in Scene settings have a swatch that opens a colour picker. (#352)
+- Ready-made skies (Day, Sunset, Night, Space) at the top of Scene settings, and `scene.setSky` for agents. (#352)
+- Scripts read and change the scene's settings, such as the sun, the sky and the fog: `scene.setting` and `scene.setSetting`. (#352)
 
 ### Fixed
 - Entities a script destroys no longer leave an invisible collider behind, and what rested on them falls even if it was asleep. (#344)

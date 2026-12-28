@@ -7,17 +7,26 @@
 #include "Panels/FittingScrollArea.h"
 #include "Panels/NumberScrub.h"
 
+#include <Meow2/Math/Color.h>
+#include <Meow2/Scene/Environment.h>
+
+#include <algorithm>
+#include <limits>
 #include <memory>
 #include <QApplication>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
+#include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSpinBox>
 #include <QVBoxLayout>
+#include <string_view>
 #include <vector>
 
 namespace Meow2::Editor
@@ -43,6 +52,35 @@ QString labelFor(const QString& name)
         }
     }
     return out;
+}
+
+/// @brief How many times brighter than a screen's white a linear colour is; 1 if it isn't.
+double brightnessOf(const QJsonArray& linear)
+{
+    return std::max({1.0, linear.at(0).toDouble(), linear.at(1).toDouble(), linear.at(2).toDouble()});
+}
+
+/// @brief A linear colour as a screen shows it, without the brightness above white.
+QColor shownColor(const QJsonArray& linear)
+{
+    const double brightness = brightnessOf(linear);
+    const auto encoded = [&](qsizetype i)
+    {
+        const double channel = std::clamp(linear.at(i).toDouble() / brightness, 0.0, 1.0);
+        return Math::linearToSrgb(static_cast<float>(channel));
+    };
+    return QColor::fromRgbF(encoded(0), encoded(1), encoded(2));
+}
+
+/// @brief What the picker returned as a linear colour, as bright as before and with the alpha of before.
+QJsonArray pickedColor(const QColor& picked, const QJsonArray& before)
+{
+    const double brightness = brightnessOf(before);
+    const auto linear = [&](float channel)
+    {
+        return static_cast<double>(Math::srgbToLinear(channel)) * brightness;
+    };
+    return {linear(picked.redF()), linear(picked.greenF()), linear(picked.blueF()), before.at(3).toDouble(1.0)};
 }
 } // namespace
 
@@ -124,6 +162,40 @@ void SceneSettingsDock::build()
         layout->addWidget(title);
         auto* form = new QFormLayout();
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        if (name == u"Environment"_s)
+        {
+            auto* row = new QWidget(content);
+            auto* rowLayout = new QHBoxLayout(row);
+            rowLayout->setContentsMargins(0, 0, 0, 0);
+            for (const std::string_view preset : Scene::c_skyPresetNames)
+            {
+                const QString presetName = QString::fromUtf8(preset.data(), static_cast<qsizetype>(preset.size()));
+                auto* button = new QPushButton(labelFor(presetName), row);
+                button->setObjectName(u"Sky."_s + presetName);
+                button->setToolTip(u"Sets the sun, stars, moon and exposure; fog and the rest stay."_s);
+                connect(button, &QPushButton::clicked, this,
+                        [this, presetName] { run(u"scene.setSky"_s, {{u"preset"_s, presetName}}); });
+                rowLayout->addWidget(button);
+            }
+            form->addRow(u"Ready-made skies"_s, row);
+            auto* random = new QWidget(content);
+            auto* randomLayout = new QHBoxLayout(random);
+            randomLayout->setContentsMargins(0, 0, 0, 0);
+            const auto addRandom = [&](const QString& id, const QString& text, const QString& tip, bool keepColors)
+            {
+                auto* button = new QPushButton(text, random);
+                button->setObjectName(id);
+                button->setToolTip(tip);
+                connect(button, &QPushButton::clicked, this,
+                        [this, keepColors] { run(u"scene.randomizeSky"_s, {{u"keepColors"_s, keepColors}}); });
+                randomLayout->addWidget(button);
+            };
+            addRandom(u"Sky.random"_s, u"Everything"_s, u"New stars and nebulas in new colours that go together."_s,
+                      false);
+            addRandom(u"Sky.randomPlaces"_s, u"Keep my colours"_s,
+                      u"Moves the stars and nebulas; your colours and amounts stay."_s, true);
+            form->addRow(u"Randomize stars"_s, random);
+        }
         for (const QJsonValue& fieldValue : setting.value(u"fields").toArray())
         {
             const QJsonObject field = fieldValue.toObject();
@@ -182,6 +254,23 @@ void SceneSettingsDock::build()
                 std::vector<QDoubleSpinBox*> boxes;
                 std::vector<QLabel*> axes;
                 const QStringList letters{u"R"_s, u"G"_s, u"B"_s, u"A"_s};
+                auto* swatch = new QPushButton(row);
+                swatch->setObjectName(objectName + u".pick"_s);
+                swatch->setFixedWidth(28);
+                swatch->setToolTip(u"Pick a colour"_s);
+                swatch->setStyleSheet(u"background-color: %1;"_s.arg(shownColor(numbers).name()));
+                connect(swatch, &QPushButton::clicked, this,
+                        [this, numbers, name, fieldName]
+                        {
+                            const QColor picked = QColorDialog::getColor(shownColor(numbers), this, u"Colour"_s);
+                            if (picked.isValid())
+                            {
+                                run(u"scene.setSetting"_s, {{u"setting"_s, name},
+                                                            {u"field"_s, fieldName},
+                                                            {u"value"_s, pickedColor(picked, numbers)}});
+                            }
+                        });
+                rowLayout->addWidget(swatch);
                 for (qsizetype i = 0; i < 4; ++i)
                 {
                     axes.push_back(axisLabel(letters.at(i), row));
@@ -228,6 +317,28 @@ void SceneSettingsDock::build()
                 auto* label = new QLabel(labelFor(fieldName), content);
                 scrubRow(*row, boxes, *label, c_colorScrubStep, dragged);
                 form->addRow(label, row);
+            }
+            else if (type == u"int"_s)
+            {
+                auto* box = new CompactBox<QSpinBox>(content);
+                box->setButtonSymbols(QAbstractSpinBox::NoButtons);
+                box->setProperty("compact", true); // see numberBox()
+                box->setObjectName(objectName);
+                box->setRange(0, std::numeric_limits<int>::max()); // every whole-number setting counts from 0
+                box->setKeyboardTracking(false);
+                box->setValue(value.toInt());
+                auto last = std::make_shared<int>(box->value());
+                connect(box, &QSpinBox::editingFinished, this,
+                        [this, box, name, fieldName, last]
+                        {
+                            if (box->value() != *last)
+                            {
+                                *last = box->value(); // Enter then focus leaving records one step
+                                run(u"scene.setSetting"_s,
+                                    {{u"setting"_s, name}, {u"field"_s, fieldName}, {u"value"_s, box->value()}});
+                            }
+                        });
+                form->addRow(labelFor(fieldName), box);
             }
             else if (type == u"bool"_s)
             {

@@ -583,9 +583,10 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
     // The cameras are where this frame draws from only now, after the transforms.
     const std::optional<Scene::Environment> sky = environment();
     const std::span<const entt::entity> waiting =
-        m_viewers ? m_audience.decide(*m_scene, *m_hierarchy, *m_animations, *m_poser, *m_viewers,
-                                      sky ? std::optional{Scene::sunDirection(*sky)} : std::nullopt, m_animationSeconds)
-                  : m_audience.showAll(*m_scene, *m_animations);
+        m_viewers
+            ? m_audience.decide(*m_scene, *m_hierarchy, *m_animations, *m_poser, *m_viewers,
+                                sky ? std::optional{Scene::keyLight(*sky).direction} : std::nullopt, m_animationSeconds)
+            : m_audience.showAll(*m_scene, *m_animations);
     if (m_animations->catchUp(waiting) > 0)
     {
         m_hierarchy->update();

@@ -372,6 +372,61 @@ TEST_F(SceneEditorTest, EnvironmentIsASceneSetting)
 
 // #258 T5: the tilemap commands set, fill and resize cells in one undo step each, tilemap.get reads them back, and
 // cells outside the map are refused; the tiles field is an int list through component.setField.
+// #351: a ready-made sky changes only the sky, in one step.
+TEST_F(SceneEditorTest, SkiesAreUndoable)
+{
+    m_world.newScene();
+    ok(m_commands, u"scene.setSetting",
+       {{u"setting"_s, u"Environment"_s}, {u"field"_s, u"fogDensity"_s}, {u"value"_s, 0.25}});
+    const std::uint64_t revision = m_world.revision();
+    const qsizetype steps = m_history.undoLabels().size();
+    ok(m_commands, u"scene.setSky", {{u"preset"_s, u"space"_s}});
+    Meow2::Scene::Environment sky = Meow2::Scene::environment(m_world.scene());
+    EXPECT_EQ(sky.sky, Meow2::Scene::SkyKind::Space);
+    EXPECT_GT(sky.nebula, 0.0F);
+    EXPECT_FLOAT_EQ(sky.fogDensity, 0.25F) << "the rest stays";
+    EXPECT_GT(m_world.revision(), revision);
+    EXPECT_EQ(m_history.undoLabels().size(), steps + 1);
+    ok(m_commands, u"scene.setSky", {{u"preset"_s, u"night"_s}});
+    EXPECT_LT(Meow2::Scene::environment(m_world.scene()).sunElevation, 0.0F);
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    sky = Meow2::Scene::environment(m_world.scene());
+    EXPECT_EQ(sky.sky, Meow2::Scene::SkyKind::Planet);
+    EXPECT_FLOAT_EQ(sky.sunElevation, 55.0F);
+    EXPECT_FLOAT_EQ(sky.fogDensity, 0.25F);
+    ASSERT_TRUE(m_commands.execute(u"edit.redo"));
+    EXPECT_EQ(Meow2::Scene::environment(m_world.scene()).sky, Meow2::Scene::SkyKind::Space);
+    EXPECT_FALSE(m_commands.execute(u"scene.setSky", {{u"preset"_s, u"dawn"_s}}));
+}
+
+// #351: a made-up sky comes back from its seed, and can keep the colours chosen by hand.
+TEST_F(SceneEditorTest, SkiesAreRandomized)
+{
+    m_world.newScene();
+    ok(m_commands, u"scene.setSky", {{u"preset"_s, u"space"_s}});
+    const Meow2::Scene::Environment before = Meow2::Scene::environment(m_world.scene());
+    ok(m_commands, u"scene.randomizeSky", {{u"seed"_s, 42}, {u"keepColors"_s, true}});
+    Meow2::Scene::Environment sky = Meow2::Scene::environment(m_world.scene());
+    EXPECT_EQ(sky.skySeed, 42U);
+    EXPECT_TRUE(Meow2::Math::nearlyEqual(sky.nebulaColor, before.nebulaColor));
+    ok(m_commands, u"scene.randomizeSky", {{u"seed"_s, 42}});
+    sky = Meow2::Scene::environment(m_world.scene());
+    EXPECT_FALSE(Meow2::Math::nearlyEqual(sky.nebulaColor, before.nebulaColor));
+    EXPECT_EQ(sky.sky, Meow2::Scene::SkyKind::Space);
+    EXPECT_FLOAT_EQ(sky.sunElevation, before.sunElevation);
+    ok(m_commands, u"scene.randomizeSky", {});
+    ok(m_commands, u"scene.randomizeSky", {{u"seed"_s, 42}});
+    EXPECT_TRUE(Meow2::Math::nearlyEqual(Meow2::Scene::environment(m_world.scene()).nebulaColor, sky.nebulaColor))
+        << "the same seed, the same sky";
+    for (int i = 0; i < 4; ++i)
+    {
+        ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    }
+    EXPECT_EQ(Meow2::Scene::environment(m_world.scene()).skySeed, before.skySeed);
+    EXPECT_FALSE(m_commands.execute(u"scene.randomizeSky", {{u"seed"_s, -1}}));
+}
+
 TEST_F(SceneEditorTest, TilemapCommands)
 {
     const QString id = ok(m_commands, u"entity.create", {{u"name"_s, u"Level"_s}}).value(u"id").toString();

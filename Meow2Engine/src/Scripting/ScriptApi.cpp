@@ -133,6 +133,17 @@ Result<const Scene::ComponentDesc*> componentNamed(const ApiContext& context, st
     return desc;
 }
 
+/// @brief A scene setting by name (Environment, MasterBus, …).
+Result<const Scene::ComponentDesc*> settingNamed(const ApiContext& context, std::string_view name)
+{
+    const Scene::ComponentDesc* desc = context.components.find(name);
+    if (desc == nullptr || !desc->setting || desc->settingOf == nullptr)
+    {
+        return fail(ErrorCode::NotFound, std::format("there's no scene setting '{}'", name));
+    }
+    return desc;
+}
+
 /// @brief Refuses Parent in the generic functions: the hierarchy checks cycles in setParent().
 Result<void> notParent(const Scene::ComponentDesc& desc)
 {
@@ -1073,6 +1084,80 @@ Result<ScriptValue> sceneCurrent(ApiContext& context, Arguments /*arguments*/)
 Result<ScriptValue> sceneLoadingProgress(ApiContext& context, Arguments /*arguments*/)
 {
     return context.game.loadingProgress ? context.game.loadingProgress() : 1.0;
+}
+
+Result<ScriptValue> sceneSetting(ApiContext& context, Arguments arguments)
+{
+    Result<const Scene::ComponentDesc*> desc = settingNamed(context, std::get<std::string>(arguments[0]));
+    if (!desc)
+    {
+        return Unexpected<Error>{desc.error()};
+    }
+    Result<const Scene::FieldDesc*> field = fieldNamed(**desc, std::get<std::string>(arguments[1]));
+    if (!field)
+    {
+        return Unexpected<Error>{field.error()};
+    }
+    const Scene::FieldValue value =
+        (*field)->get(Scene::settingValue(**desc, std::as_const(context.scene)), context.scene);
+    return std::visit([](const auto& held) -> ScriptValue { return held; }, value);
+}
+
+Result<ScriptValue> sceneRandomizeSky(ApiContext& context, Arguments arguments)
+{
+    constexpr std::int64_t c_mostSeed = 0xFFFFFF;
+    const std::int64_t seed = std::get<std::int64_t>(arguments[0]);
+    if (seed < 0 || seed > c_mostSeed)
+    {
+        return fail(ErrorCode::InvalidArgument, std::format("a sky's seed goes from 0 to {}", c_mostSeed));
+    }
+    const bool* keepColors = arguments.size() > 1 ? std::get_if<bool>(&arguments[1]) : nullptr;
+    Scene::setEnvironment(context.scene,
+                          Scene::randomSky(static_cast<std::uint32_t>(seed), Scene::environment(context.scene),
+                                           keepColors != nullptr && *keepColors));
+    return ScriptValue{};
+}
+
+Result<ScriptValue> sceneSetSetting(ApiContext& context, Arguments arguments)
+{
+    Result<const Scene::ComponentDesc*> desc = settingNamed(context, std::get<std::string>(arguments[0]));
+    if (!desc)
+    {
+        return Unexpected<Error>{desc.error()};
+    }
+    Result<const Scene::FieldDesc*> field = fieldNamed(**desc, std::get<std::string>(arguments[1]));
+    if (!field)
+    {
+        return Unexpected<Error>{field.error()};
+    }
+    // Settings hold numbers, colours, switches and names; nothing that refers to an entity.
+    const std::optional<Scene::FieldValue> value = std::visit(
+        [](const auto& held) -> std::optional<Scene::FieldValue>
+        {
+            using T = std::decay_t<decltype(held)>;
+            if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::int64_t> || std::is_same_v<T, double> ||
+                          std::is_same_v<T, std::string> || std::is_same_v<T, std::vector<double>>)
+            {
+                return Scene::FieldValue{held};
+            }
+            else
+            {
+                return std::nullopt;
+            }
+        },
+        arguments[2]);
+    if (!value)
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("{}.{} takes a number, a list of numbers, true or false, or text", (*desc)->name,
+                                (*field)->name));
+    }
+    if (Result<void> written = (*field)->set((*desc)->settingOf(context.scene), *value, context.scene); !written)
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("{}.{}: {}", (*desc)->name, (*field)->name, written.error().message));
+    }
+    return ScriptValue{};
 }
 
 // ---- game --------------------------------------------------------------------------------------------------------
@@ -2978,6 +3063,26 @@ std::span<const ApiFunction> scriptApi()
          {},
          Number,
          sceneLoadingProgress},
+        {"scene",
+         "setting",
+         "A field of a scene setting, as Scene settings shows it: (\"Environment\", \"sunElevation\").",
+         {{"setting", String}, {"field", String}},
+         Any,
+         sceneSetting},
+        {"scene",
+         "setSetting",
+         "Changes a field of a scene setting until the scene ends: (\"Environment\", \"sky\", \"space\"). Colours are "
+         "{r, g, b, a}, linear.",
+         {{"setting", String}, {"field", String}, {"value", Any}},
+         Nil,
+         sceneSetSetting},
+        {"scene",
+         "randomizeSky",
+         "Makes up the stars and nebulas from a whole number: the same number, the same sky. With true as well, only "
+         "their places change and the colours stay.",
+         {{"seed", Int}, {"keepColors", Bool, true}},
+         Nil,
+         sceneRandomizeSky},
         {"game",
          "set",
          "Keeps a value under a name until the game ends, across scenes (score, chosen ship). Nil removes it; an "

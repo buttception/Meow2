@@ -199,7 +199,7 @@ TEST_F(SceneFileTest, EntitiesSortedAndOneBlockEach)
     }
     ASSERT_EQ(ids.size(), 2U);
     EXPECT_TRUE(std::ranges::is_sorted(ids)) << "IDs grow with creation time, so the text sorts the same way";
-    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 11\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
+    EXPECT_NE(text.find("[components]\nCamera = 1\nEnvironment = 12\nHealth = 2\nLocalTransform = 1\nParent = 1\n"),
               std::string::npos)
         << text;
     EXPECT_NE(text.find("[entity.LocalTransform]\nposition = [1.5, 0.0, 0.25]\nrotation = [0.0, 0.0, 0.0, 1.0]\n"
@@ -406,7 +406,7 @@ TEST_F(SceneFileTest, TwoDSceneSetting)
     Scene::setEnvironment(*original.scene, environment);
     const std::string text = write(original);
     EXPECT_NE(text.find("mode = \"2d\""), std::string::npos) << text;
-    EXPECT_NE(text.find("Environment = 11"), std::string::npos) << text;
+    EXPECT_NE(text.find("Environment = 12"), std::string::npos) << text;
 
     const std::unique_ptr<World> loaded = load(text);
     EXPECT_TRUE(Scene::is2D(*loaded->scene));
@@ -571,7 +571,7 @@ TEST_F(SceneFileTest, OldLightsCastNoShadowsAndTheSunStaysSharp)
         ASSERT_NE(at, std::string::npos) << from << " in\n" << text;
         text.replace(at, from.size(), to);
     };
-    replace("Environment = 11", "Environment = 3");
+    replace("Environment = 12", "Environment = 3");
     replace("Light = 4", "Light = 1");
     // Every line of a field that came later, whatever its value.
     for (const std::string_view field : {"limitLayers",

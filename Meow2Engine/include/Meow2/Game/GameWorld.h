@@ -52,14 +52,17 @@ namespace Meow2::Game
 /// @brief The light a new scene starts with (`scene.new`): a sun 55° high, behind the default main camera (which
 ///        stands on −Z looking +Z, so the sun's azimuth is about 180°), and an exposure for daylight. The engine's
 ///        own Environment defaults (35° high, in front of that camera, exposure 1) read as dusk in the editor. The sun
-///        has its real size, so shadows soften with distance.
+///        has its real size, so shadows soften with distance. Stars and a moon wait for it to be lowered.
 ///        Changing these doesn't touch saved scenes: each file keeps its own Environment.
 inline constexpr Scene::Environment c_newSceneEnvironment{.sunElevation = 55.0F,
                                                           .sunAzimuth = 200.0F,
                                                           .sunColor = {1.0F, 1.0F, 1.0F, 1.0F},
                                                           .sunIntensity = 3.0F,
                                                           .exposure = 2.5F,
-                                                          .sunSize = 0.53F};
+                                                          .sunSize = 0.53F,
+                                                          .stars = 1.0F,
+                                                          .milkyWay = 1.0F,
+                                                          .moon = 0.15F};
 
 /// @brief What a GameWorld uses. Plain data; everything must outlive the world.
 struct GameWorldDeps

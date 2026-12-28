@@ -508,8 +508,12 @@ private:
     std::unique_ptr<Renderer::GpuScene> m_scene;
     std::map<Rhi::RhiFormat, std::unique_ptr<Renderer::ToneMapPass>> m_toneMaps; ///< By target format.
     AssetId m_toneMapShader{};
-    Math::Vec3 m_sunDirection{0.4F, 0.8F, -0.6F};       ///< Towards the sun (setEnvironment()).
+    Math::Vec3 m_sunDirection{0.4F, 0.8F, -0.6F};       ///< Towards the sun or, at night, the moon.
+    Math::Color m_sunColor{1.0F, 1.0F, 1.0F, 1.0F};     ///< Its colour.
     float m_sunIntensity = 3.0F;                        ///< The sun's illuminance.
+    Scene::Environment m_environment{};                 ///< The last setEnvironment(): the sky is drawn from it.
+    double m_skySeconds = 0.0;                          ///< Time for the stars' flicker.
+    double m_skyTurn = 0.0;                             ///< Degrees the stars have turned by themselves.
     float m_sunAngle = 0.0F;                            ///< Radians across the sun's disc.
     Renderer::ScreenSpaceSettings m_screenSpace{};      ///< The environment's ambient occlusion and reflections.
     Renderer::FogSettings m_fog{};                      ///< Its fog.

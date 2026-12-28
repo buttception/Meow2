@@ -530,6 +530,7 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
     (*scene)->setBouncedLight(m_bouncedLight, m_bounceIntensity);
     (*scene)->setBouncedLightSettings(m_bounceSettings);
     (*scene)->setLighting({.sunDirection = m_sunDirection,
+                           .sunColor = m_sunColor,
                            .sunIntensity = m_sunIntensity,
                            .exposure = m_exposure,
                            .sunAngle = m_sunAngle});
@@ -575,9 +576,12 @@ Result<void> GameRenderer::resetScene()
 
 void GameRenderer::setEnvironment(const Scene::Environment& environment)
 {
-    m_sunDirection = Scene::sunDirection(environment);
-    m_sunIntensity = environment.sunIntensity;
-    m_sunAngle = Math::toRadians(environment.sunSize);
+    m_environment = environment;
+    const Scene::KeyLight key = Scene::keyLight(environment); // the sun, or the moon at night
+    m_sunDirection = key.direction;
+    m_sunColor = key.color;
+    m_sunIntensity = key.intensity;
+    m_sunAngle = Math::toRadians(key.sizeDegrees);
     m_exposure = environment.exposure;
     m_rayShadows = environment.rayTracedShadows;
     m_scene->setRayShadows(m_rayShadows);
@@ -607,7 +611,7 @@ void GameRenderer::setEnvironment(const Scene::Environment& environment)
     m_bloom = Renderer::bloomSettings(environment);
     m_effects = Renderer::cameraEffectsSettings(environment);
     m_scene->setLighting({.sunDirection = m_sunDirection,
-                          .sunColor = environment.sunColor,
+                          .sunColor = m_sunColor,
                           .sunIntensity = m_sunIntensity,
                           .exposure = m_exposure,
                           .sunAngle = m_sunAngle});
@@ -890,6 +894,13 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
     // Clamped as the game clock is: after a stall the exposure goes on from where it was.
     const auto now = std::chrono::steady_clock::now();
     const float seconds = std::min(std::chrono::duration<float>(now - std::exchange(m_lastFrame, now)).count(), 0.25F);
+    // Wrapped, so floats keep their precision in a long session; the flicker's jump once an hour isn't seen.
+    m_skySeconds = std::fmod(m_skySeconds + static_cast<double>(seconds), 3600.0);
+    if (std::isfinite(m_environment.starTurnSpeed))
+    {
+        m_skyTurn = std::fmod(
+            m_skyTurn + static_cast<double>(seconds) * static_cast<double>(m_environment.starTurnSpeed), 360.0);
+    }
     readPick(slot);              // beginFrame() waited for this slot's last frame, so its copy has landed
     readScreenshot(slot);        // and its screenshot
     m_capture->beginFrame(slot); // and so has a capture picture drawn in it
@@ -961,11 +972,9 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             // The sky's lookup tables depend only on the camera's altitude, so one update serves every view; each
             // view's own matrix turns them into its sky.
             m_sky->setView(slot,
-                           {.sunDirection = m_sunDirection,
-                            .sunIlluminance = {m_sunIntensity, m_sunIntensity, m_sunIntensity, 1.0F},
-                            // Never smaller than the real sun: size 0 asks for sharp shadows, not for no sun.
-                            .sunAngularRadius = std::max(m_sunAngle * 0.5F, Renderer::c_sunAngularRadius),
-                            .cameraAltitudeKm = 0.05F + std::max(camera.transform.position.y, 0.0F) * 0.001F},
+                           Renderer::skySettings(m_environment,
+                                                 0.05F + std::max(camera.transform.position.y, 0.0F) * 0.001F,
+                                                 static_cast<float>(m_skyTurn), static_cast<float>(m_skySeconds)),
                            drawnViewProjection);
             m_sky->addPasses(graph, slot);
             skyAdded = true;

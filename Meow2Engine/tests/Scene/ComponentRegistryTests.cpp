@@ -147,6 +147,86 @@ TEST_F(ComponentRegistryTest, MigratesUpAndDown)
     EXPECT_EQ(migrate(speed, table, 1, 3).error().code, ErrorCode::Unsupported) << "no step from 2 to 3";
 }
 
+// #351: scenes from before the night sky keep theirs, and an older build drops what it doesn't know.
+TEST_F(ComponentRegistryTest, OldScenesKeepTheirSky)
+{
+    const Environment plain{};
+    EXPECT_EQ(plain.sky, SkyKind::Planet);
+    EXPECT_FLOAT_EQ(plain.stars + plain.milkyWay + plain.nebula + plain.moon, 0.0F);
+    ComponentRegistry registry;
+    registerSceneComponents(registry);
+    const ComponentDesc* desc = registry.find("Environment");
+    ASSERT_NE(desc, nullptr);
+    FieldTable table{{"sunElevation", 40.0}};
+    ASSERT_TRUE(migrate(*desc, table, 11, 12));
+    EXPECT_EQ(table.size(), 1U) << "what's missing keeps the defaults: no stars";
+    table.emplace("sky", std::string{"space"});
+    table.emplace("moonColor", std::vector<double>{1.0, 1.0, 1.0, 1.0});
+    ASSERT_TRUE(migrate(*desc, table, 12, 11));
+    EXPECT_EQ(table.size(), 1U);
+}
+
+// #351: a made-up sky is the same for the same number, and leaves the sun and the moon alone.
+TEST_F(ComponentRegistryTest, RandomSkiesComeFromTheirSeed)
+{
+    const Environment start{.sunElevation = 12.0F, .moon = 0.3F};
+    const Environment one = randomSky(7, start);
+    const Environment again = randomSky(7, start);
+    const Environment other = randomSky(8, start);
+    EXPECT_TRUE(Math::nearlyEqual(one.nebulaColor, again.nebulaColor));
+    EXPECT_TRUE(Math::nearlyEqual(one.starColor3, again.starColor3));
+    EXPECT_FALSE(Math::nearlyEqual(one.nebulaColor, other.nebulaColor));
+    EXPECT_EQ(one.skySeed, 7U);
+    EXPECT_GT(one.nebula, 0.0F);
+    EXPECT_GT(one.stars, 0.0F);
+    EXPECT_FLOAT_EQ(one.sunElevation, 12.0F);
+    EXPECT_FLOAT_EQ(one.moon, 0.3F);
+    // Every hue turns up: over a few skies each of red, green and blue is the strongest once.
+    int strongest[3] = {};
+    for (std::uint32_t seed = 1; seed <= 30; ++seed)
+    {
+        const Math::Color color = randomSky(seed, start).nebulaColor;
+        ++strongest[color.r >= color.g && color.r >= color.b ? 0 : (color.g >= color.b ? 1 : 2)];
+    }
+    EXPECT_GT(strongest[0], 2);
+    EXPECT_GT(strongest[1], 2);
+    EXPECT_GT(strongest[2], 2);
+    const Environment moved = randomSky(0x1000009, start, true);
+    EXPECT_EQ(moved.skySeed, 9U) << "24 bits";
+    EXPECT_TRUE(Math::nearlyEqual(moved.nebulaColor, start.nebulaColor));
+    EXPECT_FLOAT_EQ(moved.stars, start.stars);
+}
+
+// The moon lights the scene once the sun has set, never both at once, and without a jump.
+TEST_F(ComponentRegistryTest, TheMoonTakesOverFromTheSun)
+{
+    Environment environment{.sunElevation = 30.0F, .sunIntensity = 3.0F, .moon = 0.2F, .moonPhase = 0.5F};
+    EXPECT_FALSE(keyLight(environment).moon);
+    EXPECT_FLOAT_EQ(keyLight(environment).intensity, 3.0F);
+    EXPECT_FLOAT_EQ(nightAmount(environment), 0.0F);
+    environment.sunElevation = -20.0F;
+    EXPECT_TRUE(keyLight(environment).moon);
+    EXPECT_NEAR(keyLight(environment).intensity, 0.2F, 1e-5F);
+    EXPECT_NEAR(keyLight(environment).direction.y, moonDirection(environment).y, 1e-6F);
+    EXPECT_FLOAT_EQ(nightAmount(environment), 1.0F);
+    environment.moonPhase = 0.25F;
+    EXPECT_NEAR(keyLight(environment).intensity, 0.1F, 1e-5F) << "a half moon";
+    // Both are dark where one hands over to the other.
+    environment.sunElevation = -1.99F;
+    EXPECT_FALSE(keyLight(environment).moon);
+    EXPECT_NEAR(keyLight(environment).intensity, 0.0F, 1e-3F);
+    environment.sunElevation = -2.01F;
+    EXPECT_TRUE(keyLight(environment).moon);
+    EXPECT_NEAR(keyLight(environment).intensity, 0.0F, 1e-3F);
+    // Without a moon, or in space, the sun stays as it is wherever it stands.
+    environment.moon = 0.0F;
+    EXPECT_FLOAT_EQ(keyLight(environment).intensity, 3.0F);
+    environment.moon = 0.2F;
+    environment.sky = SkyKind::Space;
+    EXPECT_FALSE(keyLight(environment).moon);
+    EXPECT_FLOAT_EQ(keyLight(environment).intensity, 3.0F);
+}
+
 TEST_F(ComponentRegistryTest, SunDirectionFollowsTheAngles)
 {
     Environment environment;

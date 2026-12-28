@@ -5,11 +5,14 @@
 
 #include "Meow2/Core/Assert.h"
 #include "Meow2/Graphics/Shader/BindlessLayout.h"
+#include "Meow2/Math/Scalar.h"
 
 #include <DirectXMath.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <numbers>
 #include <utility>
 
 namespace Meow2::Renderer
@@ -28,13 +31,90 @@ constexpr std::uint32_t c_prefilteredLevels = 6;     // 128 down to 4
 constexpr std::uint32_t c_irradianceSourceLevel = 3; // the environment's 16 × 16 level, one texel per thread
 constexpr std::uint32_t c_group = 8;                 // [numthreads(8, 8, 1)] of the 2D passes
 constexpr std::uint32_t c_harmonicCount = 9;
+constexpr std::uint32_t c_nightMapSize = 1024; // c_nightMapSize in shaders/NightSky.hlsli
+constexpr std::uint32_t c_nightMapLevels = 11; // 1024 down to 1: the environment's levels read 3 and up
 
 /// @brief Thread groups to cover a size.
 constexpr std::uint32_t groups(std::uint32_t size)
 {
     return (size + c_group - 1) / c_group;
 }
+
+/// @brief A setting from a file or a script, kept in range; what isn't a number becomes the least.
+float inRange(float value, float least, float most)
+{
+    return std::isfinite(value) ? std::clamp(value, least, most) : least;
+}
+
+/// @brief A colour times a factor, never negative.
+Math::Color scaled(const Math::Color& color, float factor)
+{
+    constexpr float c_most = 1000.0F;
+    return {inRange(color.r * factor, 0.0F, c_most), inRange(color.g * factor, 0.0F, c_most),
+            inRange(color.b * factor, 0.0F, c_most), 1.0F};
+}
+
+/// @brief Whether the night map has anything to show.
+bool needsNightMap(const NightSkySettings& night)
+{
+    return night.amount > 0.0F && (night.milkyWay > 0.0F || night.nebula > 0.0F);
+}
+
+/// @brief Whether two skies need the same night map: only what's painted into it counts, not its turn or brightness at
+///        dusk.
+bool samePainting(const NightSkySettings& a, const NightSkySettings& b)
+{
+    const auto same = [](const Math::Color& x, const Math::Color& y)
+    {
+        return x.r == y.r && x.g == y.g && x.b == y.b;
+    };
+    return a.milkyWay == b.milkyWay && a.nebula == b.nebula && same(a.nebulaColor, b.nebulaColor) &&
+           same(a.nebulaColor2, b.nebulaColor2) && same(a.nebulaColor3, b.nebulaColor3) && a.seed == b.seed;
+}
 } // namespace
+
+SkySettings skySettings(const Scene::Environment& environment, float altitudeKm, float turnDegrees, float seconds)
+{
+    const bool space = environment.sky == Scene::SkyKind::Space;
+    const float moon = inRange(environment.moon, 0.0F, 100.0F);
+    const float amount = Scene::nightAmount(environment);
+    // By day its face is what it really is, grey ground in the sun: that alone makes it as pale as a real one, since
+    // the sky's brightness comes from the same sun. 0.2: the moon's albedo is 0.12, but the face is drawn with dark
+    // seas on top.
+    const float day = moon > 0.0F ? inRange(environment.moonByDay, 0.0F, 100.0F) * environment.sunIntensity * 0.2F *
+                                        std::numbers::inv_pi_v<float> * (1.0F - amount)
+                                  : 0.0F;
+    // Its face is far dimmer than its light says: shown true to scale, it would be a white spot without its seas.
+    constexpr float c_discPerLight = 5.0F;
+    const Scene::KeyLight key = Scene::keyLight(environment);
+    const float turn = environment.starTurn + turnDegrees;
+    return {.sunDirection = Scene::sunDirection(environment),
+            .sunIlluminance = {environment.sunIntensity, environment.sunIntensity, environment.sunIntensity, 1.0F},
+            // Never smaller than the real sun: size 0 asks for sharp shadows, not for no sun.
+            .sunAngularRadius = std::max(Math::toRadians(environment.sunSize) * 0.5F, c_sunAngularRadius),
+            .cameraAltitudeKm = altitudeKm,
+            .space = space,
+            .night = {.amount = amount,
+                      .stars = inRange(environment.stars, 0.0F, 100.0F),
+                      .starDensity = inRange(environment.starDensity, 0.0F, 3.0F),
+                      .starTwinkle = space ? 0.0F : inRange(environment.starTwinkle, 0.0F, 1.0F),
+                      .turnDegrees = std::isfinite(turn) ? turn : 0.0F,
+                      .seconds = seconds,
+                      .milkyWay = inRange(environment.milkyWay, 0.0F, 100.0F),
+                      .nebula = inRange(environment.nebula, 0.0F, 100.0F),
+                      .nebulaColor = scaled(environment.nebulaColor, 1.0F),
+                      .nebulaColor2 = scaled(environment.nebulaColor2, 1.0F),
+                      .nebulaColor3 = scaled(environment.nebulaColor3, 1.0F),
+                      .starColor = scaled(environment.starColor, 1.0F),
+                      .starColor2 = scaled(environment.starColor2, 1.0F),
+                      .starColor3 = scaled(environment.starColor3, 1.0F),
+                      .seed = environment.skySeed & 0xFFFFFFU,
+                      .moonDirection = Scene::moonDirection(environment),
+                      .moonAngularRadius = Math::toRadians(inRange(environment.moonSize, 0.1F, 60.0F)) * 0.5F,
+                      .moonPhase = inRange(environment.moonPhase, 0.0F, 1.0F),
+                      .moonDisc = scaled(environment.moonColor, moon * c_discPerLight * amount + day),
+                      .moonLight = key.moon ? scaled(key.color, key.intensity) : Math::Color{0.0F, 0.0F, 0.0F, 1.0F}}};
+}
 
 SkyAtmosphere::SkyAtmosphere(RenderDevice& device, PipelineLibrary& pipelines, const SkyAtmosphereDesc& desc)
     : m_device(device)
@@ -66,6 +146,7 @@ Result<std::unique_ptr<SkyAtmosphere>> SkyAtmosphere::create(RenderDevice& devic
     for (Result<void> made : {compute(sky->m_transmittancePipeline, "csTransmittance", "Sky transmittance"),
                               compute(sky->m_multiScatteringPipeline, "csMultiScattering", "Sky multiple scattering"),
                               compute(sky->m_skyViewPipeline, "csSkyView", "Sky view"),
+                              compute(sky->m_nightPipeline, "csNightMap", "Night map"),
                               compute(sky->m_environmentPipeline, "csEnvironment", "Sky environment"),
                               compute(sky->m_prefilterPipeline, "csPrefilter", "Sky prefilter"),
                               compute(sky->m_irradiancePipeline, "csIrradiance", "Sky irradiance")})
@@ -192,7 +273,7 @@ void SkyAtmosphere::release(Rhi::IRhiDevice& device)
 {
     // Unset handles are ignored, so this also cleans up after a creation that stopped halfway.
     for (Rhi::TextureHandle* texture :
-         {&m_transmittance, &m_multiScattering, &m_skyView, &m_environment, &m_prefiltered})
+         {&m_transmittance, &m_multiScattering, &m_skyView, &m_nightMap, &m_environment, &m_prefiltered})
     {
         device.destroy(*texture);
         *texture = {};
@@ -206,9 +287,32 @@ void SkyAtmosphere::release(Rhi::IRhiDevice& device)
     }
     device.destroy(m_sampler);
     m_sampler = {};
+    m_nightPainted = false;
+    m_nightPainting = false;
     m_lutsBuilt = false;
     m_everDrawn = false;
     m_recorded = false;
+}
+
+void SkyAtmosphere::ensureNightMap(Rhi::IRhiDevice& device)
+{
+    if (m_nightMap.isSet() || !needsNightMap(m_settings.night))
+    {
+        return;
+    }
+    // A failure leaves the sky without the band and the nebulas, and the next frame tries again.
+    if (const Result<Rhi::TextureHandle> made = device.createTexture({.width = c_nightMapSize,
+                                                                      .height = c_nightMapSize,
+                                                                      .format = Rhi::RhiFormat::Rgba16Float,
+                                                                      .mipLevels = c_nightMapLevels,
+                                                                      .renderTarget = false,
+                                                                      .storage = true,
+                                                                      .tag = Memory::MemTag::Renderer,
+                                                                      .name = "Night map"}))
+    {
+        m_nightMap = *made;
+        m_nightPainted = false;
+    }
 }
 
 void SkyAtmosphere::setView(std::uint32_t frameSlot, const SkySettings& settings, const Math::Mat4& viewProjection)
@@ -216,6 +320,7 @@ void SkyAtmosphere::setView(std::uint32_t frameSlot, const SkySettings& settings
     using namespace DirectX;
     m_settings = settings;
     Rhi::IRhiDevice& device = m_device.device();
+    ensureNightMap(device);
     Shader::SkyConstants constants{};
     XMMATRIX inverse = XMMatrixInverse(nullptr, XMLoadFloat4x4(&viewProjection));
     XMStoreFloat4x4(&constants.inverseViewProjection, inverse);
@@ -235,6 +340,38 @@ void SkyAtmosphere::setView(std::uint32_t frameSlot, const SkySettings& settings
     constants.irradianceStorage = device.bindlessStorageIndex(m_irradiance);
     constants.linearSampler = device.bindlessIndex(m_sampler);
     constants.environmentLevels = c_environmentLevels;
+    const NightSkySettings& night = settings.night;
+    const auto lit = [](const Math::Color& color)
+    {
+        return color.r > 0.0F || color.g > 0.0F || color.b > 0.0F;
+    };
+    const bool nightMap = needsNightMap(night) && m_nightMap.isSet();
+    const bool stars = night.stars * night.amount > 0.0F;
+    constants.nightMap = nightMap ? device.bindlessIndex(m_nightMap) : 0;
+    constants.skyFlags = (settings.space ? MEOW2_SKY_SPACE : 0U) |
+                         (nightMap || stars || lit(night.moonDisc) || lit(night.moonLight) ? MEOW2_SKY_NIGHT : 0U);
+    constants.stars = {night.stars * night.amount, night.starDensity, night.starTwinkle, night.seconds};
+    constants.night = {night.amount, night.milkyWay, night.nebula, static_cast<float>(night.seed)};
+    constants.nebulaColor = {night.nebulaColor.r, night.nebulaColor.g, night.nebulaColor.b, 0.0F};
+    constants.nebulaColor2 = {night.nebulaColor2.r, night.nebulaColor2.g, night.nebulaColor2.b, 0.0F};
+    constants.nebulaColor3 = {night.nebulaColor3.r, night.nebulaColor3.g, night.nebulaColor3.b, 0.0F};
+    constants.starColor = {night.starColor.r, night.starColor.g, night.starColor.b, 0.0F};
+    constants.starColor2 = {night.starColor2.r, night.starColor2.g, night.starColor2.b, 0.0F};
+    constants.starColor3 = {night.starColor3.r, night.starColor3.g, night.starColor3.b, 0.0F};
+    // World → the stars' space: turned about a pole that stands 45° high in the north (+Z), as at middle latitudes, so
+    // stars rise and set. The transpose of a rotation turns the other way.
+    const XMVECTOR pole = XMVector3Normalize(XMVectorSet(0.0F, 1.0F, 1.0F, 0.0F));
+    XMFLOAT4X4 turn;
+    XMStoreFloat4x4(&turn, XMMatrixRotationAxis(pole, Math::toRadians(std::fmod(night.turnDegrees, 360.0F))));
+    constants.starsX = {turn._11, turn._12, turn._13, 0.0F};
+    constants.starsY = {turn._21, turn._22, turn._23, 0.0F};
+    constants.starsZ = {turn._31, turn._32, turn._33, 0.0F};
+    Math::Vec3 moon;
+    XMStoreFloat3(&moon, XMVector3Normalize(Math::load(night.moonDirection)));
+    constants.moonDirection = {moon.x, moon.y, moon.z, night.moonAngularRadius};
+    constants.moonDisc = {night.moonDisc.r, night.moonDisc.g, night.moonDisc.b,
+                          night.moonPhase * 2.0F * std::numbers::pi_v<float>};
+    constants.moonLight = {night.moonLight.r, night.moonLight.g, night.moonLight.b, 0.0F};
     std::memcpy(device.mappedMemory(m_constants[frameSlot]).data(), &constants, sizeof(constants));
 }
 
@@ -248,6 +385,9 @@ void SkyAtmosphere::addPasses(RenderGraph& graph, std::uint32_t frameSlot)
         std::uint32_t constants = 0;
         bool buildLuts = false;
         ResourceState perFrameState = ResourceState::Undefined;
+        bool paintNight = false;
+        ResourceState nightState = ResourceState::Undefined;
+        std::array<std::uint32_t, c_nightMapLevels> nightLevels{};
         std::array<std::uint32_t, c_environmentLevels> environmentLevels{};
         std::array<std::uint32_t, c_prefilteredLevels> prefilteredLevels{};
     };
@@ -256,6 +396,18 @@ void SkyAtmosphere::addPasses(RenderGraph& graph, std::uint32_t frameSlot)
     work.buildLuts = !m_lutsBuilt;
     // After the first frame the per-frame textures are left readable; before it they hold nothing.
     work.perFrameState = m_everDrawn ? ResourceState::ShaderRead : ResourceState::Undefined;
+    work.paintNight = m_nightMap.isSet() && needsNightMap(m_settings.night) &&
+                      !(m_nightPainted && samePainting(m_painted, m_settings.night));
+    if (work.paintNight)
+    {
+        work.nightState = m_nightPainted ? ResourceState::ShaderRead : ResourceState::Undefined;
+        for (std::uint32_t level = 0; level < c_nightMapLevels; ++level)
+        {
+            work.nightLevels[level] = device.bindlessStorageIndex(m_nightMap, level);
+        }
+        m_painted = m_settings.night;
+        m_nightPainting = true;
+    }
     for (std::uint32_t level = 0; level < c_environmentLevels; ++level)
     {
         work.environmentLevels[level] = device.bindlessStorageIndex(m_environment, level);
@@ -299,6 +451,18 @@ void SkyAtmosphere::addPasses(RenderGraph& graph, std::uint32_t frameSlot)
                        push(0, 0, 0);
                        list.dispatch(groups(c_skyViewWidth), groups(c_skyViewHeight));
                        list.barrier(m_skyView, ResourceState::ShaderWrite, ResourceState::ShaderRead);
+                       if (work.paintNight)
+                       {
+                           list.barrier(m_nightMap, work.nightState, ResourceState::ShaderWrite);
+                           list.setPipeline(m_pipelines.get(*m_nightPipeline));
+                           for (std::uint32_t level = 0; level < c_nightMapLevels; ++level)
+                           {
+                               const std::uint32_t size = c_nightMapSize >> level;
+                               push(work.nightLevels[level], level, size);
+                               list.dispatch(groups(size), groups(size));
+                           }
+                           list.barrier(m_nightMap, ResourceState::ShaderWrite, ResourceState::ShaderRead);
+                       }
                        // The environment, every level straight from the sky-view LUT (no level reads another).
                        list.barrier(m_environment, work.perFrameState, ResourceState::ShaderWrite);
                        list.setPipeline(m_pipelines.get(*m_environmentPipeline));
@@ -335,6 +499,8 @@ void SkyAtmosphere::endFrame()
         m_lutsBuilt = true;
         m_everDrawn = true;
         m_recorded = false;
+        m_nightPainted = m_nightPainted || m_nightPainting;
+        m_nightPainting = false;
     }
 }
 
@@ -354,7 +520,7 @@ SkyShadingInputs SkyAtmosphere::shadingInputs() const
     return {.environmentMap = device.bindlessIndex(m_prefiltered),
             .environmentLevels = c_prefilteredLevels,
             .irradianceBuffer = device.bindlessIndex(m_irradiance),
-            .transmittanceLut = device.bindlessIndex(m_transmittance),
+            .transmittanceLut = m_settings.space ? 0 : device.bindlessIndex(m_transmittance),
             .environmentSampler = device.bindlessIndex(m_sampler)};
 }
 } // namespace Meow2::Renderer

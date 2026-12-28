@@ -436,7 +436,7 @@ void addLocalLights(FrameConstants frame, Surface surface, float3 diffuseColor, 
 float3 sunlight(FrameConstants frame)
 {
     float3 sun = frame.sunColor.rgb * frame.sunDirection.w;
-    if (frame.environmentMap != 0)
+    if (frame.transmittanceLut != 0) // none in space: no air to cross
     {
         sun *= sampleTransmittance(frame.transmittanceLut, frame.environmentSampler,
                                    viewHeightFromAltitude(frame.groundColor.w), frame.sunDirection.y);

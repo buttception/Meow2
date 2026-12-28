@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <QAction>
+#include <QColorDialog>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QFile>
@@ -25,9 +26,12 @@
 #include <QMouseEvent>
 #include <QPersistentModelIndex>
 #include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSpinBox>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QThread>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
 
@@ -565,6 +569,40 @@ TEST_F(MainWindowTest, SceneSettingsDockAndAssetIcons)
     EXPECT_FLOAT_EQ(Meow2::Scene::environment(m_world.scene()).sunElevation, 50.0F);
     EXPECT_TRUE(m_history.canUndo()) << "an undoable step";
     ASSERT_NE(dock->findChild<QDoubleSpinBox*>(u"Environment.sunColor.2"_s), nullptr) << "colours as four boxes";
+
+    // A ready-made sky, and back.
+    auto* night = dock->findChild<QPushButton*>(u"Sky.night"_s);
+    ASSERT_NE(night, nullptr);
+    night->click();
+    EXPECT_LT(Meow2::Scene::environment(m_world.scene()).sunElevation, 0.0F);
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    EXPECT_FLOAT_EQ(Meow2::Scene::environment(m_world.scene()).sunElevation, 50.0F);
+
+    // Colours are picked from a dialog, which works in the screen's encoding.
+    window.tick();
+    auto* pick = dock->findChild<QPushButton*>(u"Environment.nebulaColor.pick"_s);
+    ASSERT_NE(pick, nullptr);
+    QTimer::singleShot(0, &window,
+                       []
+                       {
+                           auto* dialog = qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+                           ASSERT_NE(dialog, nullptr);
+                           dialog->setCurrentColor(QColor(255, 128, 0));
+                           dialog->accept();
+                       });
+    pick->click();
+    EXPECT_NEAR(Meow2::Scene::environment(m_world.scene()).nebulaColor.r, 1.0F, 1e-3F);
+    EXPECT_NEAR(Meow2::Scene::environment(m_world.scene()).nebulaColor.g, 0.2159F, 1e-3F);
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
+    window.tick();
+    auto* random = dock->findChild<QPushButton*>(u"Sky.random"_s);
+    ASSERT_NE(random, nullptr);
+    random->click();
+    window.tick();
+    auto* seed = dock->findChild<QSpinBox*>(u"Environment.skySeed"_s);
+    ASSERT_NE(seed, nullptr);
+    EXPECT_EQ(static_cast<std::uint32_t>(seed->value()), Meow2::Scene::environment(m_world.scene()).skySeed);
+    ASSERT_TRUE(m_commands.execute(u"edit.undo"));
 
     // Dragging a setting's name changes it, in one step.
     window.tick();

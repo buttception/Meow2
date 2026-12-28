@@ -38,6 +38,14 @@ struct EnumNames<BounceTracing>
     static constexpr std::array<std::string_view, 2> c_names{"auto", "software"};
 };
 
+/// @brief SkyKind's names in files and the Scene settings dock.
+template <>
+struct EnumNames<SkyKind>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 2> c_names{"planet", "space"};
+};
+
 namespace Detail
 {
 double floatToDouble(float value)
@@ -390,7 +398,7 @@ void registerSceneComponents(ComponentRegistry& registry)
     // A scene setting (in the registry's context, Environment.h), described here like a component so files, the
     // Scene settings dock and agents read and write its fields the same way.
     ComponentDesc environmentDesc = component<Environment>(
-        "Environment", 11,
+        "Environment", 12,
         {field<Environment>("sunElevation", [](Environment& c) -> auto& { return c.sunElevation; }),
          field<Environment>("sunAzimuth", [](Environment& c) -> auto& { return c.sunAzimuth; }),
          field<Environment>("sunColor", [](Environment& c) -> auto& { return c.sunColor; }),
@@ -444,7 +452,29 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Environment>("focusRange", [](Environment& c) -> auto& { return c.focusRange; }),
          field<Environment>("focusBlur", [](Environment& c) -> auto& { return c.focusBlur; }),
          field<Environment>("motionBlur", [](Environment& c) -> auto& { return c.motionBlur; }),
-         field<Environment>("motionBlurAmount", [](Environment& c) -> auto& { return c.motionBlurAmount; })});
+         field<Environment>("motionBlurAmount", [](Environment& c) -> auto& { return c.motionBlurAmount; }),
+         field<Environment>("sky", [](Environment& c) -> auto& { return c.sky; }),
+         field<Environment>("stars", [](Environment& c) -> auto& { return c.stars; }),
+         field<Environment>("starDensity", [](Environment& c) -> auto& { return c.starDensity; }),
+         field<Environment>("starTwinkle", [](Environment& c) -> auto& { return c.starTwinkle; }),
+         field<Environment>("starTurn", [](Environment& c) -> auto& { return c.starTurn; }),
+         field<Environment>("starTurnSpeed", [](Environment& c) -> auto& { return c.starTurnSpeed; }),
+         field<Environment>("milkyWay", [](Environment& c) -> auto& { return c.milkyWay; }),
+         field<Environment>("nebula", [](Environment& c) -> auto& { return c.nebula; }),
+         field<Environment>("nebulaColor", [](Environment& c) -> auto& { return c.nebulaColor; }),
+         field<Environment>("nebulaColor2", [](Environment& c) -> auto& { return c.nebulaColor2; }),
+         field<Environment>("nebulaColor3", [](Environment& c) -> auto& { return c.nebulaColor3; }),
+         field<Environment>("starColor", [](Environment& c) -> auto& { return c.starColor; }),
+         field<Environment>("starColor2", [](Environment& c) -> auto& { return c.starColor2; }),
+         field<Environment>("starColor3", [](Environment& c) -> auto& { return c.starColor3; }),
+         field<Environment>("skySeed", [](Environment& c) -> auto& { return c.skySeed; }),
+         field<Environment>("moon", [](Environment& c) -> auto& { return c.moon; }),
+         field<Environment>("moonElevation", [](Environment& c) -> auto& { return c.moonElevation; }),
+         field<Environment>("moonAzimuth", [](Environment& c) -> auto& { return c.moonAzimuth; }),
+         field<Environment>("moonPhase", [](Environment& c) -> auto& { return c.moonPhase; }),
+         field<Environment>("moonSize", [](Environment& c) -> auto& { return c.moonSize; }),
+         field<Environment>("moonColor", [](Environment& c) -> auto& { return c.moonColor; }),
+         field<Environment>("moonByDay", [](Environment& c) -> auto& { return c.moonByDay; })});
     // Version 2 added 2D scenes (`mode`, `background`): an older file is a 3D scene; an older build drops them, and
     // sees a 2D scene as a 3D one.
     environmentDesc.migrations.push_back({.from = 1,
@@ -596,6 +626,23 @@ void registerSceneComponents(ComponentRegistry& registry)
              for (const char* name : {"contrast", "saturation", "temperature", "tint", "shadowTint", "midtoneTint",
                                       "highlightTint", "vignette", "filmGrain", "colorFringing", "depthOfField",
                                       "focusDistance", "focusRange", "focusBlur", "motionBlur", "motionBlurAmount"})
+             {
+                 table.erase(name);
+             }
+         }});
+    // Version 12 added the night sky and space, off by default, so older scenes keep their sky; an older build drops
+    // them.
+    environmentDesc.migrations.push_back(
+        {.from = 11,
+         .up = [](FieldTable&) {},
+         .down =
+             [](FieldTable& table)
+         {
+             for (const char* name :
+                  {"sky",        "stars",      "starDensity", "starTwinkle",  "starTurn",      "starTurnSpeed",
+                   "milkyWay",   "nebula",     "nebulaColor", "nebulaColor2", "nebulaColor3",  "starColor",
+                   "starColor2", "starColor3", "skySeed",     "moon",         "moonElevation", "moonAzimuth",
+                   "moonPhase",  "moonSize",   "moonColor",   "moonByDay"})
              {
                  table.erase(name);
              }
