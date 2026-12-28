@@ -440,10 +440,11 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
   - ✅ **PR 2 Input for scripts** — #345 / PR #346: mouse movement and lock, gamepads and rumble, and named actions ("Fire" = left button or right trigger) edited in the editor and rebound by players
   - ✅ **PR 3 Scenes and saves** — #347 / PR #348: changing scenes from scripts, with values kept between them and a loading screen; named saves in the player's folder, versioned and written whole
   - Rotation helpers, torque and spin for scripts; shape sweeps, layer filters and world-to-screen positions
-- **Combat effects and the look of space**, planned as three PRs:
+- **Combat effects and the look of space**, planned as four PRs:
   - ✅ **PR 4 Particles, trails and beams** — #349 / PR #350: simulated and drawn on the GPU, ready-made effects with a live preview in the editor, started from scripts
   - ✅ **PR 5 Night sky and space** (owner request) — #351 / PR #352: stars, the Milky Way, painted nebulas and a moon that lights the scene and shows by day; skies made up from a seed; space has stars all the way round, planets keep their ground; ready-made skies; scene settings from scripts
-  - **PR 6 Game feel**: camera shake, slow motion; glowing edges and a grid material
+  - ✅ **PR 6 Suns** (owner request) — #353 / PR #354: stars of any colour and size as entities, several in one scene, close together or kilometres apart; the brightest at the camera casts the shadows. No black holes (owner decision)
+  - **PR 7 Game feel**: camera shake, slow motion; glowing edges and a grid material
 - **Nebulas and lightning** (owner request 2026-12-27, after combat effects): clouds with depth that ships fly through, ray marched at a lower resolution and averaged over frames within a measured time budget, lit from inside by lights, engines and explosions (needs 3D textures in the RHI); lightning bolts on the beam effects, with a flash that lights the cloud around them. Being struck (damage, a flickering HUD, camera shake, rumble) and hiding from missiles inside are the game's scripts; until then, coloured fog stands in
 - **UI in the world**: canvases placed in 3D, curved panels and arcs, brackets that follow entities
 - **Large battles**: steering and avoidance in open 3D space (navigation meshes cover only surfaces), swarms simulated on the GPU, and swapping them for full entities near the player
@@ -552,3 +553,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-27 — M17 PR 3: changing scenes and saved games (#347 / PR #348).
 - 2026-12-28 — M17 PR 4: particles, trails and beams (#349 / PR #350); combat effects split in two.
 - 2026-12-28 — M17 PR 5: a procedural night sky and space (owner request, #351 / PR #352); game feel becomes PR 6.
+- 2026-12-28 — M17 PR 6: suns of any colour and size, and several at once (owner request, #353 / PR #354); black holes dropped (owner decision); game feel becomes PR 7.

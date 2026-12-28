@@ -10,6 +10,7 @@
 #include "Editing/NavigationCommands.h"
 #include "Editing/PlayMode.h"
 #include "Editing/SceneEditor.h"
+#include "Editing/StarPresets.h"
 #include "EditorTheme.h"
 #include "Panels/AnimationDock.h"
 #include "Panels/AssetsDock.h"
@@ -1057,6 +1058,13 @@ void EditorMainWindow::createMenusAndToolbar(NavigationCommands* navigation)
     createLight->addAction(addCommandAction(u"Point light"_s, u"light.create"_s, {{u"kind"_s, u"point"_s}}));
     createLight->addAction(addCommandAction(u"Spot light"_s, u"light.create"_s, {{u"kind"_s, u"spot"_s}}));
     createLight->addAction(addCommandAction(u"Global light (2D)"_s, u"light.create"_s, {{u"kind"_s, u"global"_s}}));
+    QMenu* createStar = edit->addMenu(u"Create star"_s);
+    for (const StarKind& kind : starKinds())
+    {
+        createStar->addAction(addCommandAction(
+            QString::fromUtf8(kind.label.data(), static_cast<qsizetype>(kind.label.size())), u"star.create"_s,
+            {{u"kind"_s, QString::fromUtf8(kind.name.data(), static_cast<qsizetype>(kind.name.size()))}}));
+    }
     QMenu* createEffect = edit->addMenu(u"Create effect"_s);
     for (const EffectKind& kind : effectKinds())
     {

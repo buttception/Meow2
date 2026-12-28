@@ -13,6 +13,7 @@
 #include <Meow2/Graphics/Renderer/ShadowAtlas.h>
 #include <Meow2/Graphics/Renderer/ShadowCascades.h>
 #include <Meow2/Graphics/Renderer/SkyAtmosphere.h>
+#include <Meow2/Graphics/Renderer/Suns.h>
 #include <Meow2/Graphics/Rhi/IRhiDevice.h>
 #include <Meow2/Graphics/Shader/BindlessLayout.h>
 #include <Meow2/Math/Bounds.h>
@@ -687,7 +688,8 @@ public:
     /// @brief Lights the scene with a sky and draws it behind the scene, or goes back to the flat sky and ground
     ///        colours of SceneLighting.
     /// @param sky The sky, or null for none. Must outlive the scene, or be unset first; its addPasses() goes before
-    ///            this scene's each frame.
+    ///            this scene's each frame. Its stars (SkyAtmosphere::setStars()) light the scene too: for each view
+    ///            the brightest sun there takes the place of SceneLighting's.
     void setSky(const SkyAtmosphere* sky)
     {
         m_sky = sky;
@@ -1132,6 +1134,7 @@ private:
         std::uint32_t updates = 0;                                           ///< Frames traced.
         std::uint64_t changesSeen = 0; ///< The last of the scene's ProbeChangeRecords taken into `pending`.
         std::array<std::vector<Shader::ProbeChange>, MEOW2_PROBE_CASCADES> pending{}; ///< Changes each grid hasn't had.
+        std::vector<SunLight> suns{};                        ///< ViewSuns::seen when their light was last gathered.
         std::array<bool, MEOW2_PROBE_CASCADES> restartAll{}; ///< Grids all of whose probes start over at their update.
         bool cleared = false;                                ///< `states` holds something sensible.
         bool wanted = false;                                 ///< The last setView() wrote `constants`.
@@ -1284,6 +1287,8 @@ private:
         float levelError = 0.0F;               ///< setLevelError().
         std::uint32_t staticShadowDirty = ~0U; ///< A bit per cascade whose cached map must be drawn again.
         std::uint32_t staticShadowRedraws = 0; ///< staticShadowRedraws().
+        ViewSuns suns;                         ///< The suns that light it, as of the last setView().
+        std::vector<LightDesc> lights;         ///< With suns among the lamps: those, then setLights()' lights.
         LightGrid lightGrid;                   ///< Its point and spot lights, from the last setView().
         std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> lightBuffers{}; ///< LightData, then the depth bins.
         Rhi::BufferHandle lightTileBuffer;                                      ///< A bit per light, per tile.
@@ -1469,6 +1474,15 @@ private:
 
     /// @brief Notes changes of the sun, the sky, the lamps and the materials since the last call (noteProbeChange()).
     void noteLightingChanges();
+
+    /// @brief The lights a view draws with, which LightGrid::sources counts in: setLights()' and the suns that are
+    ///        lamps to it.
+    /// @param view The view.
+    /// @return The lights, until the next setView() or setLights().
+    [[nodiscard]] std::span<const LightDesc> lightsOf(const View& view) const
+    {
+        return view.suns.lamps.empty() ? m_lights : view.lights;
+    }
 
     /// @brief The box an instance takes up, in the instances' space.
     /// @param desc The instance.

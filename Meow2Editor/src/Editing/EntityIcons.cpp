@@ -6,6 +6,7 @@
 #include "Editing/CameraIcons.h"
 #include "Editing/EffectIcons.h"
 #include "Editing/LightIcons.h"
+#include "Editing/StarIcons.h"
 
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Scene/TransformHierarchy.h>
@@ -130,6 +131,7 @@ void registerDefaultIcons(EntityIcons& icons)
 {
     registerCameraIcon(icons);
     registerLightIcon(icons);
+    registerStarIcon(icons);
     registerEffectIcons(icons);
 }
 

@@ -6,6 +6,7 @@
 #include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/Light.h>
 #include <Meow2/Scene/PrefabLink.h>
+#include <Meow2/Scene/Star.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
 #include <algorithm>
@@ -395,10 +396,18 @@ void registerSceneComponents(ComponentRegistry& registry)
              table.erase("fogStrength");
          }});
     registry.add(std::move(lightDesc));
+    registry.add(component<Star>("Star", 1,
+                                 {field<Star>("color", [](Star& c) -> auto& { return c.color; }),
+                                  field<Star>("radius", [](Star& c) -> auto& { return c.radius; }),
+                                  field<Star>("intensity", [](Star& c) -> auto& { return c.intensity; }),
+                                  field<Star>("falloffDistance", [](Star& c) -> auto& { return c.falloffDistance; }),
+                                  field<Star>("glow", [](Star& c) -> auto& { return c.glow; }),
+                                  field<Star>("activity", [](Star& c) -> auto& { return c.activity; }),
+                                  field<Star>("enabled", [](Star& c) -> auto& { return c.enabled; })}));
     // A scene setting (in the registry's context, Environment.h), described here like a component so files, the
     // Scene settings dock and agents read and write its fields the same way.
     ComponentDesc environmentDesc = component<Environment>(
-        "Environment", 12,
+        "Environment", 13,
         {field<Environment>("sunElevation", [](Environment& c) -> auto& { return c.sunElevation; }),
          field<Environment>("sunAzimuth", [](Environment& c) -> auto& { return c.sunAzimuth; }),
          field<Environment>("sunColor", [](Environment& c) -> auto& { return c.sunColor; }),
@@ -412,6 +421,7 @@ void registerSceneComponents(ComponentRegistry& registry)
          field<Environment>("autoExposureToLight", [](Environment& c) -> auto& { return c.autoExposureToLight; }),
          field<Environment>("autoExposureToDark", [](Environment& c) -> auto& { return c.autoExposureToDark; }),
          field<Environment>("sunSize", [](Environment& c) -> auto& { return c.sunSize; }),
+         field<Environment>("sunGlow", [](Environment& c) -> auto& { return c.sunGlow; }),
          field<Environment>("rayTracedShadows", [](Environment& c) -> auto& { return c.rayTracedShadows; }),
          field<Environment>("ambient", [](Environment& c) -> auto& { return c.ambient; }),
          field<Environment>("bloom", [](Environment& c) -> auto& { return c.bloom; }),
@@ -647,6 +657,14 @@ void registerSceneComponents(ComponentRegistry& registry)
                  table.erase(name);
              }
          }});
+    // Version 13 added the glow of the sun in space; before it was always 1, the default.
+    environmentDesc.migrations.push_back({.from = 12,
+                                          .up = [](FieldTable&) {},
+                                          .down =
+                                              [](FieldTable& table)
+                                          {
+                                              table.erase("sunGlow");
+                                          }});
     environmentDesc.setting = true;
     environmentDesc.settingOf = [](Scene& scene) -> void*
     {

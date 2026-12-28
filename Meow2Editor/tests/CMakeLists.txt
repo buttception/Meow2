@@ -8,6 +8,7 @@ meow2_add_test_suite(
         BehaviorTreeDockTests.cpp
         CameraIconsTests.cpp
         EffectCommandsTests.cpp
+        StarCommandsTests.cpp
         CaptureToolsTests.cpp
         ClickSelectionTests.cpp
         ConsoleDockTests.cpp

@@ -146,3 +146,35 @@ TEST(LightGrid, GathersFromTheScene)
     EXPECT_NEAR(lights[0].direction.z, 0.0F, 1e-5F);
     EXPECT_NEAR(lights[0].outerAngle, std::numbers::pi_v<float> / 4.0F, 1e-5F);
 }
+
+// #353: a sun among the lamps is in every slice, and the slices stay as fine as without it.
+TEST(LightGrid, ALampEverywhereReachesEveryBin)
+{
+    std::vector<LightDesc> lights;
+    for (int i = 0; i < 5; ++i)
+    {
+        lights.push_back({.position = {0.0F, 0.0F, 5.0F + 10.0F * static_cast<float>(i)}, .range = 4.0F});
+    }
+    const Math::CameraMatrices camera = Math::cameraMatrices(Math::Transform{}, Math::CameraLens{}, 1.0F);
+    const Math::Frustum frustum = Math::frustumFromCamera(camera);
+    LightGrid without;
+    buildLightGrid(lights, camera.view, frustum, without);
+    lights.push_back({.position = {0.0F, 0.0F, -5e5F}, .range = 1e9F, .everywhere = true}); // behind the camera
+    LightGrid grid;
+    buildLightGrid(lights, camera.view, frustum, grid);
+    ASSERT_EQ(grid.lights.size(), 6U);
+    EXPECT_EQ(grid.sources[0], 5U) << "first";
+    EXPECT_EQ(grid.binScale, without.binScale);
+    for (std::size_t i = 0; i < grid.bins.size(); ++i)
+    {
+        EXPECT_EQ(grid.bins.at(i) & 0xFFFFU, 0U) << "bin " << i;
+        const std::uint32_t last = without.bins.at(i) == MEOW2_LIGHT_BIN_EMPTY ? 0U : (without.bins.at(i) >> 16U) + 1U;
+        EXPECT_EQ(grid.bins.at(i) >> 16U, last) << "bin " << i;
+    }
+    // Alone, or with everything else behind the camera.
+    const std::vector<LightDesc> alone{lights.back()};
+    buildLightGrid(alone, camera.view, frustum, grid);
+    ASSERT_EQ(grid.lights.size(), 1U);
+    EXPECT_EQ(grid.bins[0], 0U);
+    EXPECT_EQ(grid.bins.back(), 0U);
+}

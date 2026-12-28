@@ -120,6 +120,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/SkyAtmosphere.cpp
         src/Graphics/Renderer/SpritePass.cpp
         src/Graphics/Renderer/Sprites.cpp
+        src/Graphics/Renderer/Suns.cpp
         src/Graphics/Renderer/ToneMapPass.cpp
         src/Graphics/Renderer/UiPass.cpp
         src/Graphics/Renderer/Upscaling.cpp
@@ -275,6 +276,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/ShadowAtlas.h
             include/Meow2/Graphics/Renderer/ShadowCascades.h
             include/Meow2/Graphics/Renderer/SkyAtmosphere.h
+            include/Meow2/Graphics/Renderer/Suns.h
             include/Meow2/Graphics/Renderer/SpritePass.h
             include/Meow2/Graphics/Renderer/Sprites.h
             include/Meow2/Graphics/Renderer/ToneMapPass.h
@@ -347,6 +349,7 @@ target_sources(Meow2Engine
             include/Meow2/Scene/Light.h
             include/Meow2/Scene/PrefabLink.h
             include/Meow2/Scene/Scene.h
+            include/Meow2/Scene/Star.h
             include/Meow2/Scene/TransformHierarchy.h
             include/Meow2/Scripting/DotNetRuntimeFiles.h
             include/Meow2/Scripting/SaveFiles.h

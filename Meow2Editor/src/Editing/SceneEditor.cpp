@@ -5,6 +5,7 @@
 
 #include "Commands/CommandSchema.h"
 #include "Editing/EffectPresets.h"
+#include "Editing/StarPresets.h"
 
 #include <Meow2/Core/Assert.h>
 #include <Meow2/Math/Quaternion.h>
@@ -702,6 +703,76 @@ void SceneEditor::registerCommands()
                 if (part.beam)
                 {
                     registry.emplace<Effects::Beam>(entity, *part.beam);
+                }
+                root = root == entt::null ? entity : root;
+            }
+            m_deps.world.markChanged();
+            auto made = std::make_shared<std::vector<Scene::EntityRecord>>(snapshot(root));
+            const EntityId id = scene.idOf(root);
+            return CommandOutcome{.result = QJsonObject{{u"id"_s, text(id)}},
+                                  .undoStep = UndoStep{.label = u"Create "_s + QString::fromStdString(name),
+                                                       .undo = [this, made] { destroyAll(*made); },
+                                                       .redo =
+                                                           [this, made]
+                                                       {
+                                                           restore(*made);
+                                                       }}};
+        });
+
+    QJsonArray starNames;
+    for (const StarKind& kind : starKinds())
+    {
+        starNames.append(QString::fromUtf8(kind.name.data(), static_cast<qsizetype>(kind.name.size())));
+    }
+    QJsonObject starKind = propertySchema(u"string"_s, u"Which star or system."_s);
+    starKind[u"enum"_s] = starNames;
+    add({.name = u"star.create"_s,
+         .description =
+             u"Creates a star in a 3D scene: a glowing sun that lights everything, drawn with the sky. Change its "
+             u"colour, size and light with component.setField on its Star. Several can shine at once: the brightest "
+             u"at the camera casts shadows, the scene's own sun counted; set the Environment's sunIntensity to 0 to "
+             u"have only stars. binary and trinary put several under one entity: turn that to make them circle. "
+             u"distantSuns are kilometres apart and each lights what is near it (Star's falloffDistance). Without a "
+             u"parent it appears ahead of the scene's middle. Returns its ID."_s,
+         .parameters = objectSchema(
+             {{.name = u"kind"_s, .schema = starKind, .required = true},
+              {.name = u"name"_s, .schema = propertySchema(u"string"_s, u"Its name."_s), .required = false},
+              {.name = u"parent"_s,
+               .schema = idParameter(u"The parent's ID; empty or left out for the root."_s),
+               .required = false}})},
+        [this, parentParameter](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            const Result<entt::entity> parent = parentParameter(parameters);
+            if (!parent)
+            {
+                return Unexpected<Error>{parent.error()};
+            }
+            Scene::Scene& scene = m_deps.world.scene();
+            if (Scene::is2D(scene))
+            {
+                return fail(ErrorCode::InvalidArgument, "stars are for 3D scenes; a 2D one has no sky");
+            }
+            const std::string kind = parameters.value(u"kind").toString().toStdString();
+            std::vector<StarPart> parts = starParts(kind);
+            if (parts.empty())
+            {
+                return fail(ErrorCode::InvalidArgument, std::format("there's no star \"{}\"", kind));
+            }
+            const std::string name = parameters.value(u"name")
+                                         .toString(QString::fromStdString(std::string{parts.front().name}))
+                                         .toStdString();
+            if (*parent != entt::null)
+            {
+                parts.front().transform.position = {}; // where the parent is
+            }
+            entt::entity root = entt::null;
+            for (const StarPart& part : parts)
+            {
+                const entt::entity entity = scene.create(root == entt::null ? name : std::string{part.name});
+                m_deps.world.hierarchy().add(entity, part.transform, root == entt::null ? *parent : root);
+                if (part.star)
+                {
+                    scene.registry().emplace<Scene::Star>(entity, *part.star);
                 }
                 root = root == entt::null ? entity : root;
             }

@@ -68,6 +68,10 @@ add_library(Meow2EditorCore STATIC
     src/Editing/EffectPresets.h
     src/Editing/LightIcons.cpp
     src/Editing/LightIcons.h
+    src/Editing/StarIcons.cpp
+    src/Editing/StarIcons.h
+    src/Editing/StarPresets.cpp
+    src/Editing/StarPresets.h
     src/Editing/MaterialPreview.cpp
     src/Editing/MaterialPreview.h
     src/Editing/NavigationCommands.cpp

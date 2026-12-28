@@ -80,6 +80,8 @@ struct Environment
     float sunSize = 0.0F; ///< Degrees across the sun's disc: the larger, the softer its shadows get with distance from
                           ///< what casts them (the real sun: 0.53). 0: sharp edges, as before version 4. The sun in
                           ///< the sky is drawn this wide too, but never smaller than the real one.
+    float sunGlow = 1.0F; ///< Space: the halo around the sun: 0 none, 1 as bright as it is. (On a planet the sky and
+                          ///< the glare make it.)
     bool rayTracedShadows = false; ///< Trace the shadows of the sun and the four lights largest on screen with rays
                                    ///< where the GPU can; elsewhere, and for other lights, shadow maps.
     Math::Color ambient{1.0F, 1.0F, 1.0F, 1.0F}; ///< 2D: the light everywhere, on sprites that are `lit`. White shows

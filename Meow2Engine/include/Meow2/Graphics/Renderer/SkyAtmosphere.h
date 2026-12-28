@@ -7,6 +7,7 @@
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
 #include <Meow2/Graphics/Renderer/RenderDevice.h>
 #include <Meow2/Graphics/Renderer/RenderGraph.h>
+#include <Meow2/Graphics/Renderer/Suns.h>
 #include <Meow2/Graphics/Rhi/IRhiDevice.h>
 #include <Meow2/Math/Color.h>
 #include <Meow2/Math/Types.h>
@@ -16,6 +17,8 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace Meow2::Renderer
 {
@@ -60,6 +63,7 @@ struct SkySettings
 {
     Math::Vec3 sunDirection{0.4F, 0.8F, 0.6F};          ///< Towards the sun, world space (+Y up); normalised here.
     Math::Color sunIlluminance{3.0F, 3.0F, 3.0F, 1.0F}; ///< Linear RGB above the atmosphere, the scene's units.
+    float sunGlow = 1.0F;                               ///< In space: its halo; 0 none.
     float sunAngularRadius = c_sunAngularRadius;        ///< Radians; a larger disc has the same light, spread wider.
     Math::Color groundAlbedo{0.3F, 0.3F, 0.3F, 1.0F};   ///< The planet's colour below the horizon, linear.
     float cameraAltitudeKm = 0.05F;                     ///< Above the ground; kept at least 50 m up (float precision).
@@ -135,6 +139,18 @@ public:
     /// @param frameSlot IRhiDevice::frameSlot().
     void addPasses(RenderGraph& graph, std::uint32_t frameSlot);
 
+    /// @brief Sets the stars, from the next setView(): drawn with the sky, and lighting the scenes this sky belongs to
+    ///        (GpuScene::setSky()).
+    /// @param stars The stars; copied. Those past MEOW2_MAX_STARS are left out.
+    void setStars(std::span<const StarDesc> stars);
+
+    /// @brief The stars.
+    /// @return As setStars() got them.
+    [[nodiscard]] std::span<const StarDesc> stars() const
+    {
+        return m_stars;
+    }
+
     /// @brief The environment map before it's blurred, Rgba16Float, for tests: what the sky lights the scene with.
     /// @return The texture; changes when the backend does.
     [[nodiscard]] Rhi::TextureHandle environmentMap() const
@@ -150,7 +166,9 @@ public:
     /// @param list           The pass's command list.
     /// @param frameSlot      IRhiDevice::frameSlot().
     /// @param frameConstants Heap index of the frame's Shader::FrameConstants (for the exposure).
-    void drawSky(Rhi::IRhiCommandList& list, std::uint32_t frameSlot, std::uint32_t frameConstants) const;
+    /// @param camera         Where the camera is, to draw the stars farthest first.
+    void drawSky(Rhi::IRhiCommandList& list, std::uint32_t frameSlot, std::uint32_t frameConstants,
+                 const Math::Vec3& camera) const;
 
     /// @brief The heap indices the scene's shading reads.
     /// @return The indices on the current device.
@@ -195,6 +213,7 @@ private:
     PipelineLibrary& m_pipelines;
     SkyAtmosphereDesc m_desc;
     SkySettings m_settings{};
+    std::vector<StarDesc> m_stars; ///< setStars().
     std::optional<PipelineId> m_transmittancePipeline;
     std::optional<PipelineId> m_multiScatteringPipeline;
     std::optional<PipelineId> m_skyViewPipeline;
@@ -203,6 +222,8 @@ private:
     std::optional<PipelineId> m_prefilterPipeline;
     std::optional<PipelineId> m_irradiancePipeline;
     std::optional<PipelineId> m_skyPipeline;
+    std::optional<PipelineId> m_starDiscPipeline; ///< A star's surface, over what's behind it.
+    std::optional<PipelineId> m_starGlowPipeline; ///< Its glow, added.
     Rhi::TextureHandle m_transmittance;
     Rhi::TextureHandle m_multiScattering;
     Rhi::TextureHandle m_skyView;

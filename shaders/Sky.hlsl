@@ -5,6 +5,7 @@
 #include "Common.hlsli"
 #include "Atmosphere.hlsli"
 #include "NightSky.hlsli"
+#include "StarSurface.hlsli"
 
 static const uint c_prefilterSamples = 64;
 
@@ -444,14 +445,16 @@ float4 psSky(SkyVertex input) : SV_Target
 {
     const SkyConstants sky = skyConstants();
     const FrameConstants frame = frameConstants();
-    // Two points along the pixel's ray (depth 1 is the near plane in reversed Z, 0.5 further out): their difference
-    // is the view direction, whether or not the view matrix moves the camera away from the origin. The view's own
-    // matrix (its frame constants), so several views drawn in one frame each get their own sky; the LUTs, which only
-    // depend on the camera's altitude, are shared.
-    const float4x4 inverseViewProjection = MEOW2_ROWS(frame, inverseViewProjection);
-    const float4 nearPoint = mul(float4(input.clip, 1.0, 1.0), inverseViewProjection);
-    const float4 farPoint = mul(float4(input.clip, 0.5, 1.0), inverseViewProjection);
-    const float3 direction = normalize(farPoint.xyz / farPoint.w - nearPoint.xyz / nearPoint.w);
+    // The pixel's ray lies in two planes through the camera: where clip x / w, and where clip y / w, is this pixel's.
+    // So it runs along the cross product of their normals. Not from two points on the ray, turned back into world space:
+    // they lie centimetres apart, and kilometres from the origin floats are too coarse to tell them apart, which tore
+    // the sky into stripes. The view's own matrix, so several views drawn in one frame each get their own sky; the LUTs,
+    // which only depend on the camera's altitude, are shared.
+    const float4x4 toClip = MEOW2_ROWS(frame, viewProjectionRelative);
+    const float3 alongX = float3(toClip[0][0], toClip[1][0], toClip[2][0]);
+    const float3 alongY = float3(toClip[0][1], toClip[1][1], toClip[2][1]);
+    const float3 alongW = float3(toClip[0][3], toClip[1][3], toClip[2][3]);
+    const float3 direction = normalize(cross(alongX - input.clip.x * alongW, alongY - input.clip.y * alongW));
     const float viewHeight = viewHeightFromAltitude(sky.sunIlluminance.w);
     const float3 sun = sky.sunDirection.xyz;
     const bool space = (sky.skyFlags & MEOW2_SKY_SPACE) != 0;
@@ -478,13 +481,33 @@ float4 psSky(SkyVertex input) : SV_Target
     // the glare around it, which fades as the disc sinks below the horizon. The angle comes from the distance between
     // the two directions, because a cosine this close to 1 has lost most of its digits.
     const float angularRadius = sky.sunDirection.w;
+    if (space)
+    {
+        const float illuminance = max(sky.sunIlluminance.r, max(sky.sunIlluminance.g, sky.sunIlluminance.b));
+        if (illuminance > 0.0)
+        {
+            StarView star;
+            star.direction = sun;
+            star.angularRadius = angularRadius;
+            star.color = sky.sunIlluminance.rgb / illuminance;
+            star.illuminance = illuminance;
+            star.glow = sky.groundAlbedo.w;
+            star.activity = 0.5;
+            star.place = 0.0;
+            star.seconds = sky.stars.w;
+            const float pixel = max(length(ddx(direction)), length(ddy(direction)));
+            const float4 disc = starDisc(star, direction, pixel);
+            const float away = 2.0 * asin(min(0.5 * length(direction - sun), 1.0));
+            luminance = lerp(luminance, disc.rgb, disc.a);
+            luminance += starGlow(star, direction, sunGlare(away, angularRadius));
+        }
+        return float4(min(luminance * frame.sunColor.w, 60000.0), 1.0);
+    }
     const float angle = 2.0 * asin(min(0.5 * length(direction - sun), 1.0));
     const float3 sunlight = sky.sunIlluminance.rgb *
-                            (space ? 1.0
-                                   : sampleTransmittance(sky.transmittanceLut, sky.linearSampler, viewHeight, sun.y));
+                            sampleTransmittance(sky.transmittanceLut, sky.linearSampler, viewHeight, sun.y);
     const float horizonCos = -sqrt(1.0 - (c_bottomRadius / viewHeight) * (c_bottomRadius / viewHeight));
-    // How much of the disc is up; in space there's no horizon to be below.
-    const float risen = space ? 1.0 : saturate((sun.y - horizonCos) / (2.0 * angularRadius) + 0.5);
+    const float risen = saturate((sun.y - horizonCos) / (2.0 * angularRadius) + 0.5);
     const float3 glare = sunlight * sunGlare(angle, angularRadius) * risen;
     // Film, sensors and eyes burn out to white. The tone curve keeps the hue until far brighter, which would leave an
     // orange ring around the white core, so the glare loses its colour as it passes what the screen can show.
@@ -492,10 +515,87 @@ float4 psSky(SkyVertex input) : SV_Target
     const float exposed = peak * frame.sunColor.w;
     luminance += lerp(glare, peak.xxx, exposed / (exposed + 1.0));
     const float3 origin = float3(0.0, viewHeight, 0.0);
-    if (angle < angularRadius && (space || raySphereNearest(origin, direction, c_bottomRadius) < 0.0))
+    if (angle < angularRadius && raySphereNearest(origin, direction, c_bottomRadius) < 0.0)
     {
         luminance += sunlight / (c_pi * angularRadius * angularRadius);
     }
     // Exposure, as the scene's shading does; the tone curve is the Tone map pass's. Kept below half-float's limit.
     return float4(min(luminance * frame.sunColor.w, 60000.0), 1.0);
+}
+
+// ---- Stars in the world --------------------------------------------------------------------------------------------
+
+/// A star's corner on its way to the pixel shader.
+struct StarVertex
+{
+    float4 position : SV_Position;                 ///< On a square through the star's centre, facing the camera.
+    float3 relative : TEXCOORD0;                   ///< Ditto, world space from the camera: the way a pixel looks.
+    nointerpolation float3 direction : TEXCOORD1;  ///< Towards the star's centre.
+    nointerpolation float2 view : TEXCOORD2;       ///< Its angular radius; how brightly it lights the camera.
+};
+
+StarData starData()
+{
+    return heapBuffer(g_push.userData).Load<StarData>(sizeof(SkyConstants) + g_push.instance * sizeof(StarData));
+}
+
+/// The square around a star and its glow, at the star's own depth, so what stands in front of it hides it.
+StarVertex vsStar(uint vertexId : SV_VertexID)
+{
+    static const float2 c_corners[6] = {float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0),
+                                        float2(-1.0, 1.0),  float2(1.0, -1.0), float2(1.0, 1.0)};
+    const StarData star = starData();
+    const FrameConstants frame = frameConstants();
+    const float3 to = star.position.xyz - frame.cameraPosition.xyz;
+    const float distance = max(length(to), 1e-3);
+    const float3 direction = to / distance;
+    const float3 up = abs(direction.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    const float3 right = normalize(cross(up, direction));
+    // Inside it, as from just above its surface.
+    const float angularRadius = asin(min(star.position.w / distance, 0.98));
+    const float2 corner = c_corners[vertexId] * tan(min(angularRadius + 0.45, 1.45)) * distance;
+    StarVertex output;
+    output.relative = to + right * corner.x + cross(direction, right) * corner.y;
+    output.position = mul(float4(output.relative, 1.0), MEOW2_ROWS(frame, viewProjectionRelative));
+    output.direction = direction;
+    const float ratio = star.light.y / distance; // starLight() in Suns.cpp
+    output.view = float2(angularRadius, star.light.x * (star.light.y > 0.0 ? min(ratio * ratio, 4.0) : 1.0) *
+                                            max(star.color.r, max(star.color.g, star.color.b)));
+    return output;
+}
+
+/// The star as its pixel shaders need it.
+StarView starView(StarVertex input)
+{
+    const StarData star = starData();
+    StarView view;
+    view.direction = input.direction;
+    view.angularRadius = input.view.x;
+    view.color = star.color.rgb / max(max(star.color.r, max(star.color.g, star.color.b)), 1e-4);
+    view.illuminance = input.view.y;
+    view.glow = star.light.z;
+    view.activity = star.light.w;
+    view.place = star.color.w;
+    view.seconds = skyConstants().stars.w;
+    return view;
+}
+
+/// A star's surface, over what is behind it.
+float4 psStarDisc(StarVertex input) : SV_Target
+{
+    const float3 direction = normalize(input.relative);
+    const float pixel = max(length(ddx(direction)), length(ddy(direction)));
+    const float4 disc = starDisc(starView(input), direction, pixel);
+    clip(disc.a - 0.001);
+    return float4(min(disc.rgb * frameConstants().sunColor.w, 60000.0), disc.a);
+}
+
+/// A star's glow, added to what is there.
+float4 psStarGlow(StarVertex input) : SV_Target
+{
+    const float3 direction = normalize(input.relative);
+    const StarView star = starView(input);
+    const float angle = 2.0 * asin(min(0.5 * length(direction - star.direction), 1.0));
+    const float3 glow = starGlow(star, direction, sunGlare(angle, star.angularRadius));
+    return float4(min(glow * frameConstants().sunColor.w, 60000.0), 0.0);
 }

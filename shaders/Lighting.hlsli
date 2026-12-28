@@ -265,16 +265,14 @@ float sunShadow(FrameConstants frame, float3 position, float3 normal, uint2 pixe
     return shadow;
 }
 
-/// The first and last light (low and high 16 bits) that reach a point's slice of view depth.
+/// The first and last light (low and high 16 bits) that reach a point's slice of view depth. Past the farthest light's
+/// reach that's the last slice: suns reach on, and the others fade to nothing by themselves.
 uint lightBinRange(FrameConstants frame, float3 position)
 {
     const float viewZ = mul(float4(position, 1.0), MEOW2_ROWS(frame, view)).z;
     const float bin = viewZ * frame.lightBinScale;
-    if (bin >= float(MEOW2_LIGHT_BINS))
-    {
-        return MEOW2_LIGHT_BIN_EMPTY; // past the farthest light's reach
-    }
-    return heapBuffer(frame.lightBuffer).Load(MEOW2_LIGHT_BIN_OFFSET + uint(max(bin, 0.0)) * 4);
+    return heapBuffer(frame.lightBuffer)
+        .Load(MEOW2_LIGHT_BIN_OFFSET + uint(clamp(bin, 0.0, float(MEOW2_LIGHT_BINS - 1))) * 4);
 }
 
 /// A tile's lights among 32 × word onwards, without those outside the range a depth bin gives.

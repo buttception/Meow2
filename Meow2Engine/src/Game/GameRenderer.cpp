@@ -295,6 +295,11 @@ void GameRenderer::setEffects(const Effects::EffectFrame& effects)
     m_effectFrame = effects;
 }
 
+void GameRenderer::setStars(std::span<const Renderer::StarDesc> stars)
+{
+    m_stars.assign(stars.begin(), stars.end());
+}
+
 void GameRenderer::setSelectedSprites(std::span<const std::uint32_t> entities)
 {
     m_selectedSprites.assign(entities.begin(), entities.end());
@@ -971,6 +976,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         {
             // The sky's lookup tables depend only on the camera's altitude, so one update serves every view; each
             // view's own matrix turns them into its sky.
+            m_sky->setStars(m_stars);
             m_sky->setView(slot,
                            Renderer::skySettings(m_environment,
                                                  0.05F + std::max(camera.transform.position.y, 0.0F) * 0.001F,

@@ -9,6 +9,7 @@
 #include <Meow2/Scene/Camera.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Environment.h>
+#include <Meow2/Scene/Star.h>
 
 #include <gtest/gtest.h>
 
@@ -112,7 +113,7 @@ TEST_F(ComponentRegistryTest, FindsByNameAndAlias)
     EXPECT_EQ(m_registry.find("HitPoints"), m_registry.find("Health"));
     EXPECT_EQ(m_registry.find("Mana"), nullptr);
     EXPECT_NE(m_registry.find("Camera"), nullptr);
-    EXPECT_EQ(m_registry.components().size(), 6U);
+    EXPECT_EQ(m_registry.components().size(), 7U);
 }
 
 TEST_F(ComponentRegistryTest, MigratesUpAndDown)
@@ -163,6 +164,38 @@ TEST_F(ComponentRegistryTest, OldScenesKeepTheirSky)
     table.emplace("sky", std::string{"space"});
     table.emplace("moonColor", std::vector<double>{1.0, 1.0, 1.0, 1.0});
     ASSERT_TRUE(migrate(*desc, table, 12, 11));
+    EXPECT_EQ(table.size(), 1U);
+}
+
+// #353: every field of a star is described, so it's saved; and the sun's glow is left out for older builds.
+TEST_F(ComponentRegistryTest, StarsAreSaved)
+{
+    ComponentRegistry registry;
+    registerSceneComponents(registry);
+    const ComponentDesc* desc = registry.find("Star");
+    ASSERT_NE(desc, nullptr);
+    Star star{.color = {0.25F, 0.5F, 1.0F, 1.0F},
+              .radius = 12.0F,
+              .intensity = 5.0F,
+              .falloffDistance = 900.0F,
+              .glow = 2.0F,
+              .activity = 0.75F,
+              .enabled = false};
+    Star loaded;
+    for (const FieldDesc& one : desc->fields)
+    {
+        ASSERT_TRUE(one.set(&loaded, one.get(&star, m_scene), m_scene)) << one.name;
+    }
+    EXPECT_TRUE(Math::nearlyEqual(loaded.color, star.color));
+    EXPECT_FLOAT_EQ(loaded.radius, 12.0F);
+    EXPECT_FLOAT_EQ(loaded.intensity, 5.0F);
+    EXPECT_FLOAT_EQ(loaded.falloffDistance, 900.0F);
+    EXPECT_FLOAT_EQ(loaded.glow, 2.0F);
+    EXPECT_FLOAT_EQ(loaded.activity, 0.75F);
+    EXPECT_FALSE(loaded.enabled);
+
+    FieldTable table{{"sunElevation", 40.0}, {"sunGlow", 0.5}};
+    ASSERT_TRUE(migrate(*registry.find("Environment"), table, 13, 12));
     EXPECT_EQ(table.size(), 1U);
 }
 

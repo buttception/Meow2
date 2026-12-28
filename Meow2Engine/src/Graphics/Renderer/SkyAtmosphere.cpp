@@ -88,8 +88,12 @@ SkySettings skySettings(const Scene::Environment& environment, float altitudeKm,
     constexpr float c_discPerLight = 5.0F;
     const Scene::KeyLight key = Scene::keyLight(environment);
     const float turn = environment.starTurn + turnDegrees;
+    // On a planet the sun is white above the air, which gives it its colour; in space nothing else could.
+    const Math::Color sun = scaled(space ? environment.sunColor : Math::Color{1.0F, 1.0F, 1.0F, 1.0F},
+                                   std::isfinite(environment.sunIntensity) ? environment.sunIntensity : 0.0F);
     return {.sunDirection = Scene::sunDirection(environment),
-            .sunIlluminance = {environment.sunIntensity, environment.sunIntensity, environment.sunIntensity, 1.0F},
+            .sunIlluminance = sun,
+            .sunGlow = inRange(environment.sunGlow, 0.0F, 100.0F),
             // Never smaller than the real sun: size 0 asks for sharp shadows, not for no sun.
             .sunAngularRadius = std::max(Math::toRadians(environment.sunSize) * 0.5F, c_sunAngularRadius),
             .cameraAltitudeKm = altitudeKm,
@@ -173,6 +177,34 @@ Result<std::unique_ptr<SkyAtmosphere>> SkyAtmosphere::create(RenderDevice& devic
         return Unexpected<Error>{draw.error()};
     }
     sky->m_skyPipeline = *draw;
+    const auto star = [&](std::optional<PipelineId>& out, const char* entry, Rhi::BlendMode blend,
+                          const char* name) -> Result<void>
+    {
+        Result<PipelineId> pipeline = pipelines.add(GraphicsPipelineRequest{.shader = desc.shader,
+                                                                            .options = {},
+                                                                            .vertexEntry = "vsStar",
+                                                                            .pixelEntry = entry,
+                                                                            .colorFormat = desc.colorFormat,
+                                                                            .depthFormat = Rhi::RhiFormat::D32Float,
+                                                                            .depthWrite = false,
+                                                                            .cull = Rhi::CullMode::None,
+                                                                            .blend = blend,
+                                                                            .name = name});
+        if (!pipeline)
+        {
+            return Unexpected<Error>{pipeline.error()};
+        }
+        out = *pipeline;
+        return {};
+    };
+    for (Result<void> made : {star(sky->m_starDiscPipeline, "psStarDisc", Rhi::BlendMode::Alpha, "Star"),
+                              star(sky->m_starGlowPipeline, "psStarGlow", Rhi::BlendMode::Additive, "Star glow")})
+    {
+        if (!made)
+        {
+            return Unexpected<Error>{made.error()};
+        }
+    }
 
     // Registered after the pipeline library, so its pipelines are back before the sky restores.
     SkyAtmosphere* const self = sky.get();
@@ -242,10 +274,11 @@ Result<void> SkyAtmosphere::createResources(Rhi::IRhiDevice& device)
     m_irradiance = *irradiance;
     for (Rhi::BufferHandle& constants : m_constants)
     {
-        Result<Rhi::BufferHandle> buffer = device.createBuffer({.size = sizeof(Shader::SkyConstants),
-                                                                .memory = Rhi::RhiMemory::Upload,
-                                                                .tag = Memory::MemTag::Renderer,
-                                                                .name = "Sky constants"});
+        Result<Rhi::BufferHandle> buffer =
+            device.createBuffer({.size = sizeof(Shader::SkyConstants) + MEOW2_MAX_STARS * sizeof(Shader::StarData),
+                                 .memory = Rhi::RhiMemory::Upload,
+                                 .tag = Memory::MemTag::Renderer,
+                                 .name = "Sky constants"});
         if (!buffer)
         {
             return Unexpected<Error>{buffer.error()};
@@ -315,6 +348,12 @@ void SkyAtmosphere::ensureNightMap(Rhi::IRhiDevice& device)
     }
 }
 
+void SkyAtmosphere::setStars(std::span<const StarDesc> stars)
+{
+    const std::span<const StarDesc> kept = stars.first(std::min(stars.size(), std::size_t{MEOW2_MAX_STARS}));
+    m_stars.assign(kept.begin(), kept.end());
+}
+
 void SkyAtmosphere::setView(std::uint32_t frameSlot, const SkySettings& settings, const Math::Mat4& viewProjection)
 {
     using namespace DirectX;
@@ -329,7 +368,8 @@ void SkyAtmosphere::setView(std::uint32_t frameSlot, const SkySettings& settings
     constants.sunDirection = {sun.x, sun.y, sun.z, settings.sunAngularRadius};
     constants.sunIlluminance = {settings.sunIlluminance.r, settings.sunIlluminance.g, settings.sunIlluminance.b,
                                 std::max(settings.cameraAltitudeKm, 0.05F)};
-    constants.groundAlbedo = {settings.groundAlbedo.r, settings.groundAlbedo.g, settings.groundAlbedo.b, 0.0F};
+    constants.groundAlbedo = {settings.groundAlbedo.r, settings.groundAlbedo.g, settings.groundAlbedo.b,
+                              settings.sunGlow};
     constants.transmittanceLut = device.bindlessIndex(m_transmittance);
     constants.multiScatteringLut = device.bindlessIndex(m_multiScattering);
     constants.skyViewLut = device.bindlessIndex(m_skyView);
@@ -372,7 +412,19 @@ void SkyAtmosphere::setView(std::uint32_t frameSlot, const SkySettings& settings
     constants.moonDisc = {night.moonDisc.r, night.moonDisc.g, night.moonDisc.b,
                           night.moonPhase * 2.0F * std::numbers::pi_v<float>};
     constants.moonLight = {night.moonLight.r, night.moonLight.g, night.moonLight.b, 0.0F};
-    std::memcpy(device.mappedMemory(m_constants[frameSlot]).data(), &constants, sizeof(constants));
+    std::byte* mapped = device.mappedMemory(m_constants[frameSlot]).data();
+    std::memcpy(mapped, &constants, sizeof(constants));
+    mapped += sizeof(constants);
+    for (const StarDesc& star : m_stars)
+    {
+        const Shader::StarData data{
+            .position = {star.position.x, star.position.y, star.position.z, star.radius},
+            // No two surfaces alike: each looks at another place in the noise.
+            .color = {star.color.r, star.color.g, star.color.b, static_cast<float>(star.key % 61U) * 7.0F},
+            .light = {star.intensity, star.falloffDistance, star.glow, star.activity}};
+        std::memcpy(mapped, &data, sizeof(data));
+        mapped += sizeof(data);
+    }
 }
 
 void SkyAtmosphere::addPasses(RenderGraph& graph, std::uint32_t frameSlot)
@@ -504,7 +556,8 @@ void SkyAtmosphere::endFrame()
     }
 }
 
-void SkyAtmosphere::drawSky(Rhi::IRhiCommandList& list, std::uint32_t frameSlot, std::uint32_t frameConstants) const
+void SkyAtmosphere::drawSky(Rhi::IRhiCommandList& list, std::uint32_t frameSlot, std::uint32_t frameConstants,
+                            const Math::Vec3& camera) const
 {
     Shader::PushConstants push{};
     push.frameBuffer = frameConstants;
@@ -512,6 +565,29 @@ void SkyAtmosphere::drawSky(Rhi::IRhiCommandList& list, std::uint32_t frameSlot,
     list.setPipeline(m_pipelines.get(*m_skyPipeline));
     list.setPushConstants(push);
     list.draw(3);
+
+    // The stars, farthest first, each with its glow: a near one hides a far one's light.
+    std::vector<std::pair<float, std::uint32_t>> order;
+    order.reserve(m_stars.size());
+    for (std::uint32_t i = 0; i < m_stars.size(); ++i)
+    {
+        const Math::Vec3& at = m_stars[i].position;
+        order.emplace_back(std::hypot(at.x - camera.x, at.y - camera.y, at.z - camera.z), i);
+    }
+    std::ranges::sort(order, std::greater{});
+    for (const auto& [distance, star] : order)
+    {
+        push.instance = star;
+        list.setPipeline(m_pipelines.get(*m_starDiscPipeline));
+        list.setPushConstants(push);
+        list.draw(6);
+        if (m_stars[star].glow > 0.0F)
+        {
+            list.setPipeline(m_pipelines.get(*m_starGlowPipeline));
+            list.setPushConstants(push);
+            list.draw(6);
+        }
+    }
 }
 
 SkyShadingInputs SkyAtmosphere::shadingInputs() const

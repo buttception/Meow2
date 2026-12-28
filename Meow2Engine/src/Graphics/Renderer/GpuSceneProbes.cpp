@@ -533,6 +533,16 @@ void GpuScene::writeProbes(View& view, std::uint32_t frameSlot, Shader::FrameCon
             }
         }
     }
+    // The suns differ from view to view, so each view keeps its own account of them.
+    if (sunsDiffer(view.suns.seen, probes.suns))
+    {
+        probes.suns = view.suns.seen;
+        probes.restartAll.fill(true);
+        for (std::vector<Shader::ProbeChange>& pending : probes.pending)
+        {
+            pending.clear();
+        }
+    }
     probes.changesSeen = m_probeChangeSerial;
     std::uint64_t oldest = m_probeChangeSerial; // what every view with probes has taken can go
     for (const std::unique_ptr<View>& other : m_views)
@@ -562,7 +572,7 @@ void GpuScene::writeProbes(View& view, std::uint32_t frameSlot, Shader::FrameCon
 
     // The lamps whose light bounces: not only those in view, since light comes round corners.
     std::vector<std::pair<float, const LightDesc*>> lamps;
-    for (const LightDesc& light : m_lights)
+    for (const LightDesc& light : lightsOf(view))
     {
         if (light.intensity > 0.0F && light.range > 0.0F)
         {

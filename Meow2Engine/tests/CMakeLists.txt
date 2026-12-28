@@ -115,7 +115,7 @@ meow2_add_test_suite(
     TARGET    Meow2EngineRendererTests
     MODULE    Renderer
     SOURCES   Graphics/Renderer/AutoExposureTests.cpp Graphics/Renderer/CameraEffectsSettingsTests.cpp
-              Graphics/Renderer/FramePacketTests.cpp Graphics/Renderer/LightGridTests.cpp
+              Graphics/Renderer/FramePacketTests.cpp Graphics/Renderer/LightGridTests.cpp Graphics/Renderer/SunsTests.cpp
               Graphics/Renderer/Lights2DTests.cpp
               Graphics/Renderer/MeshProcessingTests.cpp
               Graphics/Renderer/PerformanceOverlayTests.cpp

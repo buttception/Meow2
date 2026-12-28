@@ -325,6 +325,11 @@ public:
     /// @param effects What there is, with its textures.
     void setEffects(const Effects::EffectFrame& effects);
 
+    /// @brief The stars to draw and light the scene with (GameWorld::stars()), copied. Each viewport's camera has its
+    ///        own main light among them (Renderer::chooseSuns()).
+    /// @param stars The stars; none in a 2D scene.
+    void setStars(std::span<const Renderer::StarDesc> stars);
+
     /// @brief What lights the `lit` ones in a 2D scene (GameWorld::spriteLighting()), copied; in a 3D one they're drawn
     ///        as they are.
     /// @param lighting The lights, what blocks them, and the ambient light.
@@ -548,6 +553,7 @@ private:
     std::unique_ptr<Renderer::SpritePass> m_spritePass;          ///< Draws the sprites; made on first use.
     std::unique_ptr<Renderer::EffectPass> m_effectPass;          ///< Draws the effects; made on first use.
     Effects::EffectFrame m_effectFrame;                          ///< setEffects().
+    std::vector<Renderer::StarDesc> m_stars;                     ///< setStars().
     std::unique_ptr<Renderer::UiPass> m_uiPass;                  ///< Draws the game UI; made on first use.
     Renderer::SpriteList m_sprites;                              ///< setSprites().
     Renderer::SpriteLighting m_spriteLighting;                   ///< setSpriteLighting().
