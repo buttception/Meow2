@@ -119,6 +119,31 @@ namespace Meow2
         /// <returns>The numbers.</returns>
         public double[] GetNumbers(string name) => this[name] as double[] ?? Array.Empty<double>();
 
+        /// <summary>A field that's a flag (false when it isn't one).</summary>
+        /// <param name="name">The field's name.</param>
+        /// <returns>The flag.</returns>
+        public bool GetBool(string name) => this[name] is true;
+
+        /// <summary>A field that's a text (empty when it isn't one).</summary>
+        /// <param name="name">The field's name.</param>
+        /// <returns>The text.</returns>
+        public string GetString(string name) => this[name] as string ?? "";
+
+        /// <summary>A field that's a list of texts (empty when it isn't one).</summary>
+        /// <param name="name">The field's name.</param>
+        /// <returns>The texts.</returns>
+        public string[] GetStrings(string name) => this[name] as string[] ?? Array.Empty<string>();
+
+        /// <summary>A field that's a record (null when it isn't one).</summary>
+        /// <param name="name">The field's name.</param>
+        /// <returns>The record.</returns>
+        public Record? GetRecord(string name) => this[name] as Record;
+
+        /// <summary>A field that's a list of records (empty when it isn't one).</summary>
+        /// <param name="name">The field's name.</param>
+        /// <returns>The records.</returns>
+        public Record[] GetRecords(string name) => this[name] as Record[] ?? Array.Empty<Record>();
+
         /// <summary>Adds a field (a later one of the same name is ignored); a collection initializer calls it.</summary>
         /// <param name="name">Its name.</param>
         /// <param name="value">Its value.</param>

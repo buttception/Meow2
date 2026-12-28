@@ -17,6 +17,7 @@
 #include <array>
 #include <format>
 #include <optional>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 
@@ -25,6 +26,14 @@ namespace Meow2::Renderer
 namespace
 {
 constexpr float c_anisotropy = 8.0F; // clamped to what the GPU supports by the RHI
+
+/// @brief The ERROR sign's letters, top row first: a solid cell per '#'.
+constexpr std::array<std::string_view, 5> c_errorLetters{
+    "### ### ### ### ###", "#   # # # # # # # #", "##  ##  ##  # # ## ", "#   # # # # # # # #", "### # # # # ### # #"};
+constexpr float c_errorCell = 0.08F;                            // the side of a cell, in world units
+constexpr float c_errorLift = 0.75F;                            // how far the sign floats above the entity's position
+constexpr Math::Color c_errorPlateGlow{0.5F, 0.5F, 0.5F, 1.0F}; // so the black squares show in the dark too
+constexpr std::uint32_t c_errorParts = 2;                       // the letters and the plate behind them
 } // namespace
 
 void RenderMeshes::add(AssetId mesh, std::vector<GpuSubmesh> parts)
@@ -36,6 +45,138 @@ std::span<const GpuSubmesh> RenderMeshes::find(AssetId mesh) const
 {
     const auto found = m_meshes.find(mesh);
     return found == m_meshes.end() ? std::span<const GpuSubmesh>{} : std::span<const GpuSubmesh>{found->second};
+}
+
+MeshData makeErrorSign()
+{
+    constexpr int c_columns = static_cast<int>(c_errorLetters.front().size());
+    constexpr int c_rows = static_cast<int>(c_errorLetters.size());
+    // Two layers of cells back to back: layer 0 reads right from -Z, layer 1, mirrored, from +Z.
+    const auto solid = [](int x, int y, int z)
+    {
+        if (x < 0 || x >= c_columns || y < 0 || y >= c_rows || z < 0 || z > 1)
+        {
+            return false;
+        }
+        const int column = z == 0 ? x : c_columns - 1 - x;
+        return c_errorLetters[static_cast<std::size_t>(c_rows - 1 - y)][static_cast<std::size_t>(column)] == '#';
+    };
+    // Each face's direction, and the axes to its right and up as seen by someone looking at it.
+    struct Face
+    {
+        std::array<int, 3> out;
+        Math::Vec3 right;
+        Math::Vec3 up;
+    };
+    constexpr std::array<Face, 6> c_faces{
+        Face{{0, 0, -1}, {1, 0, 0}, {0, 1, 0}}, Face{{0, 0, 1}, {-1, 0, 0}, {0, 1, 0}},
+        Face{{1, 0, 0}, {0, 0, 1}, {0, 1, 0}},  Face{{-1, 0, 0}, {0, 0, -1}, {0, 1, 0}},
+        Face{{0, 1, 0}, {1, 0, 0}, {0, 0, 1}},  Face{{0, -1, 0}, {1, 0, 0}, {0, 0, -1}}};
+    std::vector<Math::Vec3> positions;
+    std::vector<Math::Vec3> normals;
+    std::vector<std::uint32_t> indices;
+    for (int z = 0; z < 2; ++z)
+    {
+        for (int y = 0; y < c_rows; ++y)
+        {
+            for (int x = 0; x < c_columns; ++x)
+            {
+                for (const Face& face : c_faces)
+                {
+                    // A face against another solid cell can't be seen.
+                    if (!solid(x, y, z) || solid(x + face.out[0], y + face.out[1], z + face.out[2]))
+                    {
+                        continue;
+                    }
+                    const Math::Vec3 normal{static_cast<float>(face.out[0]), static_cast<float>(face.out[1]),
+                                            static_cast<float>(face.out[2])};
+                    const Math::Vec3 center{static_cast<float>(x) + 0.5F - static_cast<float>(c_columns) * 0.5F,
+                                            static_cast<float>(y) + 0.5F - static_cast<float>(c_rows) * 0.5F,
+                                            static_cast<float>(z) - 0.5F};
+                    const auto base = static_cast<std::uint32_t>(positions.size());
+                    // Clockwise seen from outside.
+                    for (const auto& [a, b] : {std::pair{-0.5F, -0.5F}, std::pair{-0.5F, 0.5F}, std::pair{0.5F, 0.5F},
+                                               std::pair{0.5F, -0.5F}})
+                    {
+                        positions.push_back(
+                            {(center.x + normal.x * 0.5F + face.right.x * a + face.up.x * b) * c_errorCell,
+                             (center.y + normal.y * 0.5F + face.right.y * a + face.up.y * b) * c_errorCell,
+                             (center.z + normal.z * 0.5F + face.right.z * a + face.up.z * b) * c_errorCell});
+                        normals.push_back(normal);
+                    }
+                    for (const std::uint32_t index : {0U, 1U, 2U, 0U, 2U, 3U})
+                    {
+                        indices.push_back(base + index);
+                    }
+                }
+            }
+        }
+    }
+    const std::vector<Math::Vec2> uvs(positions.size());
+    return makeMesh({.positions = positions, .normals = normals, .uvs = uvs, .indices = indices},
+                    {.center = {},
+                     .extents = {static_cast<float>(c_columns) * 0.5F * c_errorCell,
+                                 static_cast<float>(c_rows) * 0.5F * c_errorCell, c_errorCell}});
+}
+
+Result<void> addMissingMesh(Scene::Scene& scene, GpuScene& gpu, RenderMeshes& meshes)
+{
+    if (!meshes.missing().empty())
+    {
+        return {};
+    }
+    bool needed = false;
+    for (const auto [entity, renderer] : scene.registry().view<MeshRenderer>().each())
+    {
+        needed = needed || (renderer.mesh.isValid() && !meshes.contains(renderer.mesh));
+    }
+    if (!needed)
+    {
+        return {};
+    }
+    MeshData sign = makeErrorSign();
+    const Math::Aabb bounds = sign.bounds;
+    const Result<std::uint32_t> mesh = gpu.addMesh(std::move(sign));
+    if (!mesh)
+    {
+        return Unexpected<Error>{mesh.error()};
+    }
+    const Result<std::uint32_t> material = gpu.addMaterial(missingTextureMaterial(false)); // the same glowing squares
+    if (!material)
+    {
+        return Unexpected<Error>{material.error()};
+    }
+    // A white plate between the front's letters and the back's: without it each side's gaps show the other's, mirrored.
+    // Positions are stored as fractions of the mesh's box, so another box makes the cube a plate.
+    MeshData plate = makeCube();
+    plate.bounds.extents = {bounds.extents.x + c_errorCell, bounds.extents.y + c_errorCell, c_errorCell * 0.4F};
+    const Math::Aabb plateBounds = plate.bounds;
+    const Result<std::uint32_t> plateMesh = gpu.addMesh(std::move(plate));
+    if (!plateMesh)
+    {
+        return Unexpected<Error>{plateMesh.error()};
+    }
+    const Result<std::uint32_t> plateMaterial =
+        gpu.addMaterial({.metallic = 0.0F, .roughness = 1.0F, .emissiveFactor = c_errorPlateGlow});
+    if (!plateMaterial)
+    {
+        return Unexpected<Error>{plateMaterial.error()};
+    }
+    meshes.setMissing({{.mesh = *mesh, .material = *material, .bounds = bounds},
+                       {.mesh = *plateMesh, .material = *plateMaterial, .bounds = plateBounds}});
+    MEOW2_ASSERT(meshes.missing().size() == c_errorParts, "sceneInstanceCount() counts on it");
+    return {};
+}
+
+PlacedParts placedParts(const RenderMeshes& meshes, const MeshRenderer& renderer, const Math::Mat4& world)
+{
+    if (!renderer.mesh.isValid() || meshes.contains(renderer.mesh) || meshes.missing().empty())
+    {
+        return {.parts = meshes.find(renderer.mesh), .world = world};
+    }
+    Math::Mat4 place;
+    DirectX::XMStoreFloat4x4(&place, DirectX::XMMatrixTranslation(world._41, world._42 + c_errorLift, world._43));
+    return {.parts = meshes.missing(), .world = place, .missing = true};
 }
 
 namespace
@@ -203,10 +344,13 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
         }
         samplerOf.push_back(added ? static_cast<std::int32_t>(*added) : -1);
     }
+    bool missing = false; // whether a texture of the material at hand couldn't be found, read or uploaded
     const auto slot = [&](const Assets::ImportedTexture& imported, Assets::TextureKind kind) -> MaterialTexture
     {
         const bool hasSampler = imported.sampler >= 0 && static_cast<std::size_t>(imported.sampler) < samplerOf.size();
-        return {.texture = texture(imported.image, kind),
+        const std::int32_t uploaded = texture(imported.image, kind);
+        missing = missing || (imported.image >= 0 && uploaded < 0);
+        return {.texture = uploaded,
                 .sampler = hasSampler ? samplerOf[static_cast<std::size_t>(imported.sampler)] : -1,
                 .uvOffset = imported.offset,
                 .uvRotation = imported.rotation,
@@ -217,43 +361,45 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
     std::vector<std::uint32_t> materialOf;
     for (const Assets::ImportedMaterial& material : model.materials)
     {
-        Result<std::uint32_t> added = scene.addMaterial(
-            {.baseColorFactor = material.baseColorFactor,
-             .baseColor = slot(material.baseColor, Assets::TextureKind::Color),
-             .metallic = material.metallicFactor,
-             .roughness = material.roughnessFactor,
-             .metallicRoughness = slot(material.metallicRoughness, Assets::TextureKind::Data),
-             .normal = slot(material.normal, Assets::TextureKind::NormalMap),
-             .normalScale = material.normalScale,
-             .occlusion = slot(material.occlusion, Assets::TextureKind::Data),
-             .occlusionStrength = material.occlusionStrength,
-             .emissiveFactor = material.emissiveFactor,
-             .emissive = slot(material.emissive, Assets::TextureKind::Color),
-             .alphaMask = material.alphaMode == Assets::AlphaMode::Mask,
-             .alphaCutoff = material.alphaCutoff,
-             .blend = material.alphaMode == Assets::AlphaMode::Blend,
-             .doubleSided = material.doubleSided,
-             .clearCoat = material.clearCoat,
-             .clearCoatTexture = slot(material.clearCoatTexture, Assets::TextureKind::Data),
-             .clearCoatRoughness = material.clearCoatRoughness,
-             .clearCoatRoughnessTexture = slot(material.clearCoatRoughnessTexture, Assets::TextureKind::Data),
-             .clearCoatNormal = slot(material.clearCoatNormal, Assets::TextureKind::NormalMap),
-             .clearCoatNormalScale = material.clearCoatNormalScale,
-             .sheenColor = material.sheenColor,
-             .sheenColorTexture = slot(material.sheenColorTexture, Assets::TextureKind::Color),
-             .sheenRoughness = material.sheenRoughness,
-             .sheenRoughnessTexture = slot(material.sheenRoughnessTexture, Assets::TextureKind::Color),
-             .specular = material.specular,
-             .specularTexture = slot(material.specularTexture, Assets::TextureKind::Color),
-             .specularColor = material.specularColor,
-             .specularColorTexture = slot(material.specularColorTexture, Assets::TextureKind::Color),
-             .ior = material.ior,
-             .transmission = material.transmission,
-             .transmissionTexture = slot(material.transmissionTexture, Assets::TextureKind::Data),
-             .thickness = material.thickness,
-             .thicknessTexture = slot(material.thicknessTexture, Assets::TextureKind::Data),
-             .attenuationColor = material.attenuationColor,
-             .attenuationDistance = material.attenuationDistance});
+        missing = false;
+        const MaterialDesc desc{
+            .baseColorFactor = material.baseColorFactor,
+            .baseColor = slot(material.baseColor, Assets::TextureKind::Color),
+            .metallic = material.metallicFactor,
+            .roughness = material.roughnessFactor,
+            .metallicRoughness = slot(material.metallicRoughness, Assets::TextureKind::Data),
+            .normal = slot(material.normal, Assets::TextureKind::NormalMap),
+            .normalScale = material.normalScale,
+            .occlusion = slot(material.occlusion, Assets::TextureKind::Data),
+            .occlusionStrength = material.occlusionStrength,
+            .emissiveFactor = material.emissiveFactor,
+            .emissive = slot(material.emissive, Assets::TextureKind::Color),
+            .alphaMask = material.alphaMode == Assets::AlphaMode::Mask,
+            .alphaCutoff = material.alphaCutoff,
+            .blend = material.alphaMode == Assets::AlphaMode::Blend,
+            .doubleSided = material.doubleSided,
+            .clearCoat = material.clearCoat,
+            .clearCoatTexture = slot(material.clearCoatTexture, Assets::TextureKind::Data),
+            .clearCoatRoughness = material.clearCoatRoughness,
+            .clearCoatRoughnessTexture = slot(material.clearCoatRoughnessTexture, Assets::TextureKind::Data),
+            .clearCoatNormal = slot(material.clearCoatNormal, Assets::TextureKind::NormalMap),
+            .clearCoatNormalScale = material.clearCoatNormalScale,
+            .sheenColor = material.sheenColor,
+            .sheenColorTexture = slot(material.sheenColorTexture, Assets::TextureKind::Color),
+            .sheenRoughness = material.sheenRoughness,
+            .sheenRoughnessTexture = slot(material.sheenRoughnessTexture, Assets::TextureKind::Color),
+            .specular = material.specular,
+            .specularTexture = slot(material.specularTexture, Assets::TextureKind::Color),
+            .specularColor = material.specularColor,
+            .specularColorTexture = slot(material.specularColorTexture, Assets::TextureKind::Color),
+            .ior = material.ior,
+            .transmission = material.transmission,
+            .transmissionTexture = slot(material.transmissionTexture, Assets::TextureKind::Data),
+            .thickness = material.thickness,
+            .thicknessTexture = slot(material.thicknessTexture, Assets::TextureKind::Data),
+            .attenuationColor = material.attenuationColor,
+            .attenuationDistance = material.attenuationDistance};
+        Result<std::uint32_t> added = scene.addMaterial(missing ? missingTextureMaterial(material.doubleSided) : desc);
         if (!added)
         {
             return Unexpected<Error>{added.error()};
@@ -424,8 +570,9 @@ std::optional<Math::Aabb> gatherInstances(Scene::Scene& scene, const RenderMeshe
         // Auto counts as static).
         const auto* local = registry.try_get<Scene::LocalTransform>(entity);
         const bool movable = local != nullptr && local->mobility == Scene::Mobility::Movable;
-        const XMMATRIX matrix = XMLoadFloat4x4(&world->matrix);
-        for (const GpuSubmesh& part : meshes.find(renderer.mesh))
+        const PlacedParts placed = placedParts(meshes, renderer, world->matrix);
+        const XMMATRIX matrix = XMLoadFloat4x4(&placed.world);
+        for (const GpuSubmesh& part : placed.parts)
         {
             // A material override for the part's slot, when the entity has one and it's loaded.
             std::uint32_t material = part.material;
@@ -433,8 +580,8 @@ std::optional<Math::Aabb> gatherInstances(Scene::Scene& scene, const RenderMeshe
             {
                 material = materialOf(renderer.materials[part.slot]).value_or(part.material);
             }
-            const std::optional<PosedPart> posed = poseOf ? poseOf(entity, part.mesh) : std::nullopt;
-            out.push_back({.world = posed ? posed->pose.world : world->matrix,
+            const std::optional<PosedPart> posed = poseOf && !placed.missing ? poseOf(entity, part.mesh) : std::nullopt;
+            out.push_back({.world = posed ? posed->pose.world : placed.world,
                            .mesh = posed ? posed->mesh : part.mesh,
                            .material = material,
                            .movable = movable || posed,
@@ -514,10 +661,16 @@ Result<std::vector<AssetId>> animationIds(Assets::AssetManager& assets, AssetId 
 SceneModels importSceneModels(Scene::Scene& scene, Assets::AssetManager& assets, const RenderMeshes& meshes,
                               Log::Logger& log, Jobs::JobSystem* jobs, std::span<const AssetId> animations)
 {
-    SceneModels report;
+    return readSceneModels(planSceneModels(scene, assets, meshes, animations), assets, log, jobs);
+}
+
+SceneModelPlan planSceneModels(Scene::Scene& scene, const Assets::AssetManager& assets, const RenderMeshes& meshes,
+                               std::span<const AssetId> animations)
+{
+    SceneModelPlan report;
     // Which models: every mesh a MeshRenderer names that isn't on the GPU yet, grouped by its model, so a model used
     // by many entities is imported once.
-    std::vector<AssetId> models;
+    std::vector<AssetId>& models = report.models;
     std::unordered_set<AssetId> missing;
     for (const auto [entity, renderer] : scene.registry().view<MeshRenderer>().each())
     {
@@ -529,8 +682,8 @@ SceneModels importSceneModels(Scene::Scene& scene, Assets::AssetManager& assets,
         if (!sub)
         {
             missing.insert(renderer.mesh);
-            report.warnings.push_back(
-                std::format("mesh {} isn't in any model's .meta; it isn't drawn", renderer.mesh.uuid().toString()));
+            report.warnings.push_back(std::format("mesh {} isn't in any model's .meta; ERROR is drawn instead",
+                                                  renderer.mesh.uuid().toString()));
             continue;
         }
         if (std::ranges::find(models, sub->owner) == models.end())
@@ -551,8 +704,20 @@ SceneModels importSceneModels(Scene::Scene& scene, Assets::AssetManager& assets,
             models.push_back(sub->owner);
         }
     }
-    for (const AssetId modelId : models)
+    return report;
+}
+
+SceneModels readSceneModels(const SceneModelPlan& plan, Assets::AssetManager& assets, Log::Logger& log,
+                            Jobs::JobSystem* jobs, const std::function<bool(double done)>& progress)
+{
+    SceneModels report{.models = {}, .warnings = plan.warnings};
+    for (std::size_t i = 0; i < plan.models.size(); ++i)
     {
+        if (progress && !progress(static_cast<double>(i) / static_cast<double>(plan.models.size())))
+        {
+            return report;
+        }
+        const AssetId modelId = plan.models[i];
         const std::optional<Assets::AssetRecord> record = assets.find(modelId);
         if (!record)
         {
@@ -581,6 +746,10 @@ SceneModels importSceneModels(Scene::Scene& scene, Assets::AssetManager& assets,
                                  .meshIds = std::move(*meshIds),
                                  .animationIds = clipIds ? std::move(*clipIds) : std::vector<AssetId>{}});
     }
+    if (progress)
+    {
+        static_cast<void>(progress(1.0));
+    }
     return report;
 }
 
@@ -598,7 +767,18 @@ std::uint32_t sceneInstanceCount(Scene::Scene& scene, const SceneModels& models,
     for (const auto [entity, renderer] : scene.registry().view<MeshRenderer>().each())
     {
         const auto known = parts.find(renderer.mesh);
-        count += known != parts.end() ? known->second : static_cast<std::uint32_t>(meshes.find(renderer.mesh).size());
+        if (known != parts.end())
+        {
+            count += known->second;
+        }
+        else if (meshes.contains(renderer.mesh))
+        {
+            count += static_cast<std::uint32_t>(meshes.find(renderer.mesh).size());
+        }
+        else
+        {
+            count += renderer.mesh.isValid() ? c_errorParts : 0U; // the ERROR sign
+        }
     }
     return count;
 }
@@ -625,6 +805,10 @@ Result<SceneModelsReport> loadSceneModels(GpuScene& gpu, Scene::Scene& scene, As
     if (Result<void> uploaded = uploadSceneModels(gpu, models, meshes, ids, log, cooking); !uploaded)
     {
         return Unexpected<Error>{uploaded.error()};
+    }
+    if (Result<void> sign = addMissingMesh(scene, gpu, meshes); !sign)
+    {
+        return Unexpected<Error>{sign.error()};
     }
     return SceneModelsReport{
         .models = models.models.size(), .meshes = meshes.size(), .warnings = std::move(models.warnings)};

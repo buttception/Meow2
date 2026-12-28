@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <format>
@@ -84,6 +85,42 @@ TEST_F(FileSystemTest, ReadsFromMountedDirectory)
     EXPECT_TRUE(m_files.exists("assets/textures")) << "folders exist too";
     EXPECT_EQ(m_files.fileSize("assets/textures/cat.png").value_or(0), 1000U);
     EXPECT_TRUE(m_files.isMounted("assets"));
+}
+
+// #347: a file is deleted for good; folders, missing files and read-only mounts are refused.
+TEST_F(FileSystemTest, RemovesFiles)
+{
+    const fs::path folder = m_root / "removing";
+    fs::create_directories(folder / "empty");
+    ASSERT_TRUE(m_files.mountDirectory("removing", folder, Meow2::FileSystem::MountAccess::ReadWrite));
+    ASSERT_TRUE(m_files.writeText("removing/a.txt", "a"));
+    EXPECT_TRUE(m_files.removeFile("removing/a.txt"));
+    EXPECT_FALSE(m_files.exists("removing/a.txt"));
+    EXPECT_EQ(m_files.removeFile("removing/a.txt").error().code, Meow2::ErrorCode::NotFound);
+    EXPECT_EQ(m_files.removeFile("removing/empty").error().code, Meow2::ErrorCode::NotFound);
+    EXPECT_TRUE(fs::exists(folder / "empty"));
+    EXPECT_EQ(m_files.removeFile("assets/hello.txt").error().code, Meow2::ErrorCode::AccessDenied);
+}
+
+// #347: a file another program is reading for a moment (an antivirus) is still replaced.
+TEST_F(FileSystemTest, ReplacesAFileInUse)
+{
+    const fs::path folder = m_root / "busy";
+    fs::create_directories(folder);
+    ASSERT_TRUE(m_files.mountDirectory("busy", folder, Meow2::FileSystem::MountAccess::ReadWrite));
+    ASSERT_TRUE(m_files.writeText("busy/save.txt", "old"));
+    std::ifstream reader{folder / "save.txt"}; // on Windows this keeps the file from being replaced
+    ASSERT_TRUE(reader.is_open());
+    std::thread other{[&reader]
+                      {
+                          std::this_thread::sleep_for(std::chrono::milliseconds{50});
+                          reader.close();
+                      }};
+    const Meow2::Result<void> written = m_files.writeText("busy/save.txt", "new");
+    other.join();
+    EXPECT_TRUE(written.has_value());
+    EXPECT_EQ(m_files.readText("busy/save.txt").value(), "new");
+    EXPECT_FALSE(fs::exists(folder / "save.txt.tmp"));
 }
 
 TEST_F(FileSystemTest, RejectsBadPaths)

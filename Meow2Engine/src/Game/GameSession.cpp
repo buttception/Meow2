@@ -276,6 +276,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
                               {
                                   return playing->preloadPrefab(prefab);
                               }},
+        .game = deps.game,
         // Scripts come from the project, and a required path never leaves its requiring file's mount (LuaRuntime),
         // so everything read here is the project's.
         .readFile = [&world](std::string_view path) -> Result<std::string>

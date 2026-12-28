@@ -376,7 +376,7 @@ struct VertexOutput
     float2 uv : TEXCOORD0;
     float4 color : COLOR0;
     nointerpolation uint material : MATERIAL0;
-    nointerpolation uint mirrored : MIRRORED0;
+    nointerpolation uint mirrored : MIRRORED0; ///< Bit 0: a mirrored instance; above it, the instance's index.
 #if GBUFFER
     float3 previousClip : PREVIOUS0; ///< x, y and w of where the vertex was in clip space last frame.
 #endif
@@ -448,7 +448,7 @@ VertexOutput shadeStoredVertex(uint instanceIndex, Instance instance, MeshDraw m
     output.uv = unpackUv(stored);
     output.color = unpackColor(stored);
     output.material = instance.material;
-    output.mirrored = mirrored ? 1 : 0;
+    output.mirrored = (instanceIndex << 1) | (mirrored ? 1 : 0);
 #if DEBUG_VIEW == 1
     output.instance = instanceIndex;
     output.triangleIndex = 0;
@@ -918,7 +918,7 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
     float bitangentSign = input.tangent.w;
     // Back faces of double-sided surfaces are lit from their own side. A mirrored triangle's front face shows up as a
     // back face to the rasterizer, so the instance's flag is taken into account.
-    const bool facing = frontFace != (input.mirrored != 0);
+    const bool facing = frontFace != ((input.mirrored & 1) != 0);
     if (!facing)
     {
         normal = -normal;
@@ -944,9 +944,20 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
                 transformUv(material.baseColorUv0, material.baseColorUv1, input.uv));
         }
 #endif
+        float3 missing = 0.0; // what a missing texture glows with
         baseColor *= material.baseColorFactor *
                      sampleMaterial(material.baseColorTexture, material.baseColorSampler,
                                     transformUv(material.baseColorUv0, material.baseColorUv1, input.uv), float4(1, 1, 1, 1));
+        if ((material.flags & MEOW2_MATERIAL_MISSING_TEXTURE) != 0)
+        {
+            const CullConstants cull = loadElement<CullConstants>(frame.cullBuffer, 0);
+            const uint instance = input.mirrored >> 1;
+            const InstanceInfo info = loadElement<InstanceInfo>(frame.instanceInfoBuffer, instance);
+            missing = missingTexture(loadElement<InstanceTransform>(cull.instanceBuffer, instance),
+                                     loadElement<MeshDraw>(cull.meshBuffer, info.mesh), input.worldPosition,
+                                     ddx(input.worldPosition), ddy(input.worldPosition));
+            baseColor = float4(missing, 1.0);
+        }
         if ((material.flags & MEOW2_MATERIAL_ALPHA_MASK) != 0 && baseColor.a < material.parameters.x)
         {
             discard;
@@ -963,7 +974,8 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
         occlusion = 1.0 + material.emissiveFactor.w * (ao - 1.0);
         emissive = material.emissiveFactor.rgb *
                    sampleMaterial(material.emissiveTexture, material.emissiveSampler,
-                                  transformUv(material.emissiveUv0, material.emissiveUv1, input.uv), float4(1, 1, 1, 1)).rgb;
+                                  transformUv(material.emissiveUv0, material.emissiveUv1, input.uv), float4(1, 1, 1, 1)).rgb +
+                   missing;
         if (material.normalTexture != 0)
         {
             tangent = normalize(tangent - normal * dot(normal, tangent)); // re-orthogonalised after interpolation

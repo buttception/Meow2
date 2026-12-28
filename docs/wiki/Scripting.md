@@ -171,7 +171,9 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 |---|---|
 | `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `blackboard(key)`, `setBlackboard(key, value)`, `restartBehavior()`, `moveTo(x, y[, z])`, `stopMoving()`, `isMoving()`, `playAnimation(name[, options])`, `stopAnimation([fade])`, `isPlayingAnimation([name])`, `animationLength(name)`, `setAnimationBlend(value)`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `walk(x[, z])`, `jump()`, `isOnGround()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)`, `options()`, `setOptions(list)` ([GameUi](GameUi.md)). `get` and `set` reach every component's fields, e.g. `set("Light", "intensity", 4)` ([Lights](Lights.md)) |
 | `regex` | `test(pattern, text[, flags])`, `match(pattern, text[, flags])` (the whole match and its groups, empty when none), `findAll(pattern, text[, flags])`, `replace(pattern, text, replacement[, flags])` (`$1`, `${name}`, ``text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)` ([GameUi](GameUi.md)) |`, `$`), `split(pattern, text[, flags])`; flags `i`, `m`, `s`. The engine's linear-time [regex](Regex.md), the same in every language; a bad pattern is an error naming where |
-| `scene` | `find(name)`, `findById(id)`, `create(name)`, `spawn(prefab[, options])`, `preload(prefab)` ([Prefabs](Prefabs.md#from-scripts)) |
+| `scene` | `find(name)`, `findById(id)`, `create(name)`, `spawn(prefab[, options])`, `preload(prefab)` ([Prefabs](Prefabs.md#from-scripts)), `open(scene[, options])`, `current()`, `loadingProgress()` ([Scenes and saves](ScenesAndSaves.md)) |
+| `game` | `set(name, value)`, `get(name[, default])`, `clear()`, `quit()`: values kept between scenes ([Scenes and saves](ScenesAndSaves.md#values-kept-between-scenes)) |
+| `save` | `write(name, values[, version])`, `read(name)`, `version(name)`, `exists(name)`, `delete(name)`, `list()` ([Scenes and saves](ScenesAndSaves.md#saving-the-game)) |
 | `input` | `isDown(name)`, `wasPressed(name)`, `wasReleased(name)`, `value(name)`, `axis(negative, positive)`, `vector(left, right, down, up)`, `mouseDelta()`, `wheel()`, `lockMouse(locked)`, `isMouseLocked()`, `gamepadConnected()`, `usingGamepad()`, `rumble(low, high, seconds)`, `controls(action)`, `setControls(action, controls)`, `resetControls([action])`, `pressedControl()` ([below](#input)) |
 | `time` | `delta()`, `seconds()` |
 | `log` | `info(text)`, `warn(text)`, `error(text)`; `print` writes to the log too |
@@ -184,7 +186,7 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 - **Components by name:** `get` and `set` reach any registered component's fields through the
   [component registry](SceneFiles.md), the same names the Inspector and the scene files use:
   `self.entity:set("SpriteRenderer", "tint", {1, 0, 0, 1})`. Vectors and colours are lists (`{x, y, z}`); tables with
-  `x`, `y`, `z` (or `r`, `g`, `b`, `a`) fields are read too. Scene settings (the Environment) aren't components.
+  only `x`, `y`, `z` (or `r`, `g`, `b`, `a`) fields are read too. Scene settings (the Environment) aren't components.
 - **Transforms** set through `set("LocalTransform", ...)`, `setPosition` or `setParent` are passed to the transform
   hierarchy, so world transforms (and physics) follow. `setParent` refuses a loop; `destroy` takes the children too.
   `scene.create` makes an entity with a transform.

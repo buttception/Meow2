@@ -1,0 +1,35 @@
+# Meow2 scene. Entities are sorted by ID and each is one block, so edits to different entities merge.
+format = "meow2.scene"
+version = 1
+
+[components]
+Camera = 1
+Environment = 2
+LocalTransform = 1
+
+[settings.Environment]
+sunElevation = 55.0
+sunAzimuth = 200.0
+sunColor = [1.0, 1.0, 1.0, 1.0]
+sunIntensity = 3.0
+exposure = 2.5
+mode = "3d"
+background = [0.19, 0.3, 0.47, 1.0]
+
+[[entity]]
+id = "01a274d1-f7f6-8000-804a-77fbd0c18bd6"
+name = "Main camera"
+
+[entity.Camera]
+projection = "perspective"
+verticalFov = 1.0471976
+orthographicHeight = 10.0
+nearZ = 0.1
+farZ = 1000.0
+main = true
+
+[entity.LocalTransform]
+position = [0.0, 2.5, -8.0]
+rotation = [0.15086421, -0.0, -0.0, 0.9885545]
+scale = [1.0, 1.0, 1.0]
+mobility = "auto"

@@ -77,36 +77,56 @@ Result<void> PlayMode::start()
     // What plays is the engine's GameSession, the same one Meow2Player runs; the editor adds the snapshot, the
     // paused undo history and the commands.
     m_actions = Input::InputActions{m_deps.inputActions ? m_deps.inputActions() : std::vector<Input::InputAction>{}};
-    Result<std::unique_ptr<Game::GameSession>> session = Game::GameSession::start(
-        {.world = m_deps.world,
-         .jobs = m_deps.jobs,
-         .log = m_deps.log,
-         .physics = m_deps.physics,
-         .physics2D = m_deps.physics2D,
-         .input = m_deps.input,
-         .actions = &m_actions,
-         .dotnet = m_deps.dotnet,
-         .audio = m_deps.audio,
-         .sounds = m_deps.sounds,
-         .projectLanguage = m_deps.projectLanguage ? m_deps.projectLanguage() : std::nullopt,
-         .compiledScripts = {},
-         .reloadScripts = true,
-         // An input field's Ctrl+C and Ctrl+X: the game UI has no clipboard of its own, so the editor's is used.
-         .copyText = [](std::string_view text)
-         {
-             QGuiApplication::clipboard()->setText(QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size())));
-         }});
-    if (!session)
+    const PlayedProject project = m_deps.project ? m_deps.project() : PlayedProject{};
+    if (m_deps.files != nullptr && !project.folder.empty())
     {
-        return Unexpected<Error>{session.error()};
+        // In the project, not in the player's folder: easy to find and delete, and apart from the exported game's.
+        m_saves = std::make_unique<Scripting::SaveFiles>(*m_deps.files, project.folder / "Saves");
+    }
+    Game::GameSessionDeps session{
+        .world = m_deps.world,
+        .jobs = m_deps.jobs,
+        .log = m_deps.log,
+        .physics = m_deps.physics,
+        .physics2D = m_deps.physics2D,
+        .input = m_deps.input,
+        .actions = &m_actions,
+        .dotnet = m_deps.dotnet,
+        .audio = m_deps.audio,
+        .sounds = m_deps.sounds,
+        .projectLanguage = m_deps.projectLanguage ? m_deps.projectLanguage() : std::nullopt,
+        .compiledScripts = {},
+        .reloadScripts = true,
+        // An input field's Ctrl+C and Ctrl+X: the game UI has no clipboard of its own, so the editor's is used.
+        .copyText = [](std::string_view text)
+        {
+            QGuiApplication::clipboard()->setText(QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size())));
+        }};
+    Result<std::unique_ptr<Game::GameRun>> run = Game::GameRun::start(
+        {.session = std::move(session),
+         .freshGpu = m_deps.freshGpu,
+         .saves = m_saves.get(),
+         .project = project.mount,
+         .startScene = project.scene.empty() ? std::string{} : project.mount + "/" + project.scene,
+         .startText = *snapshot,
+         .sessionChanged = [this](Game::GameSession* playingScene)
+         {
+             if (m_deps.navigation != nullptr)
+             {
+                 m_deps.navigation->setSession(playingScene != nullptr ? &playingScene->navigation() : nullptr);
+             }
+             if (playingScene != nullptr)
+             {
+                 m_warnings = playingScene->warnings();
+             }
+         }});
+    if (!run)
+    {
+        m_saves.reset();
+        return Unexpected<Error>{run.error()};
     }
     m_snapshot = std::move(*snapshot);
-    m_session = std::move(*session);
-    if (m_deps.navigation != nullptr)
-    {
-        m_deps.navigation->setSession(&m_session->navigation());
-    }
-    m_warnings = m_session->warnings();
+    m_run = std::move(*run);
     m_seconds = 0.0;
     m_deps.history.setPaused(true);
     return {};
@@ -118,15 +138,17 @@ Result<void> PlayMode::stop()
     {
         return fail(ErrorCode::InvalidArgument, "not playing");
     }
-    m_seconds = m_session->seconds();
+    m_seconds = m_run->seconds();
+    const bool sceneChanged = m_run->sceneChanges() > 0;
     // The scripts' onDestroy runs on the played scene, then the bodies (which point into it) go, before it's replaced.
     if (m_deps.navigation != nullptr)
     {
         m_deps.navigation->setSession(nullptr);
     }
-    m_session.reset();
+    m_run.reset();
+    m_saves.reset();
     m_deps.history.setPaused(false);
-    if (Result<void> restored = m_deps.world.restore(m_snapshot); !restored)
+    if (Result<void> restored = sceneChanged ? reopen() : m_deps.world.restore(m_snapshot); !restored)
     {
         MEOW2_LOG_ERROR(m_deps.log, "Stop: the scene from before Play can't be read back; keeping the played one: {}",
                         restored.error());
@@ -137,21 +159,41 @@ Result<void> PlayMode::stop()
     return {};
 }
 
+Result<void> PlayMode::reopen()
+{
+    // The played game replaced the scene and its models: read them again, not only the entities.
+    Result<Game::GameWorld::LoadedScenePtr> loaded =
+        m_deps.world.loadSceneText(m_snapshot, "the scene from before Play");
+    if (!loaded)
+    {
+        return Unexpected<Error>{loaded.error()};
+    }
+    Game::GameWorld::readModels(**loaded, m_deps.world.assets(), m_deps.log, &m_deps.jobs);
+    static_cast<void>(m_deps.world.showScene(std::move(*loaded), m_deps.freshGpu)); // its warnings are logged
+    return {};
+}
+
 Result<void> PlayMode::setPaused(bool paused)
 {
     if (!playing())
     {
         return fail(ErrorCode::InvalidArgument, "not playing");
     }
-    m_session->setPaused(paused);
+    m_run->session()->setPaused(paused);
     return {};
+}
+
+std::string PlayMode::playedScene() const
+{
+    const std::string& path = m_run->scene();
+    return path.substr(path.find('/') + 1); // without the project's mount
 }
 
 void PlayMode::fixedUpdate(float seconds)
 {
     if (playing())
     {
-        m_session->fixedUpdate(seconds);
+        m_run->fixedUpdate(seconds);
         // No markChanged(): the docks would rebuild every step. The viewports gather transforms every frame anyway.
     }
     // The fixed-step key presses are used up (techstack §9): a Space pressed before Play mustn't jump at its start.
@@ -165,7 +207,15 @@ void PlayMode::update(float seconds)
 {
     if (playing())
     {
-        m_session->update(seconds);
+        m_run->update(seconds);
+        if (m_run->ended())
+        {
+            // game.quit, or a scene that couldn't start: the same Stop as the button's, so the UI follows it.
+            if (const Result<QJsonValue> stopped = m_deps.commands.execute(u"play.stop"_s); !stopped)
+            {
+                MEOW2_LOG_ERROR(m_deps.log, "The game ended, but Stop failed: {}", stopped.error());
+            }
+        }
     }
     else
     {
@@ -198,7 +248,7 @@ void PlayMode::registerCommands()
             {
                 warnings.append(QString::fromStdString(warning));
             }
-            return CommandOutcome{.result = QJsonObject{{u"bodies"_s, static_cast<qint64>(m_session->bodies())},
+            return CommandOutcome{.result = QJsonObject{{u"bodies"_s, static_cast<qint64>(m_run->session()->bodies())},
                                                         {u"bodies2D"_s, static_cast<qint64>(bodies2D())},
                                                         {u"warnings"_s, warnings}}};
         });
@@ -246,7 +296,8 @@ void PlayMode::registerCommands()
     [[maybe_unused]] const Result<void> state = commands.add(
         {.name = u"play.state"_s,
          .description =
-             u"Whether the scene is playing and paused, for how many seconds, how many physics bodies and script "
+             u"Whether the scene is playing and paused, for how many seconds, which scene it's in (scripts can change "
+             u"it), how many physics bodies and script "
              u"instances it has (and how many stopped after an error), how many behaviour trees run, the scripts' "
              u"errors with file and line, and "
              u"what couldn't be simulated."_s,
@@ -262,13 +313,14 @@ void PlayMode::registerCommands()
                 .result = QJsonObject{
                     {u"playing"_s, playing()},
                     {u"paused"_s, paused()},
-                    {u"seconds"_s, playing() ? m_session->seconds() : m_seconds},
-                    {u"bodies"_s, playing() ? static_cast<qint64>(m_session->bodies()) : qint64{0}},
+                    {u"seconds"_s, playing() ? m_run->seconds() : m_seconds},
+                    {u"scene"_s, playing() ? QString::fromStdString(playedScene()) : QString{}},
+                    {u"bodies"_s, playing() ? static_cast<qint64>(m_run->session()->bodies()) : qint64{0}},
                     {u"bodies2D"_s, static_cast<qint64>(bodies2D())},
-                    {u"scripts"_s, static_cast<qint64>(playing() ? m_session->scriptInstances() : 0)},
-                    {u"behaviorTrees"_s, static_cast<qint64>(playing() ? m_session->behaviorTrees() : 0)},
-                    {u"scriptsStopped"_s, static_cast<qint64>(playing() ? m_session->stoppedScripts() : 0)},
-                    {u"scriptErrors"_s, playing() ? jsonStrings(m_session->scriptErrors()) : QJsonArray{}},
+                    {u"scripts"_s, static_cast<qint64>(playing() ? m_run->session()->scriptInstances() : 0)},
+                    {u"behaviorTrees"_s, static_cast<qint64>(playing() ? m_run->session()->behaviorTrees() : 0)},
+                    {u"scriptsStopped"_s, static_cast<qint64>(playing() ? m_run->session()->stoppedScripts() : 0)},
+                    {u"scriptErrors"_s, playing() ? jsonStrings(m_run->session()->scriptErrors()) : QJsonArray{}},
                     {u"voices"_s, static_cast<qint64>(m_deps.audio != nullptr ? m_deps.audio->stats().voices : 0)},
                     {u"warnings"_s, warnings}}};
         });
@@ -302,7 +354,7 @@ void PlayMode::registerBehaviorState()
             const Scene::Scene& scene = m_deps.world.scene();
             for (const entt::entity entity : scene.registry().view<Ai::BehaviorTreeComponent>())
             {
-                const Ai::BehaviorRunner* runner = playing() ? m_session->behaviorOf(entity) : nullptr;
+                const Ai::BehaviorRunner* runner = playing() ? m_run->session()->behaviorOf(entity) : nullptr;
                 if (runner == nullptr || (wanted.isValid() && std::ranges::find(runner->tree()->trees, wanted) ==
                                                                   runner->tree()->trees.end()))
                 {
@@ -351,7 +403,7 @@ void PlayMode::registerBehaviorState()
             {
                 return fail(ErrorCode::NotFound, std::format("no entity {} in the scene", text));
             }
-            const Ai::BehaviorRunner* runner = m_session->behaviorOf(*entity);
+            const Ai::BehaviorRunner* runner = m_run->session()->behaviorOf(*entity);
             if (runner == nullptr)
             {
                 return fail(ErrorCode::NotFound, "the entity runs no behaviour tree (play.state lists the errors)");

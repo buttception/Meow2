@@ -315,7 +315,14 @@ struct MaterialDesc
     MaterialTexture thicknessTexture{};    ///< Linear texture.
     Math::Color attenuationColor{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear RGB: white light after `attenuationDistance`.
     float attenuationDistance = 0.0F;                     ///< World units; 0: the inside stays clear.
+    bool missingTexture = false; ///< Draws a pink and black checker (missingTextureMaterial()).
 };
+
+/// @brief The material drawn instead of one whose texture can't be found or read: a pink and black checker the shader
+///        works out itself, matte and opaque, so the mistake is easy to see.
+/// @param doubleSided As the material it stands in for, so no side goes missing.
+/// @return The material.
+[[nodiscard]] MaterialDesc missingTextureMaterial(bool doubleSided);
 
 /// @brief One instance to draw: a mesh with a material at a place in the world. Plain data.
 struct InstanceDesc

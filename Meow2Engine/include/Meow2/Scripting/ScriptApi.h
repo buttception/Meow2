@@ -89,11 +89,12 @@ struct ScriptRecord
 
 /// @brief A value passed between a script and the engine, in any language: nothing, a flag, a whole number, a
 ///        number, text, a list of numbers (a vector, a colour), a list of texts (asset IDs), an entity, a list of
-///        entities or a record.
+///        entities, a record or a list of records (an inventory).
 ///
 /// The first ones are the scene files' FieldValue, so component fields pass through unchanged.
-using ScriptValue = std::variant<std::monostate, bool, std::int64_t, double, std::string, std::vector<double>,
-                                 std::vector<std::string>, ScriptEntity, std::vector<ScriptEntity>, ScriptRecord>;
+using ScriptValue =
+    std::variant<std::monostate, bool, std::int64_t, double, std::string, std::vector<double>, std::vector<std::string>,
+                 ScriptEntity, std::vector<ScriptEntity>, ScriptRecord, std::vector<ScriptRecord>>;
 
 /// @brief One named value of a ScriptRecord. Plain data.
 struct ScriptField
@@ -111,6 +112,11 @@ struct ScriptField
 /// @return Its value, or null.
 [[nodiscard]] const ScriptValue* findField(const ScriptRecord& record, std::string_view name);
 
+/// @brief Whether a value is or holds an entity, at any depth: it then means nothing once the scene is gone.
+/// @param value The value.
+/// @return True if it does.
+[[nodiscard]] bool holdsEntity(const ScriptValue& value);
+
 /// @brief What a parameter or result of an API function holds.
 enum class ValueKind : std::uint8_t
 {
@@ -124,11 +130,12 @@ enum class ValueKind : std::uint8_t
     Entity,   ///< An entity.
     Entities, ///< A list of entities.
     Record,   ///< Named values (ScriptRecord).
+    Records,  ///< A list of records.
     Any,      ///< Any value (component fields); for results, possibly nothing.
 };
 
 /// @brief A kind's name, for error messages and generated bindings: "nil", "bool", "int", "number", "string",
-///        "numbers", "strings", "entity", "entities", "record", "any".
+///        "numbers", "strings", "entity", "entities", "record", "records", "any".
 /// @param kind The kind.
 /// @return Its name.
 [[nodiscard]] std::string_view valueKindName(ValueKind kind);
@@ -195,6 +202,23 @@ struct ScriptPrefabs
     std::function<Result<void>(AssetId prefab)> preload{};
 };
 
+class SaveFiles;
+
+/// @brief The running game scripts reach, across its scenes: changing scenes, values that outlive one, saved games and
+///        its end. Unset (a scene played on its own, without a Game::GameRun): the functions that use it fail. Plain
+///        data.
+struct ScriptGame
+{
+    /// @brief Asks for another scene once the frame is over, optionally with a scene to show while it loads (`loading`,
+    ///        empty for none). Fails at once when either doesn't exist.
+    std::function<Result<void>(std::string_view scene, std::string_view loading)> openScene{};
+    std::function<std::string()> currentScene{}; ///< The playing scene's path in the project; "" for an unsaved one.
+    std::function<double()> loadingProgress{};   ///< How much of the next scene is loaded, 0 to 1; 1 when none is.
+    std::function<void()> quit{};                ///< Ends the game once the frame is over.
+    ScriptRecord* values = nullptr;              ///< What `game.set` keeps, sorted by name; never an entity.
+    SaveFiles* saves = nullptr;                  ///< What `save.*` reads and writes; null: they fail.
+};
+
 /// @brief What API functions work on: the scene, its transforms and components, input, time and the log. Set by
 ///        ScriptScene before each call into a script. Plain data (references).
 struct ApiContext
@@ -215,6 +239,7 @@ struct ApiContext
     Ai::AiScene* ai = nullptr;                         ///< What the behaviour tree functions use; null: they fail.
     Navigation::NavigationScene* navigation = nullptr; ///< What the navigation functions use; null: they fail.
     ScriptPrefabs prefabs{};                           ///< What `scene.spawn` and `scene.preload` use.
+    ScriptGame game{};                                 ///< What `game.*`, `save.*` and `scene.open` use.
 };
 
 /// @brief One parameter of an API function. Plain data.

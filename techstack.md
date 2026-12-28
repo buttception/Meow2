@@ -88,7 +88,7 @@ Engine code is grouped by **subsystem**, then **module**, then (in `src/` only) 
 | `Audio` | files directly in `Audio/` (`AudioSystem`, `SoundBank`, `AudioScene`, the components) | one per library (`Miniaudio`, `None`) |
 | `GameUi` | files directly in `GameUi/` | — |
 | `Packaging` | files directly in `Packaging/` | — |
-| `Game` | files directly in `Game/` (`GameWorld`, `GameRenderer`, `GameSession`: playing a scene, shared by the editor and Meow2Player) | — |
+| `Game` | files directly in `Game/` (`GameWorld`, `GameRenderer`, `GameSession`, `GameRun`: playing a scene and a whole game, shared by the editor and Meow2Player) | — |
 
 Examples:
 
@@ -171,7 +171,7 @@ ctest --preset windows-msvc-debug -L unit
 | Scripting | `Script` component, `ScriptScene`, `scriptApi()` (one API description every language binds) | **Lua 5.4** through **sol2** (M10); **C#** on **.NET 10**, hosted through `hostfxr`, compiled in-process by **Roslyn** into collectible load contexts (M10) | languages chosen at build time (`MEOW2_SCRIPTING_<LANG>`), several side by side, picked per script by file extension (owner decision 2026-12-05); Lua sandboxed under `MemTag::Scripting`; C# trusted like game code (not sandboxed), its GC heap untagged |
 | GameUI | `UiCanvas`, `UiRect`, `UiImage`, `UiText`, `UiLayoutGroup`, `UiLayoutElement`, `UiButton`, `UiToggle`, `UiSlider`, `UiProgressBar`, `UiInputField`, `UiScrollRect`, `UiMask`, `UiDropdown`, `UiNavigation`, `UiColorTint` (components), `layoutUi`, `applyUiWidgets`, `UiInteraction`, `buildUiQuads`, `Renderer::UiPass` | in-house (M12): entities with UI components (uGUI-style), anchors and layout groups, laid out and built into quads on the CPU, drawn in one instanced draw after the tone map with per-quad clip rectangles; text from signed-distance-field atlases cooked from `.ttf`/`.otf` font assets through **stb_truetype**, with TextMeshPro-style rich-text tags (bold by dilation, italic by shear) (owner decisions 2026-12-12) | Used by every app (Player from M13) |
 | Packaging | `ProjectFile`, `packGame`, `GameExport`, `buildInstaller`, `openGame` | in-house (M13): the project file (name, the one script language, the start scene), packing a project into one `.m2pak` (C# scripts compiled then, one assembly per script) and opening one to run it | Editor export, `Meow2Packer`, `Meow2Player`; §15 |
-| Game | `GameWorld`, `GameRenderer`, `GameSession` | in-house (M13): a scene with its models, GPU scene, physics, scripts, sound and UI, played the same by the editor's Play and Meow2Player | above every other module, so none of them depends on all the others |
+| Game | `GameWorld`, `GameRenderer`, `GameSession`, `GameRun` | in-house (M13): a scene with its models, GPU scene, physics, scripts, sound and UI, and a whole game across scenes with kept values and saves (M17), played the same by the editor's Play and Meow2Player | above every other module, so none of them depends on all the others |
 | Audio | `AudioSystem`, `SoundBank`, `AudioScene`, `AudioSource`, `AudioListener` | **miniaudio** 0.11.26 (M11) | selected at build time (`MEOW2_AUDIO_BACKEND`, or `None`); mixed on miniaudio's thread, voices changed from the main thread; sounds decoded or streamed (`.meta`); buses master, music, effects, ui, voice, each with fades, ducking and effects (low-pass, high-pass, echo, reverb) saved as scene settings; sound groups (`.m2soundgroup`) and per-play variation from a seeded `Math::Random`; planar (2D) panning in 2D scenes; `MemTag::Audio` |
 
 **Interface policy — build-time selection everywhere, except the graphics API**
@@ -217,7 +217,7 @@ Upgrading one is its own `chore/` PR. **Adding any submodule requires owner perm
 | GoogleTest v1.17.0 | unit tests (gmock off) | BSD-3 | submodule |
 | tl::expected v1.3.1 | `Result<T>` until C++23 `std::expected` (only the `std::expected`-compatible API is used) | CC0 | submodule; header-only, own INTERFACE target (its CMakeLists pulls in CTest/Catch2). **Public-header exception:** included by `Meow2/Core/Result.h` |
 | EnTT v3.16.0 | ECS for `Scene` (§25) | MIT | submodule; header-only, own INTERFACE target (`EnTT::EnTT`, linked PUBLIC). **Public-header exception:** `Meow2/Scene/Scene.h` exposes the registry and views. The registry allocates through `Memory::ResourceAllocator` (EnTT doesn't build with `std::pmr::polymorphic_allocator`) |
-| toml++ v3.4.0 | config files | MIT | submodule; header-only, own INTERFACE target, `TOML_EXCEPTIONS=0`; only included by `src/Core/Config/Config.cpp`, `src/Ai/`, `src/Assets/` and `src/Packaging/` |
+| toml++ v3.4.0 | config files | MIT | submodule; header-only, own INTERFACE target, `TOML_EXCEPTIONS=0`; only included by `src/Core/Config/Config.cpp`, `src/Ai/`, `src/Assets/`, `src/Packaging/` and `src/Scripting/` (saved games) |
 | enkiTS v1.12 | job system | zlib | submodule; static, C interface/examples off; only included by `src/Core/Jobs/Enkits/` |
 | Tracy v0.14.1 (client only) | CPU/GPU/memory profiler | BSD-3 | submodule; static, on demand, localhost only, no broadcast, its crash handler off; `TRACY_ENABLE` per configuration (Debug/RWDI). The **viewer is not in the repo**: download it from Tracy's GitHub releases, same version as the submodule |
 | **Not submodules** | | | |
@@ -443,6 +443,8 @@ All three:           SDL gamepads ─► SdlGamepadSource ─┘            │
 2. **One script language per project** (owner decision 2026-12-13): chosen when the project is made, saved in its project file, never changed; older projects ask once on open; scripts in the other language are errors, never deleted, and a project with any can't be packed.
 3. It copies a prebuilt `Meow2Player` (per target platform), renamed to the game, plus the package into the output folder, with the .NET runtime beside it for C# games (owner decision), without Roslyn. The player must be built from the editor's engine version; Release is preferred, a Debug one comes with a warning. Built in a staging folder and swapped in whole; commands write only inside the project, the window wherever the user chooses. Optionally a Windows installer (`.msi`, WiX; owner decisions 2026-12-18): per user, so without an administrator and with a folder the game can write to; no `vc_redist`, since the C++ runtime is beside the game; the project file keeps the game's version, publisher and ID (the upgrade code, so newer installers replace older ones).
 4. Player mounts the package via the VFS and loads the start scene. C# scripts are compiled when packing (one assembly per script, beside the API assembly they reference, checked by a hash of the API), so a game never compiles at run time.
+
+**Saved games** (M17): one TOML file per save (`.m2save`) with the game's own version number, written atomically in the system's folder for saved games, or the project's `Saves` in the editor; readable rather than protected. Only values are saved, never whole scenes: a scene's file changes with every update of the game. See [Scenes and saves](docs/wiki/ScenesAndSaves.md).
 
 ## 16. Naming conventions
 
@@ -872,3 +874,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-12-26 — §21: a release that closes two milestones takes the later one's version. M14 and M15 done (0.16.0).
 - 2026-12-26 — §25: prefabs (M17 PR 1, owner request): copies saved as differences, derived IDs, no pools.
 - 2026-12-27 — §9: named input actions, mouse lock and rumble for scripts, gamepads in the editor (M17 PR 2).
+- 2026-12-27 — §2/§3/§4/§15: `GameRun` (changing scenes, kept values, loading screens) and saved games as TOML files (M17 PR 3).

@@ -13,3 +13,11 @@ TEST(Process, ExecutablePathIsThisTestProgram)
     EXPECT_TRUE(std::filesystem::is_regular_file(path));
     EXPECT_EQ(path.stem(), "Meow2EngineCoreTests");
 }
+
+// #347 T15: the folder for saved games is an absolute path (it needn't exist).
+TEST(Process, SavedGamesDirectory)
+{
+    const std::filesystem::path path = Meow2::savedGamesDirectory();
+    ASSERT_FALSE(path.empty());
+    EXPECT_TRUE(path.is_absolute());
+}

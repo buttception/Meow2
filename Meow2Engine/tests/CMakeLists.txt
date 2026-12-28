@@ -316,7 +316,7 @@ meow2_add_test_suite(
 meow2_add_test_suite(
     TARGET    Meow2EngineScriptingTests
     MODULE    Scripting
-    SOURCES   Scripting/ScriptingTests.cpp)
+    SOURCES   Scripting/SaveFilesTests.cpp Scripting/ScriptingTests.cpp)
 target_compile_definitions(Meow2EngineScriptingTests PRIVATE
     MEOW2_SCRIPTING_LUA=$<BOOL:${MEOW2_SCRIPTING_LUA}>
     MEOW2_SCRIPTING_DOTNET=$<BOOL:${MEOW2_SCRIPTING_DOTNET}>)
@@ -338,5 +338,8 @@ meow2_add_test_suite(
 meow2_add_test_suite(
     TARGET    Meow2EngineGameTests
     MODULE    Game
-    SOURCES   Game/GameSessionTests.cpp Game/LightOccluders2DTests.cpp)
+    SOURCES   Game/GameRunTests.cpp Game/GameSessionTests.cpp Game/LightOccluders2DTests.cpp)
 target_include_directories(Meow2EngineGameTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MEOW2_SCRIPTING_DOTNET)
+    add_dependencies(Meow2EngineGameTests meow2_scripting_dotnet) # the C# host next to the test executable
+endif()

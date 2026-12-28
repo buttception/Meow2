@@ -21,7 +21,7 @@ namespace Meow2.Scripting.Hosting
     {
         // The ValueKind numbers of ScriptApi.h.
         private const byte c_nil = 0, c_bool = 1, c_int = 2, c_number = 3, c_string = 4, c_numbers = 5, c_strings = 6,
-                           c_entity = 7, c_entities = 8, c_record = 9;
+                           c_entity = 7, c_entities = 8, c_record = 9, c_records = 10;
 
         /// <summary>Reads the table: a count, then per function its module, name, description, result kind and
         ///     parameters (name, kind, optional).</summary>
@@ -78,6 +78,7 @@ namespace Meow2.Scripting.Hosting
                 c_entity => "global::Meow2.Entity",
                 c_entities => "global::Meow2.Entity[]",
                 c_record => "global::Meow2.Record",
+                c_records => "global::Meow2.Record[]",
                 _ => "object",
             };
             return param.Optional || param.Kind is not (c_bool or c_int or c_number or c_entity) ? type + "?" : type;
@@ -95,6 +96,7 @@ namespace Meow2.Scripting.Hosting
             c_entity => "global::Meow2.Entity",
             c_entities => "global::Meow2.Entity[]",
             c_record => "global::Meow2.Record?",
+            c_records => "global::Meow2.Record[]",
             _ => "object?",
         };
 
@@ -110,6 +112,7 @@ namespace Meow2.Scripting.Hosting
             c_entity => $"return global::Meow2.Scripting.Hosting.Native.AsEntity({call});",
             c_entities => $"return {call} as global::Meow2.Entity[] ?? global::System.Array.Empty<global::Meow2.Entity>();",
             c_record => $"return {call} as global::Meow2.Record;",
+            c_records => $"return {call} as global::Meow2.Record[] ?? global::System.Array.Empty<global::Meow2.Record>();",
             _ => $"return {call};",
         };
 

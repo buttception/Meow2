@@ -107,9 +107,10 @@ Result<MaterialDesc> MaterialLibrary::build(AssetId material, Entry& entry)
                       .attenuationDistance = values->attenuationDistance};
     if (!failed)
     {
-        // The material still draws, without the texture that couldn't be loaded; the caller reports why.
+        // Drawn as a pink and black checker until the texture is back (textureChanged()) or the material changes.
         MEOW2_LOG_WARN(m_deps.log, "Material {}: a texture can't be loaded: {}", material.uuid().toString(),
                        failed.error());
+        return missingTextureMaterial(values->doubleSided);
     }
     return desc;
 }
@@ -187,10 +188,7 @@ void MaterialLibrary::materialChanged(AssetId material)
 
 void MaterialLibrary::textureChanged(AssetId texture)
 {
-    if (m_textures.erase(texture) == 0)
-    {
-        return; // not used by any loaded material
-    }
+    m_textures.erase(texture); // not there if it couldn't be loaded before: its materials get another try
     for (auto& [id, entry] : m_materials)
     {
         if (std::ranges::find(entry.textures, texture) == entry.textures.end())

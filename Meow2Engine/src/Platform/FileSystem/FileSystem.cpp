@@ -6,11 +6,13 @@
 #include "Meow2/Platform/FileSystem/Package.h"
 
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <fstream>
 #include <mutex>
 #include <shared_mutex>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <variant>
 
@@ -18,6 +20,10 @@ namespace Meow2::FileSystem
 {
 namespace
 {
+/// @brief How often, and how far apart, writeFile() tries again to replace a file that's in use.
+constexpr int c_renameRetries = 25;
+constexpr std::chrono::milliseconds c_renameWait{10};
+
 /// @brief A native folder mounted under a name.
 struct DirectoryMount
 {
@@ -361,7 +367,15 @@ Result<void> FileSystem::writeFile(std::string_view path, std::span<const std::b
             return fail(ErrorCode::IoError, std::format("'{}' couldn't be written", path));
         }
     }
+    // On Windows the old file can't be replaced while another program has it open (an antivirus or a backup looks at
+    // new files right away), which lasts a moment: a saved game shouldn't be lost over it. A real refusal takes a
+    // quarter of a second longer to report.
     std::filesystem::rename(temporary, resolved->native, error);
+    for (int retry = 0; retry < c_renameRetries && error == std::errc::permission_denied; ++retry)
+    {
+        std::this_thread::sleep_for(c_renameWait);
+        std::filesystem::rename(temporary, resolved->native, error);
+    }
     if (error)
     {
         std::error_code ignored;
@@ -374,6 +388,30 @@ Result<void> FileSystem::writeFile(std::string_view path, std::span<const std::b
 Result<void> FileSystem::writeText(std::string_view path, std::string_view text)
 {
     return writeFile(path, std::as_bytes(std::span{text.data(), text.size()}));
+}
+
+Result<void> FileSystem::removeFile(std::string_view path)
+{
+    const Result<Resolved> resolved = m_impl->resolve(path);
+    if (!resolved)
+    {
+        return Unexpected<Error>(resolved.error());
+    }
+    if (resolved->access != MountAccess::ReadWrite)
+    {
+        return fail(ErrorCode::AccessDenied, std::format("'{}': the mount is read-only", path));
+    }
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(resolved->native, error)) // remove() would delete an empty folder too
+    {
+        return fail(ErrorCode::NotFound, std::format("'{}' isn't a file", path));
+    }
+    std::filesystem::remove(resolved->native, error);
+    if (error)
+    {
+        return Unexpected<Error>(toError(error, path));
+    }
+    return {};
 }
 
 bool FileSystem::exists(std::string_view path) const

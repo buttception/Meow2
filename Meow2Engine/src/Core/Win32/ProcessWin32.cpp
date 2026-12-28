@@ -1,6 +1,6 @@
 /// @file
-/// @brief Windows implementation of Meow2::executablePath(), Meow2::systemFontDirectory() and
-///        Meow2::environmentVariable().
+/// @brief Windows implementation of Meow2::executablePath(), Meow2::systemFontDirectory(),
+///        Meow2::savedGamesDirectory() and Meow2::environmentVariable().
 
 #include "Meow2/Core/Process.h"
 
@@ -10,6 +10,8 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <objbase.h>     // CoTaskMemFree
+#include <shlobj_core.h> // SHGetKnownFolderPath
 #include <windows.h>
 
 #include <string>
@@ -48,6 +50,20 @@ std::filesystem::path systemFontDirectory()
     }
     buffer.resize(length);
     return std::filesystem::path{buffer} / L"Fonts";
+}
+
+std::filesystem::path savedGamesDirectory()
+{
+    PWSTR found = nullptr;
+    // Without KF_FLAG_CREATE: only a game that saves makes the folder.
+    const HRESULT result = SHGetKnownFolderPath(FOLDERID_SavedGames, KF_FLAG_DONT_VERIFY, nullptr, &found);
+    std::filesystem::path folder;
+    if (SUCCEEDED(result) && found != nullptr)
+    {
+        folder = found;
+    }
+    CoTaskMemFree(found); // ours to free even after a failure; null is fine
+    return folder;
 }
 
 std::optional<std::filesystem::path::string_type> environmentVariable(std::string_view name)

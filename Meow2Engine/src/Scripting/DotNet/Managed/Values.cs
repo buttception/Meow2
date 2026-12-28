@@ -1,6 +1,6 @@
 // The byte encoding values cross the native/managed boundary in (the twin of DotNetValues.cpp): one tag byte, then
-// the value, little-endian. Managed values are null, bool, long, double, string, double[], string[], Entity, Entity[]
-// and Record: the ScriptValue kinds.
+// the value, little-endian. Managed values are null, bool, long, double, string, double[], string[], Entity, Entity[],
+// Record and Record[]: the ScriptValue kinds.
 
 using System;
 using System.Buffers.Binary;
@@ -23,11 +23,16 @@ namespace Meow2.Scripting.Hosting
         Entity = 7,
         Entities = 8,
         Record = 9,
+        Records = 10,
     }
 
     /// <summary>Writes values into a growing buffer.</summary>
     internal sealed class ValueWriter
     {
+        // Records in records: past any real use, and an end for one that holds itself (a stack overflow would end the
+        // whole process).
+        private const int c_deepest = 32;
+
         private byte[] m_buffer = new byte[256];
 
         /// <summary>The bytes written so far.</summary>
@@ -81,8 +86,14 @@ namespace Meow2.Scripting.Hosting
         /// </summary>
         /// <param name="value">The value.</param>
         /// <exception cref="ScriptException">For a value the engine can't take.</exception>
-        public void Value(object? value)
+        public void Value(object? value) => Value(value, 0);
+
+        private void Value(object? value, int depth)
         {
+            if (depth > c_deepest)
+            {
+                throw new ScriptException($"records are more than {c_deepest} deep (does one hold itself?)");
+            }
             switch (value)
             {
                 case null:
@@ -161,7 +172,18 @@ namespace Meow2.Scripting.Hosting
                     foreach (string name in record.Names)
                     {
                         String(name);
-                        Value(record[name]);
+                        Value(record[name], depth + 1);
+                    }
+                    break;
+                case List<Record> list:
+                    Value(list.ToArray(), depth);
+                    break;
+                case Record[] records:
+                    Byte((byte)Tag.Records);
+                    UInt32((uint)records.Length);
+                    foreach (Record record in records)
+                    {
+                        Value(record ?? new Record(), depth + 1);
                     }
                     break;
                 default:
@@ -207,7 +229,8 @@ namespace Meow2.Scripting.Hosting
         public string String() => Encoding.UTF8.GetString(Take((int)UInt32()));
 
         /// <summary>One value.</summary>
-        /// <returns>null, bool, long, double, string, double[], string[], Entity, Entity[] or Record.</returns>
+        /// <returns>null, bool, long, double, string, double[], string[], Entity, Entity[], Record or
+        ///     Record[].</returns>
         public object? Value()
         {
             Tag tag = (Tag)Byte();
@@ -262,6 +285,15 @@ namespace Meow2.Scripting.Hosting
                         record.Add(name, Value());
                     }
                     return record;
+                }
+                case Tag.Records:
+                {
+                    var records = new Record[UInt32()];
+                    for (int i = 0; i < records.Length; ++i)
+                    {
+                        records[i] = (Record)Value()!;
+                    }
+                    return records;
                 }
                 default:
                     throw new InvalidOperationException($"unknown value tag {(byte)tag} from the engine");

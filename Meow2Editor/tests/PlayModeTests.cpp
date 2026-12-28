@@ -7,6 +7,7 @@
 #include "Editing/PlayMode.h"
 #include "EditorTestRig.h"
 
+#include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Scalar.h>
 #include <Meow2/Math/Transform.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <QClipboard>
 #include <QGuiApplication>
@@ -338,6 +340,119 @@ TEST_F(PlayModeTest, PauseHoldsTheScene)
     ok(m_commands, u"play.start");
     EXPECT_FALSE(play.paused());
     ok(m_commands, u"play.stop");
+}
+
+namespace
+{
+/// @brief An entity with a Lua script, in the open scene.
+QString addScripted(Meow2::Editor::EditorCommandRegistry& commands, const std::filesystem::path& project,
+                    const QString& name, std::string_view text)
+{
+    const QString path = u"Assets/Scripts/"_s + name + u".lua"_s;
+    const QString script = ok(commands, u"script.create", {{u"path"_s, path}}).value(u"id").toString();
+    std::ofstream{project / path.toStdString(), std::ios::binary | std::ios::trunc} << text;
+    const QString entity = ok(commands, u"entity.create", {{u"name"_s, name}}).value(u"id").toString();
+    ok(commands, u"component.add", {{u"id"_s, entity}, {u"component"_s, u"Script"_s}});
+    setField(commands, entity, u"Script"_s, u"scripts"_s, QJsonArray{script});
+    return entity;
+}
+} // namespace
+
+// #347 T12: a script changes the scene in Play and saves the game in the project's Saves folder; Stop puts the edited
+// scene back, with its unsaved changes and its models.
+TEST_F(PlayModeTest, StopRestoresAfterASceneChange)
+{
+    if (!Meow2::Physics::physicsAvailable() ||
+        !Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::Lua))
+    {
+        GTEST_SKIP() << "built without physics or Lua";
+    }
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Editor::EditorMainWindowDeps deps = windowDeps();
+    deps.physics = &physics;
+    Meow2::Editor::AssetCommands assets{{.commands = m_commands,
+                                         .document = *m_document,
+                                         .assets = m_assets,
+                                         .world = m_world,
+                                         .jobs = m_jobs,
+                                         .log = m_log}};
+    Meow2::Editor::EditorMainWindow window{deps};
+    ok(m_commands, u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}});
+    ok(m_commands, u"entity.create", {{u"name"_s, u"Only in level 2"_s}});
+    ok(m_commands, u"scene.saveAs", {{u"path"_s, u"Scenes/Level2.m2scene"_s}});
+    ok(m_commands, u"scene.new");
+    std::ofstream{m_project / "Assets" / "Bar.gltf", std::ios::binary} << Meow2::Assets::Testing::skinnedBarGltf();
+    ok(m_commands, u"asset.importModel", {{u"path"_s, u"Assets/Bar.gltf"_s}});
+    const QString starter = addScripted(m_commands, m_project, u"Starter"_s, R"(local S = {}
+function S:onStart()
+    save.write("slot", { level = 2 })
+    scene.open("Level2")
+end
+return S
+)");
+    ok(m_commands, u"scene.saveAs", {{u"path"_s, u"Scenes/Level1.m2scene"_s}});
+    ok(m_commands, u"entity.rename", {{u"id"_s, starter}, {u"name"_s, u"Not saved yet"_s}});
+    const std::string before = m_world.snapshot().value();
+
+    ok(m_commands, u"play.start");
+    EXPECT_EQ(ok(m_commands, u"play.state").value(u"scene").toString(), u"Scenes/Level1.m2scene"_s);
+    window.playMode().fixedUpdate(1.0F / 60.0F);
+    window.playMode().update(1.0F / 60.0F);
+    window.tick();
+    const QJsonObject state = ok(m_commands, u"play.state");
+    EXPECT_TRUE(state.value(u"scriptErrors").toArray().isEmpty());
+    EXPECT_EQ(state.value(u"scene").toString(), u"Scenes/Level2.m2scene"_s);
+    EXPECT_TRUE(entityOf(m_world, starter) == entt::null);
+    EXPECT_TRUE(std::filesystem::exists(m_project / "Saves" / "slot.m2save"));
+
+    ok(m_commands, u"play.stop");
+    window.tick();
+    EXPECT_EQ(m_world.snapshot().value(), before);
+    EXPECT_FALSE(m_world.playing());
+    EXPECT_EQ(m_document->scenePath(), u"Scenes/Level1.m2scene"_s);
+    std::size_t meshes = 0;
+    for (const auto [entity, mesh] : m_world.scene().registry().view<Meow2::Renderer::MeshRenderer>().each())
+    {
+        EXPECT_FALSE(m_world.meshName(mesh.mesh).empty()) << "its model is loaded again";
+        ++meshes;
+    }
+    EXPECT_GT(meshes, 0U);
+    ok(m_commands, u"edit.undo");
+    EXPECT_NE(m_world.snapshot().value(), before) << "the edits from before Play can still be undone";
+}
+
+// #347 T13: game.quit is a Stop: the scene is back and Play is on offer again.
+TEST_F(PlayModeTest, QuitStopsPlaying)
+{
+    if (!Meow2::Physics::physicsAvailable() ||
+        !Meow2::Scripting::scriptLanguageAvailable(Meow2::Scripting::ScriptLanguage::Lua))
+    {
+        GTEST_SKIP() << "built without physics or Lua";
+    }
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    Meow2::Editor::EditorMainWindowDeps deps = windowDeps();
+    deps.physics = &physics;
+    Meow2::Editor::AssetCommands assets{{.commands = m_commands,
+                                         .document = *m_document,
+                                         .assets = m_assets,
+                                         .world = m_world,
+                                         .jobs = m_jobs,
+                                         .log = m_log}};
+    Meow2::Editor::EditorMainWindow window{deps};
+    ok(m_commands, u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}});
+    addScripted(m_commands, m_project, u"Quitter"_s, R"(local S = {}
+function S:onUpdate(dt)
+    self.entity:setName("played")
+    game.quit()
+end
+return S
+)");
+    const std::string before = m_world.snapshot().value();
+    ok(m_commands, u"play.start");
+    window.playMode().update(1.0F / 60.0F);
+    EXPECT_FALSE(window.playMode().playing());
+    EXPECT_TRUE(m_commands.isEnabled(u"play.start"));
+    EXPECT_EQ(m_world.snapshot().value(), before);
 }
 
 TEST_F(PlayModeTest, ToolbarButtons)
@@ -705,7 +820,7 @@ TEST_F(PlayModeTest, RunsScripts)
                                          .jobs = m_jobs,
                                          .log = m_log}};
     std::filesystem::create_directories(m_project / "Assets");
-    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
+    ok(m_commands, u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}});
     const QString script =
         ok(m_commands, u"script.create", {{u"path"_s, u"Assets/Mover.lua"_s}}).value(u"id").toString();
     ASSERT_FALSE(script.isEmpty());
@@ -800,7 +915,7 @@ TEST_F(PlayModeTest, ScriptsHearCollisions)
                                          .jobs = m_jobs,
                                          .log = m_log}};
     std::filesystem::create_directories(m_project / "Assets" / "Scripts");
-    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
+    ok(m_commands, u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}});
     const QString script =
         ok(m_commands, u"script.create", {{u"path"_s, u"Assets/Scripts/Lander.lua"_s}}).value(u"id").toString();
     {
@@ -922,7 +1037,7 @@ TEST_F(PlayModeTest, UiPressReachesScripts)
                                          .jobs = m_jobs,
                                          .log = m_log}};
     std::filesystem::create_directories(m_project / "Assets");
-    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
+    ok(m_commands, u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}});
     const QString script =
         ok(m_commands, u"script.create", {{u"path"_s, u"Assets/Counter.lua"_s}}).value(u"id").toString();
     {
@@ -1008,7 +1123,7 @@ TEST_F(PlayModeTest, InputFieldReachesScripts)
                                          .jobs = m_jobs,
                                          .log = m_log}};
     std::filesystem::create_directories(m_project / "Assets");
-    ASSERT_TRUE(m_commands.execute(u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}}));
+    ok(m_commands, u"project.setScriptLanguage", {{u"language"_s, u"lua"_s}});
     const QString script =
         ok(m_commands, u"script.create", {{u"path"_s, u"Assets/Form.lua"_s}}).value(u"id").toString();
     {

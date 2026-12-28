@@ -263,12 +263,27 @@ HitSurface hitSurface(FrameConstants frame, ProbeConstants probes, RayHit hit, f
             image.GetDimensions(0, width, height, levels);
             lod = max(float(levels) - 5.0, 0.0); // 16 texels across
         }
+        float3 missing = 0.0; // what a missing texture glows with
         color *= material.baseColorFactor *
                  sampleHit(material.baseColorTexture, material.baseColorSampler,
                            transformUv(material.baseColorUv0, material.baseColorUv1, uv), lod);
+        if ((material.flags & MEOW2_MATERIAL_MISSING_TEXTURE) != 0)
+        {
+            float3 position = 0.0;
+            for (uint i = 0; i < 3; ++i)
+            {
+                position += weights[i] * unpackPosition(hitVertex(mesh, hit.primitive, i), mesh);
+            }
+            const float4 at = float4(position, 1.0);
+            color.rgb = missingTexture(
+                transform, mesh, float3(dot(transform.world0, at), dot(transform.world1, at), dot(transform.world2, at)),
+                0.0, 0.0);
+            missing = color.rgb;
+        }
         surface.emissive = material.emissiveFactor.rgb *
                            sampleHit(material.emissiveTexture, material.emissiveSampler,
-                                     transformUv(material.emissiveUv0, material.emissiveUv1, uv), 2.0).rgb;
+                                     transformUv(material.emissiveUv0, material.emissiveUv1, uv), 2.0).rgb +
+                           missing;
     }
     else
     {
@@ -957,9 +972,15 @@ void csVoxelize(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
         {
             return; // see-through: receives bounced light, passes none on (as with ray tracing)
         }
+        float3 missing = 0.0;
         color *= material.baseColorFactor *
                  sampleHit(material.baseColorTexture, material.baseColorSampler,
                            transformUv(material.baseColorUv0, material.baseColorUv1, uv), 6.0);
+        if ((material.flags & MEOW2_MATERIAL_MISSING_TEXTURE) != 0)
+        {
+            color.rgb = 0.5 * c_missingTexture; // half the squares are pink
+            missing = color.rgb;
+        }
         if ((material.flags & MEOW2_MATERIAL_ALPHA_MASK) != 0 && color.a < material.parameters.x)
         {
             return;
@@ -970,7 +991,8 @@ void csVoxelize(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
         }
         glow = material.emissiveFactor.rgb *
                sampleHit(material.emissiveTexture, material.emissiveSampler,
-                         transformUv(material.emissiveUv0, material.emissiveUv1, uv), 4.0).rgb;
+                         transformUv(material.emissiveUv0, material.emissiveUv1, uv), 4.0).rgb +
+               missing;
     }
     else
     {

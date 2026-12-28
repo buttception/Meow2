@@ -13,6 +13,8 @@
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Scene/Environment.h>
 
+#include <filesystem>
+#include <fstream>
 #include <QAction>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -21,11 +23,13 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPersistentModelIndex>
 #include <QPlainTextEdit>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QThread>
 #include <QToolButton>
+#include <QTreeView>
 
 namespace
 {
@@ -269,6 +273,53 @@ TEST_F(MainWindowTest, AssetsDockOpensScenes)
     EXPECT_EQ(m_document->scenePath(), u"Levels/Dock.m2scene"_s) << "a double-click opens the scene";
     ASSERT_TRUE(m_commands.execute(u"view.showPanel", {{u"panel"_s, u"assets"_s}, {u"visible"_s, false}}));
     EXPECT_FALSE(window.assetsDock().isVisible());
+}
+
+// #347 (owner feedback): every file is listed, known (a saved game) or not; the .meta sidecars aren't.
+TEST_F(MainWindowTest, AssetsDockListsEveryFile)
+{
+    std::filesystem::create_directories(m_project / "Saves");
+    // Disks list names in an order of their own: "slot 10" before "slot 2" on Windows, any order on Linux.
+    for (const char* const name : {"slot 10.m2save", "slot 2.m2save", "Slot 1.m2save", "slot 03.m2save", "slot.m2save"})
+    {
+        std::ofstream{m_project / "Saves" / name} << "format = 1\n";
+    }
+    std::filesystem::create_directories(m_project / "Saves" / "zone");
+    std::ofstream{m_project / "Saves" / "notes.xyz"} << "unknown\n";
+    std::ofstream{m_project / "Saves" / "notes.xyz.meta"} << "not listed\n";
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    auto* const tree = window.assetsDock().findChild<QTreeView*>(u"AssetsTree"_s);
+    ASSERT_NE(tree, nullptr);
+    QAbstractItemModel& files = *tree->model();
+    // The model reads folders on a thread of its own, one level at a time as they're asked for.
+    // Rows move as folders load, which only a persistent index survives.
+    QPersistentModelIndex saves;
+    for (int i = 0; i < 500 && (!saves.isValid() || files.rowCount(saves) == 0); ++i)
+    {
+        QCoreApplication::processEvents();
+        QThread::msleep(10);
+        for (int row = 0; !saves.isValid() && row < files.rowCount(tree->rootIndex()); ++row)
+        {
+            const QModelIndex folder = files.index(row, 0, tree->rootIndex());
+            if (folder.data().toString() == u"Saves"_s)
+            {
+                saves = folder;
+            }
+        }
+        if (saves.isValid() && files.canFetchMore(saves))
+        {
+            files.fetchMore(saves);
+        }
+    }
+    ASSERT_TRUE(saves.isValid());
+    QStringList names;
+    for (int row = 0; row < files.rowCount(saves); ++row)
+    {
+        names.push_back(files.index(row, 0, saves).data().toString());
+    }
+    // Folders first, then by name, numbers by their value: from the moment they appear.
+    EXPECT_EQ(names.join(u'|').toStdString(),
+              "zone|notes.xyz|Slot 1.m2save|slot 2.m2save|slot 03.m2save|slot 10.m2save|slot.m2save");
 }
 
 // #302 (owner request): the first layout is Unity's, every other window closed; Reset layout goes back to it, and a
@@ -543,7 +594,10 @@ TEST_F(MainWindowTest, SceneSettingsDockAndAssetIcons)
     EXPECT_EQ(Meow2::Editor::assetIconName(QFileInfo{u"Sponza.GLTF"_s}), u"Mesh"_s);
     EXPECT_EQ(Meow2::Editor::assetIconName(QFileInfo{u"bricks.png"_s}), u"Texture"_s);
     EXPECT_EQ(Meow2::Editor::assetIconName(QFileInfo{u"Lit.hlsl"_s}), u"Shader"_s);
-    EXPECT_TRUE(Meow2::Editor::assetIconName(QFileInfo{u"notes.txt"_s}).isEmpty());
+    EXPECT_EQ(Meow2::Editor::assetIconName(QFileInfo{u"slot 1.m2save"_s}), u"Save"_s);
+    EXPECT_TRUE(QFile::exists(u":/icons/Save.svg"_s));
+    EXPECT_EQ(Meow2::Editor::assetIconName(QFileInfo{u"notes.txt"_s}), u"Unknown"_s);
+    EXPECT_TRUE(QFile::exists(u":/icons/Unknown.svg"_s));
     EXPECT_FALSE(QFile::exists(u":/icons/Nope.svg"_s));
     EXPECT_TRUE(QFile::exists(u":/icons/Scene.svg"_s)) << "the icon set is built into the editor";
 }

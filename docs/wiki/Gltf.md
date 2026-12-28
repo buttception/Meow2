@@ -85,6 +85,13 @@ New textures are copied at the start of the next frame, by an "Upload textures" 
 
 How they're drawn (PBR, normal maps, mips, double-sided, mirrored and blended surfaces) is in [Rendering](Rendering.md). Instances without a material (the cube grid) keep their colour from their index.
 
+### When something is missing
+
+- **A model that doesn't exist** (deleted, moved without its `.meta`, or unreadable) is drawn as an **ERROR** sign in the same glowing pink and black squares, on a white plate, 1.7 units wide. It floats 0.75 above the entity's position, upright and at one size however the entity is turned or scaled, and it reads from the front and the back. Clicking it selects the entity. A MeshRenderer with no mesh chosen draws nothing. `makeErrorSign()` builds the letters in code, so no file is needed; it's uploaded only when a scene needs it (`addMissingMesh()`).
+- **A texture that doesn't exist** is drawn as a glowing pink and black checker ([Materials](Materials.md#on-the-gpu-materiallibrary)).
+
+Both are in exported games too. The log names what's missing. Open the scene again once a missing model is back.
+
 ## Not yet
 
 - UV sets other than 0, and the other `KHR_materials_*` extensions (iridescence, anisotropy, dispersion).

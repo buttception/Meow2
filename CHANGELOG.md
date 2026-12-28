@@ -17,6 +17,12 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Players can choose their own controls: scripts change an action's controls (`input.setControls`), and exported games remember them. (#346)
 - Scripts read the mouse's movement and can lock it into the game for aiming (`input.mouseDelta`, `input.lockMouse`). In the editor, Escape gives the mouse back. (#346)
 - Gamepads in scripts: buttons, triggers and sticks by name, movement with a dead zone (`input.vector`, `input.axis`), and rumble. They work in the editor's Play too. (#346)
+- Scripts change scenes with `scene.open("Level2")`, with a loading screen shown while the next scene loads, and keep values between scenes with `game.set` and `game.get`. `game.quit` ends the game. (#348)
+- Saved games: `save.write` and `save.read` keep named saves in the player's Saved Games folder (the project's `Saves` folder in the editor), with a version number so an updated game can still open old ones. (#348)
+- Scripts keep and pass lists of records, such as an inventory. (#348)
+- The Assets window shows every file of the project, with a `<?>` icon for types it doesn't know; double-clicking one opens it in the program Windows has for it. (#348)
+- Meshes with a texture that can't be found or read are drawn as a glowing pink and black checker, so the mistake is easy to see. (#348)
+- A glowing ERROR sign in the same pink and black squares floats where a model doesn't exist. (#348)
 
 ### Fixed
 - Entities a script destroys no longer leave an invisible collider behind, and what rested on them falls even if it was asleep. (#344)

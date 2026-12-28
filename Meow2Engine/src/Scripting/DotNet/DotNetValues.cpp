@@ -161,6 +161,15 @@ void encode(std::string& out, const ScriptValue& value)
                     encode(out, field.value);
                 }
             }
+            else if constexpr (std::is_same_v<T, std::vector<ScriptRecord>>)
+            {
+                tag(Tag::Records);
+                writeUInt32(out, static_cast<std::uint32_t>(v.size()));
+                for (const ScriptRecord& record : v)
+                {
+                    encode(out, ScriptValue{record});
+                }
+            }
         },
         value);
 }
@@ -249,6 +258,23 @@ Result<ScriptValue> decode(std::string_view data, std::size_t& at)
                 record.fields.push_back(ScriptField{.name = std::move(*name), .value = std::move(*value)});
             }
             return ScriptValue{std::move(record)};
+        }
+        case Tag::Records:
+        {
+            MEOW2_TRY_READ(count, readCount(data, at, sizeof(std::uint32_t) + 1));
+            std::vector<ScriptRecord> records;
+            records.reserve(*count);
+            for (std::uint32_t i = 0; i < *count; ++i)
+            {
+                MEOW2_TRY_READ(value, decode(data, at));
+                auto* record = std::get_if<ScriptRecord>(&*value);
+                if (record == nullptr)
+                {
+                    return fail(ErrorCode::InvalidArgument, "a list of records from .NET holds something else");
+                }
+                records.push_back(std::move(*record));
+            }
+            return ScriptValue{std::move(records)};
         }
     }
     return fail(ErrorCode::InvalidArgument, std::format("an unknown value tag {} from .NET", *tag));

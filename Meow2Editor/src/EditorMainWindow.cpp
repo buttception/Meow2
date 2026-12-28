@@ -329,7 +329,16 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                                                 .sounds = deps.sounds,
                                                 .projectLanguage = [this] { return m_document.projectLanguage(); },
                                                 .inputActions = [this] { return m_document.project().actions; },
-                                                .navigation = deps.navigation});
+                                                .navigation = deps.navigation,
+                                                .freshGpu = [this] { return m_document.freshGpu(); },
+                                                .files = &deps.world.assets().files(),
+                                                .project =
+                                                    [this]
+                                                {
+                                                    return PlayedProject{.mount = m_document.mount(),
+                                                                         .folder = m_document.projectFolder(),
+                                                                         .scene = m_document.scenePath().toStdString()};
+                                                }});
     connect(&m_gameDock->aspectRatioBox(), &QComboBox::activated, this,
             [this](int index)
             {
@@ -1409,19 +1418,21 @@ void EditorMainWindow::activateAsset(const QString& nativePath)
     {
         tryRun(u"asset.importModel"_s, {{u"path"_s, path}});
     }
-    else if (path.endsWith(u".lua"_s, Qt::CaseInsensitive) || path.endsWith(u".cs"_s, Qt::CaseInsensitive))
-    {
-        // Scripts are edited in the user's own text editor; Play reloads them when they're saved.
-        QDesktopServices::openUrl(QUrl::fromLocalFile(nativePath));
-    }
     else if (const QString suffix = QFileInfo{path}.suffix().toLower();
              suffix == u"wav"_s || suffix == u"mp3"_s || suffix == u"flac"_s || suffix == u"ogg"_s)
     {
         tryRun(u"sound.preview"_s, {{u"sound"_s, path}}); // sounds: heard once (no window of their own yet)
     }
+    else if (suffix == u"png"_s || suffix == u"jpg"_s || suffix == u"jpeg"_s || suffix == u"m2material"_s ||
+             suffix == u"m2soundgroup"_s || suffix == u"m2tree"_s)
+    {
+        tryRun(u"asset.open"_s, {{u"path"_s, path}}); // their editor window
+    }
     else
     {
-        tryRun(u"asset.open"_s, {{u"path"_s, path}}); // textures and materials: their editor window
+        // Everything else opens in the program the user has for it, as in Explorer: scripts in their text editor (Play
+        // reloads them when they're saved), saved games, notes. Windows asks when no program is set.
+        QDesktopServices::openUrl(QUrl::fromLocalFile(nativePath));
     }
 }
 

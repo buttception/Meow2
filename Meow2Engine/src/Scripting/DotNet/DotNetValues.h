@@ -28,6 +28,7 @@ enum class Tag : std::uint8_t
     Entity = 7,   ///< A uint32 handle.
     Entities = 8, ///< A uint32 count, then handles.
     Record = 9,   ///< A uint32 count, then (string name, value) pairs.
+    Records = 10, ///< A uint32 count, then records (each with its tag).
 };
 
 /// @brief Appends a uint32, little-endian.

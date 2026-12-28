@@ -11,6 +11,7 @@
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Assets/Material/MaterialFile.h>
 #include <Meow2/Assets/SceneFile.h>
+#include <Meow2/Assets/Texture/Image.h>
 #include <Meow2/Core/Events/EventBus.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
@@ -483,6 +484,30 @@ TEST_F(GpuSceneTest, ModelDrawsWithItsTexture)
     EXPECT_GT(center[0], 100) << "red from the texture, lit";
     EXPECT_LT(center[1], 30);
     EXPECT_LT(center[2], 30);
+
+    // The same model whose image couldn't be read (the importer leaves it empty): a pink and black checker instead.
+    model.images.front() = {};
+    const Result<std::vector<AssetId>> without = uploadModel(*m_scene, model, m_ids, meshes, m_log);
+    ASSERT_TRUE(without) << without.error().message;
+    world.registry().get<MeshRenderer>(entities.front()).mesh = without->front();
+    static_cast<void>(gatherInstances(world, meshes, instances));
+    m_scene->setInstances(instances);
+    ASSERT_EQ(runFrame(frustum), 1U);
+    int pink = 0;
+    int black = 0;
+    for (std::uint32_t y = c_size * 3 / 8; y < c_size * 5 / 8; ++y)
+    {
+        for (std::uint32_t x = c_size * 3 / 8; x < c_size * 5 / 8; ++x)
+        {
+            const auto pixel = pixelAt(x, y);
+            EXPECT_LT(pixel[1], 60) << "never green or white";
+            pink += pixel[0] > 100 && pixel[2] > 100 ? 1 : 0;
+            black += pixel[0] < 60 && pixel[2] < 60 ? 1 : 0;
+        }
+    }
+    const auto quarter = static_cast<int>(c_size * c_size / 16) / 4;
+    EXPECT_GT(pink, quarter) << "about half the squares";
+    EXPECT_GT(black, quarter) << "and the other half";
 }
 namespace
 {
@@ -4046,15 +4071,47 @@ TEST_F(GpuSceneTest, SceneFileLoadsTheModelsItUses)
     EXPECT_FLOAT_EQ(instances[0].world._41, savedInstances[0].world._41) << "the same place as before saving";
     EXPECT_FLOAT_EQ(instances[0].world._41, -0.5F) << "glTF is right-handed: the importer negates X";
 
-    // Loading again uploads nothing new; a mesh no model lists is reported and skipped.
+    // Loading again uploads nothing new; a mesh no model lists is reported, and a glowing ERROR sign
+    // stands in for it: upright and of its own size, above where the entity is.
     const Result<SceneModelsReport> again = loadSceneModels(*m_scene, world, assets, meshes, m_ids, m_log);
     ASSERT_TRUE(again);
     EXPECT_EQ(again->models, 0U);
     const entt::entity stray = world.create("Stray");
     world.registry().emplace<MeshRenderer>(stray, MeshRenderer{.mesh = m_ids.next<IdKind::Asset>()});
+    hierarchy.add(stray, {.position = {0.0F, -0.75F, 3.0F},
+                          .rotation = Math::fromEuler(Math::Vec3{0.5F, 1.0F, 0.0F}),
+                          .scale = {100.0F, 100.0F, 100.0F}});
+    const entt::entity empty = world.create("No mesh chosen");
+    world.registry().emplace<MeshRenderer>(empty);
+    hierarchy.add(empty, {});
     const Result<SceneModelsReport> missing = loadSceneModels(*m_scene, world, assets, meshes, m_ids, m_log);
     ASSERT_TRUE(missing);
     EXPECT_EQ(missing->warnings.size(), 1U);
+    hierarchy.update();
+    static_cast<void>(gatherInstances(world, meshes, instances));
+    ASSERT_EQ(instances.size(), 3U)
+        << "the model, the sign's letters and its plate; nothing for the entity without a mesh";
+    std::erase_if(instances,
+                  [&meshes](const InstanceDesc& instance)
+                  {
+                      return std::ranges::none_of(meshes.missing(), [&instance](const GpuSubmesh& part)
+                                                  { return part.mesh == instance.mesh; });
+                  });
+    ASSERT_EQ(instances.size(), 2U);
+    EXPECT_FLOAT_EQ(instances[0].world._11, 1.0F) << "neither turned nor scaled";
+    m_scene->setInstances(instances);
+    Math::Frustum frustum{};
+    ASSERT_EQ(runFrame(frustum), 2U);
+    int letters = 0;
+    for (std::uint32_t y = 0; y < c_size; ++y)
+    {
+        for (std::uint32_t x = 0; x < c_size; ++x)
+        {
+            const auto pixel = pixelAt(x, y);
+            letters += pixel[0] > 150 && pixel[1] < 120 && pixel[2] > 150 ? 1 : 0;
+        }
+    }
+    EXPECT_GT(letters, 5) << "pink squares";
     fs::remove_all(folder, ignored);
 }
 
@@ -4144,6 +4201,27 @@ TEST_F(GpuSceneTest, MaterialOverridesApply)
     const auto green = pixelAt(c_size * 3 / 4, c_size / 2);
     EXPECT_GT(green[1], green[0]);
     EXPECT_GT(green[1], green[2]);
+
+    // It names a texture whose file is gone: no green left, a pink and black checker. Back again: the texture.
+    const Assets::Image pixel{
+        .width = 1, .height = 1, .pixels = {std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}}};
+    const Result<std::vector<std::byte>> png = Assets::encodePng(pixel);
+    ASSERT_TRUE(png);
+    ASSERT_TRUE(m_files.writeFile("materials/Late.png", *png));
+    const Result<AssetId> texture = m_assets.importSource("materials/Late.png");
+    ASSERT_TRUE(texture) << texture.error().message;
+    ASSERT_TRUE(m_files.removeFile("materials/Late.png"));
+    blue.values.baseColorTexture = *texture;
+    ASSERT_TRUE(m_files.writeText("materials/Blue.m2material", Assets::writeMaterial(blue)));
+    library.materialChanged(*blueId);
+    ASSERT_EQ(runFrame(frustum), 2U);
+    EXPECT_LT(pixelAt(c_size * 3 / 4, c_size / 2)[1], 60) << "pink or black";
+    ASSERT_TRUE(m_files.writeFile("materials/Late.png", *png));
+    library.textureChanged(*texture);
+    ASSERT_EQ(runFrame(frustum), 2U);
+    const auto back = pixelAt(c_size * 3 / 4, c_size / 2);
+    EXPECT_GT(back[1], back[0]);
+    EXPECT_GT(back[1], 60);
     fs::remove_all(folder, ignored);
 }
 namespace
