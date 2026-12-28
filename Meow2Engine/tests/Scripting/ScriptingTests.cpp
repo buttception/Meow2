@@ -15,6 +15,7 @@
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/Effects/EffectScene.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
@@ -138,6 +139,7 @@ protected:
                             .physics = m_physics,
                             .audio = m_scriptAudio,
                             .animation = m_scriptAnimation,
+                            .effects = m_scriptEffects,
                             .prefabs = m_prefabs,
                             .readFile = [this](std::string_view path) -> Result<std::string>
                             {
@@ -211,6 +213,7 @@ protected:
     ScriptPhysics m_physics{};                       ///< The physics scripts see (set by the physics tests).
     ScriptAudio m_scriptAudio{};                     ///< The sound scripts hear (set by the audio tests).
     ScriptAnimation m_scriptAnimation{};             ///< What plays animations (set by the animation tests).
+    Effects::EffectScene* m_scriptEffects = nullptr; ///< The effects (set by the effect tests).
     ScriptPrefabs m_prefabs{};                       ///< What makes copies of prefabs (set by the spawn tests).
     std::unique_ptr<DotNetLibrary> m_dotnet;         ///< C# fixtures' runtime (started by the first C# script).
     std::optional<ScriptLanguage> m_projectLanguage; ///< The project's one language; unset: every language runs.
@@ -2585,6 +2588,130 @@ TEST(DotNetRuntime, FindsTheOneBesideTheHostFirst)
     const Meow2::Result<Meow2::Scripting::DotNetRuntimeFiles> installed =
         Meow2::Scripting::findDotNetRuntime(root / "nothing");
     EXPECT_TRUE(!installed.has_value() || installed->root != root);
+}
+
+// ---- effects (#349) -------------------------------------------------------------------------------------------------
+
+namespace
+{
+/// @brief Scripts with an EffectScene.
+class EffectScriptTest : public ScriptTest
+{
+protected:
+    void registerMore() override
+    {
+        Effects::registerEffectComponents(m_components);
+        m_scriptEffects = &m_effects;
+    }
+
+    /// @brief What both languages' scripts must do: the script says in its entity's name what it was refused and saw.
+    void check(AssetId script)
+    {
+        const entt::entity entity = make("Gun", {script});
+        m_scene.registry().emplace<Effects::ParticleEmitter>(
+            entity,
+            Effects::ParticleEmitter{.playing = false, .rate = 100.0F, .lifetimeMin = 0.15F, .lifetimeMax = 0.15F});
+        make("Plain", {});
+        std::unique_ptr<ScriptScene> scene = scripts();
+        const std::vector<std::string> report = scene->build();
+        ASSERT_TRUE(report.empty()) << report.front();
+        std::vector<std::uint64_t> made;
+        for (int i = 0; i < 6; ++i)
+        {
+            scene->update(0.1F);
+            m_effects.update(m_scene, {.seconds = 0.1F, .playing = true});
+            made.push_back(m_effects.frame().emitters.empty() ? 0 : m_effects.frame().emitters.front().spawned);
+        }
+        EXPECT_TRUE(scene->errors().empty());
+        // It plays on the 1st frame, stops on the 2nd, and emits 5 on the 3rd.
+        EXPECT_EQ(made[0], 10U);
+        EXPECT_EQ(made[1], 10U);
+        EXPECT_EQ(made[2], 15U);
+        EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name,
+                  "refused:true before:false after:true end:false");
+    }
+
+    Effects::EffectScene m_effects;
+};
+
+/// @brief The effect contract in Lua.
+class LuaEffectTest : public EffectScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::Lua;
+    }
+};
+
+/// @brief The effect contract in C#.
+class CSharpEffectTest : public EffectScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::CSharp;
+    }
+};
+} // namespace
+
+// #349 T11: a script starts, stops and asks after effects and makes particles, and is refused where there are none.
+TEST_F(LuaEffectTest, ScriptsPlayEffects)
+{
+    check(addScript("Scripts/Gun.lua", R"(
+local Gun = {}
+function Gun:onStart()
+    self.frame = 0
+    local plain = scene.find("Plain")
+    local none = pcall(plain.playEffect, plain)
+    local bad = pcall(self.entity.emitParticles, self.entity, 0)
+    self.seen = string.format("refused:%s before:%s", tostring(not none and not bad),
+        tostring(self.entity:isPlayingEffect()))
+end
+function Gun:onUpdate()
+    self.frame = self.frame + 1
+    if self.frame == 1 then self.entity:playEffect() end
+    if self.frame == 2 then
+        self.seen = self.seen .. " after:" .. tostring(self.entity:isPlayingEffect())
+        self.entity:stopEffect()
+    end
+    if self.frame == 3 then self.entity:emitParticles(5) end
+    if self.frame == 6 then
+        self.entity:setName(self.seen .. " end:" .. tostring(self.entity:isPlayingEffect()))
+    end
+end
+return Gun
+)"));
+}
+
+TEST_F(CSharpEffectTest, ScriptsPlayEffects)
+{
+    check(addScript("Scripts/Gun.cs", R"(
+public class Gun : Script
+{
+    string seen = "";
+    int frame;
+    static bool Fails(Action action)
+    {
+        try { action(); return false; } catch (Exception) { return true; }
+    }
+    static string Say(bool value) => value ? "true" : "false";
+    public void OnStart()
+    {
+        var plain = Scene.Find("Plain");
+        bool refused = Fails(() => plain.PlayEffect()) && Fails(() => Entity.EmitParticles(0));
+        seen = $"refused:{Say(refused)} before:{Say(Entity.IsPlayingEffect())}";
+    }
+    public void OnUpdate(float dt)
+    {
+        ++frame;
+        if (frame == 1) Entity.PlayEffect();
+        if (frame == 2) { seen += " after:" + Say(Entity.IsPlayingEffect()); Entity.StopEffect(); }
+        if (frame == 3) Entity.EmitParticles(5);
+        if (frame == 6) Entity.SetName(seen + " end:" + Say(Entity.IsPlayingEffect()));
+    }
+}
+)"));
 }
 
 // ---- animation (#314) -----------------------------------------------------------------------------------------------

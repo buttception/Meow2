@@ -42,6 +42,11 @@ class PhysicsScene2D;
 class PhysicsWorld2D;
 } // namespace Meow2::Physics2D
 
+namespace Meow2::Effects
+{
+class EffectScene;
+} // namespace Meow2::Effects
+
 namespace Meow2::Ai
 {
 class AiScene;
@@ -236,6 +241,7 @@ struct ApiContext
     ScriptPhysics physics{};                           ///< What `physics.*` and the body functions use.
     ScriptAudio audio{};                               ///< What `audio.*` and the sound functions use.
     ScriptAnimation animation{};                       ///< What the animation functions use.
+    Effects::EffectScene* effects = nullptr;           ///< What the effect functions use; null: they fail.
     Ai::AiScene* ai = nullptr;                         ///< What the behaviour tree functions use; null: they fail.
     Navigation::NavigationScene* navigation = nullptr; ///< What the navigation functions use; null: they fail.
     ScriptPrefabs prefabs{};                           ///< What `scene.spawn` and `scene.preload` use.

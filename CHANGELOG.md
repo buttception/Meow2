@@ -23,6 +23,8 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - The Assets window shows every file of the project, with a `<?>` icon for types it doesn't know; double-clicking one opens it in the program Windows has for it. (#348)
 - Meshes with a texture that can't be found or read are drawn as a glowing pink and black checker, so the mistake is easy to see. (#348)
 - A glowing ERROR sign in the same pink and black squares floats where a model doesn't exist. (#348)
+- Particle effects, trails and beams: explosions, fire, smoke, sparks, engine exhausts, missile trails, lasers and electric arcs, ready-made in Edit → Create effect and running in the viewport while you change them. (#350)
+- Scripts start and stop effects (`entity:playEffect()`, `stopEffect()`, `emitParticles(count)`), and a spawned explosion removes itself once it's over. (#350)
 
 ### Fixed
 - Entities a script destroys no longer leave an invisible collider behind, and what rested on them falls even if it was asleep. (#344)

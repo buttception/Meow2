@@ -15,6 +15,7 @@
 #include <Meow2/Graphics/Renderer/CameraEffects.h>
 #include <Meow2/Graphics/Renderer/DebugLines.h>
 #include <Meow2/Graphics/Renderer/DepthPositionView.h>
+#include <Meow2/Graphics/Renderer/EffectPass.h>
 #include <Meow2/Graphics/Renderer/FrameCapture.h>
 #include <Meow2/Graphics/Renderer/FrameResources.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
@@ -318,6 +319,12 @@ public:
     /// @param sprites The sprites and tilemaps.
     void setSprites(const Renderer::SpriteList& sprites);
 
+    /// @brief The particles, trails and beams to draw (GameWorld::effects()), copied; drawn after the sprites, hidden
+    /// by
+    ///        the scene and fading where they go into it. Their particles move once a frame, whatever is drawn.
+    /// @param effects What there is, with its textures.
+    void setEffects(const Effects::EffectFrame& effects);
+
     /// @brief What lights the `lit` ones in a 2D scene (GameWorld::spriteLighting()), copied; in a 3D one they're drawn
     ///        as they are.
     /// @param lighting The lights, what blocks them, and the ambient light.
@@ -535,6 +542,8 @@ private:
     std::unique_ptr<Renderer::InfiniteGrid> m_grid;              ///< The ground grid; made on first use.
     std::unique_ptr<Renderer::DepthPositionView> m_positionView; ///< The Position view's pass; made on first use.
     std::unique_ptr<Renderer::SpritePass> m_spritePass;          ///< Draws the sprites; made on first use.
+    std::unique_ptr<Renderer::EffectPass> m_effectPass;          ///< Draws the effects; made on first use.
+    Effects::EffectFrame m_effectFrame;                          ///< setEffects().
     std::unique_ptr<Renderer::UiPass> m_uiPass;                  ///< Draws the game UI; made on first use.
     Renderer::SpriteList m_sprites;                              ///< setSprites().
     Renderer::SpriteLighting m_spriteLighting;                   ///< setSpriteLighting().

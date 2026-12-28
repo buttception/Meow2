@@ -255,7 +255,7 @@ TEST_F(EntityIconsTest, EveryCameraGetsOneAndKindsCanBeAdded)
     Meow2::Scene::Scene& scene = m_world.scene();
     Meow2::Editor::EntityIcons icons;
     Meow2::Editor::registerDefaultIcons(icons);
-    EXPECT_EQ(icons.kinds(), (std::vector<std::string>{"Camera", "Light"}));
+    EXPECT_EQ(icons.kinds(), (std::vector<std::string>{"Camera", "Light", "ParticleEmitter", "Beam", "Trail"}));
 
     const std::size_t cameras = scene.registry().view<Meow2::Scene::Camera>().size();
     ASSERT_GT(cameras, 0U) << "the default scene has a main camera";

@@ -33,6 +33,7 @@
 #include <Meow2/Core/Time/GameLoop.h>
 #include <Meow2/Core/Time/GameLoopConfig.h>
 #include <Meow2/Core/Version.h>
+#include <Meow2/Effects/EffectComponents.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Graphics/Renderer/AutoExposure.h>
 #include <Meow2/Graphics/Renderer/Bloom.h>
@@ -246,6 +247,7 @@ int main(int argc, char** argv)
     Meow2::Ai::registerAiComponents(components);
     Meow2::Navigation::registerNavigationComponents(components);
     Meow2::Animation::registerAnimationComponents(components);
+    Meow2::Effects::registerEffectComponents(components);
     Meow2::GameUi::registerUiComponents(components);
     const std::filesystem::path appFolder = Meow2::executablePath().parent_path();
     std::error_code folderError;

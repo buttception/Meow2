@@ -4,6 +4,7 @@
 #include "Editing/SceneEditor.h"
 
 #include "Commands/CommandSchema.h"
+#include "Editing/EffectPresets.h"
 
 #include <Meow2/Core/Assert.h>
 #include <Meow2/Math/Quaternion.h>
@@ -630,6 +631,82 @@ void SceneEditor::registerCommands()
             m_deps.world.markChanged();
             auto made = std::make_shared<std::vector<Scene::EntityRecord>>(snapshot(entity));
             const EntityId id = scene.idOf(entity);
+            return CommandOutcome{.result = QJsonObject{{u"id"_s, text(id)}},
+                                  .undoStep = UndoStep{.label = u"Create "_s + QString::fromStdString(name),
+                                                       .undo = [this, made] { destroyAll(*made); },
+                                                       .redo =
+                                                           [this, made]
+                                                       {
+                                                           restore(*made);
+                                                       }}};
+        });
+
+    QJsonArray effectNames;
+    for (const EffectKind& kind : effectKinds())
+    {
+        effectNames.append(QString::fromUtf8(kind.name.data(), static_cast<qsizetype>(kind.name.size())));
+    }
+    QJsonObject effectKind = propertySchema(u"string"_s, u"Which effect."_s);
+    effectKind[u"enum"_s] = effectNames;
+    add({.name = u"effect.create"_s,
+         .description =
+             u"Creates a ready-made effect to change to taste: an entity with a ParticleEmitter, Trail or Beam, or for "
+             u"an explosion and a fire several under one. It runs in the viewport at once; one that doesn't loop "
+             u"(an explosion) shows again and again while it's selected. Change it with component.setField. Emitters "
+             u"and beams point along their +Z (+Y in a 2D scene). To spawn an explosion from a script, save it as a "
+             u"prefab (prefab.create) and use scene.spawn: destroyWhenDone removes each copy when it's over. Returns "
+             u"its ID."_s,
+         .parameters = objectSchema(
+             {{.name = u"kind"_s, .schema = effectKind, .required = true},
+              {.name = u"name"_s, .schema = propertySchema(u"string"_s, u"Its name."_s), .required = false},
+              {.name = u"parent"_s,
+               .schema = idParameter(u"The parent's ID; empty or left out for the root."_s),
+               .required = false}})},
+        [this, parentParameter](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            const Result<entt::entity> parent = parentParameter(parameters);
+            if (!parent)
+            {
+                return Unexpected<Error>{parent.error()};
+            }
+            Scene::Scene& scene = m_deps.world.scene();
+            const bool twoD = Scene::is2D(scene);
+            const std::string kind = parameters.value(u"kind").toString().toStdString();
+            std::vector<EffectPart> parts = effectParts(kind, twoD);
+            if (parts.empty())
+            {
+                return fail(ErrorCode::InvalidArgument, std::format("there's no effect \"{}\"", kind));
+            }
+            const std::string name = parameters.value(u"name")
+                                         .toString(QString::fromStdString(std::string{parts.front().name}))
+                                         .toStdString();
+            if (*parent == entt::null && !twoD)
+            {
+                parts.front().transform.position = {0.0F, 1.0F, 0.0F}; // not half in the ground
+            }
+            entt::entity root = entt::null;
+            for (const EffectPart& part : parts)
+            {
+                const entt::entity entity = scene.create(root == entt::null ? name : std::string{part.name});
+                m_deps.world.hierarchy().add(entity, part.transform, root == entt::null ? *parent : root);
+                auto& registry = scene.registry();
+                if (part.emitter)
+                {
+                    registry.emplace<Effects::ParticleEmitter>(entity, *part.emitter);
+                }
+                if (part.trail)
+                {
+                    registry.emplace<Effects::Trail>(entity, *part.trail);
+                }
+                if (part.beam)
+                {
+                    registry.emplace<Effects::Beam>(entity, *part.beam);
+                }
+                root = root == entt::null ? entity : root;
+            }
+            m_deps.world.markChanged();
+            auto made = std::make_shared<std::vector<Scene::EntityRecord>>(snapshot(root));
+            const EntityId id = scene.idOf(root);
             return CommandOutcome{.result = QJsonObject{{u"id"_s, text(id)}},
                                   .undoStep = UndoStep{.label = u"Create "_s + QString::fromStdString(name),
                                                        .undo = [this, made] { destroyAll(*made); },

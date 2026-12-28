@@ -217,6 +217,7 @@ What belongs to the scene rather than to an entity: today the `Environment`, the
 |---|---|---|---|
 | `entity.create` | action | `name`, `parent` | A new entity with a transform, at the root or under `parent`; returns its `id` |
 | `light.create` | action | `kind` (`point`, `spot`), `name`, `parent` | A new [light](Lights.md), 3 m up (a spot shining down) or where its parent is; returns its `id` |
+| `effect.create` | action | `kind` (`particles`, `explosion`, `fire`, `smoke`, `sparks`, `engineExhaust`, `trail`, `laserBeam`, `lightningArc`), `name`, `parent` | A ready-made [effect](Effects.md), one entity or several under one; returns its `id` |
 | `entity.delete` | action | `id` | Deletes it and everything under it |
 | `entity.duplicate` | action | `id` | Copies it and everything under it with new IDs, under the same parent; returns the copy's `id` |
 | `entity.rename` | action | `id`, `name` | Renames it |

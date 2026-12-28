@@ -229,6 +229,9 @@ private:
     /// @brief The parts of the session (physics, sound, scripts); private to GameSession.cpp.
     struct Parts;
 
+    /// @brief Destroys the entities whose effects are over and that asked for it (ParticleEmitter::destroyWhenDone).
+    void destroyFinishedEffects();
+
     /// @brief Hands the keyboard (W, A, S, D relative to the main camera, Space) to the `playerInput` characters.
     void feedPlayerInput();
 

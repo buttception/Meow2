@@ -7,6 +7,7 @@
 #include <Meow2/Audio/AudioScene.h>
 #include <Meow2/Audio/AudioSystem.h>
 #include <Meow2/Core/Text/Regex.h>
+#include <Meow2/Effects/EffectScene.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/GameUi/UiWidgets.h>
 #include <Meow2/Math/Quaternion.h>
@@ -2061,6 +2062,71 @@ Result<AssetId> animationNamed(const ApiContext& context, entt::entity entity, c
     return context.animation.library->findClip(name, context.animation.system->rigOf(entity).get());
 }
 
+/// @brief Refuses effect functions outside a running game.
+Result<void> needEffects(const ApiContext& context)
+{
+    return context.effects != nullptr ? Result<void>{} : fail(ErrorCode::Unsupported, "effects need a running game");
+}
+
+constexpr std::string_view c_noEffects = "it has no ParticleEmitter, Trail or Beam, and neither has anything under it";
+
+Result<ScriptValue> entityPlayEffect(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needEffects(context); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    if (!context.effects->play(context.scene, entity))
+    {
+        return fail(ErrorCode::NotFound, std::string{c_noEffects});
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entityStopEffect(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needEffects(context); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    if (!context.effects->stop(context.scene, entity))
+    {
+        return fail(ErrorCode::NotFound, std::string{c_noEffects});
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entityIsPlayingEffect(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needEffects(context); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    return context.effects->isPlaying(context.scene, entity);
+}
+
+Result<ScriptValue> entityEmitParticles(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needEffects(context); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    const float count = numberOr(arguments[1], 0.0F);
+    if (!(count >= 1.0F && count <= 100'000.0F))
+    {
+        return fail(ErrorCode::InvalidArgument, "count must be 1 to 100000");
+    }
+    if (!context.effects->emitParticles(context.scene, entity, static_cast<std::uint32_t>(count)))
+    {
+        return fail(ErrorCode::NotFound, "it has no ParticleEmitter, and neither has anything under it");
+    }
+    return ScriptValue{};
+}
+
 /// @brief entity:playAnimation's options, read from a record: fade, speed, loop, restart, returnToBlend.
 Result<Animation::PlayOptions> animationOptions(const ScriptValue& value)
 {
@@ -2764,6 +2830,30 @@ std::span<const ApiFunction> scriptApi()
          {c_self, {"value", Number}},
          Nil,
          entitySetAnimationBlend},
+        {"entity",
+         "playEffect",
+         "Starts its particles, trail and beam, and those of the entities under it, from the beginning.",
+         {c_self},
+         Nil,
+         entityPlayEffect},
+        {"entity",
+         "stopEffect",
+         "Stops them: no new particles, and those there live out their time. Beams go at once.",
+         {c_self},
+         Nil,
+         entityStopEffect},
+        {"entity",
+         "isPlayingEffect",
+         "Whether anything of its effects, or of those under it, is still made or seen.",
+         {c_self},
+         Bool,
+         entityIsPlayingEffect},
+        {"entity",
+         "emitParticles",
+         "Makes this many particles now, from its emitter and each one under it, whether they play or not.",
+         {c_self, {"count", Number}},
+         Nil,
+         entityEmitParticles},
         {"entity",
          "text",
          "Its UiInputField's typed text, or its UiText's text (an error without either).",

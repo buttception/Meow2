@@ -13,6 +13,7 @@
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/LogSystem.h>
+#include <Meow2/Effects/EffectComponents.h>
 #include <Meow2/Game/GameInput.h>
 #include <Meow2/Game/GameSession.h>
 #include <Meow2/Game/GameWorld.h>
@@ -80,6 +81,7 @@ return Counter
         Meow2::Ai::registerAiComponents(m_components);
         Meow2::Navigation::registerNavigationComponents(m_components);
         Meow2::Animation::registerAnimationComponents(m_components);
+        Meow2::Effects::registerEffectComponents(m_components);
     }
 
     ~GameSessionTest() override
@@ -847,4 +849,62 @@ end }
     Meow2::Game::loadPlayerControls(config, last, m_log);
     EXPECT_FALSE(last.isChanged("Fire"));
     EXPECT_FALSE(last.isChanged("Aim"));
+}
+
+// #349 T10: an explosion removes itself with what's under it once all of it is over, in a game only; pausing holds it.
+TEST_F(GameSessionTest, EffectsRemoveThemselves)
+{
+    Meow2::Game::GameWorld world{
+        {.ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = m_assets, .log = m_log, .uiFont = {}}};
+    world.newScene();
+    Meow2::Scene::Scene& scene = world.scene();
+    const Meow2::Effects::ParticleEmitter burst{.loop = false,
+                                                .duration = 0.05F,
+                                                .rate = 0.0F,
+                                                .burst = 10,
+                                                .lifetimeMin = 0.1F,
+                                                .lifetimeMax = 0.1F,
+                                                .destroyWhenDone = true};
+    const entt::entity explosion = scene.create("Explosion");
+    world.hierarchy().add(explosion, {});
+    scene.registry().emplace<Meow2::Effects::ParticleEmitter>(explosion, burst);
+    const entt::entity smoke = scene.create("Smoke");
+    world.hierarchy().add(smoke, {}, explosion);
+    Meow2::Effects::ParticleEmitter slow = burst;
+    slow.lifetimeMin = slow.lifetimeMax = 0.4F;
+    slow.destroyWhenDone = false;
+    scene.registry().emplace<Meow2::Effects::ParticleEmitter>(smoke, slow);
+    for (int i = 0; i < 20; ++i) // while editing nothing goes
+    {
+        world.advanceEffects(0.1F);
+        world.update(nullptr);
+    }
+    ASSERT_TRUE(scene.registry().valid(explosion));
+
+    Meow2::Result<std::unique_ptr<Meow2::Game::GameSession>> session =
+        Meow2::Game::GameSession::start({.world = world,
+                                         .jobs = m_jobs,
+                                         .log = m_log,
+                                         .physics = &m_physics,
+                                         .physics2D = &m_physics2D,
+                                         .projectLanguage = Meow2::Scripting::ScriptLanguage::Lua,
+                                         .reloadScripts = false});
+    ASSERT_TRUE(session) << session.error().message;
+    const auto frames = [&](int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            (*session)->update(0.05F);
+            world.update(nullptr);
+        }
+    };
+    frames(5);
+    EXPECT_TRUE(scene.registry().valid(explosion)) << "its smoke still shows";
+    (*session)->setPaused(true);
+    frames(20);
+    EXPECT_TRUE(scene.registry().valid(explosion));
+    (*session)->setPaused(false);
+    frames(8);
+    EXPECT_FALSE(scene.registry().valid(explosion));
+    EXPECT_FALSE(scene.registry().valid(smoke));
 }
