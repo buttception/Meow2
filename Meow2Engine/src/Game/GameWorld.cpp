@@ -61,6 +61,7 @@ void GameWorld::adopt(Fresh fresh)
     // The old hierarchy goes before its scene (it's connected to the scene's signals).
     m_animations = std::move(fresh.animations);
     m_animationLibrary.clear();
+    m_effects.clear(); // its entities: the new scene's may have the same handles
     m_poser.reset();
     m_hierarchy = std::move(fresh.hierarchy);
     m_scene = std::move(fresh.scene);
@@ -519,6 +520,7 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
     m_hierarchy->update();
     loadMissingModels(gpu);
     m_animations->applyPreview();
+    updateEffects(selected);
     if (gpu == nullptr)
     {
         return;
@@ -560,6 +562,20 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
         const std::array<std::uint32_t, 2> size = gpu->textureSize(*index);
         return Renderer::SpriteTexture{.heapIndex = gpu->textureHeapIndex(*index), .width = size[0], .height = size[1]};
     };
+    // The effects' textures likewise. One that can't be loaded leaves 0: a soft dot or band instead.
+    const auto effectTexture = [&spriteTexture](AssetId texture)
+    {
+        const std::optional<Renderer::SpriteTexture> found = texture.isValid() ? spriteTexture(texture) : std::nullopt;
+        return found ? found->heapIndex : 0U;
+    };
+    for (Effects::ParticleBatch& batch : m_effects.frame().emitters)
+    {
+        batch.texture = effectTexture(batch.settings.texture);
+    }
+    for (Effects::Ribbon& ribbon : m_effects.frame().ribbons)
+    {
+        ribbon.texture = effectTexture(ribbon.textureId);
+    }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_spriteClock).count();
     m_spriteGatherer.gather(*m_scene, spriteTexture, seconds, m_sprites);
     // The scene's bounds: its meshes' box and its sprites' quads (a 2D scene may have no mesh at all).
@@ -619,6 +635,23 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
     Renderer::gatherLights(*m_scene, m_lights);
     gpu->setLights(m_lights);
     gatherSpriteLighting(*m_scene, m_lightOccluders, m_spriteLighting);
+}
+
+void GameWorld::updateEffects(std::span<const EntityId> selected)
+{
+    std::vector<entt::entity> chosen;
+    if (!m_playing) // a game has no selection to preview
+    {
+        for (const EntityId id : selected)
+        {
+            if (const std::optional<entt::entity> entity = m_scene->find(id))
+            {
+                chosen.push_back(*entity);
+            }
+        }
+    }
+    m_effects.update(*m_scene,
+                     {.seconds = std::exchange(m_effectSeconds, 0.0F), .playing = m_playing, .selected = chosen});
 }
 
 Renderer::FontLibrary& GameWorld::fonts()
@@ -1012,6 +1045,7 @@ Result<void> GameWorld::restore(std::string_view text)
     {
         m_poser->clear(); // the entities are others now
     }
+    m_effects.clear();
     m_animations = std::move(fresh.animations);
     m_hierarchy = std::move(fresh.hierarchy); // the old hierarchy goes before its scene
     m_scene = std::move(fresh.scene);

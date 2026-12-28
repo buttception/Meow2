@@ -48,6 +48,7 @@
 #include <Meow2/Core/Time/GameLoop.h>
 #include <Meow2/Core/Time/GameLoopConfig.h>
 #include <Meow2/Core/Version.h>
+#include <Meow2/Effects/EffectComponents.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Navigation/NavigationComponents.h>
 #include <Meow2/Physics/PhysicsComponents.h>
@@ -250,6 +251,7 @@ int main(int argc, char** argv)
     Meow2::Ai::registerAiComponents(components);
     Meow2::Navigation::registerNavigationComponents(components);
     Meow2::Animation::registerAnimationComponents(components);
+    Meow2::Effects::registerEffectComponents(components);
     Meow2::GameUi::registerUiComponents(components);
     // The physics library's process-wide state (techstack.md §14), for Play; it outlives the window, whose Play uses
     // it.

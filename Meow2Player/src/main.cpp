@@ -30,6 +30,7 @@
 #include <Meow2/Core/Time/GameLoop.h>
 #include <Meow2/Core/Time/GameLoopConfig.h>
 #include <Meow2/Core/Version.h>
+#include <Meow2/Effects/EffectComponents.h>
 #include <Meow2/Game/GameInput.h>
 #include <Meow2/Game/GameRenderer.h>
 #include <Meow2/Game/GameRun.h>
@@ -193,6 +194,7 @@ int main(int argc, char** argv)
     Meow2::Ai::registerAiComponents(components);
     Meow2::Navigation::registerNavigationComponents(components);
     Meow2::Animation::registerAnimationComponents(components);
+    Meow2::Effects::registerEffectComponents(components);
     Meow2::GameUi::registerUiComponents(components);
     std::optional<Meow2::Packaging::OpenedGame> game;
     {
@@ -468,6 +470,7 @@ int main(int argc, char** argv)
                  renderer->setEnvironment(world.environment().value_or(Meow2::Scene::Environment{}));
                  renderer->setSprites(world.sprites());
                  renderer->setSpriteLighting(world.spriteLighting());
+                 renderer->setEffects(world.effects().frame());
                  renderer->resize(*viewport, width, height);
                  renderer->setVisible(*viewport, !window->minimized());
                  renderer->updateOverlay(overlay, *viewport, clock.deltaSecondsFloat() * 1000.0F, workMilliseconds);

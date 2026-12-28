@@ -62,6 +62,10 @@ add_library(Meow2EditorCore STATIC
     src/Editing/FontCommands.cpp
     src/Editing/Gizmo.cpp
     src/Editing/Gizmo.h
+    src/Editing/EffectIcons.cpp
+    src/Editing/EffectIcons.h
+    src/Editing/EffectPresets.cpp
+    src/Editing/EffectPresets.h
     src/Editing/LightIcons.cpp
     src/Editing/LightIcons.h
     src/Editing/MaterialPreview.cpp

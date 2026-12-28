@@ -154,6 +154,7 @@ struct ScriptScene::Impl
         context.physics = deps.physics;
         context.audio = deps.audio;
         context.animation = deps.animation;
+        context.effects = deps.effects;
         context.ai = deps.ai;
         context.navigation = deps.navigation;
         context.prefabs = deps.prefabs;

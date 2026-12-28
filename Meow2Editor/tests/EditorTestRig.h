@@ -31,6 +31,7 @@
 #include <Meow2/Core/Log/ConsoleBuffer.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/Effects/EffectComponents.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Navigation/NavigationComponents.h>
@@ -193,6 +194,7 @@ protected:
         Ai::registerAiComponents(registry);
         Navigation::registerNavigationComponents(registry);
         Animation::registerAnimationComponents(registry);
+        Effects::registerEffectComponents(registry);
         GameUi::registerUiComponents(registry);
         return registry;
     }();

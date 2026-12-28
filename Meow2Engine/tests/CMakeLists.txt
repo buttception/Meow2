@@ -154,6 +154,7 @@ set(meow2RhiGpuTestSources
     Graphics/Renderer/BloomTests.cpp
     Graphics/Renderer/Bounce2DTests.cpp
     Graphics/Renderer/CameraEffectsTests.cpp
+    Graphics/Renderer/EffectPassTests.cpp
     Graphics/Renderer/FrameCaptureTests.cpp
     Graphics/Renderer/FrameResourcesTests.cpp Graphics/Renderer/GpuSceneTests.cpp
     Graphics/Renderer/RenderDeviceTests.cpp Graphics/Renderer/SkyAtmosphereTests.cpp
@@ -259,6 +260,12 @@ meow2_add_test_suite(
     MODULE    Animation
     SOURCES   Animation/AnimationSystemTests.cpp)
 target_include_directories(Meow2EngineAnimationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# Effects: when particles are made, where trails and beams lead (the GPU half is in the RHI tests).
+meow2_add_test_suite(
+    TARGET    Meow2EngineEffectsTests
+    MODULE    Effects
+    SOURCES   Effects/EffectSceneTests.cpp)
 
 # Audio: AudioSystem on its Manual output, sound settings, the components and AudioScene; skipped without sound.
 meow2_add_test_suite(

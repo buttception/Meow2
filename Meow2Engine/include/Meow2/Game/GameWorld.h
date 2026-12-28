@@ -14,6 +14,7 @@
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Effects/EffectScene.h>
 #include <Meow2/Game/AnimationAudience.h>
 #include <Meow2/Game/LightOccluders2D.h>
 #include <Meow2/Game/MeshPoser.h>
@@ -557,6 +558,22 @@ public:
         return m_uiInteraction.states();
     }
 
+    /// @brief Lets time pass for the scene's particles, trails and beams; they advance at the next update(), once
+    ///        everything is where this frame puts it. Not calling it holds them still.
+    /// @param seconds Since the last call.
+    void advanceEffects(float seconds)
+    {
+        m_effectSeconds += seconds;
+    }
+
+    /// @brief The scene's particles, trails and beams as of the last update(): what the viewports draw and scripts
+    ///        start and stop.
+    /// @return Them.
+    [[nodiscard]] Effects::EffectScene& effects()
+    {
+        return m_effects;
+    }
+
     /// @brief Advances the scene's Animators and poses their entities. Only for a running game: while editing, meshes
     ///        bend with their joints but nothing plays.
     /// @param seconds Since the last call.
@@ -585,6 +602,10 @@ public:
     }
 
 private:
+    /// @brief Advances the effects by the time that passed.
+    /// @param selected While editing: the selection, whose explosions show again and again.
+    void updateEffects(std::span<const EntityId> selected);
+
     /// @brief The fonts, made the first time.
     /// @pre There's a GPU scene to put them in.
     [[nodiscard]] Renderer::FontLibrary& fonts();
@@ -654,15 +675,17 @@ private:
     GameWorldDeps m_deps;
     std::unique_ptr<Assets::PrefabLibrary> m_prefabs; ///< Behind a pointer: saving, which is const, reads prefabs too.
     std::unique_ptr<Scene::Scene> m_scene;            ///< Behind a pointer: Scene can't move.
-    std::unique_ptr<Scene::TransformHierarchy> m_hierarchy;                 ///< Likewise; destroyed before the scene.
-    Animation::AnimationLibrary m_animationLibrary;                         ///< animationLibrary().
-    std::unique_ptr<Animation::AnimationSystem> m_animations;               ///< The scene's; destroyed before it.
-    AnimationAudience m_audience;                                           ///< Sets the animators' rates.
-    std::optional<std::vector<Viewer>> m_viewers;                           ///< setViewers().
-    float m_animationSeconds = 0.0F;                                        ///< Of the last updateAnimations().
-    std::unique_ptr<MeshPoser> m_poser;                                     ///< Bends meshes in m_materialGpu.
-    Renderer::RenderMeshes m_meshes;                                        ///< Mesh AssetId → GPU mesh and material.
-    std::unordered_map<AssetId, std::string> m_meshNames;                   ///< meshName().
+    std::unique_ptr<Scene::TransformHierarchy> m_hierarchy;   ///< Likewise; destroyed before the scene.
+    Animation::AnimationLibrary m_animationLibrary;           ///< animationLibrary().
+    std::unique_ptr<Animation::AnimationSystem> m_animations; ///< The scene's; destroyed before it.
+    AnimationAudience m_audience;                             ///< Sets the animators' rates.
+    std::optional<std::vector<Viewer>> m_viewers;             ///< setViewers().
+    Effects::EffectScene m_effects;                           ///< effects().
+    float m_effectSeconds = 0.0F;                             ///< advanceEffects() since the last update().
+    float m_animationSeconds = 0.0F;                          ///< Of the last updateAnimations().
+    std::unique_ptr<MeshPoser> m_poser;                       ///< Bends meshes in m_materialGpu.
+    Renderer::RenderMeshes m_meshes;                          ///< Mesh AssetId → GPU mesh and material.
+    std::unordered_map<AssetId, std::string> m_meshNames;     ///< meshName().
     std::unordered_map<AssetId, std::vector<MaterialSlot>> m_materialSlots; ///< materialSlots().
     Physics::CollisionMeshes m_collisionMeshes;                             ///< collisionMeshes().
     std::unique_ptr<Renderer::MaterialLibrary>

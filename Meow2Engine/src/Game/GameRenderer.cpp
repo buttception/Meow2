@@ -290,6 +290,11 @@ void GameRenderer::setSprites(const Renderer::SpriteList& sprites)
     m_sprites = sprites; // the tilemaps are shared, only the separate sprites are copied
 }
 
+void GameRenderer::setEffects(const Effects::EffectFrame& effects)
+{
+    m_effectFrame = effects;
+}
+
 void GameRenderer::setSelectedSprites(std::span<const std::uint32_t> entities)
 {
     m_selectedSprites.assign(entities.begin(), entities.end());
@@ -897,6 +902,17 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         m_uiPass->beginFrame(slot); // and its UI buffers
     }
     Renderer::RenderGraph graph;
+    if (!m_effectPass && (!m_effectFrame.emitters.empty() || !m_effectFrame.ribbons.empty()))
+    {
+        m_effectPass = std::make_unique<Renderer::EffectPass>(
+            *m_device, *m_pipelines, shaderId("01a1b5e2-3c2c-8000-80a4-7b19d2e6c06d"), c_sceneFormat, m_deps.log);
+    }
+    if (m_effectPass)
+    {
+        // Once, before the views that all show the same particles; with nothing left too, which frees their places.
+        m_effectPass->beginFrame(slot);
+        m_effectPass->simulate(graph, slot, m_effectFrame);
+    }
     bool skyAdded = false;
     // Resources whose states carry over to the next frame, read back after compile().
     std::optional<Renderer::GraphResource> pickResource;
@@ -1130,6 +1146,24 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             }
             m_spritePass->addPass(graph, spriteInputs(), 1.0F);
         };
+        // Particles, trails and beams over the sprites. Not in a debug view, which shows surfaces only.
+        const auto drawEffects = [&]
+        {
+            if (!m_effectPass || (debugging && m_debug->active()))
+            {
+                return;
+            }
+            m_effectPass->addPass(graph, {.frameSlot = slot,
+                                          .view = matrices.view,
+                                          .projection = matrices.projection,
+                                          .viewProjection = drawnViewProjection,
+                                          .width = viewport.sceneWidth,
+                                          .height = viewport.sceneHeight,
+                                          .color = hdr,
+                                          .colorTexture = viewport.color,
+                                          .depth = m_scene->depthResource(viewport.view),
+                                          .depthTexture = viewport.depth});
+        };
         // The picture everything after the scene works on: the scene's own, or the upscaler's at full size.
         Renderer::GraphResource picture = hdr;
         Rhi::TextureHandle pictureTexture = viewport.color;
@@ -1251,6 +1285,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         if (!debugging)
         {
             drawSprites();
+            drawEffects();
             upscale();
             addCameraEffects();
             addBloom();
@@ -1277,6 +1312,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                                   viewport.depth, viewport.sceneWidth, viewport.sceneHeight, plane, scale);
             }
             drawSprites();
+            drawEffects();
             addCameraEffects();
             addBloom();
             addLook();

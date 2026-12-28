@@ -222,6 +222,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
         }});
     const std::vector<std::string> aiWarnings = parts.ai->build();
     warnings.insert(warnings.end(), aiWarnings.begin(), aiWarnings.end());
+    world.effects().clear(); // what the editor previewed starts from the beginning
     // Scripts last, so their onStart sees the bodies; a script that can't load is a warning, not a refusal to play.
     parts.scripts = std::make_unique<Scripting::ScriptScene>(Scripting::ScriptSceneDeps{
         .scene = world.scene(),
@@ -265,6 +266,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
                                             .world2D = parts.physicsWorld2D.get()},
         .audio = Scripting::ScriptAudio{.scene = parts.audioScene.get(), .system = deps.audio},
         .animation = Scripting::ScriptAnimation{.system = &world.animations(), .library = &world.animationLibrary()},
+        .effects = &world.effects(),
         .ai = parts.ai.get(),
         .navigation = parts.navigation.get(),
         .prefabs =
@@ -478,6 +480,7 @@ void GameSession::update(float seconds)
         static_cast<void>(m_deps.world.takeUiEvents());
         return;
     }
+    destroyFinishedEffects();
     // The game UI's clicks and value changes of this frame, before onUpdate, as Unity's EventSystem runs first.
     const std::vector<GameUi::UiEvent> uiEvents = m_deps.world.takeUiEvents();
     for (const GameUi::UiEvent& event : uiEvents)
@@ -492,6 +495,7 @@ void GameSession::update(float seconds)
     m_parts->scripts->update(seconds);
     m_deps.world.updateAnimations(seconds); // after the scripts, which choose what plays
     m_parts->scripts->dispatchAnimationEvents(m_deps.world.animations().events());
+    m_deps.world.advanceEffects(seconds); // drawn at the world's next update(), which follows
     if (m_parts->audioScene)
     {
         m_parts->audioScene->update(); // after the scripts: sources and the listener where this frame left them
@@ -507,6 +511,37 @@ void GameSession::update(float seconds)
         m_sinceReload = 0.0;
         static_cast<void>(m_parts->scripts->reloadChanged()); // what went wrong is logged, and listed by scriptErrors()
         m_parts->ai->reloadChanged();
+    }
+}
+
+void GameSession::destroyFinishedEffects()
+{
+    // With what's under each, children first, as entity:destroy() does. A copy: destroying one may be the end of
+    // others.
+    const std::span<const entt::entity> finished = m_deps.world.effects().finished();
+    const std::vector<entt::entity> roots{finished.begin(), finished.end()};
+    Scene::Scene& scene = m_deps.world.scene();
+    for (const entt::entity root : roots)
+    {
+        if (!scene.registry().valid(root))
+        {
+            continue; // under one that went before it, or destroyed by a script
+        }
+        std::vector<entt::entity> doomed{root};
+        for (std::size_t i = 0; i < doomed.size(); ++i)
+        {
+            for (const auto [child, parent] : scene.registry().view<const Scene::Parent>().each())
+            {
+                if (parent.entity == doomed[i])
+                {
+                    doomed.push_back(child);
+                }
+            }
+        }
+        for (auto entity = doomed.rbegin(); entity != doomed.rend(); ++entity)
+        {
+            scene.destroy(*entity);
+        }
     }
 }
 

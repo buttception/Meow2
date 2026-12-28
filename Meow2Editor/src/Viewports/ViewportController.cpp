@@ -975,6 +975,10 @@ void ViewportController::tick(float deltaSeconds)
         watch(m_gameViewport, m_deps.gameViewport, static_cast<float>(renderScalePercent()) / 100.0F, std::nullopt);
     }
     m_deps.world.setViewers(std::move(viewers));
+    if (!m_deps.world.playing())
+    {
+        m_deps.world.advanceEffects(deltaSeconds); // the preview; a game's time comes from its session
+    }
     m_deps.world.update(renderer != nullptr ? &renderer->scene() : nullptr, selection);
     if (std::exchange(m_frameAfterUpdate, false) && m_camera.is2D())
     {
@@ -995,6 +999,7 @@ void ViewportController::tick(float deltaSeconds)
         renderer->setHasSelection(m_deps.world.anySelectedInstance());
         renderer->setSprites(m_deps.world.sprites());
         renderer->setSpriteLighting(m_deps.world.spriteLighting());
+        renderer->setEffects(m_deps.world.effects().frame());
         renderer->setSelectedSprites(m_deps.world.selectedSprites()); // outlined like selected meshes
         // A pick from a frame or two ago: the instance slots still name last update's entities, or ones checked gone.
         if (const std::optional<PickResult> picked = renderer->takePickResult())

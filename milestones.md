@@ -440,7 +440,9 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
   - ✅ **PR 2 Input for scripts** — #345 / PR #346: mouse movement and lock, gamepads and rumble, and named actions ("Fire" = left button or right trigger) edited in the editor and rebound by players
   - ✅ **PR 3 Scenes and saves** — #347 / PR #348: changing scenes from scripts, with values kept between them and a loading screen; named saves in the player's folder, versioned and written whole
   - Rotation helpers, torque and spin for scripts; shape sweeps, layer filters and world-to-screen positions
-- **Combat effects**: GPU particles, ribbons and trails, beams; camera shake, slow motion; a starfield or image as the 3D background; glowing edges and a grid material
+- **Combat effects**, planned as two PRs:
+  - ✅ **PR 4 Particles, trails and beams** — #349 / PR #350: simulated and drawn on the GPU, ready-made effects with a live preview in the editor, started from scripts
+  - **PR 5 Game feel and the look of space**: camera shake, slow motion; a starfield or image as the 3D background; glowing edges and a grid material
 - **Nebulas and lightning** (owner request 2026-12-27, after combat effects): clouds with depth that ships fly through, ray marched at a lower resolution and averaged over frames within a measured time budget, lit from inside by lights, engines and explosions (needs 3D textures in the RHI); lightning bolts on the beam effects, with a flash that lights the cloud around them. Being struck (damage, a flickering HUD, camera shake, rumble) and hiding from missiles inside are the game's scripts; until then, coloured fog stands in
 - **UI in the world**: canvases placed in 3D, curved panels and arcs, brackets that follow entities
 - **Large battles**: steering and avoidance in open 3D space (navigation meshes cover only surfaces), swarms simulated on the GPU, and swapping them for full entities near the player
@@ -547,3 +549,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-27 — M18 More graphics added (owner request): the rest of volumetric lights, subsurface scattering and volumetric clouds, after work on the game has begun.
 - 2026-12-27 — M17 gains nebulas to fly through and lightning, after combat effects (owner request); sky clouds stay in M18.
 - 2026-12-27 — M17 PR 3: changing scenes and saved games (#347 / PR #348).
+- 2026-12-28 — M17 PR 4: particles, trails and beams (#349 / PR #350); combat effects split in two.

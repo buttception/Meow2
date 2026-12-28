@@ -121,6 +121,7 @@ struct ScriptSceneDeps
     ScriptPhysics physics{};                    ///< What scripts' physics functions use; events come from it.
     ScriptAudio audio{};                        ///< What scripts' sound functions use; none: they do nothing.
     ScriptAnimation animation{};                ///< What scripts' animation functions use; none: they fail.
+    Effects::EffectScene* effects = nullptr;    ///< What scripts' effect functions use; null: they fail.
     Ai::AiScene* ai = nullptr;                  ///< What scripts' behaviour tree functions use; null: they fail.
     /// @brief What scripts' navigation functions use; null: they fail.
     Navigation::NavigationScene* navigation = nullptr;
