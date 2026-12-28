@@ -280,7 +280,7 @@ TEST_F(MainWindowTest, AssetsDockListsEveryFile)
 {
     std::filesystem::create_directories(m_project / "Saves");
     // Disks list names in an order of their own: "slot 10" before "slot 2" on Windows, any order on Linux.
-    for (const char* const name : {"slot 10.m2save", "slot 2.m2save", "Slot 1.m2save"})
+    for (const char* const name : {"slot 10.m2save", "slot 2.m2save", "Slot 1.m2save", "slot 03.m2save", "slot.m2save"})
     {
         std::ofstream{m_project / "Saves" / name} << "format = 1\n";
     }
@@ -318,7 +318,8 @@ TEST_F(MainWindowTest, AssetsDockListsEveryFile)
         names.push_back(files.index(row, 0, saves).data().toString());
     }
     // Folders first, then by name, numbers by their value: from the moment they appear.
-    EXPECT_EQ(names.join(u'|').toStdString(), "zone|notes.xyz|Slot 1.m2save|slot 2.m2save|slot 10.m2save");
+    EXPECT_EQ(names.join(u'|').toStdString(),
+              "zone|notes.xyz|Slot 1.m2save|slot 2.m2save|slot 03.m2save|slot 10.m2save|slot.m2save");
 }
 
 // #302 (owner request): the first layout is Unity's, every other window closed; Reset layout goes back to it, and a

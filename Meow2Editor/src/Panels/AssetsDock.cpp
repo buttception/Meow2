@@ -6,7 +6,6 @@
 #include "Panels/TreeBranches.h"
 
 #include <QAbstractFileIconProvider>
-#include <QCollator>
 #include <QFileInfo>
 #include <QFileSystemModel>
 #include <QHash>
@@ -112,6 +111,66 @@ private:
     mutable QHash<QString, QIcon> m_icons; ///< By icon name, made on first use.
 };
 
+/// @brief Where a run of characters that are all digits, or all not, ends.
+/// @param text  The text.
+/// @param start Where the run starts; before the text's end.
+qsizetype runEnd(QStringView text, qsizetype start)
+{
+    const auto isDigit = [](QChar c)
+    {
+        return c >= u'0' && c <= u'9';
+    };
+    qsizetype end = start + 1;
+    while (end < text.size() && isDigit(text[end]) == isDigit(text[start]))
+    {
+        ++end;
+    }
+    return end;
+}
+
+/// @brief Compares two file names as people read them: whatever their case, and numbers by their value, so "slot 2"
+///        comes before "slot 10". Not QCollator, which leaves numbers alone in Linux's plain "C" locale.
+/// @return Below 0 if `left` comes first, above 0 if `right` does, 0 only for equal names.
+int compareNames(const QString& left, const QString& right)
+{
+    qsizetype i = 0;
+    qsizetype j = 0;
+    while (i < left.size() && j < right.size())
+    {
+        QStringView a = QStringView{left}.sliced(i, runEnd(left, i) - i);
+        QStringView b = QStringView{right}.sliced(j, runEnd(right, j) - j);
+        i += a.size();
+        j += b.size();
+        int order = 0;
+        if (a.front() >= u'0' && a.front() <= u'9' && b.front() >= u'0' && b.front() <= u'9')
+        {
+            // Of any length, so not converted: without leading zeros the longer number is the larger one.
+            while (a.size() > 1 && a.front() == u'0')
+            {
+                a = a.sliced(1);
+            }
+            while (b.size() > 1 && b.front() == u'0')
+            {
+                b = b.sliced(1);
+            }
+            order = a.size() != b.size() ? (a.size() < b.size() ? -1 : 1) : a.compare(b);
+        }
+        else
+        {
+            order = QString::localeAwareCompare(a.toString().toLower(), b.toString().toLower());
+        }
+        if (order != 0)
+        {
+            return order;
+        }
+    }
+    if (i < left.size() || j < right.size())
+    {
+        return i < left.size() ? 1 : -1;
+    }
+    return left.compare(right); // "a" and "A" are two files on Linux
+}
+
 /// @brief What the Assets tree shows of the file model, in order: folders first, then by name, numbers by their value.
 ///
 /// The file model sorts too, but only some time after it has listed files in the disk's order, which is any order on
@@ -126,8 +185,6 @@ public:
         : QSortFilterProxyModel(parent)
         , m_files(files)
     {
-        m_names.setNumericMode(true);
-        m_names.setCaseSensitivity(Qt::CaseInsensitive);
         setSourceModel(&files);
         sort(0);
     }
@@ -140,12 +197,11 @@ protected:
         {
             return folder;
         }
-        return m_names.compare(m_files.fileName(left), m_files.fileName(right)) < 0;
+        return compareNames(m_files.fileName(left), m_files.fileName(right)) < 0;
     }
 
 private:
     QFileSystemModel& m_files; ///< The source model, by its own type.
-    QCollator m_names;         ///< "slot 2" before "slot 10".
 };
 } // namespace
 
