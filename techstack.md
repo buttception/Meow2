@@ -611,18 +611,22 @@ Requirement: **anything a user can do in the editor, an AI agent can do through 
 
 | Part | Changes when | Who |
 |---|---|---|
-| MAJOR | stays **0** until the public API and the game package format are promised stable (M13, export, at the earliest). Under 0.x, any MINOR may break things. | owner decides |
-| MINOR | **once per milestone.** The PR that closes a milestone sets `0.<milestone+1>.0`: M0 → 0.1.0, M1 → 0.2.0, M2 → 0.3.0, … One that closes two milestones takes the later one's (M14 and M15 → 0.16.0) | the milestone-closing PR |
-| PATCH | **only for a fix to an already-tagged release**, e.g. a bug in `v0.2.0` shipped as 0.2.1 before the next milestone is done. Normal feature PRs never touch it. | a `fix/` PR on a release branch |
+| MAJOR | something 1.x promises to keep (below) breaks. **1.0.0** closes M17 (owner decision 2026-12-28) | owner decides |
+| MINOR | the release holds anything new | the release PR |
+| PATCH | the release holds only fixes | the release PR |
 
-- **Feature PRs don't change the version.** Every one would edit the same `VERSION` line, so any two open PRs would conflict, and a number that moves with every merge says no more than the commit hash.
-- **Tags:** after the milestone-closing PR is merged, its merge commit on `main` gets an annotated tag `vX.Y.Z` (e.g. `v0.1.0`). Tags are never moved or deleted.
-- **Patch releases:** branch `release/0.Y` from the tag `v0.Y.0`, fix there (or cherry-pick the fix from `main`), bump PATCH, tag `v0.Y.Z`. `main` keeps going towards the next MINOR.
+Before 1.0, MINOR was the last closed milestone's number plus one (M15 → 0.16.0), and any MINOR could break things.
+
+**What 1.x promises:** a project made with 1.0 opens, plays and exports the same in every 1.x. That covers projects, scenes, prefabs, materials and every other file the editor writes (older ones are migrated when read), saved games, script functions and callbacks in Lua and C#, and MCP command names. Something may be deprecated, but is removed only in 2.0. **Not promised:** opening a newer version's files in an older one, the C++ API, `.m2pak` packages (each ships with its own player), and pixel-identical pictures.
+
+- **Feature and fix PRs don't change the version.** Every one would edit the same `VERSION` line, so any two open PRs would conflict, and a number that moves with every merge says no more than the commit hash.
+- **Tags:** after the release PR is merged, its merge commit on `main` gets an annotated tag `vX.Y.Z` (e.g. `v0.1.0`). Tags are never moved or deleted.
+- **Fixes go to `main`** and are released from there. Only when one is urgent and `main` can't be released: branch `release/X.Y` from the tag, cherry-pick the fix, bump PATCH, tag.
 - **Builds between releases** are identified by the git commit: the version string gets SemVer build metadata, `0.1.0+g1a2b3c4` (`+g` + short hash, `.dirty` if the tree had local changes), so logs and crash dumps say exactly what was built.
 - **Releases (from v0.2.0):** every MINOR (and PATCH) tag gets a GitHub Release with a zip that **runs out of the box** on a Windows PC:
   - `Meow2-<version>-windows-x64.zip`, containing the Release build of the executables, their **PDBs** (so `.dmp` files from that version can be read), the MSVC runtime DLLs (app-local, via CMake's `InstallRequiredSystemLibraries`), and any third-party DLLs.
   - Built with CMake install rules + CPack (`ZIP` generator).
-  - **Release notes = that version's section of [`CHANGELOG.md`](CHANGELOG.md)** ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format). Every PR adds its lines under `[Unreleased]`; the milestone-closing PR renames that section to the new version.
+  - **Release notes = that version's section of [`CHANGELOG.md`](CHANGELOG.md)** ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format). Every PR adds its lines under `[Unreleased]`; the release PR renames that section to the new version.
   - A `release.yml` workflow triggered by a `v*` tag: the self-hosted Windows runner builds, tests and packages, and uploads the zip as an artifact. A separate job on a GitHub-hosted runner, the only one with `contents: write`, creates the Release and attaches the zip, so no write token ever reaches the owner's PC (§ CI safety in AGENTS.md §5).
   - The editor is in the zip too, with Qt deployed next to it (Qt's deploy script).
 
@@ -886,3 +890,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2026-12-28 — §11: a procedural night sky and space (M17 PR 5).
 - 2026-12-28 — §11: several suns, one with shadows per view (M17 PR 6).
 - 2026-12-28 — §11/§23: slow motion by shorter fixed steps, camera shake on the drawn camera only, glowing outlines and grids in materials (M17 PR 7).
+- 2026-12-28 — §21: releases from 1.0 on, numbered by their content instead of by milestone, and what 1.x keeps working (owner decision: 1.0 closes M17).

@@ -15,7 +15,7 @@ One folder, `Meow2-<version>-windows-x64/`, with:
 
 ## Making a release (owner)
 
-1. **Close the milestone in a PR:** it bumps `project(Meow2 VERSION …)` and turns `[Unreleased]` in `CHANGELOG.md` into `[0.Y.0] — <date>` (AGENTS.md §2.7). Merge it once CI is green.
+1. **Open the release PR** (`chore/`): it sets `project(Meow2 VERSION …)` and turns `[Unreleased]` in `CHANGELOG.md` into `[X.Y.Z] — <date>`. The section says which number: only fixes → PATCH, anything new → MINOR (techstack.md §21). Merge it once CI is green.
 2. **Tag the merge commit on `main` and push the tag** (only the owner, or an agent with the owner's go-ahead):
    ```
    git fetch origin
@@ -34,16 +34,17 @@ One folder, `Meow2-<version>-windows-x64/`, with:
 
 If a step fails, nothing is published. Tags are never moved or deleted, so:
 - **The runner had a problem** (offline, out of disk): re-run the workflow from the Actions tab.
-- **The fix needs a change** to the code, a test or `release.yml` itself: a re-run can't pick it up, because the workflow always runs the files of the **tagged commit**. Fix it on `main`, then make a PATCH release (below).
+- **The fix needs a change** to the code, a test or `release.yml` itself: a re-run can't pick it up, because the workflow always runs the files of the **tagged commit**. Fix it on `main`, then make a PATCH release.
 
-## Patch releases
+## Fixes for a game
 
-A fix for an already-tagged version ships as `0.Y.Z+1` from a `release/0.Y` branch (techstack.md §21):
+Bugs a game finds are reported and fixed here ([ReportingBugs](ReportingBugs.md)), then released for the game:
 
-1. Create the branch from the tag once: `git push origin v0.2.0:refs/heads/release/0.2`.
-2. A `fix/` PR **into `release/0.Y`** carries the fix (cherry-picked from `main`), bumps `project(Meow2 VERSION …)` to the next PATCH and adds a `## [0.Y.Z] — <date>` section to `CHANGELOG.md` (that section becomes the release notes).
-3. After merging it, tag the merge commit **on `release/0.Y`** and push the tag; `release.yml` runs as above.
-4. `main` gets the same fix in its own PR, and its `CHANGELOG.md` gets the same `[0.Y.Z]` section, so the history matches.
+1. The fixes land on `main`, each with a test and a line under `Fixed`.
+2. When the game needs them, a release as above: `1.0.1` if nothing but fixes is in it, `1.1.0` if something new is too.
+3. The game unpacks the new zip and opens its project with it. Its files are brought up to date when they're read and saved, so commit the project first: an older version may not open them again.
+
+**Only if a fix is urgent and `main` holds something that can't be released yet:** create `release/X.Y` from the tag (`git push origin v1.0.0:refs/heads/release/1.0`), cherry-pick the fix there in a PR that also bumps PATCH and adds the changelog section, and tag that branch's merge commit. Then add the same section to `main`'s `CHANGELOG.md`.
 
 Example: `v0.2.0`'s run built the zip, then stopped on a cmd parsing bug in `release.yml` (#84), so the first published release is **`v0.2.1`**.
 
