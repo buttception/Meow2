@@ -135,10 +135,15 @@ TEST_F(ViewportCommandsTest, FollowsADoubleClickedEntity)
     tick();
     EXPECT_NEAR(cameraX() - before, 50.0F, 1e-2F) << "moved along";
 
-    // Moving the camera ends it, and it stays where it is.
+    // Turning the camera circles the entity (owner request); panning ends it, and the camera stays where it is.
     mouse(QEvent::MouseButtonPress, Qt::RightButton);
     tick();
     mouse(QEvent::MouseButtonRelease, Qt::RightButton);
+    tick();
+    EXPECT_EQ(following(), id);
+    mouse(QEvent::MouseButtonPress, Qt::MiddleButton);
+    tick();
+    mouse(QEvent::MouseButtonRelease, Qt::MiddleButton);
     tick();
     EXPECT_TRUE(following().isEmpty());
     place(10.0);

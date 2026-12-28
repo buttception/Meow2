@@ -30,7 +30,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Skies made up from a number: *Randomize stars* in Scene settings, `scene.randomizeSky` for agents and scripts, with three nebula and three star colours to choose yourself. (#352)
 - The moon also shows, pale, in a daytime sky. (#352)
 - Suns of every kind: *Create star* makes yellow, red, white and brown dwarfs, giants and neutron stars, pairs and triples that can circle each other, and suns kilometres apart that each light what's near them. Colour, size, light, glow and surface are yours to change. (#354)
-- Double-click an entity in the editor viewport or the Hierarchy and the camera follows it, also while the game plays, until you move the camera. (#354)
+- Double-click an entity in the editor viewport or the Hierarchy and the camera follows it, also while the game plays. Turning the camera circles the entity; panning or flying away ends it. (#354)
 - The sun in space takes the colour and size from Scene settings, and has a glow to set (`sunGlow`). (#354)
 - Colours in Scene settings have a swatch that opens a colour picker. (#352)
 - Ready-made skies (Day, Sunset, Night, Space) at the top of Scene settings, and `scene.setSky` for agents. (#352)

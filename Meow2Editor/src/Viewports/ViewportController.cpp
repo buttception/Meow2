@@ -1066,9 +1066,16 @@ void ViewportController::tick(float deltaSeconds)
         editorFocused && !m_uiView ? cameraInputFrom(m_deps.input) : Math::CameraInput{};
     if (m_camera.movedBy(cameraInput))
     {
-        m_followed.reset(); // moved by hand: it stays where it's put from here on
+        m_followed.reset(); // moved away by hand: it stays where it's put from here on
     }
-    m_camera.update(cameraInput, deltaSeconds);
+    if (m_followed)
+    {
+        m_camera.circle(cameraInput, deltaSeconds); // turning keeps following (owner request)
+    }
+    else
+    {
+        m_camera.update(cameraInput, deltaSeconds);
+    }
     // The cursor stays where the drag began while the camera turns (owner request), as in Unity and Unreal.
     m_deps.inputSource.holdCursor(editorFocused && !m_uiView && m_camera.turning());
     // A playing game that aims with the mouse has it while the game view has focus.
@@ -1280,7 +1287,8 @@ void ViewportController::registerCommands()
         {.name = u"viewport.follow"_s,
          .description = u"Frames an entity (id, or the last selected) in the editor viewport, seen from the side the "
                         u"camera is on, and moves the camera along with it (a double-click on it). It ends when the "
-                        u"user moves the camera, something else is framed, the entity is gone, or with enabled false. "
+                        u"user pans or flies away (turning circles the entity), something else is framed, the entity "
+                        u"is gone, or with enabled false. "
                         u"A UI element is only framed."_s,
          .parameters = objectSchema(
              {{.name = u"id"_s, .schema = propertySchema(u"string"_s, u"The entity's ID."_s)},

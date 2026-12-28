@@ -55,8 +55,14 @@ public:
     /// @param offset How far, in world units.
     void shift(const Math::Vec3& offset);
 
-    /// @brief Whether an input moves or turns the camera by hand: a drag, or the movement keys while flying. The wheel
-    ///        doesn't count: it zooms (or, flying, sets the speed).
+    /// @brief Applies a frame's input while following an entity: a turning drag (Alt + left, or right, which looks
+    ///        around otherwise) circles what the camera looks at, in Fly mode too, and the wheel zooms.
+    /// @param input        The frame's input; one that movedBy() says yes to belongs in update() instead.
+    /// @param deltaSeconds The frame's length.
+    void circle(const Math::CameraInput& input, float deltaSeconds);
+
+    /// @brief Whether an input takes the camera away from what it looks at: panning, or the movement keys while flying
+    ///        (the right button held, or Fly mode). Turning and the wheel don't.
     /// @param input The frame's input.
     /// @return True when it does.
     [[nodiscard]] bool movedBy(const Math::CameraInput& input) const;
