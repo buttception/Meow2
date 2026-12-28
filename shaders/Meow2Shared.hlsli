@@ -308,7 +308,7 @@ struct SkyConstants
     MEOW2_MATRIX(inverseViewProjection); ///< Clip space → world, for the sky's view directions.
     float4 sunDirection;           ///< xyz: unit direction towards the sun; w: its angular radius in radians.
     float4 sunIlluminance;         ///< rgb: the sun's illuminance above the atmosphere; w: the camera's altitude in km.
-    float4 groundAlbedo;           ///< rgb: the planet's albedo; w: unused.
+    float4 groundAlbedo;           ///< rgb: the planet's albedo; w: in space, the sun's glow.
     uint transmittanceLut;         ///< Heap index (read) of the transmittance LUT.
     uint multiScatteringLut;       ///< Heap index (read) of the multiple-scattering LUT.
     uint skyViewLut;               ///< Heap index (read) of the sky-view LUT.
@@ -335,6 +335,16 @@ struct SkyConstants
     float4 moonDirection;          ///< xyz: unit direction towards the moon; w: its angular radius in radians.
     float4 moonDisc;               ///< rgb: luminance of its lit face, 0 without one; w: its phase in radians.
     float4 moonLight;              ///< rgb: its illuminance above the air, 0 by day and in space; w: unused.
+};
+
+#define MEOW2_MAX_STARS 64 ///< The most stars (SkyAtmosphere::setStars()) at once.
+
+/// One star. MEOW2_MAX_STARS of them follow SkyConstants in its buffer.
+struct StarData
+{
+    float4 position; ///< xyz: its centre, world space; w: its radius.
+    float4 color;    ///< rgb: linear colour; w: where in the noise its surface is.
+    float4 light;    ///< x: intensity; y: metres where it lights with that, 0: everywhere; z: glow; w: activity, 0..1.
 };
 
 /// How Meow2Renderer's texture inspector shows a texture (shaders/DebugTexture.hlsl): a value range mapped to 0..1, and

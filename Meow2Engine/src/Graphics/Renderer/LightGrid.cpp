@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace Meow2::Renderer
@@ -88,6 +89,11 @@ void buildLightGrid(std::span<const LightDesc> lights, const Math::Mat4& view, c
         {
             continue; // also skips NaN
         }
+        if (light.everywhere)
+        {
+            seen.push_back({.depth = -std::numeric_limits<float>::infinity(), .index = static_cast<std::uint32_t>(i)});
+            continue;
+        }
         const Math::Sphere bounds = lightBounds(light);
         if (Math::test(frustum, bounds) == Math::Containment::Outside)
         {
@@ -111,6 +117,7 @@ void buildLightGrid(std::span<const LightDesc> lights, const Math::Mat4& view, c
 
     grid.lights.reserve(seen.size());
     float farthest = 0.0F;
+    std::uint32_t everywhere = 0; // how many, all at the front
     for (const Seen& light : seen)
     {
         const Math::Sphere bounds = lightBounds(lights[light.index]);
@@ -118,18 +125,29 @@ void buildLightGrid(std::span<const LightDesc> lights, const Math::Mat4& view, c
         grid.sources.push_back(light.index);
         const float inFog = lights[light.index].fogStrength;
         grid.fogStrengths.push_back(std::isfinite(inFog) ? std::max(inFog, 0.0F) : 1.0F);
-        farthest = std::max(farthest, light.depth + bounds.radius);
+        if (lights[light.index].everywhere)
+        {
+            ++everywhere;
+        }
+        else
+        {
+            farthest = std::max(farthest, light.depth + bounds.radius);
+        }
+    }
+    if (everywhere > 0)
+    {
+        grid.bins.fill((everywhere - 1) << 16U); // from the first light to the last of them
     }
     if (farthest <= 0.0F)
     {
-        grid.lights.clear(); // all behind the camera
-        grid.sources.clear();
-        grid.fogStrengths.clear();
+        grid.lights.resize(everywhere); // the others are all behind the camera
+        grid.sources.resize(everywhere);
+        grid.fogStrengths.resize(everywhere);
         return;
     }
     constexpr auto c_bins = static_cast<float>(MEOW2_LIGHT_BINS);
     grid.binScale = c_bins / farthest;
-    for (std::uint32_t i = 0; i < seen.size(); ++i)
+    for (std::uint32_t i = everywhere; i < seen.size(); ++i)
     {
         // One bin of margin each way: the shader works the depth out again, with its own rounding.
         const float radius = grid.lights[i].color.w;

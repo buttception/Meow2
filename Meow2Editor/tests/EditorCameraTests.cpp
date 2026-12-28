@@ -175,6 +175,77 @@ TEST(EditorCameraTest, TwoDViewToggle)
     EXPECT_NEAR(camera.lens().orthographicHeight, 11.0F, 1e-3F);
 }
 
+// Following an entity: the camera moves by as much and keeps its view; only moving it by hand counts as taking over.
+TEST(EditorCameraTest, ShiftsAndSaysWhatMovesIt)
+{
+    EditorCamera camera;
+    camera.focus({0.0F, 0.0F, 0.0F}, 2.0F);
+    const Math::Vec3 offset{100.0F, -20.0F, 5.0F};
+    const auto expectShifted = [&camera, &offset]
+    {
+        const Math::Transform before = camera.transform();
+        camera.shift(offset);
+        const Math::Transform after = camera.transform();
+        EXPECT_NEAR(after.position.x - before.position.x, offset.x, 1e-3F);
+        EXPECT_NEAR(after.position.y - before.position.y, offset.y, 1e-3F);
+        EXPECT_NEAR(forwardOf(after).z, forwardOf(before).z, 1e-6F);
+    };
+    expectShifted();
+    EXPECT_FALSE(camera.movedBy({.mouseDelta = {9.0F, 9.0F}, .wheel = 1.0F})) << "zooming keeps following";
+    EXPECT_FALSE(camera.movedBy({.move = {1.0F, 0.0F, 0.0F}})) << "WASD does nothing while orbiting";
+    EXPECT_FALSE(camera.movedBy({.leftDrag = true})) << "turning";
+    EXPECT_FALSE(camera.movedBy({.rightDrag = true})) << "turning";
+    EXPECT_TRUE(camera.movedBy({.middleDrag = true}));
+    EXPECT_TRUE(camera.movedBy({.rightDrag = true, .move = {0.0F, 0.0F, 1.0F}})) << "flying off";
+    camera.setMode(CameraMode::Fly);
+    expectShifted();
+    EXPECT_TRUE(camera.movedBy({.move = {1.0F, 0.0F, 0.0F}}));
+    EXPECT_FALSE(camera.movedBy({.middleDrag = true})) << "does nothing while flying";
+    camera.set2D(true);
+    expectShifted();
+    EXPECT_TRUE(camera.movedBy({.middleDrag = true}));
+    EXPECT_TRUE(camera.movedBy({.rightDrag = true})) << "pans in 2D";
+}
+
+// Owner request 2026-12-28: turning while following circles what's followed, with either button, in both modes.
+TEST(EditorCameraTest, CirclesWhatItLooksAt)
+{
+    const Math::Vec3 center{50.0F, 3.0F, -7.0F};
+    for (const CameraMode mode : {CameraMode::Orbit, CameraMode::Fly})
+    {
+        EditorCamera camera;
+        camera.setMode(mode);
+        camera.focus(center, 2.0F);
+        const auto distance = [&camera, &center]
+        {
+            const Math::Vec3 at = camera.transform().position;
+            return std::hypot(at.x - center.x, at.y - center.y, at.z - center.z);
+        };
+        const float away = distance();
+        for (const bool right : {false, true})
+        {
+            const Math::Vec3 before = camera.transform().position;
+            camera.circle({.mouseDelta = {80.0F, 10.0F}, .leftDrag = !right, .rightDrag = right}, 0.016F);
+            const Math::Transform after = camera.transform();
+            EXPECT_TRUE(camera.turning());
+            EXPECT_GT(std::hypot(after.position.x - before.x, after.position.z - before.z), 0.1F);
+            EXPECT_NEAR(distance(), away, 1e-3F);
+            const Math::Vec3 forward = forwardOf(after);
+            EXPECT_NEAR(after.position.x + forward.x * away, center.x, 1e-3F) << "still looks at it";
+            EXPECT_NEAR(after.position.y + forward.y * away, center.y, 1e-3F);
+            EXPECT_NEAR(after.position.z + forward.z * away, center.z, 1e-3F);
+        }
+        camera.circle({.wheel = 1.0F}, 0.016F);
+        EXPECT_FALSE(camera.turning());
+        EXPECT_LT(distance(), away) << "zooms";
+        // Flying off starts from here, without a jump.
+        const Math::Vec3 before = camera.transform().position;
+        camera.update({.rightDrag = true}, 0.016F);
+        const Math::Vec3 after = camera.transform().position;
+        EXPECT_NEAR(std::hypot(after.x - before.x, after.y - before.y, after.z - before.z), 0.0F, 1e-3F);
+    }
+}
+
 // The cursor is held still while the camera turns (owner request): turning() says when. Panning and 2D drags move
 // with the cursor, so they don't count.
 TEST(EditorCameraTest, SaysWhenItTurns)

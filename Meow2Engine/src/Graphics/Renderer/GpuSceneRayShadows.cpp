@@ -393,7 +393,7 @@ void GpuScene::chooseRayLights(View& view, const Shader::FrameConstants& constan
     sun.active = m_shadowSettings.enabled && constants.sunDirection.w > 0.0F;
     sun.light = {}; // the heap indices are filled in when the passes are added
     sun.light.position = {constants.sunDirection.x, constants.sunDirection.y, constants.sunDirection.z, 0.0F};
-    sun.light.size = std::tan(std::clamp(m_lighting.sunAngle, 0.0F, 1.0F) * 0.5F);
+    sun.light.size = std::tan(std::clamp(view.suns.main.angle, 0.0F, 1.0F) * 0.5F);
     sun.light.kind = MEOW2_RAY_LIGHT_SUN;
     if (!m_lightShadowsWanted)
     {
@@ -408,10 +408,11 @@ void GpuScene::chooseRayLights(View& view, const Shader::FrameConstants& constan
         float importance = 0.0F; ///< Pixels across.
     };
     LightGrid& grid = view.lightGrid;
+    const std::span<const LightDesc> lights = lightsOf(view);
     std::vector<Candidate> candidates;
     for (std::size_t i = 0; i < grid.lights.size(); ++i)
     {
-        const LightDesc& light = m_lights[grid.sources[i]];
+        const LightDesc& light = lights[grid.sources[i]];
         if (light.castShadows)
         {
             candidates.push_back({.key = lightKeyOf(light, grid.sources[i]),
@@ -430,7 +431,7 @@ void GpuScene::chooseRayLights(View& view, const Shader::FrameConstants& constan
     }
     const auto use = [&](std::size_t slot, const Candidate& candidate)
     {
-        const LightDesc& light = m_lights[grid.sources[candidate.index]];
+        const LightDesc& light = lights[grid.sources[candidate.index]];
         Shader::LightData& data = grid.lights[candidate.index];
         RaySlot& traced = rays.tracedLights[slot];
         traced.active = true;

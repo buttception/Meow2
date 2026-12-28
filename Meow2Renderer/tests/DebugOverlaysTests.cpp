@@ -92,6 +92,23 @@ TEST(DebugOverlays, GridConstantsInvertTheCamera)
         }
     }
 }
+
+TEST(DebugOverlays, GridCellsFollowTheHeight)
+{
+    Shader::FrameConstants frame = testCamera();
+    frame.cameraPosition = {20003.0F, 20.0F, -40007.0F, 1.0F};
+    const Renderer::GridConstants ground = Renderer::InfiniteGrid::constantsFor(frame, 640, 480);
+    EXPECT_FLOAT_EQ(ground.scale, 20.0F);
+    EXPECT_FLOAT_EQ(ground.minorCell, 1.0F);
+    EXPECT_NEAR(ground.blend, 0.30103F, 1e-4F);
+    EXPECT_FLOAT_EQ(ground.cellOffset.x, 3.0F) << "inside a 10 m cell";
+    EXPECT_FLOAT_EQ(ground.cellOffset.y, -7.0F) << "Z, on the ground";
+    const Renderer::GridConstants front =
+        Renderer::InfiniteGrid::constantsFor(frame, 640, 480, Renderer::GridPlane::Front, 5.0F);
+    EXPECT_FLOAT_EQ(front.scale, 5.0F) << "an orthographic view's height";
+    EXPECT_FLOAT_EQ(front.minorCell, 0.1F);
+    EXPECT_NEAR(front.cellOffset.y, 0.0F, 1e-5F) << "Y, on the front plane";
+}
 } // namespace Meow2::RendererApp
 
 namespace Meow2::RendererApp

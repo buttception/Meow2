@@ -246,15 +246,16 @@ void GpuScene::writeLightShadows(View& view, std::uint32_t frameSlot, Shader::Fr
     }
 
     LightGrid& grid = view.lightGrid;
-    const auto keyOf = [this](std::uint32_t source)
+    const std::span<const LightDesc> lights = lightsOf(view);
+    const auto keyOf = [lights](std::uint32_t source)
     {
-        return lightKeyOf(m_lights[source], source);
+        return lightKeyOf(lights[source], source);
     };
     const ShadowAtlasSettings& sizes = shadows.atlas.settings();
     std::vector<ShadowRequest> requests;
     for (const std::uint32_t source : grid.sources)
     {
-        const LightDesc& light = m_lights[source];
+        const LightDesc& light = lights[source];
         if (!light.castShadows)
         {
             continue;
@@ -292,7 +293,7 @@ void GpuScene::writeLightShadows(View& view, std::uint32_t frameSlot, Shader::Fr
     std::uint32_t faceCount = 0;
     for (std::size_t i = 0; i < grid.lights.size(); ++i)
     {
-        const LightDesc& light = m_lights[grid.sources[i]];
+        const LightDesc& light = lights[grid.sources[i]];
         const std::uint64_t key = keyOf(grid.sources[i]);
         const ShadowPlacement* const placed = light.castShadows ? shadows.atlas.find(key) : nullptr;
         if (placed == nullptr)

@@ -518,6 +518,11 @@ void GameWorld::uploadModels(const Renderer::SceneModels& models, Renderer::GpuS
 void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> selected)
 {
     m_hierarchy->update();
+    m_stars.clear();
+    if (!Scene::is2D(*m_scene))
+    {
+        Renderer::gatherStars(*m_scene, m_stars);
+    }
     loadMissingModels(gpu);
     m_animations->applyPreview();
     updateEffects(selected);
@@ -583,10 +588,9 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
     // The cameras are where this frame draws from only now, after the transforms.
     const std::optional<Scene::Environment> sky = environment();
     const std::span<const entt::entity> waiting =
-        m_viewers
-            ? m_audience.decide(*m_scene, *m_hierarchy, *m_animations, *m_poser, *m_viewers,
-                                sky ? std::optional{Scene::keyLight(*sky).direction} : std::nullopt, m_animationSeconds)
-            : m_audience.showAll(*m_scene, *m_animations);
+        m_viewers ? m_audience.decide(*m_scene, *m_hierarchy, *m_animations, *m_poser, *m_viewers,
+                                      sky ? std::optional{mainLightDirection(*sky)} : std::nullopt, m_animationSeconds)
+                  : m_audience.showAll(*m_scene, *m_animations);
     if (m_animations->catchUp(waiting) > 0)
     {
         m_hierarchy->update();
@@ -636,6 +640,25 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
     Renderer::gatherLights(*m_scene, m_lights);
     gpu->setLights(m_lights);
     gatherSpriteLighting(*m_scene, m_lightOccluders, m_spriteLighting);
+}
+
+Math::Vec3 GameWorld::mainLightDirection(const Scene::Environment& environment) const
+{
+    const Scene::KeyLight key = Scene::keyLight(environment);
+    if (m_stars.empty() || !m_viewers || m_viewers->empty())
+    {
+        return key.direction;
+    }
+    std::optional<Math::Transform> camera = m_viewers->front().camera;
+    if (!camera)
+    {
+        const std::optional<entt::entity> main = Scene::findMainCamera(*m_scene);
+        camera = main ? Scene::cameraTransform(*m_scene, *main) : std::nullopt;
+    }
+    Renderer::ViewSuns suns;
+    Renderer::chooseSuns({.direction = key.direction, .color = key.color, .intensity = key.intensity}, m_stars,
+                         camera ? camera->position : Math::Vec3{}, suns);
+    return suns.main.direction;
 }
 
 void GameWorld::updateEffects(std::span<const EntityId> selected)

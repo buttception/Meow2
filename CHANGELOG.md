@@ -29,11 +29,16 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - A sky for space: stars and coloured nebulas all the way round, below too, without air or ground. (#352)
 - Skies made up from a number: *Randomize stars* in Scene settings, `scene.randomizeSky` for agents and scripts, with three nebula and three star colours to choose yourself. (#352)
 - The moon also shows, pale, in a daytime sky. (#352)
+- Suns of every kind: *Create star* makes yellow, red, white and brown dwarfs, giants and neutron stars, pairs and triples that can circle each other, and suns kilometres apart that each light what's near them. Colour, size, light, glow and surface are yours to change. (#354)
+- Double-click an entity in the editor viewport or the Hierarchy and the camera follows it, also while the game plays. Turning the camera circles the entity; panning or flying away ends it. (#354)
+- The sun in space takes the colour and size from Scene settings, and has a glow to set (`sunGlow`). (#354)
 - Colours in Scene settings have a swatch that opens a colour picker. (#352)
 - Ready-made skies (Day, Sunset, Night, Space) at the top of Scene settings, and `scene.setSky` for agents. (#352)
 - Scripts read and change the scene's settings, such as the sun, the sky and the fog: `scene.setting` and `scene.setSetting`. (#352)
 
 ### Fixed
+- The editor's and Meow2Renderer's grid no longer breaks up when the camera is far from the origin. (#354)
+- The sky no longer breaks into stripes and doubled stars kilometres from the middle of the world. (#354)
 - Entities a script destroys no longer leave an invisible collider behind, and what rested on them falls even if it was asleep. (#344)
 - The Inspector lists a Script's scripts by name, with a row to add another, instead of as material slots. (#344)
 - An asset file deleted and made again under the same name while the editor is open no longer gets one ID in its file and another in the scenes saved with it. (#344)

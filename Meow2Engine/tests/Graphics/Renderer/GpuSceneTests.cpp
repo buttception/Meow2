@@ -2430,6 +2430,142 @@ TEST_F(GpuSceneTest, TheMoonLightsTheScene)
     EXPECT_GT(moonlit, ground() + 20);
 }
 
+// #353: the scene's own sun in space has the colour and the size it's given, and lights things with that colour.
+TEST_F(GpuSceneTest, TheSunInSpaceHasAColourAndASize)
+{
+    m_size = 256;
+    makeScene(2);
+    makeSky();
+    Math::Frustum frustum{};
+    Scene::Environment sky{.sunElevation = 0.0F,
+                           .sunAzimuth = 0.0F, // ahead
+                           .sunColor = {1.0F, 0.12F, 0.04F, 1.0F},
+                           .sunSize = 20.0F,
+                           .sky = Scene::SkyKind::Space,
+                           .stars = 0.0F};
+    const auto pixelAhead = [&](float side)
+    {
+        const Scene::KeyLight key = Scene::keyLight(sky);
+        m_scene->setLighting({.sunDirection = key.direction, .sunColor = key.color, .sunIntensity = key.intensity});
+        m_skySettings = skySettings(sky, 0.05F, 0.0F, 0.0F);
+        static_cast<void>(runFrame(frustum));
+        const float yaw = Math::toRadians(side);
+        const auto at = pixelFrom(m_cameraRotation, {1000.0F * std::sin(yaw), 0.0F, 1000.0F * std::cos(yaw)}, m_size);
+        return pixelAt(at[0], at[1]);
+    };
+    const auto middle = pixelAhead(0.0F);
+    EXPECT_GT(middle[0], 180);
+    EXPECT_GT(middle[0], middle[2] + 60) << "red";
+    const auto inside = pixelAhead(8.0F);
+    EXPECT_GT(inside[0], 100) << "20 degrees across";
+    const auto corona = pixelAhead(12.0F);
+    EXPECT_GT(corona[0], corona[2]) << "its glow is red too";
+    EXPECT_LT(corona[0], inside[0]);
+    sky.sunGlow = 0.0F;
+    EXPECT_EQ(pixelAhead(12.0F)[0], 0) << "without a glow, black beside it";
+    sky.sunSize = 5.0F;
+    EXPECT_EQ(pixelAhead(8.0F)[0], 0) << "smaller";
+}
+
+// #353: stars in the world show at their place, are hidden by what's in front of them, and light the scene together.
+TEST_F(GpuSceneTest, StarsAreDrawnAndLightTheScene)
+{
+    m_size = 256;
+    m_withViewport = true;
+    makeScene(2);
+    makeSky();
+    Math::Frustum frustum{};
+    m_scene->setLighting({.sunIntensity = 0.0F, .skyColor = {}, .groundColor = {}});
+    m_skySettings = skySettings({.sunIntensity = 0.0F, .sky = Scene::SkyKind::Space, .stars = 0.0F}, 0.05F, 0.0F, 0.0F);
+    const StarDesc red{.key = 1,
+                       .position = {-400.0F, 0.0F, 1500.0F},
+                       .color = {1.0F, 0.1F, 0.05F, 1.0F},
+                       .radius = 150.0F,
+                       .glow = 0.0F};
+    const StarDesc blue{.key = 2,
+                        .position = {400.0F, 0.0F, 1500.0F},
+                        .color = {0.05F, 0.1F, 1.0F, 1.0F},
+                        .radius = 150.0F,
+                        .glow = 0.0F};
+    const auto look = [&](const std::vector<StarDesc>& stars, const Math::Vec3& at)
+    {
+        m_sky->setStars(stars);
+        static_cast<void>(runFrame(frustum));
+        const auto pixel = pixelFrom(m_cameraRotation, at, m_size);
+        return pixelAt(pixel[0], pixel[1]);
+    };
+    const auto left = look({red, blue}, red.position);
+    EXPECT_GT(left[0], left[2] + 60);
+    const auto right = look({red, blue}, blue.position);
+    EXPECT_GT(right[2], right[0] + 60);
+    EXPECT_EQ(look({red, blue}, {0.0F, 0.0F, 1500.0F})[0], 0) << "black between them";
+
+    // A wall in front of the red one; lit by neither, as it shows its back.
+    m_scene->setInstances(std::vector<InstanceDesc>{placed({-3.0F, 0.0F, 10.0F}, {2.0F, 2.0F, 0.1F})});
+    EXPECT_LT(look({red, blue}, red.position)[0], 30);
+    EXPECT_GT(look({red, blue}, blue.position)[2], 100);
+
+    // The ground, lit from both sides: red and blue together, one of them as a lamp.
+    m_scene->setInstances(std::vector<InstanceDesc>{placed({0.0F, -1.5F, 6.0F}, {8.0F, 0.1F, 8.0F})});
+    m_cameraRotation = c_lookingDown;
+    StarDesc high = red;
+    high.position = {-1000.0F, 1000.0F, 0.0F};
+    StarDesc other = blue;
+    other.position = {1000.0F, 1000.0F, 0.0F};
+    const auto ground = [&](const std::vector<StarDesc>& stars)
+    {
+        m_sky->setStars(stars);
+        static_cast<void>(runFrame(frustum));
+        return pixelAt(m_size / 2, m_size / 2);
+    };
+    const auto one = ground({high});
+    const auto two = ground({other});
+    const auto both = ground({high, other});
+    EXPECT_GT(one[0], one[2] + 40);
+    EXPECT_GT(two[2], two[0] + 20) << "the ground itself is warm";
+    EXPECT_NEAR(both[0], one[0], 12);
+    EXPECT_NEAR(both[2], two[2], 12);
+    EXPECT_EQ(m_scene->lightsInView(), 1U) << "one of them is a lamp, the other the main light";
+    EXPECT_LT(ground({})[0], 5);
+}
+
+// #353: thirteen kilometres from the origin the sky is the same picture, not torn by rounding.
+TEST_F(GpuSceneTest, TheSkyIsSteadyFarFromTheOrigin)
+{
+    m_size = 512;
+    makeScene(1);
+    makeSky();
+    m_scene->setLighting({.exposure = 4.0F});
+    m_cameraRotation = Math::fromAxisAngle({0.36F, 0.48F, 0.8F}, 0.7F);
+    m_skySettings = skySettings({.sky = Scene::SkyKind::Space, .stars = 1.0F, .nebula = 1.0F}, 0.05F, 0.0F, 0.0F);
+    Math::Frustum frustum{};
+    const auto picture = [&](const Math::Vec3& at)
+    {
+        m_cameraPosition = at;
+        static_cast<void>(runFrame(frustum));
+        std::vector<int> pixels;
+        pixels.reserve(std::size_t{m_size} * m_size);
+        for (std::uint32_t y = 0; y < m_size; ++y)
+        {
+            for (std::uint32_t x = 0; x < m_size; ++x)
+            {
+                const auto rgb = pixelAt(x, y);
+                pixels.push_back(rgb[0] + rgb[1] + rgb[2]);
+            }
+        }
+        return pixels;
+    };
+    const std::vector<int> here = picture({});
+    const std::vector<int> there = picture({13000.0F, 1200.0F, -2000.0F});
+    int other = 0;
+    for (std::size_t i = 0; i < here.size(); ++i)
+    {
+        other += std::abs(here[i] - there[i]) > 24 ? 1 : 0;
+    }
+    EXPECT_GT(std::ranges::count_if(here, [](int sum) { return sum > 60; }), 500) << "there's something to see";
+    EXPECT_LT(other, 100);
+}
+
 // #302: a box under a spot light shadows the ground behind it, the same in forward and deferred shading.
 TEST_F(GpuSceneTest, SpotLightCastsAShadow)
 {

@@ -5,6 +5,8 @@
 
 #include <DirectXMath.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace Meow2::Renderer
@@ -81,13 +83,34 @@ GridConstants InfiniteGrid::constantsFor(const Shader::FrameConstants& frame, st
 {
     using namespace DirectX;
     GridConstants constants{};
-    XMStoreFloat4x4(&constants.inverseViewProjection, XMMatrixInverse(nullptr, XMLoadFloat4x4(&frame.viewProjection)));
-    constants.viewProjection = frame.viewProjection;
+    // The view without its translation takes positions relative to the camera. Undoing the camera's position in
+    // viewProjection instead wouldn't do: that product was rounded when the big numbers went in.
+    XMMATRIX rotation = XMLoadFloat4x4(&frame.view);
+    rotation.r[3] = XMVectorSet(0.0F, 0.0F, 0.0F, 1.0F);
+    const XMMATRIX relative = XMMatrixMultiply(rotation, XMLoadFloat4x4(&frame.projection));
+    XMStoreFloat4x4(&constants.inverseViewProjection, XMMatrixInverse(nullptr, relative));
+    XMStoreFloat4x4(&constants.viewProjection, relative);
     constants.camera = {frame.cameraPosition.x, frame.cameraPosition.y, frame.cameraPosition.z, 1.0F};
     constants.width = width;
     constants.height = height;
     constants.plane = static_cast<std::uint32_t>(plane);
-    constants.scale = scale;
+    // Cell sizes follow the camera's distance from the plane (or an orthographic view's height, which is what sets how
+    // much of the plane it shows), in powers of ten, blending into the next as it grows.
+    const bool front = plane == GridPlane::Front;
+    const float distance = std::abs(front ? frame.cameraPosition.z : frame.cameraPosition.y);
+    constants.scale = std::max(scale > 0.0F ? scale : distance, 1e-4F);
+    const double level = std::log10(static_cast<double>(constants.scale));
+    const double majorCell = std::pow(10.0, std::floor(level));
+    constants.minorCell = static_cast<float>(majorCell / 10.0);
+    constants.blend = static_cast<float>(level - std::floor(level));
+    // The pattern repeats every larger cell, so only the camera's place inside one matters: small numbers, worked out
+    // in doubles.
+    const auto wrap = [majorCell](float at)
+    {
+        return static_cast<float>(std::fmod(static_cast<double>(at), majorCell));
+    };
+    constants.cellOffset = {wrap(frame.cameraPosition.x),
+                            wrap(front ? frame.cameraPosition.y : frame.cameraPosition.z)};
     return constants;
 }
 

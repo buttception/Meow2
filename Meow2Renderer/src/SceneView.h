@@ -245,6 +245,10 @@ public:
     /// @return A copy, or nothing (a model or the cube grid uses the app's own settings).
     [[nodiscard]] std::optional<Scene::Environment> environment() const;
 
+    /// @brief The scene's stars (Renderer::gatherStars()).
+    /// @param out Cleared, then filled.
+    void gatherStars(std::vector<Renderer::StarDesc>& out) const;
+
     /// @brief Saves the scene as `.m2scene`: a model next to its file (scenePathFor()), a scene file over itself. The
     ///        environment is stored on an entity named Environment.
     /// @param environment The sun and exposure to save with it.

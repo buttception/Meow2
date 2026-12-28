@@ -144,7 +144,7 @@ void GpuScene::writeShadows(View& view, std::uint32_t frameSlot, const Math::Vec
     shadows.resolution = view.shadowMapResolution;
     shadows.blend = c_cascadeBlend;
     shadows.depthBias = c_depthBias;
-    shadows.sunTangent = std::tan(std::clamp(m_lighting.sunAngle, 0.0F, 1.0F) * 0.5F);
+    shadows.sunTangent = std::tan(std::clamp(view.suns.main.angle, 0.0F, 1.0F) * 0.5F);
     shadows.samplerIndex = device.bindlessIndex(m_shadowSampler);
     std::memcpy(device.mappedMemory(view.shadowConstantBuffers[frameSlot]).data(), &shadows, sizeof(shadows));
 

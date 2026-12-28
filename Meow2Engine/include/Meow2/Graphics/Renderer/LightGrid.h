@@ -31,7 +31,8 @@ struct LightDesc
     bool castShadows = false;                  ///< Whether what it shines on casts shadows.
     float size = 0.0F;                         ///< Metres: the lamp's radius, which softens its shadows; 0: sharp.
     float fogStrength = 1.0F;                  ///< How brightly it shows in fog; 1 is realistic, 0 not at all.
-    std::uint64_t key = 0; ///< Names it from frame to frame, so its shadow maps are kept; 0: its place in the list.
+    bool everywhere = false; ///< A sun: it reaches everything in view, however far, and is never left out.
+    std::uint64_t key = 0;   ///< Names it from frame to frame, so its shadow maps are kept; 0: its place in the list.
 };
 
 /// @brief One view's lights, ready to upload: what buildLightGrid() makes. Plain data.
@@ -61,6 +62,7 @@ struct LightGrid
 /// Lights outside the frustum, or that emit nothing, are left out. The rest are sorted by view depth, so the lights
 /// that reach any one slice of depth are close together in the list, and a first and last index per slice describe them
 /// well (Drobot 2017, "Improved culling for tiled and clustered rendering").
+/// Lights that shine `everywhere` come first, are in every slice, and don't make the slices any thicker.
 /// @param lights  The scene's lights.
 /// @param view    World → view.
 /// @param frustum The view's frustum, in the lights' space.

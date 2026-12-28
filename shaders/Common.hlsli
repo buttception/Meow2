@@ -95,5 +95,6 @@ typedef uint Meow2CheckMeshlet[sizeof(Meshlet) == 48 ? 1 : -1];
 typedef uint Meow2CheckTaskItem[sizeof(TaskItem) == 16 ? 1 : -1];
 typedef uint Meow2CheckCullConstants[sizeof(CullConstants) == 304 ? 1 : -1];
 typedef uint Meow2CheckSkyConstants[sizeof(SkyConstants) == 384 ? 1 : -1];
+typedef uint Meow2CheckStarData[sizeof(StarData) == 48 ? 1 : -1];
 
 #endif

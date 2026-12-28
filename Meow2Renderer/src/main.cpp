@@ -1053,6 +1053,12 @@ int main(int argc, char** argv)
                                          .sunAngle = Meow2::Math::toRadians(key.sizeDegrees)});
                 if (sky)
                 {
+                    std::vector<Meow2::Renderer::StarDesc> stars;
+                    if (sun.mode == Meow2::Scene::SceneMode::ThreeD)
+                    {
+                        view->gatherStars(stars);
+                    }
+                    sky->setStars(stars);
                     // Scenes are in metres; the atmosphere in kilometres, measured from the ground at y = 0.
                     sky->setView(
                         device.frameSlot(),

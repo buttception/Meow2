@@ -88,6 +88,49 @@ void EditorCamera::focus(const Math::Vec3& center, float radius)
     m_flying = m_mode == CameraMode::Fly;
 }
 
+void EditorCamera::shift(const Math::Vec3& offset)
+{
+    // All three, so switching to another later starts from what's followed.
+    const auto move = [&offset](Math::Vec3& point)
+    {
+        point = {point.x + offset.x, point.y + offset.y, point.z + offset.z};
+    };
+    move(m_orbit.target);
+    move(m_fly.position);
+    m_center2D = {m_center2D.x + offset.x, m_center2D.y + offset.y};
+}
+
+bool EditorCamera::movedBy(const Math::CameraInput& input) const
+{
+    if (m_2d)
+    {
+        return input.leftDrag || input.middleDrag || input.rightDrag; // every drag pans
+    }
+    if (m_mode == CameraMode::Fly || input.rightDrag)
+    {
+        return input.move.x != 0.0F || input.move.y != 0.0F || input.move.z != 0.0F;
+    }
+    return input.middleDrag;
+}
+
+void EditorCamera::circle(const Math::CameraInput& input, float deltaSeconds)
+{
+    if (m_2d)
+    {
+        update(input, deltaSeconds); // nothing to circle: only the wheel gets here
+        return;
+    }
+    // The orbit does it in both modes: looking around from where the camera is would lose what's followed.
+    Math::CameraInput orbit = input;
+    orbit.leftDrag = input.leftDrag || input.rightDrag;
+    orbit.middleDrag = false;
+    orbit.rightDrag = false;
+    Math::updateOrbit(m_orbit, orbit, deltaSeconds);
+    m_fly = Math::flyFrom(Math::orbitTransform(m_orbit), m_fly.speed); // so flying off starts from here
+    m_flying = m_mode == CameraMode::Fly;
+    m_turning = orbit.leftDrag;
+}
+
 void EditorCamera::viewAlong(const Math::Vec3& forward)
 {
     if (m_2d)

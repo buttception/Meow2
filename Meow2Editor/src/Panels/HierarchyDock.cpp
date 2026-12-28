@@ -192,7 +192,7 @@ HierarchyDock::HierarchyDock(EditorCommandRegistry& commands, const SceneEditor&
                 run(u"selection.set"_s, {{u"ids"_s, ids}});
             });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int)
-            { run(u"viewport.focus"_s, {{u"id"_s, item->data(0, c_idRole).toString()}}); });
+            { run(u"viewport.follow"_s, {{u"id"_s, item->data(0, c_idRole).toString()}}); });
     connect(m_tree, &QTreeWidget::itemChanged, this,
             [this](QTreeWidgetItem* item, int)
             {

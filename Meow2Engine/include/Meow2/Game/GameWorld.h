@@ -569,6 +569,13 @@ public:
         m_effectSeconds += seconds;
     }
 
+    /// @brief The scene's stars as of the last update().
+    /// @return Them; none in a 2D scene.
+    [[nodiscard]] std::span<const Renderer::StarDesc> stars() const
+    {
+        return m_stars;
+    }
+
     /// @brief The scene's particles, trails and beams as of the last update(): what the viewports draw and scripts
     ///        start and stop.
     /// @return Them.
@@ -605,6 +612,11 @@ public:
     }
 
 private:
+    /// @brief Where the light with shadows comes from for the first camera drawn, stars included.
+    /// @param environment The scene's.
+    /// @return Towards it.
+    [[nodiscard]] Math::Vec3 mainLightDirection(const Scene::Environment& environment) const;
+
     /// @brief Advances the effects by the time that passed.
     /// @param selected While editing: the selection, whose explosions show again and again.
     void updateEffects(std::span<const EntityId> selected);
@@ -709,6 +721,7 @@ private:
     };
     std::vector<WatchedModel> m_models;                        ///< The scene's models.
     std::chrono::steady_clock::time_point m_lastReloadCheck{}; ///< reloadChangedModels()'s last look.
+    std::vector<Renderer::StarDesc> m_stars;                   ///< stars().
     std::vector<Renderer::LightDesc> m_lights;                 ///< Reused each update.
     Renderer::SpriteLighting m_spriteLighting;                 ///< spriteLighting().
     LightOccluders2D m_lightOccluders;                         ///< Fills m_spriteLighting's occluders.

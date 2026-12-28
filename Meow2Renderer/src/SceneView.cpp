@@ -300,6 +300,11 @@ void SceneView::finishLoading()
     m_gpu->setLights(lights);
 }
 
+void SceneView::gatherStars(std::vector<Renderer::StarDesc>& out) const
+{
+    Renderer::gatherStars(*m_world, out);
+}
+
 std::optional<Scene::Environment> SceneView::environment() const
 {
     if (!Scene::hasEnvironment(*m_world))

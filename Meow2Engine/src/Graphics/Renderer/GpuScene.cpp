@@ -1548,8 +1548,21 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
     XMStoreFloat4x4(&constants.inverseViewProjection, XMMatrixInverse(nullptr, viewProjection));
     Math::Vec3 sun;
     XMStoreFloat3(&sun, XMVector3Normalize(Math::load(m_lighting.sunDirection)));
-    constants.sunDirection = {sun.x, sun.y, sun.z, m_lighting.sunIntensity};
-    constants.sunColor = {m_lighting.sunColor.r, m_lighting.sunColor.g, m_lighting.sunColor.b, m_lighting.exposure};
+    chooseSuns({.direction = sun,
+                .color = m_lighting.sunColor,
+                .intensity = m_lighting.sunIntensity,
+                .angle = m_lighting.sunAngle},
+               m_sky != nullptr ? m_sky->stars() : std::span<const StarDesc>{},
+               {frame.cameraPosition.x, frame.cameraPosition.y, frame.cameraPosition.z}, view.suns);
+    const SunLight& main = view.suns.main;
+    sun = main.direction;
+    constants.sunDirection = {sun.x, sun.y, sun.z, main.intensity};
+    constants.sunColor = {main.color.r, main.color.g, main.color.b, m_lighting.exposure};
+    if (!view.suns.lamps.empty())
+    {
+        view.lights = view.suns.lamps;
+        view.lights.insert(view.lights.end(), m_lights.begin(), m_lights.end());
+    }
     constants.skyColor = {m_lighting.skyColor.r, m_lighting.skyColor.g, m_lighting.skyColor.b, 0.0F};
     constants.groundColor = {m_lighting.groundColor.r, m_lighting.groundColor.g, m_lighting.groundColor.b, 0.0F};
     if (m_sky != nullptr)
@@ -1652,7 +1665,7 @@ void GpuScene::writeLights(View& view, std::uint32_t frameSlot, const Math::Frus
     view.frameLights = false;
     view.lightShadows.frame = false;
     view.lightShadows.stats = {};
-    buildLightGrid(m_lights, constants.view, frustum, view.lightGrid);
+    buildLightGrid(lightsOf(view), constants.view, frustum, view.lightGrid);
     const auto count = static_cast<std::uint32_t>(view.lightGrid.lights.size());
     if (count == 0)
     {
@@ -2209,17 +2222,19 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
 
     if (m_sky != nullptr && m_skyPass)
     {
-        graph.addPass({.name = "Sky",
-                       .accesses = targets(false),
-                       .record =
-                           [begin, frameSlot, push, sky = m_sky](Rhi::IRhiCommandList& list)
-                       {
-                           // Behind everything opaque: it only fills pixels whose depth is still far.
-                           begin(list, std::nullopt, std::nullopt);
-                           sky->drawSky(list, frameSlot, push.frameBuffer);
-                           list.endRendering();
-                       },
-                       .small = true});
+        graph.addPass(
+            {.name = "Sky",
+             .accesses = targets(false),
+             .record =
+                 [begin, frameSlot, push, sky = m_sky,
+                  camera = Math::Vec3{view.camera.x, view.camera.y, view.camera.z}](Rhi::IRhiCommandList& list)
+             {
+                 // Behind everything opaque: it only fills pixels whose depth is still far.
+                 begin(list, std::nullopt, std::nullopt);
+                 sky->drawSky(list, frameSlot, push.frameBuffer, camera);
+                 list.endRendering();
+             },
+             .small = true});
     }
 
     if (view.frameDeferred)

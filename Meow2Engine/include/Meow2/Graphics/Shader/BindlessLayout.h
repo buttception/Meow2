@@ -87,6 +87,7 @@ static_assert(sizeof(Meshlet) == 48);
 static_assert(sizeof(TaskItem) == 16);
 static_assert(sizeof(CullConstants) == 304);
 static_assert(sizeof(SkyConstants) == 384);
+static_assert(sizeof(StarData) == 48);
 static_assert(offsetof(FrameConstants, cameraPosition) == 192);
 static_assert(offsetof(InstanceData, material) == 64);
 } // namespace Meow2::Shader

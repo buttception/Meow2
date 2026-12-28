@@ -471,6 +471,7 @@ int main(int argc, char** argv)
                  renderer->setSprites(world.sprites());
                  renderer->setSpriteLighting(world.spriteLighting());
                  renderer->setEffects(world.effects().frame());
+                 renderer->setStars(world.stars());
                  renderer->resize(*viewport, width, height);
                  renderer->setVisible(*viewport, !window->minimized());
                  renderer->updateOverlay(overlay, *viewport, clock.deltaSecondsFloat() * 1000.0F, workMilliseconds);

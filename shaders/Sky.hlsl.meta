@@ -35,3 +35,15 @@ stage = "vertex"
 [[entry]]
 name = "psSky"
 stage = "pixel"
+
+[[entry]]
+name = "vsStar"
+stage = "vertex"
+
+[[entry]]
+name = "psStarDisc"
+stage = "pixel"
+
+[[entry]]
+name = "psStarGlow"
+stage = "pixel"
