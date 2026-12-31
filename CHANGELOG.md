@@ -1,9 +1,9 @@
 # Changelog
 
-All notable changes to Meow2, per released version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow the rules in [techstack.md §21](techstack.md) (MINOR = milestone).
+All notable changes to Meow2, per released version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow the rules in [techstack.md §21](techstack.md) (until 1.0, MINOR = milestone).
 
 - **Every PR** adds one or more lines under **[Unreleased]**, in the matching group (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`), ending with the PR number.
-- **The milestone-closing PR** renames `[Unreleased]` to `[0.Y.0] — <date>`, adds a new empty `[Unreleased]` above it, and bumps `VERSION`.
+- **The release PR** renames `[Unreleased]` to `[X.Y.Z] — <date>`, adds a new empty `[Unreleased]` above it, and bumps `VERSION`.
 - **The GitHub Release** for a tag uses that version's section as its description (AGENTS.md §2.7).
 
 ## [Unreleased]

@@ -92,6 +92,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Performance overlay (F3) | [Performance overlay](PerformanceOverlay.md) | ✅ M14 |
 | Profiling (Tracy) | [Profiling](Profiling.md) | ✅ M1 |
 | Releases (zip, GitHub Releases) | [Releases](Releases.md) | ✅ M1 |
+| Reporting bugs found while making a game | [ReportingBugs](ReportingBugs.md) | ✅ M17 |
 | Crash dumps (minidumps) | [CrashDumps](CrashDumps.md) | ✅ M1 (Windows) |
 | Logging (spdlog) | [Logging](Logging.md) | ✅ M1 |
 | Memory (arenas, tracking, leak check, memory tags) | [Memory](Memory.md) | ✅ M1 |

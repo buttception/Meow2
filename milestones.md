@@ -439,7 +439,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
   - ✅ **PR 1 Prefabs** — #343 / PR #344: an entity with its children saved as an asset, with overrides per copy and prefabs inside prefabs; a prefab editor (owner request); spawned from scripts (no pools: measured, not needed)
   - ✅ **PR 2 Input for scripts** — #345 / PR #346: mouse movement and lock, gamepads and rumble, and named actions ("Fire" = left button or right trigger) edited in the editor and rebound by players
   - ✅ **PR 3 Scenes and saves** — #347 / PR #348: changing scenes from scripts, with values kept between them and a loading screen; named saves in the player's folder, versioned and written whole
-  - Rotation helpers, torque and spin for scripts; shape sweeps, layer filters and world-to-screen positions
+  - **Script helpers**: rotation helpers, torque and spin; shape sweeps, layer filters and world-to-screen positions
 - **Combat effects and the look of space**, planned as four PRs:
   - ✅ **PR 4 Particles, trails and beams** — #349 / PR #350: simulated and drawn on the GPU, ready-made effects with a live preview in the editor, started from scripts
   - ✅ **PR 5 Night sky and space** (owner request) — #351 / PR #352: stars, the Milky Way, painted nebulas and a moon that lights the scene and shows by day; skies made up from a seed; space has stars all the way round, planets keep their ground; ready-made skies; scene settings from scripts
@@ -447,8 +447,10 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
   - ✅ **PR 7 Game feel** — #356 / PR #357: slow motion, freeze frames and camera shake from scripts; materials with a glowing outline and a grid of glowing lines
   - ✅ **PR 8 Nebulas and lightning** (owner request) — #360 / PR #361: 3D textures in the RHI; clouds with depth that ships fly through, lit from inside by suns, lamps and lightning; storms strike ships at random and scripts decide what it does; scripts ask how much a cloud hides
 - **UI in the world**: canvases placed in 3D, curved panels and arcs, brackets that follow entities
-- **Large battles**: steering and avoidance in open 3D space (navigation meshes cover only surfaces), swarms simulated on the GPU, and swapping them for full entities near the player
-- Later: timed sequences (cutscenes, scripted events), localisation, streaming large levels, a script debugger
+- **Compute shaders in a game's project** (owner decision 2026-12-28: GPU boids must not be built into the engine, since most games don't need them). Proposed: a `.hlsl` compute shader and a small file naming its buffers, values and steps are assets of the project; a component runs it every frame and draws its buffer as instances of a mesh; scripts set values and read small results back a few frames later; cooked when the game is packed, so games ship no compiler. A game without one pays nothing. **Boids are then a sample project**, not an engine feature. To solve first: the release zip has no shader compiler (DXC's licence, techstack.md §4), so the released editor couldn't compile a project's shaders
+- **Large battles**: steering and avoidance in open 3D space for full entities (navigation meshes cover only surfaces), and swapping between them and a swarm run by the game's own compute shader near the player
+- **Release 1.0** closes M17 (owner decision 2026-12-28; what 1.x keeps working: techstack.md §21). Bugs the owner's game finds are then fixed here and released (AGENTS.md §2.8)
+- Later, not needed for 1.0: timed sequences (cutscenes, scripted events), localisation, streaming large levels, a script debugger
 
 ## M18 — More graphics ⬜
 **Goal:** graphics the owner asked for that the first game doesn't need (owner decision 2026-12-27: after work on the game has begun).
@@ -555,4 +557,5 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-28 — M17 PR 5: a procedural night sky and space (owner request, #351 / PR #352); game feel becomes PR 6.
 - 2026-12-28 — M17 PR 6: suns of any colour and size, and several at once (owner request, #353 / PR #354); black holes dropped (owner decision); game feel becomes PR 7.
 - 2026-12-28 — M17 PR 7: game feel (#356 / PR #357); combat effects are done, nebulas and lightning are next.
+- 2026-12-28 — Release 1.0 closes M17, with everything planned in it (owner decision, #358): 3D textures, volumetric nebulas with lightning that strikes at random, UI in the world, large battles. GPU swarms become compute shaders in a game's project instead of an engine feature (owner decision).
 - 2026-12-31 — M17 PR 8: nebulas to fly through, with lightning, and 3D textures (owner request, #360 / PR #361).
