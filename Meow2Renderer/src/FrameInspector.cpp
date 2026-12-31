@@ -318,7 +318,9 @@ void FrameInspector::afterPasses(Renderer::RenderGraph& graph, std::uint32_t fra
     std::vector<Renderer::GraphAccess> outputs;
     for (const Renderer::GraphAccess& access : found->accesses)
     {
-        if (Renderer::isWriteState(access.state) && graph.resourceTexture(access.resource))
+        // Not a 3D texture: it has no single picture to show.
+        const std::optional<Rhi::TextureHandle> texture = graph.resourceTexture(access.resource);
+        if (Renderer::isWriteState(access.state) && texture && device.textureInfo(*texture).slices == 1)
         {
             outputs.push_back(access);
         }

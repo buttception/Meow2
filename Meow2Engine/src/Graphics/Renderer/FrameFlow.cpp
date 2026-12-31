@@ -92,8 +92,8 @@ FrameFlow describeGraph(const Renderer::RenderGraph& graph, Rhi::IRhiDevice& dev
         out.name = graph.resourceName(resource).empty() ? std::format("Resource {}", i) : graph.resourceName(resource);
         if (const std::optional<Rhi::TextureHandle> texture = graph.resourceTexture(resource))
         {
-            out.texture = true;
             out.info = device.textureInfo(*texture);
+            out.texture = out.info.slices == 1; // a 3D one has no single picture to show
         }
         flow.resources.push_back(std::move(out));
     }

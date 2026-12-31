@@ -32,7 +32,7 @@ Every colour has a **swatch**: click it to pick one from a dialog.
 
 **Night comes by lowering the sun** (`sunElevation`): stars, moon and Milky Way fade in from the horizon to 10° below it. New scenes have them ready. Scenes saved before this have them off and look as they did.
 
-The nebulas are a painted backdrop, infinitely far away. Clouds that a ship flies through are planned separately (milestones, M17).
+The nebulas are a painted backdrop, infinitely far away. For clouds a ship flies through, see [Nebulas](Nebulas.md).
 
 ## Suns of every kind
 

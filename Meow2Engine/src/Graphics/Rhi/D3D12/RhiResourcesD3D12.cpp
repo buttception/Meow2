@@ -463,6 +463,9 @@ Result<TextureHandle> RhiDeviceD3D12::createTexture(const TextureDesc& desc)
 {
     MEOW2_ASSERT(desc.width > 0 && desc.height > 0 && desc.mipLevels > 0, "A texture needs a size");
     MEOW2_ASSERT(desc.mipLevels <= c_maxMipLevels, "More mip levels than c_maxMipLevels");
+    MEOW2_ASSERT(desc.slices > 0 && (desc.slices == 1 || (!desc.renderTarget && !isBlockCompressed(desc.format))),
+                 "A 3D texture is neither a render target nor block-compressed");
+    const bool volume = desc.slices > 1;
     const Memory::MemTagScope tag{Memory::MemTag::Rhi};
     const bool depth = desc.format == RhiFormat::D32Float;
     D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE;
@@ -474,11 +477,12 @@ Result<TextureHandle> RhiDeviceD3D12::createTexture(const TextureDesc& desc)
     {
         flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     }
-    const D3D12_RESOURCE_DESC1 resourceDesc{.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+    const D3D12_RESOURCE_DESC1 resourceDesc{.Dimension = volume ? D3D12_RESOURCE_DIMENSION_TEXTURE3D
+                                                                : D3D12_RESOURCE_DIMENSION_TEXTURE2D,
                                             .Alignment = 0,
                                             .Width = desc.width,
                                             .Height = desc.height,
-                                            .DepthOrArraySize = 1,
+                                            .DepthOrArraySize = static_cast<UINT16>(desc.slices),
                                             .MipLevels = static_cast<UINT16>(desc.mipLevels),
                                             .Format = d3d12Format(desc.format),
                                             .SampleDesc = {.Count = 1, .Quality = 0},
@@ -493,6 +497,7 @@ Result<TextureHandle> RhiDeviceD3D12::createTexture(const TextureDesc& desc)
     record.format = desc.format;
     record.width = desc.width;
     record.height = desc.height;
+    record.slices = desc.slices;
     record.mipLevels = desc.mipLevels;
     record.depth = depth;
     record.renderTarget = desc.renderTarget;
@@ -544,17 +549,27 @@ Result<TextureHandle> RhiDeviceD3D12::createTexture(const TextureDesc& desc)
         record.allocation->Release();
         return fail(ErrorCode::OutOfMemory, "A descriptor heap is full");
     }
-    const D3D12_SHADER_RESOURCE_VIEW_DESC srv{
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{
         .Format = viewFormat(desc.format),
         .ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D,
         .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
         .Texture2D = {.MostDetailedMip = 0, .MipLevels = desc.mipLevels, .PlaneSlice = 0, .ResourceMinLODClamp = 0.0F}};
+    if (volume)
+    {
+        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+        srv.Texture3D = {.MostDetailedMip = 0, .MipLevels = desc.mipLevels, .ResourceMinLODClamp = 0.0F};
+    }
     m_device->CreateShaderResourceView(record.resource, &srv, m_resourceHeap.cpu(record.heapIndex));
     for (std::uint32_t level = 0; level < storageLevels; ++level)
     {
-        const D3D12_UNORDERED_ACCESS_VIEW_DESC uav{.Format = viewFormat(desc.format),
-                                                   .ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D,
-                                                   .Texture2D = {.MipSlice = level, .PlaneSlice = 0}};
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uav{.Format = viewFormat(desc.format),
+                                             .ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D,
+                                             .Texture2D = {.MipSlice = level, .PlaneSlice = 0}};
+        if (volume)
+        {
+            uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+            uav.Texture3D = {.MipSlice = level, .FirstWSlice = 0, .WSize = std::max(desc.slices >> level, 1U)};
+        }
         m_device->CreateUnorderedAccessView(record.resource, nullptr, &uav,
                                             m_resourceHeap.cpu(record.storageIndices[level]));
     }
@@ -629,7 +644,11 @@ std::uint32_t RhiDeviceD3D12::bindlessStorageIndex(TextureHandle texture, std::u
 TextureInfo RhiDeviceD3D12::textureInfo(TextureHandle texture)
 {
     const TextureD3D12 record = this->texture(texture);
-    return {.width = record.width, .height = record.height, .mipLevels = record.mipLevels, .format = record.format};
+    return {.width = record.width,
+            .height = record.height,
+            .slices = record.slices,
+            .mipLevels = record.mipLevels,
+            .format = record.format};
 }
 
 TextureD3D12 RhiDeviceD3D12::texture(TextureHandle handle)

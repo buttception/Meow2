@@ -15,6 +15,7 @@
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
 #include <Meow2/Effects/EffectScene.h>
+#include <Meow2/Effects/NebulaScene.h>
 #include <Meow2/Game/AnimationAudience.h>
 #include <Meow2/Game/LightOccluders2D.h>
 #include <Meow2/Game/MeshPoser.h>
@@ -599,6 +600,13 @@ public:
         return m_effects;
     }
 
+    /// @brief The scene's nebulas and their lightning as of the last update().
+    /// @return Them.
+    [[nodiscard]] Effects::NebulaScene& nebulas()
+    {
+        return m_nebulas;
+    }
+
     /// @brief Advances the scene's Animators and poses their entities. Only for a running game: while editing, meshes
     ///        bend with their joints but nothing plays.
     /// @param seconds Since the last call.
@@ -711,6 +719,7 @@ private:
     AnimationAudience m_audience;                             ///< Sets the animators' rates.
     std::optional<std::vector<Viewer>> m_viewers;             ///< setViewers().
     Effects::EffectScene m_effects;                           ///< effects().
+    Effects::NebulaScene m_nebulas;                           ///< nebulas().
     float m_effectSeconds = 0.0F;                             ///< advanceEffects() since the last update().
     Scene::CameraShake m_cameraShake;                         ///< cameraShake().
     float m_animationSeconds = 0.0F;                          ///< Of the last updateAnimations().

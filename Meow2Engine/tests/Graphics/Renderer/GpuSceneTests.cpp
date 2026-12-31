@@ -18,12 +18,14 @@
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/Effects/NebulaField.h>
 #include <Meow2/Game/AnimationAudience.h>
 #include <Meow2/Game/MeshPoser.h>
 #include <Meow2/Graphics/Renderer/FrameResources.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/MaterialLibrary.h>
 #include <Meow2/Graphics/Renderer/MeshProcessing.h>
+#include <Meow2/Graphics/Renderer/NebulaPass.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Graphics/Renderer/SkyAtmosphere.h>
 #include <Meow2/Math/Bounds.h>
@@ -5690,5 +5692,232 @@ TEST(FogSettingsTest, AreSane)
     EXPECT_FLOAT_EQ(settings.sky, 1.0F);
     environment.mode = Scene::SceneMode::TwoD;
     EXPECT_FALSE(fogSettings(environment).enabled);
+}
+namespace
+{
+/// @brief A scene with nebulas (#360).
+class NebulaTest : public GpuSceneTest
+{
+protected:
+    static void SetUpTestSuite()
+    {
+        s_noise = std::make_unique<Effects::NebulaNoise>(nullptr);
+    }
+
+    static void TearDownTestSuite()
+    {
+        s_noise.reset();
+    }
+
+    void SetUp() override
+    {
+        GpuSceneTest::SetUp();
+        makeScene(8);
+        const Result<AssetId> shader = Uuid::parse("01a1b5e2-3c2d-8000-80a4-7b19d2e6c06e")
+                                           .and_then([](const Uuid& u) { return AssetId::fromUuid(u); });
+        ASSERT_TRUE(shader);
+        m_pass = std::make_unique<NebulaPass>(*m_render, *m_library, *shader, OffscreenTarget::format(), m_log);
+        m_scene->setNebulas(m_pass.get());
+        m_scene->setLighting({.sunDirection = {0.4F, 0.8F, -0.6F},
+                              .sunIntensity = 0.0F,
+                              .skyColor = {0.0F, 0.0F, 0.0F, 1.0F},
+                              .groundColor = {0.0F, 0.0F, 0.0F, 1.0F}});
+        m_lens.farZ = 2000.0F;
+    }
+
+    void TearDown() override
+    {
+        m_scene->setNebulas(nullptr);
+        m_pass.reset();
+        GpuSceneTest::TearDown();
+    }
+
+    /// @brief A cloud without gaps that only takes light away.
+    static Effects::Nebula dark(float size, float visibility)
+    {
+        return {.size = {size, size, size},
+                .visibility = visibility,
+                .coverage = 1.0F,
+                .detail = 0.0F,
+                .color = {0.0F, 0.0F, 0.0F, 1.0F},
+                .colorDeep = {0.0F, 0.0F, 0.0F, 1.0F},
+                .glowStrength = 0.0F,
+                .sunlight = 0.0F};
+    }
+
+    static Effects::NebulaVolume at(const Effects::Nebula& nebula, const Math::Vec3& position)
+    {
+        Math::Transform transform;
+        transform.position = position;
+        Effects::NebulaVolume volume =
+            Effects::placeNebula(nebula, Math::toMat4(transform), 0.0).value_or(Effects::NebulaVolume{});
+        volume.key = 7;
+        return volume;
+    }
+
+    /// @brief Draws until the average has settled.
+    std::vector<std::uint8_t> draw(const std::vector<Effects::NebulaVolume>& volumes, int frames = 40)
+    {
+        m_pass->setVolumes(volumes, s_noise.get());
+        Math::Frustum frustum{};
+        for (int i = 0; i < frames; ++i)
+        {
+            (void)runFrame(frustum);
+        }
+        return image();
+    }
+
+    /// @brief The mean of a channel over the picture.
+    static float mean(const std::vector<std::uint8_t>& picture, std::size_t channel)
+    {
+        float sum = 0.0F;
+        for (std::size_t i = channel; i < picture.size(); i += 4)
+        {
+            sum += static_cast<float>(picture[i]);
+        }
+        return sum / static_cast<float>(picture.size() / 4);
+    }
+
+    std::unique_ptr<NebulaPass> m_pass;
+    // GLOBAL: made once for the suite: it takes a good part of a second in Debug. Only read.
+    static inline std::unique_ptr<const Effects::NebulaNoise> s_noise;
+};
+} // namespace
+
+// #360 T5: a cloud covers what's behind it, not what's in front, and leaves the rest of the picture alone.
+TEST_F(NebulaTest, CoversWhatIsBehind)
+{
+    m_clear = {1.0F, 1.0F, 1.0F, 1.0F};
+    m_scene->setLighting({.sunDirection = {0.0F, 0.0F, -1.0F}});
+    const auto pixel = [](const std::vector<std::uint8_t>& picture, std::uint32_t x, std::uint32_t y)
+    {
+        return static_cast<int>(picture[(std::size_t{y} * c_size + x) * 4 + 1]);
+    };
+    const std::vector clouds{at(dark(60.0F, 5.0F), {0.0F, 0.0F, 100.0F})};
+    for (const bool front : {true, false})
+    {
+        m_scene->setInstances(std::vector<InstanceDesc>{front ? placed({0.0F, 0.0F, 5.0F}, {1.0F, 1.0F, 1.0F})
+                                                              : placed({0.0F, 0.0F, 300.0F}, {60.0F, 60.0F, 60.0F})});
+        const std::vector<std::uint8_t> bare = draw({}, 1);
+        const std::vector<std::uint8_t> clouded = draw(clouds);
+        const int before = pixel(bare, c_size / 2, c_size / 2);
+        const int after = pixel(clouded, c_size / 2, c_size / 2);
+        ASSERT_GT(before, 60);
+        if (front)
+        {
+            EXPECT_NEAR(after, before, 2) << "a cube before the cloud";
+        }
+        else
+        {
+            EXPECT_LT(after, before / 3) << "a cube behind it";
+        }
+        EXPECT_NEAR(pixel(clouded, 2, 2), 255, 1) << "beside the cloud";
+    }
+}
+
+// From inside there's cloud whichever way one looks, and it doesn't stop at the near plane.
+TEST_F(NebulaTest, SurroundsACameraInside)
+{
+    Effects::Nebula glowing = dark(600.0F, 40.0F);
+    glowing.glow = {1.0F, 0.0F, 0.0F, 1.0F};
+    glowing.glowStrength = 1.0F;
+    const std::vector clouds{at(glowing, {})};
+    for (int turn = 0; turn < 4; ++turn)
+    {
+        m_cameraRotation = Math::fromEuler({0.3F, static_cast<float>(turn) * 1.5708F, 0.0F});
+        const std::vector<std::uint8_t> picture = draw(clouds, 20);
+        EXPECT_GT(mean(picture, 0), 40.0F) << turn;
+        EXPECT_LT(mean(picture, 2), 2.0F) << turn;
+    }
+}
+
+// The picture and the scripts agree about what's hidden: nebulaVisibility() is what one sees.
+TEST_F(NebulaTest, LooksAsThickAsTheCpuSays)
+{
+    m_clear = {1.0F, 1.0F, 1.0F, 1.0F};
+    Effects::Nebula cloud = dark(160.0F, 40.0F);
+    cloud.coverage = 0.6F;
+    cloud.puffSize = 80.0F;
+    cloud.detail = 0.0F;
+    const std::vector clouds{at(cloud, {0.0F, 0.0F, 150.0F})};
+    const std::vector<std::uint8_t> picture = draw(clouds, 80);
+    const float half = std::tan(m_lens.verticalFov * 0.5F);
+    float error = 0.0F;
+    float darkest = 1.0F;
+    int count = 0;
+    for (std::uint32_t y = 4; y < c_size; y += 8)
+    {
+        for (std::uint32_t x = 4; x < c_size; x += 8)
+        {
+            const auto across = [half](std::uint32_t i)
+            {
+                return ((static_cast<float>(i) + 0.5F) / static_cast<float>(c_size) * 2.0F - 1.0F) * half;
+            };
+            const Math::Vec3 end{across(x) * 300.0F, -across(y) * 300.0F, 300.0F};
+            const float expected = Effects::nebulaVisibility(*s_noise, clouds, {}, end);
+            const float seen = static_cast<float>(picture[(std::size_t{y} * c_size + x) * 4 + 1]) / 255.0F;
+            error += std::abs(expected - seen);
+            darkest = std::min(darkest, expected);
+            ++count;
+        }
+    }
+    EXPECT_LT(darkest, 0.3F);
+    EXPECT_LT(error / static_cast<float>(count), 0.06F);
+}
+
+// A flash inside lights the cloud around it, and is gone with its light.
+TEST_F(NebulaTest, FlashesLightIt)
+{
+    Effects::Nebula cloud = dark(200.0F, 60.0F);
+    cloud.color = {1.0F, 1.0F, 1.0F, 1.0F};
+    cloud.colorDeep = {1.0F, 1.0F, 1.0F, 1.0F};
+    const std::vector clouds{at(cloud, {0.0F, 0.0F, 150.0F})};
+    const float before = mean(draw(clouds), 1);
+    m_scene->setLights(
+        std::vector<LightDesc>{{.position = {0.0F, 0.0F, 120.0F}, .intensity = 20'000.0F, .range = 150.0F, .key = 5}});
+    const float lit = mean(draw(clouds), 1);
+    m_scene->setLights({});
+    const float after = mean(draw(clouds), 1);
+    EXPECT_LT(before, 2.0F);
+    EXPECT_GT(lit, before + 15.0F);
+    EXPECT_LT(after, 3.0F);
+}
+
+// A see-through surface inside the cloud is dimmed by what's in front of it, one before the cloud isn't.
+TEST_F(NebulaTest, DimsSeeThroughSurfaces)
+{
+    const Result<std::uint32_t> glow = m_scene->addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 0.5F}, .emissiveFactor = {0.0F, 1.0F, 0.0F, 1.0F}, .blend = true});
+    ASSERT_TRUE(glow);
+    const std::vector clouds{at(dark(100.0F, 8.0F), {0.0F, 0.0F, 100.0F})};
+    const auto green = [this, &glow](float distance, const std::vector<Effects::NebulaVolume>& volumes)
+    {
+        InstanceDesc pane = placed({0.0F, 0.0F, distance}, {40.0F, 40.0F, 0.1F});
+        pane.material = *glow;
+        m_scene->setInstances(std::vector<InstanceDesc>{pane});
+        const std::vector<std::uint8_t> picture = draw(volumes);
+        return static_cast<int>(picture[(std::size_t{c_size / 2} * c_size + c_size / 2) * 4 + 1]);
+    };
+    const int bare = green(100.0F, {});
+    ASSERT_GT(bare, 80);
+    EXPECT_NEAR(green(30.0F, clouds), green(30.0F, {}), 4);
+    EXPECT_LT(green(100.0F, clouds), bare / 3) << "in its middle";
+    EXPECT_LT(green(180.0F, clouds), bare / 6) << "behind it";
+}
+
+// A device made anew draws the same cloud.
+TEST_F(NebulaTest, SurvivesASwitchOfDevices)
+{
+    m_clear = {1.0F, 1.0F, 1.0F, 1.0F};
+    const std::vector clouds{at(dark(100.0F, 20.0F), {0.0F, 0.0F, 100.0F})};
+    const std::vector<std::uint8_t> before = draw(clouds);
+    ASSERT_LT(mean(before, 1), 240.0F);
+    m_render->device().waitIdle();
+    m_render->device().destroy(m_depth);
+    m_target.reset();
+    ASSERT_TRUE(m_render->swapTo(Rhi::c_testBackend));
+    makeTarget();
+    const std::vector<std::uint8_t> after = draw(clouds);
+    EXPECT_NEAR(mean(before, 1), mean(after, 1), 1.0F);
 }
 } // namespace Meow2::Renderer

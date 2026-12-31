@@ -7,6 +7,7 @@
 #include <Meow2/Assets/Texture/Image.h>
 #include <Meow2/Core/Result.h>
 #include <Meow2/Graphics/Renderer/LightGrid.h>
+#include <Meow2/Graphics/Renderer/NebulaPass.h>
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
 #include <Meow2/Graphics/Renderer/RenderDevice.h>
 #include <Meow2/Graphics/Renderer/RenderGraph.h>
@@ -699,6 +700,29 @@ public:
     void setSky(const SkyAtmosphere* sky)
     {
         m_sky = sky;
+    }
+
+    /// @brief Draws nebulas over the opaque scene and dims the see-through surfaces inside and behind them.
+    /// @param nebulas What draws them, or null for none. Must outlive the scene, or be unset first.
+    void setNebulas(NebulaPass* nebulas)
+    {
+        m_nebulas = nebulas;
+    }
+
+    /// @brief Where a view's nebulas lie, for passes that draw into its picture after addPasses().
+    /// @param viewId The view.
+    /// @return A resource of this frame's graph; std::nullopt without nebulas in view.
+    [[nodiscard]] std::optional<GraphResource> nebulaDepths(ViewId viewId) const
+    {
+        return m_nebulas != nullptr ? m_nebulas->depths(viewId) : std::nullopt;
+    }
+
+    /// @brief Heap index of nebulaDepths(), for NebulaSeen.hlsli.
+    /// @param viewId The view.
+    /// @return It; 0 without nebulas in view.
+    [[nodiscard]] std::uint32_t nebulaDepthsIndex(ViewId viewId) const
+    {
+        return m_nebulas != nullptr ? m_nebulas->depthsIndex(viewId) : 0;
     }
 
     /// @brief Whether the sky is drawn behind the scene (it still lights it). Debugging views turn it off, so their
@@ -1758,6 +1782,7 @@ private:
     float m_probeStrength = 1.0F;                    ///< Ditto, m_bounceStrength.
     std::vector<LightDesc> m_lights;                 ///< setLights().
     const SkyAtmosphere* m_sky = nullptr;            ///< Optional: lights the scene and is drawn behind it.
+    NebulaPass* m_nebulas = nullptr;                 ///< setNebulas().
     bool m_skyPass = true;                           ///< Whether the sky's pass is added (setSkyPass()).
     bool m_deferred = false;                         ///< setDeferred().
     std::optional<DrawPipelines> m_gBufferPipelines; ///< GBUFFER = 1, into the G-buffer's formats.

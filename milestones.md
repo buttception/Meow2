@@ -445,7 +445,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
   - ✅ **PR 5 Night sky and space** (owner request) — #351 / PR #352: stars, the Milky Way, painted nebulas and a moon that lights the scene and shows by day; skies made up from a seed; space has stars all the way round, planets keep their ground; ready-made skies; scene settings from scripts
   - ✅ **PR 6 Suns** (owner request) — #353 / PR #354: stars of any colour and size as entities, several in one scene, close together or kilometres apart; the brightest at the camera casts the shadows. No black holes (owner decision)
   - ✅ **PR 7 Game feel** — #356 / PR #357: slow motion, freeze frames and camera shake from scripts; materials with a glowing outline and a grid of glowing lines
-- **Nebulas and lightning** (owner request 2026-12-27, after combat effects): clouds with depth that ships fly through, ray marched at a lower resolution and averaged over frames within a measured time budget, lit from inside by lights, engines and explosions (needs 3D textures in the RHI); lightning bolts on the beam effects, with a flash that lights the cloud around them. Being struck (damage, a flickering HUD, camera shake, rumble) and hiding from missiles inside are the game's scripts; until then, coloured fog stands in
+  - ✅ **PR 8 Nebulas and lightning** (owner request) — #360 / PR #361: 3D textures in the RHI; clouds with depth that ships fly through, lit from inside by suns, lamps and lightning; storms strike ships at random and scripts decide what it does; scripts ask how much a cloud hides
 - **UI in the world**: canvases placed in 3D, curved panels and arcs, brackets that follow entities
 - **Large battles**: steering and avoidance in open 3D space (navigation meshes cover only surfaces), swarms simulated on the GPU, and swapping them for full entities near the player
 - Later: timed sequences (cutscenes, scripted events), localisation, streaming large levels, a script debugger
@@ -555,3 +555,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2026-12-28 — M17 PR 5: a procedural night sky and space (owner request, #351 / PR #352); game feel becomes PR 6.
 - 2026-12-28 — M17 PR 6: suns of any colour and size, and several at once (owner request, #353 / PR #354); black holes dropped (owner decision); game feel becomes PR 7.
 - 2026-12-28 — M17 PR 7: game feel (#356 / PR #357); combat effects are done, nebulas and lightning are next.
+- 2026-12-31 — M17 PR 8: nebulas to fly through, with lightning, and 3D textures (owner request, #360 / PR #361).

@@ -427,12 +427,16 @@ Result<TextureHandle> RhiDeviceVulkan::createTexture(const TextureDesc& desc)
 {
     MEOW2_ASSERT(desc.width > 0 && desc.height > 0 && desc.mipLevels > 0, "A texture needs a size");
     MEOW2_ASSERT(desc.mipLevels <= c_maxMipLevels, "More mip levels than c_maxMipLevels");
+    MEOW2_ASSERT(desc.slices > 0 && (desc.slices == 1 || (!desc.renderTarget && !isBlockCompressed(desc.format))),
+                 "A 3D texture is neither a render target nor block-compressed");
+    const bool volume = desc.slices > 1;
     const Memory::MemTagScope tag{Memory::MemTag::Rhi};
     const bool depth = desc.format == RhiFormat::D32Float;
     TextureVulkan record;
     record.format = vulkanFormat(desc.format);
     record.rhiFormat = desc.format;
     record.extent = {desc.width, desc.height};
+    record.slices = desc.slices;
     record.mipLevels = desc.mipLevels;
     record.depth = depth;
 
@@ -447,9 +451,9 @@ Result<TextureHandle> RhiDeviceVulkan::createTexture(const TextureDesc& desc)
         usage |= VK_IMAGE_USAGE_STORAGE_BIT;
     }
     const VkImageCreateInfo info{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-                                 .imageType = VK_IMAGE_TYPE_2D,
+                                 .imageType = volume ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D,
                                  .format = record.format,
-                                 .extent = {desc.width, desc.height, 1},
+                                 .extent = {desc.width, desc.height, desc.slices},
                                  .mipLevels = desc.mipLevels,
                                  .arrayLayers = 1,
                                  .samples = VK_SAMPLE_COUNT_1_BIT,
@@ -474,7 +478,7 @@ Result<TextureHandle> RhiDeviceVulkan::createTexture(const TextureDesc& desc)
     const VkImageViewCreateInfo viewInfo{
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = record.image,
-        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .viewType = volume ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D,
         .format = record.format,
         .subresourceRange = {.aspectMask = static_cast<VkImageAspectFlags>(depth ? VK_IMAGE_ASPECT_DEPTH_BIT
                                                                                  : VK_IMAGE_ASPECT_COLOR_BIT),
@@ -600,6 +604,7 @@ TextureInfo RhiDeviceVulkan::textureInfo(TextureHandle texture)
     const TextureVulkan record = this->texture(texture);
     return {.width = record.extent.width,
             .height = record.extent.height,
+            .slices = record.slices,
             .mipLevels = record.mipLevels,
             .format = record.rhiFormat};
 }

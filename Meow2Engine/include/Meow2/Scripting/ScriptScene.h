@@ -122,6 +122,7 @@ struct ScriptSceneDeps
     ScriptAudio audio{};                        ///< What scripts' sound functions use; none: they do nothing.
     ScriptAnimation animation{};                ///< What scripts' animation functions use; none: they fail.
     Effects::EffectScene* effects = nullptr;    ///< What scripts' effect functions use; null: they fail.
+    Effects::NebulaScene* nebulas = nullptr;    ///< What `nebula.*` asks; null: they fail.
     Time::TimeScale* time = nullptr;            ///< What `time.slow` and its like change; null: they fail.
     Scene::CameraShake* cameraShake = nullptr;  ///< What `camera.shake` adds to; null: it fails.
     Ai::AiScene* ai = nullptr;                  ///< What scripts' behaviour tree functions use; null: they fail.
@@ -197,6 +198,10 @@ public:
     ///        entity towards the other), `onCollisionExit(other)`, `onTriggerEnter(other)`, `onTriggerExit(other)`.
     ///        `other` is nil when that entity is gone. Call it after the steps, before the next fixedUpdate().
     void dispatchPhysicsEvents();
+
+    /// @brief Calls `onLightning(point, strength, nebula)` on the scripts of what lightning struck
+    ///        (ScriptSceneDeps::nebulas), once per strike. `nebula` is nil when that entity is gone.
+    void dispatchLightning();
 
     /// @brief Calls the game UI's callbacks on each widget's scripts, in order: `onClick()` for a click,
     ///        `onValueChanged(value)` for a toggle (1 or 0), a slider or a drop-down (the chosen index),

@@ -97,7 +97,8 @@ struct ViewGpu
     std::uint32_t depth;
     Math::Vec4 depthToView;
     float nearPlane;
-    std::array<float, 3> padding;
+    std::uint32_t nebulas;
+    std::array<float, 2> padding;
 };
 static_assert(sizeof(ViewGpu) == 160, "Effects.hlsl reads 160 bytes per view");
 
@@ -492,6 +493,7 @@ void EffectPass::addPass(RenderGraph& graph, const EffectPassInputs& inputs)
                        .depth = m_device.device().bindlessIndex(inputs.depthTexture),
                        .depthToView = {p._33, p._43, p._34, p._44},
                        .nearPlane = std::isfinite(nearPlane) ? nearPlane : 0.0F,
+                       .nebulas = inputs.nebulas,
                        .padding = {}};
     const std::optional<std::uint32_t> viewBuffer = upload(inputs.frameSlot, std::as_bytes(std::span{&view, 1}));
     if (!viewBuffer)
@@ -509,6 +511,10 @@ void EffectPass::addPass(RenderGraph& graph, const EffectPassInputs& inputs)
 
     std::vector<GraphAccess> accesses{{inputs.color, Rhi::ResourceState::ColorTarget},
                                       {inputs.depth, Rhi::ResourceState::ShaderRead}};
+    if (inputs.nebulaDepths)
+    {
+        accesses.push_back({*inputs.nebulaDepths, Rhi::ResourceState::ShaderRead});
+    }
     for (Chunk& chunk : m_chunks)
     {
         if (chunk.resource)

@@ -135,6 +135,7 @@ function Pickup:onTriggerEnter(other) other:destroy() end  -- a sensor Collider
   `other` is nil when that entity is gone, also when an earlier callback of the same step destroyed it (C#:
   `Entity.None`). 3D events come first, then 2D, each in the world's order.
 - **Animation events** after each update's animations: `onAnimationEvent(name)` at a moment marked in the editor's Animation window, `onAnimationEnd(name)` when an animation that doesn't loop ends ([Animation](Animation.md#from-scripts)).
+- **Lightning** before `onUpdate`: `onLightning(point, strength, nebula)` on what a storm struck ([Nebulas](Nebulas.md#lightning-and-scripts)).
 - **Game UI events** before `onUpdate`, to the widget's scripts: `onClick()` for a button, `onValueChanged(value)` for
   a toggle (1 or 0), a slider or a drop-down (the chosen index), `onTextChanged(text)` and `onSubmit(text)` for an
   input field ([GameUi](GameUi.md#input-fields-scroll-views-and-drop-downs)).

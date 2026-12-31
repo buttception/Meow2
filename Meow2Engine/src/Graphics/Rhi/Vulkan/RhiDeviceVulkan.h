@@ -61,6 +61,7 @@ struct TextureVulkan
     VkFormat format = VK_FORMAT_UNDEFINED;                      ///< Its format.
     RhiFormat rhiFormat = RhiFormat::Unknown;                   ///< The same, as the engine names it.
     VkExtent2D extent{};                                        ///< Size in pixels.
+    std::uint32_t slices = 1;                                   ///< Depth of a 3D texture; 1 for a 2D one.
     std::uint32_t mipLevels = 1;                                ///< Mip levels.
     bool depth = false;                                         ///< A depth format.
     std::uint32_t heapIndex = 0;                                ///< Sampled slot in the resource heap.

@@ -221,6 +221,7 @@ What belongs to the scene rather than to an entity: today the `Environment`, the
 | `light.create` | action | `kind` (`point`, `spot`), `name`, `parent` | A new [light](Lights.md), 3 m up (a spot shining down) or where its parent is; returns its `id` |
 | `star.create` | action | `kind` (`yellowStar`, `orangeStar`, `redDwarf`, `whiteDwarf`, `brownDwarf`, `blueGiant`, `redGiant`, `neutronStar`, `binary`, `trinary`, `distantSuns`), `name`, `parent` | A [star](Sky.md#suns-of-every-kind) or a system of several, in 3D scenes; undoable |
 | `effect.create` | action | `kind` (`particles`, `explosion`, `fire`, `smoke`, `sparks`, `engineExhaust`, `trail`, `laserBeam`, `lightningArc`), `name`, `parent` | A ready-made [effect](Effects.md), one entity or several under one; returns its `id` |
+| `nebula.create` | action | `kind` (`nebula`, `storm`, `ember`, `dust`, `bank`), `name`, `parent` | A ready-made [nebula](Nebulas.md); returns its `id` |
 | `entity.delete` | action | `id` | Deletes it and everything under it |
 | `entity.duplicate` | action | `id` | Copies it and everything under it with new IDs, under the same parent; returns the copy's `id` |
 | `entity.rename` | action | `id`, `name` | Renames it |

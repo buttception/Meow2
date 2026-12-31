@@ -115,6 +115,7 @@ struct TextureD3D12
     RhiFormat format = RhiFormat::Unknown;     ///< Its format.
     std::uint32_t width = 0;                   ///< Width in pixels.
     std::uint32_t height = 0;                  ///< Height in pixels.
+    std::uint32_t slices = 1;                  ///< Depth of a 3D texture; 1 for a 2D one.
     std::uint32_t mipLevels = 1;               ///< Mip levels.
     bool depth = false;                        ///< A depth format.
     bool renderTarget = false;                 ///< Can be drawn to: its first barrier discards the old contents.

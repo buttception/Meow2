@@ -189,7 +189,8 @@ public:
     virtual void copyBuffer(BufferHandle source, BufferHandle target, std::uint64_t size,
                             std::uint64_t sourceOffset = 0, std::uint64_t targetOffset = 0) = 0;
 
-    /// @brief Copies tightly packed pixels from a buffer to one mip level of a texture.
+    /// @brief Copies tightly packed pixels from a buffer to one mip level of a texture; all its slices, one after the
+    ///        other, if it's 3D.
     /// @param source       Read from.
     /// @param target       Written to; in ResourceState::CopyTarget.
     /// @param mipLevel     Which level; its size is the texture's halved `mipLevel` times (at least 1).
@@ -197,7 +198,8 @@ public:
     virtual void copyBufferToTexture(BufferHandle source, TextureHandle target, std::uint32_t mipLevel = 0,
                                      std::uint64_t sourceOffset = 0) = 0;
 
-    /// @brief Copies a texture's first mip level to a buffer, tightly packed.
+    /// @brief Copies a texture's first mip level to a buffer, tightly packed; all its slices, one after the other, if
+    ///        it's 3D.
     /// @param source Read from; in ResourceState::CopySource.
     /// @param target Written to; in ResourceState::CopyTarget.
     virtual void copyTextureToBuffer(TextureHandle source, BufferHandle target) = 0;

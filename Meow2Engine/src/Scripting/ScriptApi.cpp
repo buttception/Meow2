@@ -9,6 +9,7 @@
 #include <Meow2/Core/Text/Regex.h>
 #include <Meow2/Core/Time/TimeScale.h>
 #include <Meow2/Effects/EffectScene.h>
+#include <Meow2/Effects/NebulaScene.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/GameUi/UiWidgets.h>
 #include <Meow2/Math/Quaternion.h>
@@ -2362,6 +2363,53 @@ Result<ScriptValue> entitySetAnimationBlend(ApiContext& context, Arguments argum
     return ScriptValue{};
 }
 
+// ---- nebulas (#360) -----------------------------------------------------------------------------------------------
+
+/// @brief Refuses nebula functions outside a running game.
+Result<void> needNebulas(const ApiContext& context)
+{
+    return context.nebulas != nullptr ? Result<void>{} : fail(ErrorCode::Unsupported, "nebulas need a running game");
+}
+
+Result<ScriptValue> nebulaDensityAt(ApiContext& context, Arguments arguments)
+{
+    if (Result<void> able = needNebulas(context); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    const Result<Math::Vec3> point = vectorArgument(arguments[0], "point", false);
+    if (!point)
+    {
+        return Unexpected<Error>{point.error()};
+    }
+    return static_cast<double>(context.nebulas->density(*point));
+}
+
+Result<ScriptValue> nebulaVisibilityBetween(ApiContext& context, Arguments arguments)
+{
+    if (Result<void> able = needNebulas(context); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    const Result<Math::Vec3> from = vectorArgument(arguments[0], "from", false);
+    const Result<Math::Vec3> to = vectorArgument(arguments[1], "to", false);
+    if (!from || !to)
+    {
+        return Unexpected<Error>{!from ? from.error() : to.error()};
+    }
+    return static_cast<double>(context.nebulas->visibility(*from, *to));
+}
+
+Result<ScriptValue> nebulaStrike(ApiContext& context, Arguments arguments)
+{
+    if (Result<void> able = needNebulas(context); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    return context.nebulas->strike(context.scene, entity);
+}
+
 // ---- slow motion and camera shake (#356) --------------------------------------------------------------------------
 
 /// @brief A speed or a number of seconds from an argument (optional ones: `otherwise`), refused outside its range.
@@ -3415,6 +3463,26 @@ std::span<const ApiFunction> scriptApi()
          {{"strength", Number}, {"options", Record, true}},
          Nil,
          cameraShake},
+        {"nebula",
+         "density",
+         "How thick the nebulas are at a point {x, y, z} of the world: 0 (clear) to 1 (their thickest parts).",
+         {{"point", Numbers}},
+         Number,
+         nebulaDensityAt},
+        {"nebula",
+         "visibility",
+         "How much of one point is seen from another through the nebulas between them: 1 (clear) to 0 (hidden). For "
+         "missiles that lose a ship in the clouds.",
+         {{"from", Numbers}, {"to", Numbers}},
+         Number,
+         nebulaVisibilityBetween},
+        {"nebula",
+         "strike",
+         "Strikes the entity with lightning now, whatever the chances: its scripts hear onLightning(point, strength, "
+         "nebula) next frame. False if it isn't inside a nebula.",
+         {{"entity", Entity}},
+         Bool,
+         nebulaStrike},
         {"regex",
          "test",
          "Whether the pattern matches anywhere in the text. Patterns are the engine's linear-time regex (no "

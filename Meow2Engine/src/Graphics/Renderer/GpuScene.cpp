@@ -2266,6 +2266,29 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         addKeepPicturePass(view, graph, frameSlot, color, colorResource);
     }
 
+    if (swapchain == nullptr && m_nebulas != nullptr && !m_override) // a debug view shows surfaces only
+    {
+        const std::uint32_t nebulas = m_nebulas->addPasses(
+            graph, {.view = viewId,
+                    .frameSlot = frameSlot,
+                    .frameConstants = push.frameBuffer,
+                    .viewMatrix = view.fog.view,
+                    .projection = view.projection,
+                    .camera = {view.camera.x, view.camera.y, view.camera.z},
+                    .previous = view.hasPrevious ? std::optional{view.previousRelative} : std::nullopt,
+                    .previousCamera = {view.previousCamera.x, view.previousCamera.y, view.previousCamera.z},
+                    .lights = lightsOf(view),
+                    .sun = view.suns.main,
+                    .color = colorResource,
+                    .colorTexture = color,
+                    .depth = view.depthResource,
+                    .depthTexture = depth});
+        // Tells the blended surfaces where to find them.
+        std::memcpy(device.mappedMemory(view.frameBuffers[frameSlot]).data() +
+                        offsetof(Shader::FrameConstants, nebulas),
+                    &nebulas, sizeof(nebulas));
+    }
+
     // Over the picture and its reflections' copy, under what's blended: that fogs itself, being nearer.
     if (swapchain == nullptr)
     {
@@ -2292,6 +2315,10 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
             accesses.push_back({view.glass.picture.resource, ResourceState::ShaderRead});
         }
         addFogReads(view, accesses);
+        if (const std::optional<GraphResource> nebulas = nebulaDepths(viewId))
+        {
+            accesses.push_back({*nebulas, ResourceState::ShaderRead});
+        }
         graph.addPass(
             {.name = name,
              .accesses = std::move(accesses),
@@ -2608,6 +2635,10 @@ void GpuScene::endFrame(const RenderGraph& graph)
         m_device.device().destroy(buffer);
     }
     m_spentStaging.clear();
+    if (m_nebulas != nullptr)
+    {
+        m_nebulas->endFrame(graph);
+    }
     if (m_sharedPassesAdded)
     {
         m_transformState = graph.finalState(m_transformResource);

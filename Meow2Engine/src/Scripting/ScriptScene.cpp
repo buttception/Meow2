@@ -10,6 +10,7 @@
 #include "Scripting/DotNet/DotNetRuntime.h"
 
 #include <Meow2/Animation/AnimationSystem.h>
+#include <Meow2/Effects/NebulaScene.h>
 #include <Meow2/Physics/PhysicsWorld.h>
 #include <Meow2/Physics2D/PhysicsWorld2D.h>
 
@@ -155,6 +156,7 @@ struct ScriptScene::Impl
         context.audio = deps.audio;
         context.animation = deps.animation;
         context.effects = deps.effects;
+        context.nebulas = deps.nebulas;
         context.time = deps.time;
         context.cameraShake = deps.cameraShake;
         context.ai = deps.ai;
@@ -810,6 +812,30 @@ void ScriptScene::dispatchAnimationEvents(std::span<const Animation::AnimationEv
         const std::array<ScriptValue, 1> name{ScriptValue{event.name}};
         impl.notify(byEntity, event.entity,
                     event.kind == Animation::AnimationEventKind::End ? "onAnimationEnd" : "onAnimationEvent", name);
+    }
+}
+
+void ScriptScene::dispatchLightning()
+{
+    Impl& impl = *m_impl;
+    if (impl.instances.empty() || impl.deps.nebulas == nullptr || impl.deps.nebulas->strikes().empty())
+    {
+        return;
+    }
+    const auto& byEntity = impl.instancesByEntity();
+    impl.context.seconds = impl.seconds;
+    // A copy: a callback may change the scene, and what it's told of must not depend on that.
+    const std::span<const Effects::LightningStrike> strikes = impl.deps.nebulas->strikes();
+    const std::vector<Effects::LightningStrike> happened{strikes.begin(), strikes.end()};
+    for (const Effects::LightningStrike& strike : happened)
+    {
+        const bool there = impl.deps.scene.registry().valid(strike.nebula);
+        const std::array<ScriptValue, 3> arguments{
+            ScriptValue{std::vector<double>{static_cast<double>(strike.point.x), static_cast<double>(strike.point.y),
+                                            static_cast<double>(strike.point.z)}},
+            ScriptValue{static_cast<double>(strike.strength)},
+            there ? ScriptValue{ScriptEntity{strike.nebula}} : ScriptValue{}};
+        impl.notify(byEntity, strike.target, "onLightning", arguments);
     }
 }
 

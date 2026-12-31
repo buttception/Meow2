@@ -583,6 +583,128 @@ TEST_F(RhiDrawTest, WritesEachMipThroughItsStorageView)
     EXPECT_EQ(m_device->validationErrorCount(), 0U);
 }
 
+// #360 T1: every slice of every mip level arrives, and comes back.
+TEST_F(RhiDrawTest, CopiesA3DTexture)
+{
+    constexpr std::uint32_t c_wide = 8;
+    constexpr std::uint32_t c_high = 4;
+    constexpr std::uint32_t c_deep = 6;
+    Result<TextureHandle> texture = m_device->createTexture({.width = c_wide,
+                                                             .height = c_high,
+                                                             .slices = c_deep,
+                                                             .format = RhiFormat::Rgba8Unorm,
+                                                             .mipLevels = 2,
+                                                             .name = "3D"});
+    ASSERT_TRUE(texture) << texture.error().message;
+    EXPECT_EQ(m_device->textureInfo(*texture).slices, c_deep);
+    constexpr std::size_t c_level0 = std::size_t{4} * c_wide * c_high * c_deep;
+    constexpr std::size_t c_level1 = std::size_t{4} * (c_wide / 2) * (c_high / 2) * (c_deep / 2);
+    const BufferHandle upload = makeBuffer(c_level0 + c_level1, RhiMemory::Upload);
+    const std::span<std::byte> bytes = m_device->mappedMemory(upload);
+    for (std::size_t i = 0; i < c_level0 + c_level1; ++i)
+    {
+        bytes[i] = i < c_level0 ? static_cast<std::byte>(i * 7 % 251) : std::byte{200};
+    }
+    const std::vector<std::byte> sent(bytes.begin(), bytes.begin() + c_level0);
+    const BufferHandle readback = makeBuffer(c_level0, RhiMemory::Readback);
+    const BufferHandle sampled = makeBuffer(32, RhiMemory::GpuOnly);
+    const BufferHandle values = makeBuffer(32, RhiMemory::Readback);
+    const std::vector<std::byte> code = bytecode(c_storageShader, "csSample3D");
+    Result<PipelineHandle> sample =
+        m_device->createComputePipeline({.code = code, .entry = "csSample3D", .name = "Sample 3D"});
+    ASSERT_TRUE(sample) << sample.error().message;
+    runFrame(
+        [&](IRhiCommandList& list)
+        {
+            list.barrier(*texture, ResourceState::Undefined, ResourceState::CopyTarget);
+            list.copyBufferToTexture(upload, *texture, 0, 0);
+            list.copyBufferToTexture(upload, *texture, 1, c_level0);
+            list.barrier(*texture, ResourceState::CopyTarget, ResourceState::CopySource);
+            list.copyTextureToBuffer(*texture, readback);
+            list.barrier(readback, ResourceState::CopyTarget, ResourceState::HostRead);
+            list.barrier(*texture, ResourceState::CopySource, ResourceState::ShaderRead);
+            list.barrier(sampled, ResourceState::Undefined, ResourceState::ShaderWrite);
+            list.setPipeline(*sample);
+            list.setPushConstants({.instanceBuffer = m_device->bindlessStorageIndex(sampled),
+                                   .instance = c_defaultSamplerIndex,
+                                   .userData = m_device->bindlessIndex(*texture)});
+            list.dispatch(1, 1);
+            list.barrier(sampled, ResourceState::ShaderWrite, ResourceState::CopySource);
+            list.copyBuffer(sampled, values, 32);
+            list.barrier(values, ResourceState::CopyTarget, ResourceState::HostRead);
+        });
+    const std::span<const std::byte> back = m_device->mappedMemory(readback);
+    EXPECT_TRUE(std::equal(sent.begin(), sent.end(), back.begin()));
+    std::array<float, 8> seen{};
+    std::memcpy(seen.data(), m_device->mappedMemory(values).data(), sizeof(seen));
+    EXPECT_NEAR(seen[4], 200.0F / 255.0F, 0.01F) << "the second level, all its slices";
+    for (const BufferHandle buffer : {upload, readback, sampled, values})
+    {
+        m_device->destroy(buffer);
+    }
+    m_device->destroy(*texture);
+    m_device->destroy(*sample);
+    EXPECT_EQ(m_device->validationErrorCount(), 0U);
+}
+
+// #360 T2: compute writes a 3D texture, and sampling between two slices mixes them.
+TEST_F(RhiDrawTest, WritesAndSamplesA3DTexture)
+{
+    constexpr std::uint32_t c_size = 16;
+    Result<TextureHandle> texture = m_device->createTexture({.width = c_size,
+                                                             .height = c_size,
+                                                             .slices = c_size * 2,
+                                                             .format = RhiFormat::Rgba8Unorm,
+                                                             .mipLevels = 2,
+                                                             .storage = true,
+                                                             .name = "3D storage"});
+    ASSERT_TRUE(texture) << texture.error().message;
+    const std::vector<std::byte> fillCode = bytecode(c_storageShader, "csFill3D");
+    const std::vector<std::byte> sampleCode = bytecode(c_storageShader, "csSample3D");
+    Result<PipelineHandle> fill =
+        m_device->createComputePipeline({.code = fillCode, .entry = "csFill3D", .name = "Fill 3D"});
+    Result<PipelineHandle> sample =
+        m_device->createComputePipeline({.code = sampleCode, .entry = "csSample3D", .name = "Sample 3D"});
+    ASSERT_TRUE(fill) << fill.error().message;
+    ASSERT_TRUE(sample) << sample.error().message;
+    const BufferHandle sampled = makeBuffer(32, RhiMemory::GpuOnly);
+    const BufferHandle values = makeBuffer(32, RhiMemory::Readback);
+    runFrame(
+        [&](IRhiCommandList& list)
+        {
+            list.barrier(*texture, ResourceState::Undefined, ResourceState::ShaderWrite);
+            list.setPipeline(*fill);
+            list.setPushConstants({.userData = m_device->bindlessStorageIndex(*texture, 0)});
+            list.dispatch(c_size / 4, c_size / 4, c_size * 2 / 4);
+            list.setPushConstants({.userData = m_device->bindlessStorageIndex(*texture, 1)});
+            list.dispatch(c_size / 8, c_size / 8, c_size * 2 / 8);
+            list.barrier(*texture, ResourceState::ShaderWrite, ResourceState::ShaderRead);
+            list.barrier(sampled, ResourceState::Undefined, ResourceState::ShaderWrite);
+            list.setPipeline(*sample);
+            list.setPushConstants({.instanceBuffer = m_device->bindlessStorageIndex(sampled),
+                                   .instance = c_defaultSamplerIndex,
+                                   .userData = m_device->bindlessIndex(*texture)});
+            list.dispatch(1, 1);
+            list.barrier(sampled, ResourceState::ShaderWrite, ResourceState::CopySource);
+            list.copyBuffer(sampled, values, 32);
+            list.barrier(values, ResourceState::CopyTarget, ResourceState::HostRead);
+        });
+    std::array<float, 8> seen{};
+    std::memcpy(seen.data(), m_device->mappedMemory(values).data(), sizeof(seen));
+    // The middle lies between texels 7 and 8 across, and 15 and 16 deep; half that on the second level.
+    EXPECT_NEAR(seen[0] * 255.0F, 7.5F, 0.1F);
+    EXPECT_NEAR(seen[2] * 255.0F, 15.5F, 0.1F) << "mixed from two slices";
+    EXPECT_NEAR(seen[3], 1.0F, 0.01F);
+    EXPECT_NEAR(seen[4] * 255.0F, 3.5F, 0.1F);
+    EXPECT_NEAR(seen[6] * 255.0F, 7.5F, 0.1F);
+    m_device->destroy(sampled);
+    m_device->destroy(values);
+    m_device->destroy(*texture);
+    m_device->destroy(*fill);
+    m_device->destroy(*sample);
+    EXPECT_EQ(m_device->validationErrorCount(), 0U);
+}
+
 TEST_F(RhiDrawTest, MarkersAndMemoryStats)
 {
     const GpuMemoryStats before = m_device->memoryStats();

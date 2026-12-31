@@ -266,7 +266,7 @@ target_include_directories(Meow2EngineAnimationTests PRIVATE "${CMAKE_CURRENT_SO
 meow2_add_test_suite(
     TARGET    Meow2EngineEffectsTests
     MODULE    Effects
-    SOURCES   Effects/EffectSceneTests.cpp)
+    SOURCES   Effects/EffectSceneTests.cpp Effects/NebulaFieldTests.cpp Effects/NebulaSceneTests.cpp)
 
 # Audio: AudioSystem on its Manual output, sound settings, the components and AudioScene; skipped without sound.
 meow2_add_test_suite(

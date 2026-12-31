@@ -5,6 +5,7 @@
 
 #include "Commands/CommandSchema.h"
 #include "Editing/EffectPresets.h"
+#include "Editing/NebulaPresets.h"
 #include "Editing/StarPresets.h"
 
 #include <Meow2/Core/Assert.h>
@@ -780,6 +781,67 @@ void SceneEditor::registerCommands()
             auto made = std::make_shared<std::vector<Scene::EntityRecord>>(snapshot(root));
             const EntityId id = scene.idOf(root);
             return CommandOutcome{.result = QJsonObject{{u"id"_s, text(id)}},
+                                  .undoStep = UndoStep{.label = u"Create "_s + QString::fromStdString(name),
+                                                       .undo = [this, made] { destroyAll(*made); },
+                                                       .redo =
+                                                           [this, made]
+                                                       {
+                                                           restore(*made);
+                                                       }}};
+        });
+
+    QJsonArray nebulaNames;
+    for (const NebulaKind& kind : nebulaKinds())
+    {
+        nebulaNames.append(QString::fromUtf8(kind.name.data(), static_cast<qsizetype>(kind.name.size())));
+    }
+    QJsonObject nebulaKindSchema = propertySchema(u"string"_s, u"Which nebula."_s);
+    nebulaKindSchema[u"enum"_s] = nebulaNames;
+    add({.name = u"nebula.create"_s,
+         .description =
+             u"Creates a nebula in a 3D scene: a cloud with depth to fly through, lit by the suns and lamps around "
+             u"it. storm has lightning inside, which strikes entities with a LightningTarget component at random: "
+             u"their scripts hear onLightning(point, strength, nebula). Change it with component.setField on its "
+             u"Nebula; the entity's rotation and scale turn and stretch it. While editing, lightning flashes only in "
+             u"a selected nebula. Without a parent it appears ahead of the scene's middle. Returns its ID."_s,
+         .parameters = objectSchema(
+             {{.name = u"kind"_s, .schema = nebulaKindSchema, .required = true},
+              {.name = u"name"_s, .schema = propertySchema(u"string"_s, u"Its name."_s), .required = false},
+              {.name = u"parent"_s,
+               .schema = idParameter(u"The parent's ID; empty or left out for the root."_s),
+               .required = false}})},
+        [this, parentParameter](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            const Result<entt::entity> parent = parentParameter(parameters);
+            if (!parent)
+            {
+                return Unexpected<Error>{parent.error()};
+            }
+            Scene::Scene& scene = m_deps.world.scene();
+            if (Scene::is2D(scene))
+            {
+                return fail(ErrorCode::InvalidArgument, "nebulas are for 3D scenes");
+            }
+            const std::string kindName = parameters.value(u"kind").toString().toStdString();
+            const std::optional<NebulaKind> kind = nebulaKind(kindName);
+            if (!kind)
+            {
+                return fail(ErrorCode::InvalidArgument, std::format("there's no nebula \"{}\"", kindName));
+            }
+            const std::string name =
+                parameters.value(u"name").toString(QString::fromStdString(std::string{kind->label})).toStdString();
+            const entt::entity entity = scene.create(name);
+            Math::Transform transform;
+            if (*parent == entt::null)
+            {
+                // Seen whole from the middle of the scene, rather than around it.
+                transform.position = {0.0F, 0.5F * kind->nebula.size.y, 1.2F * kind->nebula.size.z};
+            }
+            m_deps.world.hierarchy().add(entity, transform, *parent);
+            scene.registry().emplace<Effects::Nebula>(entity, kind->nebula);
+            m_deps.world.markChanged();
+            auto made = std::make_shared<std::vector<Scene::EntityRecord>>(snapshot(entity));
+            return CommandOutcome{.result = QJsonObject{{u"id"_s, text(scene.idOf(entity))}},
                                   .undoStep = UndoStep{.label = u"Create "_s + QString::fromStdString(name),
                                                        .undo = [this, made] { destroyAll(*made); },
                                                        .redo =

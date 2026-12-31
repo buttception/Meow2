@@ -179,8 +179,10 @@ struct BufferDesc
 /// @brief What to create a texture with. Plain data. Every texture can be sampled and copied to and from.
 struct TextureDesc
 {
-    std::uint32_t width = 0;                  ///< Width in pixels; > 0.
-    std::uint32_t height = 0;                 ///< Height in pixels; > 0.
+    std::uint32_t width = 0;  ///< Width in pixels; > 0.
+    std::uint32_t height = 0; ///< Height in pixels; > 0.
+    std::uint32_t slices = 1; ///< More than 1: a 3D texture (`Texture3D` in shaders) that deep, whose mip levels halve
+                              ///< in depth too. Not a render target and not block-compressed.
     RhiFormat format = RhiFormat::Rgba8Unorm; ///< Pixel format.
     std::uint32_t mipLevels = 1;              ///< Number of mip levels; >= 1.
     bool renderTarget = false;                ///< Can be drawn to (colour or depth, by its format).
@@ -264,6 +266,7 @@ struct TextureInfo
 {
     std::uint32_t width = 0;               ///< Width in pixels.
     std::uint32_t height = 0;              ///< Height in pixels.
+    std::uint32_t slices = 1;              ///< Depth of a 3D texture; 1 for a 2D one.
     std::uint32_t mipLevels = 1;           ///< Mip levels.
     RhiFormat format = RhiFormat::Unknown; ///< Its format.
 };

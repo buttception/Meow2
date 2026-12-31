@@ -91,7 +91,7 @@ VkBufferImageCopy2 wholeTextureCopy(const TextureVulkan& texture, std::uint32_t 
                                  .baseArrayLayer = 0,
                                  .layerCount = 1},
             .imageExtent = {std::max(texture.extent.width >> mipLevel, 1U),
-                            std::max(texture.extent.height >> mipLevel, 1U), 1}};
+                            std::max(texture.extent.height >> mipLevel, 1U), std::max(texture.slices >> mipLevel, 1U)}};
 }
 } // namespace
 
