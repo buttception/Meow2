@@ -195,7 +195,7 @@ TEST(BindlessLayout, InstanceRecordsMatchTheShaders)
     EXPECT_EQ(sizeof(InstanceUpdate), 112U);
     EXPECT_EQ(offsetof(InstanceUpdate, world0), 16U);
     EXPECT_EQ(offsetof(InstanceUpdate, previous0), 64U);
-    EXPECT_EQ(sizeof(FrameConstants), 608U);
+    EXPECT_EQ(sizeof(FrameConstants), 624U);
     EXPECT_EQ(sizeof(TemporalConstants), 144U);
     EXPECT_EQ(sizeof(CameraBlurConstants), 128U);
     EXPECT_EQ(offsetof(CameraBlurConstants, depth), 112U);

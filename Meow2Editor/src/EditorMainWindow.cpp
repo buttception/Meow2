@@ -8,6 +8,7 @@
 #include "Editing/EffectPresets.h"
 #include "Editing/InputCommands.h"
 #include "Editing/NavigationCommands.h"
+#include "Editing/NebulaPresets.h"
 #include "Editing/PlayMode.h"
 #include "Editing/SceneEditor.h"
 #include "Editing/StarPresets.h"
@@ -1063,6 +1064,13 @@ void EditorMainWindow::createMenusAndToolbar(NavigationCommands* navigation)
     {
         createStar->addAction(addCommandAction(
             QString::fromUtf8(kind.label.data(), static_cast<qsizetype>(kind.label.size())), u"star.create"_s,
+            {{u"kind"_s, QString::fromUtf8(kind.name.data(), static_cast<qsizetype>(kind.name.size()))}}));
+    }
+    QMenu* createNebula = edit->addMenu(u"Create nebula"_s);
+    for (const NebulaKind& kind : nebulaKinds())
+    {
+        createNebula->addAction(addCommandAction(
+            QString::fromUtf8(kind.label.data(), static_cast<qsizetype>(kind.label.size())), u"nebula.create"_s,
             {{u"kind"_s, QString::fromUtf8(kind.name.data(), static_cast<qsizetype>(kind.name.size()))}}));
     }
     QMenu* createEffect = edit->addMenu(u"Create effect"_s);

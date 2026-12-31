@@ -2,6 +2,7 @@
 /// @brief Registration of the effect components (EffectComponents.h).
 
 #include <Meow2/Effects/EffectComponents.h>
+#include <Meow2/Effects/Nebula.h>
 
 namespace Meow2::Effects
 {
@@ -81,5 +82,6 @@ void registerEffectComponents(Scene::ComponentRegistry& registry)
          field<B>("scroll", [](B& c) -> auto& { return c.scroll; }),
          field<B>("blend", [](B& c) -> auto& { return c.blend; }),
          field<B>("softness", [](B& c) -> auto& { return c.softness; })}));
+    registerNebulaComponents(registry);
 }
 } // namespace Meow2::Effects

@@ -367,7 +367,7 @@ D3D12_TEXTURE_COPY_LOCATION RhiCommandListD3D12::bufferFootprint(const TextureD3
                             .Footprint = {.Format = texture.depth ? DXGI_FORMAT_R32_FLOAT : d3d12Format(texture.format),
                                           .Width = width,
                                           .Height = height,
-                                          .Depth = 1,
+                                          .Depth = std::max(texture.slices >> mipLevel, 1U),
                                           .RowPitch = rowBytes(texture.format, width)}}};
 }
 

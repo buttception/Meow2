@@ -15,6 +15,7 @@
 #include "Deform.hlsli" // csDeform
 #include "Fog.hlsli"
 #include "Lighting.hlsli" // shading, shared with Deferred.hlsl
+#include "NebulaSeen.hlsli"
 #include "Occlusion.hlsli"
 #include "Vertices.hlsli"
 
@@ -1213,6 +1214,9 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
             const FogSeen fog = fogInFrontOf(frame, input.worldPosition);
             own = color * fog.through + fog.light * ((1.0 - surface.transmission) * frame.sunColor.w);
         }
+        // Likewise the nebulas: they are in the picture behind, but still hide the glass's own light.
+        own *= nebulaThrough(frame.nebulas, input.position.xy * frame.viewport.zw,
+                             mul(float4(input.worldPosition, 1.0), MEOW2_ROWS(frame, view)).z);
         float3 seen = own + lightThrough(frame, surface, terms, glass, input.position.z, thickness);
         if (baseColor.a < 1.0 && uint(frame.skyColor.w) != 0)
         {
@@ -1222,12 +1226,19 @@ float4 psMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
         }
         return float4(seen, 1.0);
     }
+    float alpha = baseColor.a;
+    if (g_blended && frame.nebulas != 0)
+    {
+        // The nebulas are in the picture already, so a surface inside or behind one is thinned by what's in front.
+        alpha *= nebulaThrough(frame.nebulas, input.position.xy * frame.viewport.zw,
+                               mul(float4(input.worldPosition, 1.0), MEOW2_ROWS(frame, view)).z);
+    }
     if (g_blended && fogIndex(frame) != 0)
     {
         const FogSeen fog = fogInFrontOf(frame, input.worldPosition);
-        return float4(color * fog.through + fog.light * frame.sunColor.w, baseColor.a);
+        return float4(color * fog.through + fog.light * frame.sunColor.w, alpha);
     }
-    return float4(color, baseColor.a);
+    return float4(color, alpha);
 #endif
 }
 

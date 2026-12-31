@@ -21,6 +21,7 @@
 #include <Meow2/Graphics/Renderer/FrameResources.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/InfiniteGrid.h>
+#include <Meow2/Graphics/Renderer/NebulaPass.h>
 #include <Meow2/Graphics/Renderer/PerformanceOverlay.h>
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
 #include <Meow2/Graphics/Renderer/RenderDebug.h>
@@ -319,6 +320,11 @@ public:
     /// @param effects What there is, with its textures.
     void setEffects(const Effects::EffectFrame& effects);
 
+    /// @brief The nebulas to draw (GameWorld::nebulas()), copied; none in a debug view.
+    /// @param volumes The nebulas.
+    /// @param noise   What they're made of (NebulaScene::noise()); may be null without nebulas.
+    void setNebulas(std::span<const Effects::NebulaVolume> volumes, const Effects::NebulaNoise* noise);
+
     /// @brief The stars to draw and light the scene with (GameWorld::stars()), copied. Each viewport's camera has its
     ///        own main light among them (Renderer::chooseSuns()).
     /// @param stars The stars; none in a 2D scene.
@@ -546,6 +552,7 @@ private:
     std::unique_ptr<Renderer::DepthPositionView> m_positionView; ///< The Position view's pass; made on first use.
     std::unique_ptr<Renderer::SpritePass> m_spritePass;          ///< Draws the sprites; made on first use.
     std::unique_ptr<Renderer::EffectPass> m_effectPass;          ///< Draws the effects; made on first use.
+    std::unique_ptr<Renderer::NebulaPass> m_nebulaPass;          ///< Draws the nebulas; made on first use.
     Effects::EffectFrame m_effectFrame;                          ///< setEffects().
     std::vector<Renderer::StarDesc> m_stars;                     ///< setStars().
     std::unique_ptr<Renderer::UiPass> m_uiPass;                  ///< Draws the game UI; made on first use.

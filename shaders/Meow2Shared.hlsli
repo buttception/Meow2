@@ -79,6 +79,11 @@ struct FrameConstants
     float4 jitter; ///< xy: how far this frame's picture is shifted, in clip space, for temporal anti-aliasing: on top of
                    ///< the matrices given to GpuScene::setView(), and never in motion vectors; z: added to the mip level
                    ///< materials read their textures at; w: heap index of this frame's DeferredInputs, for the coated pass.
+    uint nebulas; ///< Heap index of the depths the nebulas lie at (NebulaSeen.hlsli), set by GpuScene::addPasses(); 0:
+                  ///< none in view.
+    uint framePadding0; ///< Unused.
+    uint framePadding1; ///< Unused.
+    uint framePadding2; ///< Unused.
 };
 
 /// What TemporalAA.hlsl needs, once per view and frame.

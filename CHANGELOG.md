@@ -38,6 +38,9 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Slow motion and freeze frames from scripts: `time.slow(0.2, 0.5)` slows the whole game for a moment and brings it back smoothly; `time.setScale` keeps it slow. (#357)
 - Camera shake from scripts: `camera.shake(1, { position = … })`, weaker with distance. (#357)
 - Materials with a glowing outline, for shields and highlights, and with a grid of glowing lines, for neon arenas and holograms. Neither needs textures. (#357)
+- Nebulas to fly through: clouds with depth, lit from inside by suns, lamps and explosions, that hide what is in them. Edit → Create nebula has a nebula, a lightning storm, a glowing red one, dark dust and a cloud bank. (#361)
+- Lightning storms: streaks flash inside a nebula and strike ships with a `LightningTarget` at random. Scripts hear `onLightning(point, strength, nebula)` and decide what it does; `nebula.visibility` says whether a cloud hides something. (#361)
+- 3D textures in the renderer, on Vulkan and Direct3D 12. (#361)
 
 ### Fixed
 - The editor's and Meow2Renderer's grid no longer breaks up when the camera is far from the origin. (#354)

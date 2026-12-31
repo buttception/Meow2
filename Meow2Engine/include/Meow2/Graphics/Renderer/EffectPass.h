@@ -34,6 +34,8 @@ struct EffectPassInputs
     Rhi::TextureHandle colorTexture; ///< The same texture.
     GraphResource depth{};           ///< The scene's depth, only read.
     Rhi::TextureHandle depthTexture; ///< The same texture, as large as the picture.
+    std::uint32_t nebulas = 0;       ///< GpuScene::nebulaDepthsIndex(): nebulas in front hide effects; 0: none.
+    std::optional<GraphResource> nebulaDepths{}; ///< GpuScene::nebulaDepths().
 };
 
 /// @brief Runs an Effects::EffectFrame on the GPU: a compute pass that makes and moves the particles, once a frame, and

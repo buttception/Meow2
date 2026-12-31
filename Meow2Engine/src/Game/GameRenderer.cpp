@@ -295,6 +295,20 @@ void GameRenderer::setEffects(const Effects::EffectFrame& effects)
     m_effectFrame = effects;
 }
 
+void GameRenderer::setNebulas(std::span<const Effects::NebulaVolume> volumes, const Effects::NebulaNoise* noise)
+{
+    if (!m_nebulaPass)
+    {
+        if (volumes.empty())
+        {
+            return;
+        }
+        m_nebulaPass = std::make_unique<Renderer::NebulaPass>(
+            *m_device, *m_pipelines, shaderId("01a1b5e2-3c2d-8000-80a4-7b19d2e6c06e"), c_sceneFormat, m_deps.log);
+    }
+    m_nebulaPass->setVolumes(volumes, noise);
+}
+
 void GameRenderer::setStars(std::span<const Renderer::StarDesc> stars)
 {
     m_stars.assign(stars.begin(), stars.end());
@@ -929,6 +943,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         m_effectPass->beginFrame(slot);
         m_effectPass->simulate(graph, slot, m_effectFrame);
     }
+    m_scene->setNebulas(m_nebulaPass.get());
     bool skyAdded = false;
     // Resources whose states carry over to the next frame, read back after compile().
     std::optional<Renderer::GraphResource> pickResource;
@@ -1177,7 +1192,9 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                                           .color = hdr,
                                           .colorTexture = viewport.color,
                                           .depth = m_scene->depthResource(viewport.view),
-                                          .depthTexture = viewport.depth});
+                                          .depthTexture = viewport.depth,
+                                          .nebulas = m_scene->nebulaDepthsIndex(viewport.view),
+                                          .nebulaDepths = m_scene->nebulaDepths(viewport.view)});
         };
         // The picture everything after the scene works on: the scene's own, or the upscaler's at full size.
         Renderer::GraphResource picture = hdr;

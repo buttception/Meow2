@@ -223,6 +223,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
     const std::vector<std::string> aiWarnings = parts.ai->build();
     warnings.insert(warnings.end(), aiWarnings.begin(), aiWarnings.end());
     world.effects().clear(); // what the editor previewed starts from the beginning
+    world.nebulas().clear();
     // Scripts last, so their onStart sees the bodies; a script that can't load is a warning, not a refusal to play.
     parts.scripts = std::make_unique<Scripting::ScriptScene>(Scripting::ScriptSceneDeps{
         .scene = world.scene(),
@@ -267,6 +268,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
         .audio = Scripting::ScriptAudio{.scene = parts.audioScene.get(), .system = deps.audio},
         .animation = Scripting::ScriptAnimation{.system = &world.animations(), .library = &world.animationLibrary()},
         .effects = &world.effects(),
+        .nebulas = &world.nebulas(),
         .time = &session->m_time,
         .cameraShake = &world.cameraShake(),
         .ai = parts.ai.get(),
@@ -499,6 +501,7 @@ void GameSession::update(float realSeconds)
         }
     }
     m_parts->scripts->dispatchUiEvents(uiEvents);
+    m_parts->scripts->dispatchLightning(); // what the last frame's storms hit
     m_parts->scripts->update(seconds);
     m_deps.world.updateAnimations(seconds); // after the scripts, which choose what plays
     m_parts->scripts->dispatchAnimationEvents(m_deps.world.animations().events());

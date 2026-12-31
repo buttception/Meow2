@@ -68,6 +68,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Shaders (HLSL through DXC) | [Shaders](Shaders.md) | ✅ M4 |
 | Assets (stable IDs, `.meta` sidecars, loading) | [Assets](Assets.md) | ✅ M4 |
 | Effects (`ParticleEmitter`, `Trail`, `Beam`: explosions, exhausts, lasers) | [Effects](Effects.md) | ✅ M17 |
+| Nebulas (`Nebula`, `LightningTarget`: clouds to fly through, lightning that strikes) | [Nebulas](Nebulas.md) | ✅ M17 |
 | Game feel (slow motion, freeze frames, camera shake) | [GameFeel](GameFeel.md) | ✅ M17 |
 | Sky (day, night, moon, stars, nebulas, open space, suns of every kind) | [Sky](Sky.md) | ✅ M17 |
 | Prefabs (`.m2prefab`: copies that follow, overrides, the prefab editor, spawning from scripts) | [Prefabs](Prefabs.md) | ✅ M17 |

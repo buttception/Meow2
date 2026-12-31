@@ -17,6 +17,7 @@
 #include <Meow2/Core/Platform.h>
 #include <Meow2/Core/Time/TimeScale.h>
 #include <Meow2/Effects/EffectScene.h>
+#include <Meow2/Effects/NebulaScene.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
@@ -42,6 +43,7 @@
 #include <Meow2/Scripting/ScriptComponents.h>
 #include <Meow2/Scripting/ScriptScene.h>
 
+#include <DirectXMath.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -143,6 +145,7 @@ protected:
                             .audio = m_scriptAudio,
                             .animation = m_scriptAnimation,
                             .effects = m_scriptEffects,
+                            .nebulas = m_scriptNebulas,
                             .time = m_scriptTime,
                             .cameraShake = m_scriptShake,
                             .prefabs = m_prefabs,
@@ -221,6 +224,7 @@ protected:
     Time::TimeScale* m_scriptTime = nullptr;         ///< Slow motion (set by the feel tests).
     Scene::CameraShake* m_scriptShake = nullptr;     ///< The camera's shake (likewise).
     Effects::EffectScene* m_scriptEffects = nullptr; ///< The effects (set by the effect tests).
+    Effects::NebulaScene* m_scriptNebulas = nullptr; ///< The nebulas (set by the nebula tests).
     ScriptPrefabs m_prefabs{};                       ///< What makes copies of prefabs (set by the spawn tests).
     std::unique_ptr<DotNetLibrary> m_dotnet;         ///< C# fixtures' runtime (started by the first C# script).
     std::optional<ScriptLanguage> m_projectLanguage; ///< The project's one language; unset: every language runs.
@@ -253,7 +257,7 @@ TEST(ScriptApi, EveryFunctionDescribed)
 {
     std::set<std::pair<std::string_view, std::string_view>> names;
     const std::set<std::string_view> modules{"entity",     "scene", "input", "time", "log",  "physics", "physics2d",
-                                             "navigation", "audio", "regex", "game", "save", "camera"};
+                                             "navigation", "audio", "regex", "game", "save", "camera",  "nebula"};
     ASSERT_FALSE(scriptApi().empty());
     for (const ApiFunction& function : scriptApi())
     {
@@ -2749,6 +2753,128 @@ public class Gun : Script
         if (frame == 2) { seen += " after:" + Say(Entity.IsPlayingEffect()); Entity.StopEffect(); }
         if (frame == 3) Entity.EmitParticles(5);
         if (frame == 6) Entity.SetName(seen + " end:" + Say(Entity.IsPlayingEffect()));
+    }
+}
+)"));
+}
+
+// ---- nebulas (#360) -------------------------------------------------------------------------------------------------
+
+namespace
+{
+/// @brief Scripts with a NebulaScene.
+class NebulaScriptTest : public ScriptTest
+{
+protected:
+    void registerMore() override
+    {
+        Effects::registerEffectComponents(m_components);
+        m_scriptNebulas = &m_nebulas;
+    }
+
+    /// @brief What both languages' scripts must do: ask for a strike in the first frame, and write into the entity's
+    ///        name what they were refused, saw and heard.
+    void check(AssetId script)
+    {
+        const entt::entity ship = make("Ship", {script});
+        const entt::entity cloud = make("Cloud", {});
+        for (const entt::entity entity : {ship, cloud})
+        {
+            Scene::WorldTransform world{};
+            DirectX::XMStoreFloat4x4(&world.matrix, DirectX::XMMatrixIdentity());
+            m_scene.registry().emplace_or_replace<Scene::WorldTransform>(entity, world);
+        }
+        m_scene.registry().emplace<Effects::Nebula>(cloud, Effects::Nebula{.size = {400.0F, 400.0F, 400.0F},
+                                                                           .visibility = 10.0F,
+                                                                           .coverage = 1.0F,
+                                                                           .strikeStrength = 2.0F});
+        m_nebulas.update(m_scene, {.seconds = 0.0F, .playing = true});
+        std::unique_ptr<ScriptScene> scene = scripts();
+        const std::vector<std::string> report = scene->build();
+        ASSERT_TRUE(report.empty()) << report.front();
+        for (int i = 0; i < 4; ++i)
+        {
+            scene->dispatchLightning();
+            scene->update(0.1F);
+            m_nebulas.update(m_scene, {.seconds = 0.1F, .playing = true});
+        }
+        EXPECT_TRUE(scene->errors().empty());
+        EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(ship).name,
+                  "refused:true seen:true struck:true hit:1 by:Cloud strength:2 at:0");
+    }
+
+    Effects::NebulaScene m_nebulas;
+};
+
+/// @brief The nebula contract in Lua.
+class LuaNebulaTest : public NebulaScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::Lua;
+    }
+};
+
+/// @brief The nebula contract in C#.
+class CSharpNebulaTest : public NebulaScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::CSharp;
+    }
+};
+} // namespace
+
+// #360 T6: scripts ask how thick a nebula is and what it hides, call lightning, and hear what it hit.
+TEST_F(LuaNebulaTest, ScriptsMeetNebulas)
+{
+    check(addScript("Scripts/Ship.lua", R"(
+local Ship = {}
+function Ship:onStart()
+    self.hits = 0
+    local bad = pcall(nebula.density, {1, 2})
+    local worse = pcall(nebula.visibility, {0, 0, 0}, {0, 0 / 0, 0})
+    local seen = nebula.density({900, 0, 0}) == 0 and nebula.visibility({-300, 0, 0}, {300, 0, 0}) < 0.5
+        and nebula.visibility({300, 0, 0}, {900, 0, 0}) == 1
+    self.said = string.format("refused:%s seen:%s struck:%s", tostring(not bad and not worse), tostring(seen),
+        tostring(nebula.strike(self.entity)))
+end
+function Ship:onLightning(point, strength, cloud)
+    self.hits = self.hits + 1
+    self.entity:setName(string.format("%s hit:%d by:%s strength:%d at:%d", self.said, self.hits, cloud:name(),
+        math.floor(strength), math.floor(point[1] + 0.5)))
+end
+return Ship
+)"));
+}
+
+TEST_F(CSharpNebulaTest, ScriptsMeetNebulas)
+{
+    check(addScript("Scripts/Ship.cs", R"(
+public class Ship : Script
+{
+    string said = "";
+    int hits;
+    static bool Fails(Action action)
+    {
+        try { action(); return false; } catch (Exception) { return true; }
+    }
+    static string Say(bool value) => value ? "true" : "false";
+    public void OnStart()
+    {
+        bool refused = Fails(() => Nebula.Density(new double[] { 1, 2 }))
+            && Fails(() => Nebula.Visibility(new double[] { 0, 0, 0 }, new double[] { 0, double.NaN, 0 }));
+        bool seen = Nebula.Density(new double[] { 900, 0, 0 }) == 0
+            && Nebula.Visibility(new double[] { -300, 0, 0 }, new double[] { 300, 0, 0 }) < 0.5
+            && Nebula.Visibility(new double[] { 300, 0, 0 }, new double[] { 900, 0, 0 }) == 1;
+        said = $"refused:{Say(refused)} seen:{Say(seen)} struck:{Say(Nebula.Strike(Entity))}";
+    }
+    public void OnLightning(double[] point, double strength, Entity cloud)
+    {
+        ++hits;
+        Entity.SetName($"{said} hit:{hits} by:{cloud.Name()} strength:{(int)strength} at:{(int)Math.Round(point[0])}");
     }
 }
 )"));

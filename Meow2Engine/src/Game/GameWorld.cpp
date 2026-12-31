@@ -23,6 +23,7 @@ GameWorld::GameWorld(const GameWorldDeps& deps)
     : m_deps(deps)
     , m_prefabs(std::make_unique<Assets::PrefabLibrary>(Assets::PrefabLibraryDeps{
           .assets = deps.assets, .components = deps.components, .ids = deps.ids, .jobs = deps.jobs, .log = deps.log}))
+    , m_nebulas(&deps.jobs)
 {
     adopt(makeScene());
 }
@@ -74,6 +75,7 @@ void GameWorld::adopt(Fresh fresh)
     m_animations = std::move(fresh.animations);
     m_animationLibrary.clear();
     m_effects.clear(); // its entities: the new scene's may have the same handles
+    m_nebulas.clear();
     m_cameraShake.clear();
     m_poser.reset();
     m_hierarchy = std::move(fresh.hierarchy);
@@ -651,6 +653,14 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
     m_selectedSprites = selectedSpriteEntities(*m_scene, m_sprites, selected); // the same rule
     gpu->setInstances(m_instances); // only what moved (or changed selection) goes to the GPU
     Renderer::gatherLights(*m_scene, m_lights);
+    for (const Effects::NebulaFlash& flash : m_nebulas.flashes())
+    {
+        m_lights.push_back({.position = flash.position,
+                            .color = flash.color,
+                            .intensity = flash.intensity,
+                            .range = flash.range,
+                            .key = flash.key});
+    }
     gpu->setLights(m_lights);
     gatherSpriteLighting(*m_scene, m_lightOccluders, m_spriteLighting);
 }
@@ -687,8 +697,11 @@ void GameWorld::updateEffects(std::span<const EntityId> selected)
             }
         }
     }
-    m_effects.update(*m_scene,
-                     {.seconds = std::exchange(m_effectSeconds, 0.0F), .playing = m_playing, .selected = chosen});
+    const Effects::EffectUpdate update{
+        .seconds = std::exchange(m_effectSeconds, 0.0F), .playing = m_playing, .selected = chosen};
+    m_effects.update(*m_scene, update);
+    m_nebulas.update(*m_scene, update);
+    m_nebulas.addStreaks(m_effects.frame());
 }
 
 Renderer::FontLibrary& GameWorld::fonts()
@@ -1083,6 +1096,7 @@ Result<void> GameWorld::restore(std::string_view text)
         m_poser->clear(); // the entities are others now
     }
     m_effects.clear();
+    m_nebulas.clear();
     m_animations = std::move(fresh.animations);
     m_hierarchy = std::move(fresh.hierarchy); // the old hierarchy goes before its scene
     m_scene = std::move(fresh.scene);

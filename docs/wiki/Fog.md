@@ -60,7 +60,7 @@ Shadows make it hard: whether light reaches a point in the air is different at e
 - **Walls.** A cell can reach through a wall into the sun outside, which would show as stripes on the inside. So a cell near a surface samples no farther than what's seen there (the depth buffer says).
 - **Blended surfaces and glass** are drawn after the fog pass, so they look the fog up themselves (`fogInFrontOf()` in `Fog.hlsli`). Glass fogs only its own light: the picture behind it is fogged already.
 - **Screen reflections** use the picture from before the fog; otherwise a floor would reflect fog that isn't there.
-- **No 3D textures:** the slices lie side by side in a flat texture, 8 by 8. The RHI has no volume textures yet, and mixing two slices by hand costs one extra lookup.
+- **No 3D textures:** the slices lie side by side in a flat texture, 8 by 8. The RHI had no 3D textures when this was written (it has now, for [nebulas](Nebulas.md)); mixing two slices by hand costs one extra lookup.
 
 | Type | What it's for |
 |---|---|

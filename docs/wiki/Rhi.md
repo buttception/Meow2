@@ -60,6 +60,8 @@ Vulkan can't make a zero-sized swapchain, so a minimised window has no images: `
 
 `createBuffer()`, `createTexture()` and `createSampler()` return handles. Textures can have mip levels, each filled by `copyBufferToTexture(source, texture, level, offset)`; samplers set U and V addressing separately (repeat, clamp, mirror), and pipelines cull back faces, front faces (for mirrored meshes) or neither. Every buffer can be used for everything (storage, copies, indices, indirect arguments), so there are no usage flags to get wrong. `RhiMemory` picks where it lives: `GpuOnly`, `Upload` or `Readback`. The last two stay mapped: `mappedMemory()` returns their bytes.
 
+**3D textures:** `TextureDesc::slices` above 1 makes one. The sampler mixes neighbouring slices as it does pixels, compute shaders write it through `bindlessStorageIndex()`, and copies move all slices at once, tightly packed. Mip levels halve in depth too. They can't be drawn into or block-compressed.
+
 These functions are thread-safe; recording and the frame functions aren't.
 
 ### Deferred destruction

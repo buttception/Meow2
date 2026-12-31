@@ -66,6 +66,9 @@ target_sources(Meow2Engine
         src/Core/Time/TimeScale.cpp
         src/Effects/EffectComponents.cpp
         src/Effects/EffectScene.cpp
+        src/Effects/Nebula.cpp
+        src/Effects/NebulaField.cpp
+        src/Effects/NebulaScene.cpp
         src/Game/GameInput.cpp
         src/Game/GameRenderer.cpp
         src/Game/GameRun.cpp
@@ -94,6 +97,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/DebugLines.cpp
         src/Graphics/Renderer/DepthPositionView.cpp
         src/Graphics/Renderer/EffectPass.cpp
+        src/Graphics/Renderer/NebulaPass.cpp
         src/Graphics/Renderer/FrameResources.cpp
         src/Graphics/Renderer/GpuScene.cpp
         src/Graphics/Renderer/GpuSceneDeform.cpp
@@ -236,6 +240,9 @@ target_sources(Meow2Engine
             include/Meow2/Core/Time/TimeScale.h
             include/Meow2/Effects/EffectComponents.h
             include/Meow2/Effects/EffectScene.h
+            include/Meow2/Effects/Nebula.h
+            include/Meow2/Effects/NebulaField.h
+            include/Meow2/Effects/NebulaScene.h
             include/Meow2/Game/GameInput.h
             include/Meow2/Game/GameRenderer.h
             include/Meow2/Game/GameRun.h
@@ -264,6 +271,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/Bounce2D.h
             include/Meow2/Graphics/Renderer/DepthPositionView.h
             include/Meow2/Graphics/Renderer/EffectPass.h
+            include/Meow2/Graphics/Renderer/NebulaPass.h
             include/Meow2/Graphics/Renderer/FrameResources.h
             include/Meow2/Graphics/Renderer/GpuScene.h
             include/Meow2/Graphics/Renderer/InfiniteGrid.h

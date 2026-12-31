@@ -8,6 +8,7 @@
 /// EmitterData or RibbonData array, instance which one of them, userData of the ribbons' points.
 
 #include "Common.hlsli"
+#include "NebulaSeen.hlsli"
 
 /// An emitter for one frame. 384 bytes; written by EffectPass.cpp. Matrices are row vectors' (mul(v, m)).
 struct EmitterData
@@ -99,7 +100,8 @@ struct EffectView
     uint depth;          ///< Heap index of the scene's depth.
     float4 depthToView;  ///< (y - d·w) / (d·z - x) is the distance ahead for a depth d.
     float nearPlane;
-    float3 padding;
+    uint nebulas;        ///< Heap index of the depths the nebulas lie at; 0: none.
+    float2 padding;
 };
 typedef uint CheckEffectView[sizeof(EffectView) == 160 ? 1 : -1];
 
@@ -423,6 +425,8 @@ float4 psMain(VertexOutput input) : SV_Target
         const float gap = distanceAhead(view, behind) - distanceAhead(view, input.position.z);
         color.a *= saturate(gap / input.softness);
     }
+    color.a *= nebulaThrough(view.nebulas, input.position.xy / float2(view.width, view.height),
+                             distanceAhead(view, input.position.z));
     if (!(color.a > 0.0))
     {
         discard;
