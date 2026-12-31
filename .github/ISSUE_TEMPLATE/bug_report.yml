@@ -1,0 +1,67 @@
+name: Bug
+description: The engine, the editor or an exported game does something wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One bug per report, please. This repository is public: logs and crash dumps can contain folder names and parts of your game, so look before attaching them. [What to include, and where to find it](https://github.com/buttception/Meow2/blob/main/docs/wiki/ReportingBugs.md)
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what should happen instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen
+      description: From an empty project if you can. If it only happens sometimes, say how often.
+      placeholder: |
+        1. New project, add a cube with a RigidBody
+        2. Press Play
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - Editor
+        - Play in the editor
+        - Exported game
+        - Exporting or installing a game
+        - Meow2Renderer
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: How bad is it?
+      options:
+        - Blocks the game, no way around it
+        - Crash or lost work
+        - Wrong, but there is a way around it
+        - Small
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The whole version from the first lines of the log.
+      placeholder: 1.0.0+g1a2b3c4
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Graphics card, driver, and Vulkan or D3D12
+      description: For anything you can see on screen, and for crashes.
+  - type: textarea
+    id: files
+    attributes:
+      label: Log, screenshots, small project
+      description: The log is in `logs/` next to the .exe. A crash also leaves a .dmp there; zip it.
