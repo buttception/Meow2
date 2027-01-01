@@ -70,6 +70,7 @@ See [Building](Building.md) for all presets and [Testing](Testing.md) for runnin
 | Effects (`ParticleEmitter`, `Trail`, `Beam`: explosions, exhausts, lasers) | [Effects](Effects.md) | ✅ M17 |
 | Nebulas (`Nebula`, `LightningTarget`: clouds to fly through, lightning that strikes) | [Nebulas](Nebulas.md) | ✅ M17 |
 | Compute shaders in a project (`.m2compute`, `ComputeEffect`: flocks and swarms on the GPU) | [ComputeShaders](ComputeShaders.md) | ✅ M17 |
+| Flight (ships, drones and fish that steer through open space: chase, flee, orbit, formations; around each other and colliders; from scripts and over MCP) | [Flight](Flight.md) | ✅ M17 |
 | Game feel (slow motion, freeze frames, camera shake) | [GameFeel](GameFeel.md) | ✅ M17 |
 | Sky (day, night, moon, stars, nebulas, open space, suns of every kind) | [Sky](Sky.md) | ✅ M17 |
 | Prefabs (`.m2prefab`: copies that follow, overrides, the prefab editor, spawning from scripts) | [Prefabs](Prefabs.md) | ✅ M17 |

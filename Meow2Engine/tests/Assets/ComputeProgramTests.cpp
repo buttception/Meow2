@@ -22,6 +22,7 @@ shader = "Boids.hlsl"
 name = "boids"
 stride = 48
 count = 1000
+write = "float"
 [[buffer]]
 name = "cells"
 count = 512
@@ -60,10 +61,18 @@ TEST(ComputeProgramTest, ReadsAFile)
     ASSERT_TRUE(program) << program.error().message;
     EXPECT_EQ(program->shader, "Boids.hlsl");
     ASSERT_EQ(program->buffers.size(), 3U);
-    EXPECT_EQ(program->buffers[0],
-              (ComputeBuffer{.name = "boids", .stride = 48, .count = 1000, .keep = true, .read = ComputeRead::None}));
-    EXPECT_EQ(program->buffers[1],
-              (ComputeBuffer{.name = "cells", .stride = 4, .count = 512, .keep = false, .read = ComputeRead::None}));
+    EXPECT_EQ(program->buffers[0], (ComputeBuffer{.name = "boids",
+                                                  .stride = 48,
+                                                  .count = 1000,
+                                                  .keep = true,
+                                                  .read = ComputeRead::None,
+                                                  .write = ComputeRead::Float}));
+    EXPECT_EQ(program->buffers[1], (ComputeBuffer{.name = "cells",
+                                                  .stride = 4,
+                                                  .count = 512,
+                                                  .keep = false,
+                                                  .read = ComputeRead::None,
+                                                  .write = ComputeRead::None}));
     EXPECT_EQ(program->buffers[2].read, ComputeRead::UInt);
     ASSERT_EQ(program->values.size(), 3U);
     EXPECT_EQ(program->values[0].defaults, std::vector<double>{8.0});
@@ -102,6 +111,7 @@ TEST(ComputeProgramTest, RefusesWhatCantRun)
         {head + buffer + "stride = 1024\ncount = 1000000\n" + step, "MB"},
         {head + buffer + "count = 4096\nread = \"float\"\n" + step, "1024 numbers"},
         {head + buffer + "read = \"text\"\n" + step, "read must be"},
+        {head + buffer + "write = \"half\"\n" + step, "write must be"},
         {head + "[[value]]\nname = \"v\"\ntype = \"bool\"\n" + step, "type must be"},
         {head + "[[value]]\nname = \"v\"\ntype = \"float3\"\ndefault = [1, 2]\n" + step, "needs 3 numbers, not 2"},
         {head + "[[value]]\nname = \"v\"\ntype = \"int\"\ndefault = 1.5\n" + step, "whole number"},

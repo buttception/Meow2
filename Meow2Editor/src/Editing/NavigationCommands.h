@@ -24,6 +24,11 @@ namespace Meow2::Assets
 class AssetManager;
 } // namespace Meow2::Assets
 
+namespace Meow2::Navigation
+{
+class FlightScene;
+}
+
 namespace Meow2::Editor
 {
 /// @brief `editor.showNavigation`: whether the editor viewport draws the navigation mesh.
@@ -76,7 +81,8 @@ public:
 
     /// @brief Uses a playing game's navigation instead of its own, or goes back.
     /// @param session The game's; null when it stops, which must be before it's destroyed.
-    void setSession(const Navigation::NavigationScene* session);
+    /// @param flight  The game's too, for what its FlightAgents do; null with `session`.
+    void setSession(const Navigation::NavigationScene* session, const Navigation::FlightScene* flight = nullptr);
 
     /// @brief What to draw over the editor viewport.
     /// @param eye Where the camera is.
@@ -99,6 +105,7 @@ private:
     std::vector<QString> m_names;                           ///< The commands it registered.
     bool m_shown = false;                                   ///< shown().
     const Navigation::NavigationScene* m_session = nullptr; ///< The playing game's.
+    const Navigation::FlightScene* m_flight = nullptr;      ///< The playing game's.
     std::unique_ptr<Navigation::NavigationScene> m_scene;   ///< The edited scene's; null until needed.
     std::uint64_t m_sceneCount = 0;                         ///< GameWorld::sceneCount() m_scene was made for.
     std::uint64_t m_revision = 0;                           ///< GameWorld::revision() m_scene has seen.

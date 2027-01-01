@@ -1,6 +1,8 @@
 /// @file
 /// @brief NavigationScene (NavigationScene.h).
 
+#include "MoveEntity.h"
+
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Memory/MemTag.h>
@@ -505,9 +507,7 @@ struct NavigationScene::Impl
 
     [[nodiscard]] std::optional<Math::Transform> worldOf(entt::entity entity) const
     {
-        const auto& registry = deps.scene.registry();
-        const auto* world = registry.valid(entity) ? registry.try_get<Scene::WorldTransform>(entity) : nullptr;
-        return world != nullptr ? Math::fromMatrix(DirectX::XMLoadFloat4x4(&world->matrix)) : std::nullopt;
+        return Detail::worldOf(deps.scene, entity);
     }
 
     static NavCrowdAgentDesc descOf(const NavAgent& agent, const NavMeshSettings& settings)
@@ -697,26 +697,7 @@ struct NavigationScene::Impl
     /// @brief Moves an agent's entity by its transform, its rotation given in the world.
     void moveEntity(entt::entity entity, const Math::Vec3& position, const Math::Quat& rotation)
     {
-        auto& registry = deps.scene.registry();
-        const auto* local = registry.try_get<Scene::LocalTransform>(entity);
-        const std::optional<Math::Transform> world = worldOf(entity);
-        if (local == nullptr || !world)
-        {
-            return;
-        }
-        Math::Transform next{.position = position, .rotation = rotation, .scale = world->scale};
-        if (const auto* parent = registry.try_get<Scene::Parent>(entity))
-        {
-            if (const auto* parentWorld = registry.try_get<Scene::WorldTransform>(parent->entity))
-            {
-                // Row vectors: world = local × parentWorld, so local = world × parentWorld⁻¹.
-                const DirectX::XMMATRIX inverse =
-                    DirectX::XMMatrixInverse(nullptr, DirectX::XMLoadFloat4x4(&parentWorld->matrix));
-                next = Math::fromMatrix(DirectX::XMMatrixMultiply(Math::toMatrix(next), inverse)).value_or(next);
-            }
-        }
-        next.scale = local->value.scale;
-        deps.transforms.setLocal(entity, next);
+        Detail::moveEntity(deps.scene, deps.transforms, entity, position, rotation);
     }
 
     /// @brief A rotation turned about the vertical towards a direction, as far as the agent can turn in a step.

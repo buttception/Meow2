@@ -9,6 +9,7 @@
 #include <Meow2/Game/GameSession.h>
 #include <Meow2/Game/SceneShapes.h>
 #include <Meow2/Graphics/Renderer/Sprites.h>
+#include <Meow2/Navigation/FlightScene.h>
 #include <Meow2/Navigation/NavigationComponents.h>
 #include <Meow2/Navigation/NavigationScene.h>
 #include <Meow2/Physics/PhysicsComponents.h>
@@ -63,6 +64,7 @@ struct GameSession::Parts
     std::unique_ptr<Physics2D::PhysicsWorld2D> physicsWorld2D; ///< With 2D bodies.
     std::unique_ptr<Physics2D::PhysicsScene2D> physicsScene2D; ///< With 2D bodies; goes before its world.
     std::unique_ptr<Navigation::NavigationScene> navigation;   ///< Always; makes its mesh when it's first needed.
+    std::unique_ptr<Navigation::FlightScene> flight;           ///< Always; moves what flies.
     std::unique_ptr<Audio::AudioScene> audioScene;             ///< With sound.
     std::unique_ptr<Ai::AiScene> ai;                           ///< Always; its trees call the scripts.
     std::unique_ptr<Scripting::ScriptScene> scripts;           ///< Always (a scene without scripts runs none).
@@ -90,6 +92,7 @@ GameSession::~GameSession()
     {
         m_deps.audio->setPaused(false);
     }
+    m_parts->flight.reset();     // as the navigation
     m_parts->navigation.reset(); // before the physics, which moves its agents
     m_parts->physicsScene2D.reset();
     m_parts->physicsWorld2D.reset();
@@ -188,6 +191,12 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
             warnings.push_back(std::format("navigation: {}", built.error().message));
         }
     }
+    parts.flight =
+        std::make_unique<Navigation::FlightScene>(Navigation::FlightSceneDeps{.scene = world.scene(),
+                                                                              .transforms = world.hierarchy(),
+                                                                              .jobs = deps.jobs,
+                                                                              .physics = parts.physicsScene.get(),
+                                                                              .world = parts.physicsWorld.get()});
     // Sound before the scripts, which use it; the files are read again, so edits since the last Play are heard.
     if (deps.audio != nullptr && deps.sounds != nullptr)
     {
@@ -288,6 +297,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
         .viewAspect = [&world] { return world.viewAspect(); },
         .ai = parts.ai.get(),
         .navigation = parts.navigation.get(),
+        .flight = parts.flight.get(),
         .prefabs =
             Scripting::
                 ScriptPrefabs{.spawn = [playing = session.get()](AssetId prefab, const Scripting::PrefabPlace& place)
@@ -454,6 +464,11 @@ const Navigation::NavigationScene& GameSession::navigation() const
     return *m_parts->navigation;
 }
 
+const Navigation::FlightScene& GameSession::flight() const
+{
+    return *m_parts->flight;
+}
+
 void GameSession::setPaused(bool paused)
 {
     if (m_paused != paused)
@@ -481,6 +496,7 @@ void GameSession::fixedUpdate(float realSeconds)
     m_parts->scripts->fixedUpdate(seconds);    // gameplay before the physics step, as Unity's FixedUpdate
     m_parts->ai->fixedUpdate(seconds);         // after the scripts, which write what they noticed to the blackboards
     m_parts->navigation->fixedUpdate(seconds); // after both, which say where to go, and before the physics that move
+    m_parts->flight->fixedUpdate(seconds);     // the same, for what flies
     if (m_parts->physicsScene)
     {
         m_parts->physicsScene->step(seconds);

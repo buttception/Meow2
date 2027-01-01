@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <optional>
 #include <utility>
 
@@ -123,6 +124,13 @@ void ComputeScene::update(Scene::Scene& scene, const ComputeUpdate& update)
         }
         const float radius = std::isfinite(effect.boundsRadius) ? std::max(effect.boundsRadius, 0.0F) : 0.0F;
         std::vector<std::byte> values = packComputeValues(*source.program, effect, state.values);
+        std::vector<ComputeWrite> writes;
+        writes.reserve(state.writes.size());
+        for (const auto& [place, write] : state.writes)
+        {
+            writes.push_back(write);
+        }
+        std::ranges::sort(writes, {}, &ComputeWrite::number);
         m_runs.push_back({.key = state.key,
                           .starts = state.starts,
                           .entity = entity,
@@ -130,7 +138,8 @@ void ComputeScene::update(Scene::Scene& scene, const ComputeUpdate& update)
                           .time = state.time,
                           .origin = origin,
                           .boundsRadius = radius,
-                          .values = std::move(values)});
+                          .values = std::move(values),
+                          .writes = std::move(writes)});
     }
     std::erase_if(m_states, [](const auto& entry) { return !entry.second.seen; });
     // The registry's order changes as components come and go; the renderer's work shouldn't.
@@ -143,9 +152,20 @@ void ComputeScene::setResults(std::span<const ComputeResult> results)
     {
         for (auto& [entity, state] : m_states)
         {
-            if (state.key == result.key && state.starts == result.starts)
+            if (state.key != result.key)
             {
-                state.results[result.buffer] = result.words;
+                continue;
+            }
+            std::erase_if(state.writes,
+                          [&](const auto& entry)
+                          {
+                              const bool in = entry.second.number <= result.written;
+                              state.waiting -= in ? entry.second.words.size() : 0;
+                              return in;
+                          });
+            if (state.starts == result.starts && !result.buffer.empty())
+            {
+                state.results[result.buffer] = {.time = result.time, .words = result.words};
             }
         }
     }
@@ -188,6 +208,100 @@ Result<void> ComputeScene::setValue(const Scene::Scene& scene, entt::entity enti
     return {};
 }
 
+Result<std::uint32_t> ComputeScene::bufferOf(const ComputeSource& source, std::string_view name)
+{
+    const auto& buffers = source.program->buffers;
+    const auto found = std::ranges::find(buffers, name, &Assets::ComputeBuffer::name);
+    if (found == buffers.end())
+    {
+        return fail(ErrorCode::NotFound, std::format("the compute program has no buffer called \"{}\"", name));
+    }
+    return static_cast<std::uint32_t>(found - buffers.begin());
+}
+
+Result<void> ComputeScene::write(const Scene::Scene& scene, entt::entity entity, std::string_view name,
+                                 std::int64_t element, std::span<const double> numbers, std::int64_t first)
+{
+    const Result<ComputeSource> source = sourceOf(scene, entity);
+    const Result<std::uint32_t> index =
+        source ? bufferOf(*source, name) : Result<std::uint32_t>{Unexpected<Error>{source.error()}};
+    if (!index)
+    {
+        return Unexpected<Error>{index.error()};
+    }
+    const Assets::ComputeBuffer& buffer = source->program->buffers[*index];
+    if (buffer.write == Assets::ComputeRead::None)
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("the buffer \"{}\" can't be written: give it a `write` in the .m2compute file", name));
+    }
+    if (element < 0 || element >= std::int64_t{buffer.count})
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("\"{}\" has elements 0 to {}, not {}", name, buffer.count - 1, element));
+    }
+    const std::int64_t size = buffer.stride / 4;
+    if (numbers.empty() || first < 0 || first >= size || static_cast<std::int64_t>(numbers.size()) > size - first)
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("an element of \"{}\" has {} numbers; {} from number {} don't fit", name, size,
+                                numbers.size(), first));
+    }
+    ComputeWrite write{.buffer = *index, .word = static_cast<std::uint32_t>(element * size + first)};
+    for (const double number : numbers)
+    {
+        // Checked, because casting a number the type can't hold is undefined.
+        const bool whole = buffer.write != Assets::ComputeRead::Float;
+        const double least = !whole ? -static_cast<double>(std::numeric_limits<float>::max())
+                             : buffer.write == Assets::ComputeRead::Int
+                                 ? static_cast<double>(std::numeric_limits<std::int32_t>::min())
+                                 : 0.0;
+        const double most = !whole ? static_cast<double>(std::numeric_limits<float>::max())
+                            : buffer.write == Assets::ComputeRead::Int
+                                ? static_cast<double>(std::numeric_limits<std::int32_t>::max())
+                                : static_cast<double>(std::numeric_limits<std::uint32_t>::max());
+        if (!(number >= least && number <= most))
+        {
+            return fail(ErrorCode::InvalidArgument, std::format("{} doesn't fit into \"{}\"", number, name));
+        }
+        write.words.push_back(!whole ? std::bit_cast<std::uint32_t>(static_cast<float>(number))
+                              : buffer.write == Assets::ComputeRead::Int
+                                  ? static_cast<std::uint32_t>(static_cast<std::int32_t>(number))
+                                  : static_cast<std::uint32_t>(number));
+    }
+    State& state = stateOf(entity, scene.registry().get<ComputeEffect>(entity).program);
+    const WritePlace place{write.buffer, write.word, write.words.size()};
+    if (!state.writes.contains(place))
+    {
+        if (state.waiting + write.words.size() > Assets::c_maxComputeWriteNumbers)
+        {
+            return fail(ErrorCode::InvalidArgument,
+                        std::format("{} numbers wait to be written already: write fewer each frame", state.waiting));
+        }
+        state.waiting += write.words.size();
+    }
+    write.number = state.nextWrite++;
+    state.writes.insert_or_assign(place, std::move(write));
+    return {};
+}
+
+Result<std::optional<double>> ComputeScene::age(const Scene::Scene& scene, entt::entity entity,
+                                                std::string_view name) const
+{
+    if (const Result<std::vector<double>> numbers = read(scene, entity, name); !numbers)
+    {
+        return Unexpected<Error>{numbers.error()};
+    }
+    const auto state = m_states.find(entity);
+    if (state == m_states.end())
+    {
+        return std::optional<double>{};
+    }
+    const auto found = state->second.results.find(std::string{name});
+    return found == state->second.results.end() ? std::optional<double>{}
+                                                : std::max(state->second.time - found->second.time, 0.0);
+}
+
 Result<std::vector<double>> ComputeScene::read(const Scene::Scene& scene, entt::entity entity,
                                                std::string_view name) const
 {
@@ -196,11 +310,12 @@ Result<std::vector<double>> ComputeScene::read(const Scene::Scene& scene, entt::
     {
         return fail(source.error().code, source.error().message);
     }
-    const auto buffer = std::ranges::find(source->program->buffers, name, &Assets::ComputeBuffer::name);
-    if (buffer == source->program->buffers.end())
+    const Result<std::uint32_t> index = bufferOf(*source, name);
+    if (!index)
     {
-        return fail(ErrorCode::NotFound, std::format("the compute program has no buffer called \"{}\"", name));
+        return Unexpected<Error>{index.error()};
     }
+    const Assets::ComputeBuffer* buffer = &source->program->buffers[*index];
     if (buffer->read == Assets::ComputeRead::None)
     {
         return fail(ErrorCode::InvalidArgument,
@@ -212,13 +327,13 @@ Result<std::vector<double>> ComputeScene::read(const Scene::Scene& scene, entt::
     {
         return numbers;
     }
-    const auto words = state->second.results.find(std::string{name});
-    if (words == state->second.results.end())
+    const auto found = state->second.results.find(std::string{name});
+    if (found == state->second.results.end())
     {
         return numbers;
     }
-    numbers.reserve(words->second.size());
-    for (const std::uint32_t word : words->second)
+    numbers.reserve(found->second.words.size());
+    for (const std::uint32_t word : found->second.words)
     {
         switch (buffer->read)
         {
@@ -248,6 +363,8 @@ bool ComputeScene::restart(const Scene::Scene& scene, entt::entity entity)
     ++state.starts;
     state.time = 0.0;
     state.results.clear();
+    state.writes.clear();
+    state.waiting = 0;
     return true;
 }
 

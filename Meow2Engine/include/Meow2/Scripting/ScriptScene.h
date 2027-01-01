@@ -131,10 +131,11 @@ struct ScriptSceneDeps
     Ai::AiScene* ai = nullptr; ///< What scripts' behaviour tree functions use; null: they fail.
     /// @brief What scripts' navigation functions use; null: they fail.
     Navigation::NavigationScene* navigation = nullptr;
-    ScriptPrefabs prefabs{};         ///< What `scene.spawn` and `scene.preload` use; unset: they fail.
-    ScriptGame game{};               ///< What `game.*`, `save.*` and `scene.open` use; unset: they fail.
-    ReadScriptFile readFile{};       ///< Reads files scripts `require`; unset: require fails.
-    DotNetLibrary* dotnet = nullptr; ///< Runs C# scripts (started at the first one); null: they fail.
+    Navigation::FlightScene* flight = nullptr; ///< What scripts' flight functions use; null: they fail.
+    ScriptPrefabs prefabs{};                   ///< What `scene.spawn` and `scene.preload` use; unset: they fail.
+    ScriptGame game{};                         ///< What `game.*`, `save.*` and `scene.open` use; unset: they fail.
+    ReadScriptFile readFile{};                 ///< Reads files scripts `require`; unset: require fails.
+    DotNetLibrary* dotnet = nullptr;           ///< Runs C# scripts (started at the first one); null: they fail.
     /// @brief The project's one script language (owner decision 2026-12-13): scripts in another are reported and make
     ///        no instances. Unset (a project that hasn't chosen yet): every language runs.
     std::optional<ScriptLanguage> projectLanguage = std::nullopt;

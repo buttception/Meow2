@@ -63,6 +63,7 @@ class AiScene;
 
 namespace Meow2::Navigation
 {
+class FlightScene;
 class NavigationScene;
 } // namespace Meow2::Navigation
 
@@ -260,6 +261,7 @@ struct ApiContext
     std::function<float()> viewAspect{};               ///< The picture's width / height; unset: 16:9.
     Ai::AiScene* ai = nullptr;                         ///< What the behaviour tree functions use; null: they fail.
     Navigation::NavigationScene* navigation = nullptr; ///< What the navigation functions use; null: they fail.
+    Navigation::FlightScene* flight = nullptr;         ///< What the flight functions use; null: they fail.
     ScriptPrefabs prefabs{};                           ///< What `scene.spawn` and `scene.preload` use.
     ScriptGame game{};                                 ///< What `game.*`, `save.*` and `scene.open` use.
 };

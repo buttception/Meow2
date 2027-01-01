@@ -330,7 +330,7 @@ meow2_add_test_suite(
 meow2_add_test_suite(
     TARGET    Meow2EngineNavigationTests
     MODULE    Navigation
-    SOURCES   Navigation/NavGeometryTests.cpp Navigation/NavMeshTests.cpp Navigation/NavigationSceneTests.cpp)
+    SOURCES   Navigation/FlightSceneTests.cpp Navigation/NavGeometryTests.cpp Navigation/NavMeshTests.cpp Navigation/NavigationSceneTests.cpp)
 
 # Scripting: the shared core, and the contract every language must pass (Lua and C#).
 meow2_add_test_suite(

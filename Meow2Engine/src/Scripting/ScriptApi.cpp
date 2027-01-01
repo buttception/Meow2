@@ -17,6 +17,7 @@
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
 #include <Meow2/Math/Transform.h>
+#include <Meow2/Navigation/FlightScene.h>
 #include <Meow2/Navigation/NavigationScene.h>
 #include <Meow2/Physics/CollisionLayers.h>
 #include <Meow2/Physics/PhysicsScene.h>
@@ -2692,6 +2693,167 @@ Result<ScriptValue> navigationRandomPoint(ApiContext& context, Arguments argumen
     return point ? ScriptValue{numbersOf(*point)} : ScriptValue{};
 }
 
+// ---- flight (#370) ------------------------------------------------------------------------------------------------
+
+/// @brief An entity's FlightAgent, or why it can't fly.
+Result<Navigation::FlightAgent*> flightAgentOf(ApiContext& context, entt::entity entity)
+{
+    if (context.flight == nullptr)
+    {
+        return fail(ErrorCode::Unsupported, "nothing flies here");
+    }
+    if (Scene::is2D(context.scene))
+    {
+        return fail(ErrorCode::Unsupported, "FlightAgents fly in 3D scenes only");
+    }
+    auto* agent = context.scene.registry().try_get<Navigation::FlightAgent>(entity);
+    return agent != nullptr ? Result<Navigation::FlightAgent*>{agent}
+                            : fail(ErrorCode::InvalidArgument, "the entity has no FlightAgent");
+}
+
+/// @brief How an entity's flight order stands, as behaviour tree actions answer.
+ScriptValue flightResult(const ApiContext& context, entt::entity entity)
+{
+    switch (context.flight->status(entity))
+    {
+        case Navigation::FlightStatus::Flying:
+            return std::string{"running"};
+        case Navigation::FlightStatus::Arrived:
+            return std::string{"success"};
+        case Navigation::FlightStatus::Idle:
+            break;
+    }
+    return std::string{"failure"};
+}
+
+Result<ScriptValue> entityFlyTo(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const Result<Navigation::FlightAgent*> agent = flightAgentOf(context, entity);
+    if (!agent)
+    {
+        return Unexpected<Error>{agent.error()};
+    }
+    const Math::Vec3 place{static_cast<float>(std::get<double>(arguments[1])),
+                           static_cast<float>(std::get<double>(arguments[2])),
+                           static_cast<float>(std::get<double>(arguments[3]))};
+    if (!std::isfinite(place.x) || !std::isfinite(place.y) || !std::isfinite(place.z))
+    {
+        return fail(ErrorCode::InvalidArgument, "the place must be finite");
+    }
+    (*agent)->order = Navigation::FlightOrder::GoTo;
+    (*agent)->destination = place;
+    return flightResult(context, entity);
+}
+
+/// @brief Gives an order about another entity, and the distance from it if there is one.
+Result<ScriptValue> flightOrder(ApiContext& context, Arguments arguments, Navigation::FlightOrder order)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    MEOW2_ENTITY_OR_FAIL(target, arguments[1]);
+    const Result<Navigation::FlightAgent*> agent = flightAgentOf(context, entity);
+    if (!agent)
+    {
+        return Unexpected<Error>{agent.error()};
+    }
+    if (target == entity)
+    {
+        return fail(ErrorCode::InvalidArgument, "the other entity must be another one");
+    }
+    if (const auto* distance = std::get_if<double>(&arguments[2]))
+    {
+        if (!std::isfinite(*distance) || *distance < 0.0)
+        {
+            return fail(ErrorCode::InvalidArgument, "distance must be a finite number ≥ 0");
+        }
+        (*agent)->distance = static_cast<float>(*distance);
+    }
+    (*agent)->order = order;
+    (*agent)->target = target;
+    return flightResult(context, entity);
+}
+
+Result<ScriptValue> entityChase(ApiContext& context, Arguments arguments)
+{
+    return flightOrder(context, arguments, Navigation::FlightOrder::Chase);
+}
+
+Result<ScriptValue> entityFlee(ApiContext& context, Arguments arguments)
+{
+    return flightOrder(context, arguments, Navigation::FlightOrder::Flee);
+}
+
+Result<ScriptValue> entityOrbit(ApiContext& context, Arguments arguments)
+{
+    return flightOrder(context, arguments, Navigation::FlightOrder::Orbit);
+}
+
+Result<ScriptValue> entityFollow(ApiContext& context, Arguments arguments)
+{
+    std::optional<Math::Vec3> offset;
+    if (std::holds_alternative<std::vector<double>>(arguments[2]))
+    {
+        const Result<Math::Vec3> given = vectorArgument(arguments[2], "offset", false);
+        if (!given)
+        {
+            return Unexpected<Error>{given.error()};
+        }
+        offset = *given;
+    }
+    const std::array<ScriptValue, 3> order{arguments[0], arguments[1], ScriptValue{}};
+    Result<ScriptValue> given = flightOrder(context, order, Navigation::FlightOrder::Follow);
+    if (given && offset)
+    {
+        const entt::entity entity = std::get<ScriptEntity>(arguments[0]).entity;
+        context.scene.registry().get<Navigation::FlightAgent>(entity).offset = *offset;
+    }
+    return given;
+}
+
+Result<ScriptValue> entityStopFlying(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (auto* agent = context.scene.registry().try_get<Navigation::FlightAgent>(entity))
+    {
+        agent->order = Navigation::FlightOrder::None;
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entityIsFlying(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    return context.flight != nullptr && context.flight->status(entity) == Navigation::FlightStatus::Flying;
+}
+
+Result<ScriptValue> entityFlightVelocity(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const Result<Navigation::FlightAgent*> agent = flightAgentOf(context, entity);
+    if (!agent)
+    {
+        return Unexpected<Error>{agent.error()};
+    }
+    return numbersOf(context.flight->velocity(entity));
+}
+
+Result<ScriptValue> entitySetFlightVelocity(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const Result<Navigation::FlightAgent*> agent = flightAgentOf(context, entity);
+    if (!agent)
+    {
+        return Unexpected<Error>{agent.error()};
+    }
+    const Result<Math::Vec3> velocity = vectorArgument(arguments[1], "velocity", false);
+    if (!velocity)
+    {
+        return Unexpected<Error>{velocity.error()};
+    }
+    const Result<void> set = context.flight->setVelocity(entity, *velocity);
+    return set ? Result<ScriptValue>{ScriptValue{}} : Result<ScriptValue>{Unexpected<Error>{set.error()}};
+}
+
 // ---- animation ---------------------------------------------------------------------------------------------------
 
 /// @brief Fails when an entity can't play animations here.
@@ -2987,6 +3149,44 @@ Result<ScriptValue> entityReadCompute(ApiContext& context, Arguments arguments)
         return Unexpected<Error>{numbers.error()};
     }
     return numbers->empty() ? ScriptValue{} : ScriptValue{std::move(*numbers)};
+}
+
+Result<ScriptValue> entityComputeAge(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needCompute(context); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    const Result<std::optional<double>> age =
+        context.compute->age(context.scene, entity, std::get<std::string>(arguments[1]));
+    if (!age)
+    {
+        return Unexpected<Error>{age.error()};
+    }
+    return age->has_value() ? ScriptValue{**age} : ScriptValue{};
+}
+
+Result<ScriptValue> entityWriteCompute(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needCompute(context); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    const double element = std::get<double>(arguments[2]);
+    const double first = std::holds_alternative<double>(arguments[4]) ? std::get<double>(arguments[4]) : 0.0;
+    for (const double index : {element, first})
+    {
+        if (!(index >= 0.0 && index < 4294967296.0) || std::floor(index) != index)
+        {
+            return fail(ErrorCode::InvalidArgument, "index and first must be whole numbers ≥ 0");
+        }
+    }
+    const Result<void> written = context.compute->write(
+        context.scene, entity, std::get<std::string>(arguments[1]), static_cast<std::int64_t>(element),
+        std::get<std::vector<double>>(arguments[3]), static_cast<std::int64_t>(first));
+    return written ? Result<ScriptValue>{ScriptValue{}} : Result<ScriptValue>{Unexpected<Error>{written.error()}};
 }
 
 Result<ScriptValue> entityRestartCompute(ApiContext& context, Arguments arguments)
@@ -3825,6 +4025,62 @@ std::span<const ApiFunction> scriptApi()
          Bool,
          entityIsMoving},
         {"entity",
+         "flyTo",
+         "Sends it to a place through open space (it needs a FlightAgent), around others and colliders, and says how "
+         "that stands: \"running\", \"success\" once there. Call it every step, as a behaviour tree action does, or "
+         "once and look at isFlying().",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number}},
+         String,
+         entityFlyTo},
+        {"entity",
+         "chase",
+         "Flies after another entity, to meet it where it's going, up to `distance` metres from it (its "
+         "FlightAgent's without one). Answers as flyTo() does.",
+         {c_self, {"target", Entity}, {"distance", Number, true}},
+         String,
+         entityChase},
+        {"entity",
+         "flee",
+         "Flies away from another entity until `distance` metres from it (its FlightAgent's without one). Answers as "
+         "flyTo() does.",
+         {c_self, {"target", Entity}, {"distance", Number, true}},
+         String,
+         entityFlee},
+        {"entity",
+         "orbit",
+         "Circles another entity at `distance` metres (its FlightAgent's without one), until told otherwise. Answers "
+         "\"running\".",
+         {c_self, {"target", Entity}, {"distance", Number, true}},
+         String,
+         entityOrbit},
+        {"entity",
+         "follow",
+         "Keeps its place in another entity's formation: `offset` metres to its right, above and in front of it "
+         "(its FlightAgent's without one). Answers \"success\" while it's in its place, else \"running\".",
+         {c_self, {"leader", Entity}, {"offset", Numbers, true}},
+         String,
+         entityFollow},
+        {"entity", "stopFlying", "Ends its flight order: it brakes, and stays.", {c_self}, Nil, entityStopFlying},
+        {"entity",
+         "isFlying",
+         "Whether its flight order still moves it: false once it's there, has no order, or its target is gone.",
+         {c_self},
+         Bool,
+         entityIsFlying},
+        {"entity",
+         "flightVelocity",
+         "Its FlightAgent's velocity as x, y and z, in metres per second.",
+         {c_self},
+         Numbers,
+         entityFlightVelocity},
+        {"entity",
+         "setFlightVelocity",
+         "Sets its FlightAgent's velocity (x, y and z, metres per second), such as that of a ship that appears in full "
+         "flight.",
+         {c_self, {"velocity", Numbers}},
+         Nil,
+         entitySetFlightVelocity},
+        {"entity",
          "playAnimation",
          "Plays an animation on its Animator, fading from the pose shown: by its name in the model's file, or an "
          "animation asset's ID. One that already plays goes on, so this may be called every frame. Options: fade "
@@ -3896,6 +4152,21 @@ std::span<const ApiFunction> scriptApi()
          {c_self, {"buffer", String}},
          Numbers,
          entityReadCompute},
+        {"entity",
+         "computeAge",
+         "How many seconds ago readCompute()'s numbers for this buffer were written; nil until the first have arrived. "
+         "Multiply a velocity by it to know where something is now.",
+         {c_self, {"buffer", String}},
+         Number,
+         entityComputeAge},
+        {"entity",
+         "writeCompute",
+         "Puts numbers into one element of a buffer of its ComputeEffect's compute shader, before the next frame's "
+         "steps. The index counts from 0, as in the shader; `first` (optional) is the number in the element they start "
+         "at, from 0. The .m2compute file must give the buffer a `write`.",
+         {c_self, {"buffer", String}, {"index", Number}, {"numbers", Numbers}, {"first", Number, true}},
+         Nil,
+         entityWriteCompute},
         {"entity",
          "restartCompute",
          "Starts its ComputeEffect's compute shader from the beginning: its buffers are emptied and its `once` steps "

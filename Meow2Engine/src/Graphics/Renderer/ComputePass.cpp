@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <map>
+#include <optional>
 #include <utility>
 
 namespace Meow2::Renderer
@@ -83,6 +85,11 @@ void ComputePass::destroyBuffers(Rhi::IRhiDevice& device, Program& program)
         }
     }
     program.buffers.clear();
+    for (Rhi::BufferHandle& upload : program.uploads)
+    {
+        device.destroy(upload);
+        upload = {};
+    }
     for (Rhi::BufferHandle& constants : program.constants)
     {
         device.destroy(constants);
@@ -117,6 +124,7 @@ void ComputePass::beginFrame(std::uint32_t frameSlot)
             const Assets::ComputeBuffer& desc = program.source.program->buffers[i];
             Effects::ComputeResult result{.key = key,
                                           .starts = *starts,
+                                          .time = buffer.times[frameSlot],
                                           .buffer = desc.name,
                                           .words = std::vector<std::uint32_t>(bytesOf(desc) / 4)};
             std::memcpy(result.words.data(), device.mappedMemory(buffer.readback[frameSlot]).data(), bytesOf(desc));
@@ -206,6 +214,18 @@ Result<void> ComputePass::makeBuffers(Rhi::IRhiDevice& device, Program& program)
             }
         }
     }
+    const bool writable = std::ranges::any_of(desc.buffers, [](const Assets::ComputeBuffer& buffer)
+                                              { return buffer.write != Assets::ComputeRead::None; });
+    for (Rhi::BufferHandle& upload : program.uploads)
+    {
+        if (Result<void> made = writable ? make(upload, std::uint64_t{Assets::c_maxComputeWriteNumbers} * 4,
+                                                Rhi::RhiMemory::Upload, "Compute writes")
+                                         : Result<void>{};
+            !made)
+        {
+            return made;
+        }
+    }
     for (Rhi::BufferHandle& constants : program.constants)
     {
         if (Result<void> made = make(constants, Assets::c_computeBindingBytes + Assets::computeInputsSize(desc),
@@ -288,6 +308,10 @@ void ComputePass::simulate(RenderGraph& graph, std::uint32_t frameSlot, std::spa
         {
             addSteps(graph, frameSlot, program, run);
         }
+        else
+        {
+            addWrites(graph, frameSlot, program, run); // it stands still, and what scripts change shows all the same
+        }
     }
     std::erase_if(m_programs,
                   [&device](auto& entry)
@@ -300,6 +324,91 @@ void ComputePass::simulate(RenderGraph& graph, std::uint32_t frameSlot, std::spa
                       destroyBuffers(device, entry.second);
                       return true;
                   });
+}
+
+void ComputePass::addWrites(RenderGraph& graph, std::uint32_t frameSlot, Program& program,
+                            const Effects::ComputeRun& run)
+{
+    // One number per place, the last one written: copies in one pass may run in any order, so none may overlap.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> words;
+    std::uint64_t last = program.written;
+    for (const Effects::ComputeWrite& write : run.writes)
+    {
+        // The program may have been edited since.
+        if (write.number <= program.written || write.buffer >= program.buffers.size() ||
+            std::uint64_t{write.word} * 4 + write.words.size() * 4 >
+                bytesOf(program.source.program->buffers[write.buffer]))
+        {
+            last = std::max(last, write.number);
+            continue;
+        }
+        last = std::max(last, write.number);
+        for (std::uint32_t i = 0; i < write.words.size(); ++i)
+        {
+            words[{write.buffer, write.word + i}] = write.words[i];
+        }
+    }
+    if (last == program.written)
+    {
+        return;
+    }
+    program.written = last;
+    m_results.push_back(
+        {.key = run.key, .starts = run.starts, .time = run.time, .buffer = {}, .words = {}, .written = last});
+
+    /// @brief Words that lie side by side. Plain data.
+    struct Region
+    {
+        Rhi::BufferHandle target{};
+        std::uint64_t from = 0;
+        std::uint64_t to = 0;
+        std::uint64_t bytes = 0;
+    };
+    const Rhi::BufferHandle upload = program.uploads[frameSlot];
+    if (!upload.isSet())
+    {
+        return;
+    }
+    const std::span<std::byte> mapped = m_device.device().mappedMemory(upload);
+    std::vector<Region> regions;
+    std::vector<GraphAccess> accesses;
+    std::uint64_t at = 0;
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> before;
+    for (const auto& [place, word] : words)
+    {
+        if (at + sizeof(word) > mapped.size())
+        {
+            break; // ComputeScene lets no more wait
+        }
+        const Buffer& buffer = program.buffers[place.first];
+        if (!before || before->first != place.first)
+        {
+            accesses.push_back({buffer.resource, Rhi::ResourceState::CopyTarget});
+        }
+        if (!before || before->first != place.first || before->second + 1 != place.second)
+        {
+            regions.push_back({.target = buffer.buffer, .from = at, .to = std::uint64_t{place.second} * 4});
+        }
+        std::memcpy(mapped.data() + at, &word, sizeof(word));
+        regions.back().bytes += sizeof(word);
+        at += sizeof(word);
+        before = place;
+    }
+    if (regions.empty())
+    {
+        return;
+    }
+    graph.addPass({.name = "Compute writes",
+                   .accesses = std::move(accesses),
+                   .record =
+                       [upload, regions = std::move(regions)](Rhi::IRhiCommandList& list)
+                   {
+                       for (const Region& region : regions)
+                       {
+                           list.copyBuffer(upload, region.target, region.bytes, region.from, region.to);
+                       }
+                   },
+                   .small = true});
 }
 
 void ComputePass::addSteps(RenderGraph& graph, std::uint32_t frameSlot, Program& program,
@@ -363,11 +472,16 @@ void ComputePass::addSteps(RenderGraph& graph, std::uint32_t frameSlot, Program&
                        },
                        .small = true});
     }
+    bool wrote = false;
     for (std::size_t i = 0; i < program.steps.size(); ++i)
     {
         if (desc.steps[i].once && !first)
         {
             continue;
+        }
+        if (!desc.steps[i].once && !std::exchange(wrote, true))
+        {
+            addWrites(graph, frameSlot, program, run); // after what fills the buffers at the start
         }
         // Every step may write every buffer, so each waits for the one before: no shader has to think about that.
         graph.addPass({.name = std::format("Compute {}", desc.steps[i].entry),
@@ -380,6 +494,10 @@ void ComputePass::addSteps(RenderGraph& graph, std::uint32_t frameSlot, Program&
                            list.dispatch(step.groups[0], step.groups[1], step.groups[2]);
                        },
                        .small = true});
+    }
+    if (!wrote)
+    {
+        addWrites(graph, frameSlot, program, run);
     }
     for (std::size_t i = 0; i < program.buffers.size(); ++i)
     {
@@ -401,6 +519,7 @@ void ComputePass::addSteps(RenderGraph& graph, std::uint32_t frameSlot, Program&
                        },
                        .small = true});
         buffer.pending[frameSlot] = program.starts;
+        buffer.times[frameSlot] = run.time;
     }
 }
 

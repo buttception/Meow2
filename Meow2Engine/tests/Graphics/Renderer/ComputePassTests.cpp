@@ -26,6 +26,7 @@ namespace
 constexpr std::string_view c_program = R"(
 [[buffer]]
 name = "numbers"
+write = "uint"
 count = 1000
 [[buffer]]
 name = "sums"
@@ -35,6 +36,7 @@ read = "uint"
 [[buffer]]
 name = "kept"
 count = 4
+write = "float"
 read = "float"
 [[value]]
 name = "scale"
@@ -136,6 +138,12 @@ protected:
         m_pass->beginFrame(slot);
         for (Effects::ComputeResult& result : m_pass->takeResults())
         {
+            if (result.buffer.empty())
+            {
+                m_written = result.written;
+                continue;
+            }
+            EXPECT_DOUBLE_EQ(result.time, m_run.time);
             m_read[result.buffer] = std::move(result.words);
         }
     }
@@ -156,6 +164,7 @@ protected:
     std::unique_ptr<ComputePass> m_pass;
     Effects::ComputeRun m_run;
     std::map<std::string, std::vector<std::uint32_t>> m_read; ///< What each buffer held last.
+    std::uint64_t m_written = 0;                              ///< ComputeResult::written.
     std::size_t m_passes = 0;
 };
 } // namespace
@@ -216,5 +225,33 @@ TEST_F(ComputePassTest, BuffersKeepTheirContents)
     EXPECT_EQ(m_pass->programCount(), 1U);
     frame(0.01, false);
     EXPECT_EQ(m_pass->programCount(), 0U) << "released with its entity";
+}
+// #370 T11: numbers from scripts are in the buffers before the steps, after those that fill them; once each, in the
+// order written, and while it stands still too.
+TEST_F(ComputePassTest, ScriptsWriteElements)
+{
+    constexpr std::uint32_t c_half = 0x3F000000U;
+    m_run.writes = {{.number = 1, .buffer = 0, .word = 10, .words = {101, 102}},
+                    {.number = 2, .buffer = 0, .word = 11, .words = {3}},
+                    {.number = 3, .buffer = 2, .word = 0, .words = {c_half}},
+                    {.number = 4, .buffer = 0, .word = 999, .words = {7, 7}}};
+    frame(0.1);
+    EXPECT_EQ(m_read["sums"][0], 2U * (998 + 101 + 3)) << "1000 ones, two of them replaced; the last doesn't fit";
+    EXPECT_FLOAT_EQ(kept(0), 2.5F);
+    EXPECT_EQ(m_written, 4U);
+
+    frame(0.1); // still in the run: it hasn't heard yet that they're in
+    EXPECT_EQ(m_read["sums"][0], 4U * (998 + 101 + 3)) << "used once";
+    EXPECT_FLOAT_EQ(kept(0), 4.5F);
+
+    m_run.writes = {{.number = 5, .buffer = 2, .word = 0, .words = {c_half}}};
+    m_read.clear();
+    frame(0.0);
+    EXPECT_TRUE(m_read.empty()) << "paused";
+    EXPECT_EQ(m_written, 5U);
+    EXPECT_EQ(m_passes, 1U);
+    m_run.writes.clear();
+    frame(0.1);
+    EXPECT_FLOAT_EQ(kept(0), 2.5F);
 }
 } // namespace Meow2::Renderer

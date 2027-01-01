@@ -3950,6 +3950,7 @@ shader = "Swarm.hlsl"
 name = "hits"
 count = 2
 read = "uint"
+write = "uint"
 [[buffer]]
 name = "hidden"
 [[value]]
@@ -3984,8 +3985,12 @@ groups = 1
             {
                 ASSERT_EQ(run.values.size(), values.size() * sizeof(float));
                 std::memcpy(values.data(), run.values.data(), run.values.size());
-                m_compute.setResults(std::array{
-                    Effects::ComputeResult{.key = run.key, .starts = run.starts, .buffer = "hits", .words = {3, 4}}});
+                m_compute.setResults(std::array{Effects::ComputeResult{
+                    .key = run.key, .starts = run.starts, .time = run.time, .buffer = "hits", .words = {3, 4}}});
+            }
+            if (i == 1)
+            {
+                EXPECT_TRUE(run.writes.empty()) << "the restart after it forgets it";
             }
         }
         EXPECT_TRUE(scene->errors().empty());
@@ -3993,6 +3998,9 @@ groups = 1
         EXPECT_NE(m_compute.runs()[0].starts, starts) << "restarted";
         EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name,
                   "refused:true none:true read:3,4 gone:true");
+        ASSERT_EQ(m_compute.runs()[0].writes.size(), 1U);
+        EXPECT_EQ(m_compute.runs()[0].writes[0].word, 1U);
+        EXPECT_EQ(m_compute.runs()[0].writes[0].words, std::vector<std::uint32_t>{9});
     }
 
     std::shared_ptr<const Assets::ComputeProgram> m_program;
@@ -4035,15 +4043,20 @@ function Swarm:onUpdate()
         local plain = scene.find("Plain")
         local refused = not pcall(plain.restartCompute, plain) and not pcall(e.setComputeValue, e, "sped", 1)
             and not pcall(e.setComputeValue, e, "target", 1) and not pcall(e.setComputeValue, e, "speed", "fast")
-            and not pcall(e.readCompute, e, "hidden")
+            and not pcall(e.readCompute, e, "hidden") and not pcall(e.writeCompute, e, "hidden", 0, { 1 })
+            and not pcall(e.writeCompute, e, "hits", 2, { 1 }) and not pcall(e.writeCompute, e, "hits", 0.5, { 1 })
+            and not pcall(e.computeAge, e, "hidden") and e:computeAge("hits") == nil
         e:setComputeValue("speed", 2.5)
         e:setComputeValue("target", { 1, 2, 3 })
         self.seen = "refused:" .. tostring(refused) .. " none:" .. tostring(e:readCompute("hits") == nil)
     elseif self.frame == 2 then
         local hits = e:readCompute("hits")
         self.seen = self.seen .. string.format(" read:%d,%d", hits[1], hits[2])
+        assert(e:computeAge("hits") == 0, "computeAge")
+        e:writeCompute("hits", 0, { 8 })
         e:restartCompute()
     else
+        e:writeCompute("hits", 1, { 9 })
         e:setName(self.seen .. " gone:" .. tostring(e:readCompute("hits") == nil))
     end
 end
@@ -4071,7 +4084,9 @@ public class Swarm : Script
             var plain = Scene.Find("Plain");
             bool refused = Fails(() => plain.RestartCompute()) && Fails(() => Entity.SetComputeValue("sped", 1))
                 && Fails(() => Entity.SetComputeValue("target", 1))
-                && Fails(() => Entity.SetComputeValue("speed", "fast")) && Fails(() => Entity.ReadCompute("hidden"));
+                && Fails(() => Entity.SetComputeValue("speed", "fast")) && Fails(() => Entity.ReadCompute("hidden"))
+                && Fails(() => Entity.WriteCompute("hidden", 0, new double[] { 1 }))
+                && Fails(() => Entity.WriteCompute("hits", 2, new double[] { 1 }));
             Entity.SetComputeValue("speed", 2.5);
             Entity.SetComputeValue("target", new double[] { 1, 2, 3 });
             seen = $"refused:{Say(refused)} none:{Say(Entity.ReadCompute("hits").Length == 0)}";
@@ -4080,9 +4095,11 @@ public class Swarm : Script
         {
             var hits = Entity.ReadCompute("hits");
             seen += $" read:{hits[0]},{hits[1]}";
+            if (Entity.ComputeAge("hits") != 0) throw new Exception("ComputeAge");
+            Entity.WriteCompute("hits", 0, new double[] { 8 });
             Entity.RestartCompute();
         }
-        else { Entity.SetName(seen + " gone:" + Say(Entity.ReadCompute("hits").Length == 0)); }
+        else { Entity.WriteCompute("hits", 1, new double[] { 9 }); Entity.SetName(seen + " gone:" + Say(Entity.ReadCompute("hits").Length == 0)); }
     }
 }
 )"));

@@ -72,15 +72,16 @@ inline constexpr std::uint32_t c_maxComputeStride = 1024;                ///< Mo
 inline constexpr std::uint64_t c_maxComputeBytes = 256ULL * 1024 * 1024; ///< Most bytes in one buffer.
 inline constexpr std::uint32_t c_maxComputeNumbers = 1024;               ///< Most numbers in all values together.
 inline constexpr std::uint32_t c_maxComputeReadNumbers = 1024;           ///< Most numbers in a buffer scripts read.
+inline constexpr std::uint32_t c_maxComputeWriteNumbers = 65536;         ///< Most numbers scripts write in a frame.
 inline constexpr std::uint32_t c_maxComputeGroups = 65535;               ///< Most thread groups in one direction.
 inline constexpr std::uint32_t c_computeInstanceBytes = 32;              ///< The prelude's `Instance`.
 inline constexpr std::uint32_t c_computeBindingBytes = 32;               ///< Heap indices before the shader's Inputs.
 inline constexpr std::uint32_t c_computeInputBytes = 32;                 ///< The inputs every program has.
 
-/// @brief What the numbers of a buffer are, for scripts that read it.
+/// @brief What the numbers of a buffer are, for scripts that read or write it.
 enum class ComputeRead : std::uint8_t
 {
-    None,  ///< Scripts can't read it.
+    None,  ///< Scripts can't.
     Float, ///< 32-bit floats.
     Int,   ///< 32-bit signed integers.
     UInt,  ///< 32-bit unsigned integers.
@@ -99,11 +100,12 @@ enum class ComputeValueType : std::uint8_t
 /// @brief A buffer on the GPU. Plain data.
 struct ComputeBuffer
 {
-    std::string name;                     ///< Its name in the shader and for scripts.
-    std::uint32_t stride = 4;             ///< Bytes per element, a multiple of 4.
-    std::uint32_t count = 1;              ///< Elements.
-    bool keep = true;                     ///< Keeps its contents between frames; else every frame starts with zeros.
-    ComputeRead read = ComputeRead::None; ///< Whether scripts can read it, and as what.
+    std::string name;                      ///< Its name in the shader and for scripts.
+    std::uint32_t stride = 4;              ///< Bytes per element, a multiple of 4.
+    std::uint32_t count = 1;               ///< Elements.
+    bool keep = true;                      ///< Keeps its contents between frames; else every frame starts with zeros.
+    ComputeRead read = ComputeRead::None;  ///< Whether scripts can read it, and as what.
+    ComputeRead write = ComputeRead::None; ///< Whether scripts can write elements of it, and as what.
 
     /// @brief Equal when every field is.
     friend bool operator==(const ComputeBuffer&, const ComputeBuffer&) = default;
