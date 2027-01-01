@@ -11,6 +11,7 @@
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Game/GameRenderer.h>
+#include <Meow2/Graphics/Renderer/AntiAliasing.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/Upscaling.h>
 #include <Meow2/Math/Quaternion.h>
@@ -44,13 +45,12 @@ protected:
     void SetUp() override
     {
         ASSERT_TRUE(m_files.mountDirectory("cooked", MEOW2_COOKED_DIR).has_value());
-        Result<std::unique_ptr<GameRenderer>> renderer =
-            GameRenderer::create({.assets = m_assets, .events = m_events, .jobs = m_jobs, .log = m_log},
-                                 {.backend = Rhi::c_testBackend,
-                                  .validation = true,
-                                  .presentation = false,
-                                  .instanceCapacity = 64,
-                                  .readBackOffscreen = true});
+        Result<std::unique_ptr<GameRenderer>> renderer = GameRenderer::create(
+            {.assets = m_assets, .events = m_events, .jobs = m_jobs, .log = m_log}, {.backend = Rhi::c_testBackend,
+                                                                                     .validation = true,
+                                                                                     .presentation = false,
+                                                                                     .instanceCapacity = 64,
+                                                                                     .readBackOffscreen = true});
         ASSERT_TRUE(renderer) << renderer.error().message;
         m_renderer = std::move(*renderer);
         Result<ViewportId> view = m_renderer->addOffscreenViewport(c_size, c_size, "Game");
@@ -90,16 +90,29 @@ protected:
     /// @brief Adds a flat square facing up, `side` metres wide, around the origin.
     void addGround(const Renderer::MaterialDesc& material, float side, float height)
     {
-        const float half = side * 0.5F;
+        addRectangle(material, side, side, height);
+    }
+
+    /// @brief Adds a flat bar along x, just above the ground at the origin.
+    void addBar(const Renderer::MaterialDesc& material, float length, float width)
+    {
+        addRectangle(material, length, width, 0.1F);
+    }
+
+    /// @brief Adds a flat rectangle facing up, around the origin.
+    void addRectangle(const Renderer::MaterialDesc& material, float length, float width, float height)
+    {
+        const float half = length * 0.5F;
+        const float side = width * 0.5F;
         const std::array<Math::Vec3, 4> positions{
-            {{-half, 0.0F, -half}, {-half, 0.0F, half}, {half, 0.0F, half}, {half, 0.0F, -half}}};
+            {{-half, 0.0F, -side}, {-half, 0.0F, side}, {half, 0.0F, side}, {half, 0.0F, -side}}};
         const std::array<Math::Vec3, 4> normals{
             {{0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F}}};
         const std::array<Math::Vec2, 4> uvs{{{0.0F, 1.0F}, {0.0F, 0.0F}, {1.0F, 0.0F}, {1.0F, 1.0F}}};
         const std::array<std::uint32_t, 6> indices{0, 1, 2, 0, 2, 3};
         Result<std::uint32_t> mesh = m_renderer->scene().addMesh(
             Renderer::makeMesh({.positions = positions, .normals = normals, .uvs = uvs, .indices = indices},
-                               {.center = {0.0F, 0.0F, 0.0F}, .extents = {half, 0.01F, half}}));
+                               {.center = {0.0F, 0.0F, 0.0F}, .extents = {half, 0.01F, side}}));
         Result<std::uint32_t> made = m_renderer->scene().addMaterial(material);
         ASSERT_TRUE(mesh && made);
         Math::Mat4 world{};
@@ -200,5 +213,194 @@ TEST_F(AntiAliasingGpuTest, MovingCameraKeepsGridLines)
         m_renderer->setUpscaling(m_view, {});
         static_cast<void>(frame(camera)); // it starts over
     }
+}
+
+namespace
+{
+/// @brief The brightest channel of a pixel.
+float level(const Bytes& picture, std::uint32_t x, std::uint32_t y)
+{
+    const std::uint8_t* at = &picture[(std::size_t{y} * c_size + x) * 4];
+    return static_cast<float>(std::max({at[0], at[1], at[2]}));
+}
+
+/// @brief A glowing bar's material: as bright in every light.
+Renderer::MaterialDesc glowing(float brightness)
+{
+    Renderer::MaterialDesc material;
+    material.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F};
+    material.emissiveFactor = {brightness, brightness, brightness};
+    material.doubleSided = true;
+    return material;
+}
+
+/// @brief A camera looking straight down at the ground from `height` metres, turned by `degrees`.
+ViewportCamera above(float height, float degrees)
+{
+    ViewportCamera camera;
+    camera.transform.position = {0.0F, height, 0.0F};
+    camera.transform.rotation = Math::fromEuler({Math::toRadians(90.0F), Math::toRadians(degrees), 0.0F});
+    return camera;
+}
+} // namespace
+
+// A bar thinner than a pixel falls between the pixels' centres for most of its length, so without more samples it's a
+// row of dashes.
+TEST_F(AntiAliasingGpuTest, MsaaKeepsThinLinesWhole)
+{
+    // About 0.6 pixels wide: the picture is some 11.5 m across at 10 m.
+    ASSERT_NO_FATAL_FAILURE(addBar(glowing(1.0F), 8.0F, 0.027F));
+    const ViewportCamera camera = above(10.0F, 5.0F);
+    // How many columns (or rows) of the picture's middle the line is missing from.
+    const auto gaps = [](const Bytes& picture)
+    {
+        int acrossColumns = 0;
+        int acrossRows = 0;
+        for (std::uint32_t i = c_size / 4; i < c_size * 3 / 4; ++i)
+        {
+            float column = 0.0F;
+            float row = 0.0F;
+            for (std::uint32_t j = c_size / 4; j < c_size * 3 / 4; ++j)
+            {
+                column = std::max(column, level(picture, i, j));
+                row = std::max(row, level(picture, j, i));
+            }
+            acrossColumns += column < 20.0F ? 1 : 0;
+            acrossRows += row < 20.0F ? 1 : 0;
+        }
+        return std::min(acrossColumns, acrossRows); // the line runs along one of them
+    };
+    const int plain = gaps(frame(camera));
+    ASSERT_GE(plain, 20) << "the plain line should be dashed";
+    const std::uint32_t most = m_renderer->device().device().adapter().maxSamples;
+    for (const Renderer::AntiAliasing setting :
+         {Renderer::AntiAliasing::Msaa2, Renderer::AntiAliasing::Msaa4, Renderer::AntiAliasing::Msaa8})
+    {
+        const std::uint32_t samples = Renderer::antiAliasingSamples(setting);
+        if (samples > most)
+        {
+            continue;
+        }
+        m_renderer->setAntiAliasing(m_view, setting);
+        const int left = gaps(frame(camera));
+        RecordProperty(std::string{Renderer::antiAliasingName(setting)}, left);
+        EXPECT_EQ(m_renderer->scene().drawnSamples(), samples);
+        EXPECT_LT(left, plain) << samples;
+        if (samples >= 4)
+        {
+            EXPECT_EQ(left, 0) << samples;
+        }
+    }
+    m_renderer->setAntiAliasing(m_view, Renderer::AntiAliasing::Off);
+    EXPECT_EQ(gaps(frame(camera)), plain);
+    EXPECT_EQ(m_renderer->scene().drawnSamples(), 1U);
+}
+
+// Away from edges nothing changes, with everything a scene can have drawn into the samples.
+TEST_F(AntiAliasingGpuTest, MsaaMatchesPlainInsideWithFogNebulaAndGlass)
+{
+    m_environment.stars = 1.0F;
+    m_environment.milkyWay = 1.0F;
+    m_environment.fog = true;
+    m_renderer->setEnvironment(m_environment);
+    Renderer::MaterialDesc lit;
+    lit.baseColorFactor = {0.8F, 0.4F, 0.2F, 1.0F};
+    ASSERT_NO_FATAL_FAILURE(addGround(lit, 6.0F, 0.0F));
+    ASSERT_NO_FATAL_FAILURE(addBar(glowing(0.6F), 4.0F, 0.8F));
+    Renderer::MaterialDesc glass;
+    glass.baseColorFactor = {0.6F, 0.9F, 1.0F, 1.0F};
+    glass.transmission = 1.0F;
+    ASSERT_NO_FATAL_FAILURE(addGround(glass, 1.5F, 1.5F));
+    Renderer::MaterialDesc seeThrough;
+    seeThrough.baseColorFactor = {0.1F, 0.9F, 0.1F, 0.5F};
+    seeThrough.blend = true;
+    ASSERT_NO_FATAL_FAILURE(addGround(seeThrough, 3.0F, 1.0F));
+    const ViewportCamera camera = above(10.0F, 20.0F);
+    const auto settle = [&]
+    {
+        Bytes last;
+        for (int i = 0; i < 4; ++i)
+        {
+            last = frame(camera);
+        }
+        return last;
+    };
+    m_renderer->scene().setDeferred(false);
+    const Bytes plain = settle();
+    m_renderer->setAntiAliasing(m_view, Renderer::AntiAliasing::Msaa4);
+    const Bytes smooth = settle();
+    ASSERT_EQ(m_renderer->scene().drawnSamples(), 4U);
+    EXPECT_TRUE(m_renderer->scene().samplesError().empty()) << m_renderer->scene().samplesError();
+    int inside = 0;
+    int different = 0;
+    for (std::uint32_t y = 2; y + 2 < c_size; ++y)
+    {
+        for (std::uint32_t x = 2; x + 2 < c_size; ++x)
+        {
+            float least = 255.0F;
+            float most = 0.0F;
+            for (std::uint32_t i = 0; i < 25; ++i)
+            {
+                const float value = level(plain, x + i % 5 - 2, y + i / 5 - 2);
+                least = std::min(least, value);
+                most = std::max(most, value);
+            }
+            if (most - least <= 4.0F)
+            {
+                ++inside;
+                different += std::abs(level(smooth, x, y) - level(plain, x, y)) > 6.0F ? 1 : 0;
+            }
+        }
+    }
+    EXPECT_GT(inside, static_cast<int>(c_size * c_size / 2));
+    EXPECT_LT(different, inside / 200);
+    EXPECT_NE(smooth, plain);
+}
+
+// FXAA puts steps between a slanted edge's two sides and leaves the rest alone.
+TEST_F(AntiAliasingGpuTest, FxaaSmoothsEdgesOnly)
+{
+    ASSERT_NO_FATAL_FAILURE(addBar(glowing(1.0F), 30.0F, 3.0F));
+    const ViewportCamera camera = above(10.0F, 7.0F);
+    const Bytes plain = frame(camera);
+    m_renderer->setAntiAliasing(m_view, Renderer::AntiAliasing::Fxaa);
+    const Bytes smooth = frame(camera);
+    const float bright = level(plain, c_size / 2, c_size / 2);
+    ASSERT_GT(bright, 100.0F);
+    int between = 0;
+    int plainBetween = 0;
+    int awayChanged = 0;
+    for (std::uint32_t y = 2; y + 2 < c_size; ++y)
+    {
+        for (std::uint32_t x = 2; x + 2 < c_size; ++x)
+        {
+            const auto isBetween = [bright](float value)
+            {
+                return value > bright * 0.2F && value < bright * 0.9F;
+            };
+            between += isBetween(level(smooth, x, y)) ? 1 : 0;
+            plainBetween += isBetween(level(plain, x, y)) ? 1 : 0;
+            bool edge = false;
+            for (std::uint32_t i = 0; i < 25; ++i)
+            {
+                edge = edge || std::abs(level(plain, x + i % 5 - 2, y + i / 5 - 2) - level(plain, x, y)) > 4.0F;
+            }
+            awayChanged += !edge && std::abs(level(smooth, x, y) - level(plain, x, y)) > 2.0F ? 1 : 0;
+        }
+    }
+    EXPECT_EQ(plainBetween, 0);
+    EXPECT_GT(between, static_cast<int>(c_size)); // two edges, each the picture's length
+    EXPECT_EQ(awayChanged, 0);
+}
+
+TEST_F(AntiAliasingGpuTest, UpscalingWinsOverMsaa)
+{
+    ASSERT_NO_FATAL_FAILURE(addGround(glowing(1.0F), 4.0F, 0.0F));
+    m_renderer->setAntiAliasing(m_view, Renderer::AntiAliasing::Msaa4);
+    m_renderer->setUpscaling(m_view,
+                             {.method = Renderer::UpscalingMethod::Taa, .quality = Renderer::UpscalingQuality::Native});
+    static_cast<void>(frame(above(10.0F, 0.0F)));
+    EXPECT_EQ(m_renderer->scene().drawnSamples(), 1U);
+    EXPECT_EQ(m_renderer->upscalerRunning(m_view), "TAA");
 }
 } // namespace Meow2::Game

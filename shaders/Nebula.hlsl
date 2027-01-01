@@ -471,13 +471,24 @@ FullscreenOutput vsFullscreen(uint vertexId : SV_VertexID)
 }
 
 /// Puts the clouds over the picture, blended: alpha is what they hide.
+#if MULTISAMPLED
+float4 psNebula(FullscreenOutput input, uint sampleIndex : SV_SampleIndex) : SV_Target
+#else
 float4 psNebula(FullscreenOutput input) : SV_Target
+#endif
 {
     const NebulaConstants view = nebulaConstants();
-    const Texture2D<float> depthTexture = ResourceDescriptorHeap[view.sceneDepth];
     float2 sceneSize;
+#if MULTISAMPLED
+    const Texture2DMS<float> depthTexture = ResourceDescriptorHeap[g_push.userData];
+    float samples;
+    depthTexture.GetDimensions(sceneSize.x, sceneSize.y, samples);
+    const float stored = depthTexture.Load(int2(input.position.xy), sampleIndex);
+#else
+    const Texture2D<float> depthTexture = ResourceDescriptorHeap[view.sceneDepth];
     depthTexture.GetDimensions(sceneSize.x, sceneSize.y);
     const float stored = depthTexture.Load(int3(input.position.xy, 0));
+#endif
     const float4 toView = view.depthToView;
     const float surface =
         stored > 0.0 ? min((toView.y - stored * toView.w) / (stored * toView.z - toView.x), c_sky) : c_sky;

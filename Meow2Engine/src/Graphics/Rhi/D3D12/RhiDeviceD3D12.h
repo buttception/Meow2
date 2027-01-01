@@ -117,6 +117,7 @@ struct TextureD3D12
     std::uint32_t height = 0;                  ///< Height in pixels.
     std::uint32_t slices = 1;                  ///< Depth of a 3D texture; 1 for a 2D one.
     std::uint32_t mipLevels = 1;               ///< Mip levels.
+    std::uint32_t samples = 1;                 ///< Samples per pixel.
     bool depth = false;                        ///< A depth format.
     bool renderTarget = false;                 ///< Can be drawn to: its first barrier discards the old contents.
     std::uint32_t heapIndex = 0;               ///< Readable slot in the resource heap.

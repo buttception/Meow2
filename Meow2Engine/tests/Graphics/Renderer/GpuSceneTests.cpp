@@ -136,6 +136,7 @@ protected:
                               .occlusionShader = optional(true, "01a1b5e2-3c27-8000-80a4-7b19d2e6c068"),
                               .screenSpaceShader = optional(true, "01a1b5e2-3c29-8000-80a4-7b19d2e6c06a"),
                               .fogShader = optional(true, "01a1b5e2-3c2a-8000-80a4-7b19d2e6c06b"),
+                              .resolveShader = optional(true, "01a1b5e2-3c2e-8000-80a4-7b19d2e6c06f"),
                               .instanceCapacity = capacity,
                               .colorFormat = OffscreenTarget::format()});
         ASSERT_TRUE(scene) << scene.error().message;
@@ -6040,6 +6041,29 @@ TEST_F(NebulaTest, SurvivesASwitchOfDevices)
     makeTarget();
     const std::vector<std::uint8_t> after = draw(clouds);
     EXPECT_NEAR(mean(before, 1), mean(after, 1), 1.0F);
+}
+
+// Drawn into several samples per pixel (#376) the cloud is the same, and a device made anew builds everything again.
+TEST_F(NebulaTest, DrawsIntoSeveralSamples)
+{
+    if (m_render->device().adapter().maxSamples < 4)
+    {
+        GTEST_SKIP() << "This GPU has no targets with 4 samples";
+    }
+    m_clear = {1.0F, 1.0F, 1.0F, 1.0F};
+    const std::vector clouds{at(dark(100.0F, 20.0F), {0.0F, 0.0F, 100.0F})};
+    const float plain = mean(draw(clouds), 1);
+    ASSERT_LT(plain, 240.0F);
+    m_scene->setSamples(4);
+    EXPECT_NEAR(mean(draw(clouds), 1), plain, 1.5F);
+    EXPECT_EQ(m_scene->drawnSamples(), 4U) << m_scene->samplesError();
+    m_render->device().waitIdle();
+    m_render->device().destroy(m_depth);
+    m_target.reset();
+    ASSERT_TRUE(m_render->swapTo(Rhi::c_testBackend));
+    makeTarget();
+    EXPECT_NEAR(mean(draw(clouds), 1), plain, 1.5F);
+    EXPECT_EQ(m_scene->drawnSamples(), 4U) << m_scene->samplesError();
 }
 
 // ---- swarms (#366): meshes placed by a project's compute shader -----------------------------------------------------

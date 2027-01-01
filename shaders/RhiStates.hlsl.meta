@@ -17,5 +17,13 @@ name = "psFourTargets"
 stage = "pixel"
 
 [[entry]]
+name = "vsSlope"
+stage = "vertex"
+
+[[entry]]
+name = "psAverage"
+stage = "pixel"
+
+[[entry]]
 name = "psDepthOnly"
 stage = "pixel"

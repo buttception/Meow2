@@ -1,6 +1,6 @@
 # Upscaling and temporal anti-aliasing
 
-Draws the scene smaller than the screen and rebuilds it at full size from several frames. Edges get smooth, and the GPU has fewer pixels to light. AMD's **FSR** does it, or the engine's own filter (**TAA**), which runs on every GPU and needs nothing installed. Off by default. Since #323.
+Draws the scene smaller than the screen and rebuilds it at full size from several frames. Edges get smooth, and the GPU has fewer pixels to light. AMD's **FSR** does it, or the engine's own filter (**TAA**), which runs on every GPU and needs nothing installed. Off by default. Since #323. To smooth edges within one frame instead, see [Anti-aliasing](AntiAliasing.md).
 
 ## Use
 
@@ -71,7 +71,7 @@ Exported games and the release zip include that folder. A game can be shipped wi
 
 ## Limits
 
-- **See-through surfaces and sprites** have no motion vectors of their own. When they move fast they can leave a faint trail.
+- **Sprites and particles** have no motion vectors of their own. When they move fast they can leave a faint trail. See-through surfaces have them since #374.
 - **A camera that jumps** to another place isn't announced to the filter. Its checks drop the old picture within a few frames.
 - **Orthographic cameras** use the engine's filter, because FSR expects a perspective one.
 - **Vulkan's validation layer** (development only) prints ten warnings about storage image formats inside FSR's own shaders when it first runs. They come from AMD's DLL. The picture is the same as on D3D12.

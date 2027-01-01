@@ -293,6 +293,48 @@ TEST_F(ViewportCommandsTest, SetsUpscaling)
     EXPECT_FALSE(dock.upscalingQualityBox().isEnabled());
 }
 
+// #376: smooth edges within a frame, for the game view and the editor's own.
+TEST_F(ViewportCommandsTest, SetsAntiAliasing)
+{
+    using Meow2::Renderer::AntiAliasing;
+    ASSERT_TRUE(m_world.buildDefaultScene(nullptr));
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    EXPECT_EQ(window.viewports().antiAliasing(true), AntiAliasing::Off) << "off unless asked for";
+    EXPECT_EQ(window.viewports().antiAliasing(false), AntiAliasing::Off);
+
+    const Meow2::Result<QJsonValue> set = m_commands.execute(u"viewport.setAntiAliasing", {{u"mode"_s, u"msaa4"_s}});
+    ASSERT_TRUE(set) << set.error().message;
+    EXPECT_EQ((*set)[u"game"].toString(), u"msaa4"_s);
+    EXPECT_EQ((*set)[u"editor"].toString(), u"off"_s) << "the game's view by default";
+    EXPECT_FALSE((*set)[u"replacedByUpscaling"].toBool(true));
+    EXPECT_EQ(m_config.getString("editor.gameAntiAliasing", ""), "msaa4");
+    ASSERT_TRUE(
+        m_commands.execute(u"viewport.setAntiAliasing", {{u"mode"_s, u"fxaa"_s}, {u"viewport"_s, u"editor"_s}}));
+    EXPECT_EQ(window.viewports().antiAliasing(true), AntiAliasing::Msaa4);
+    EXPECT_EQ(window.viewports().antiAliasing(false), AntiAliasing::Fxaa);
+    EXPECT_FALSE(m_commands.execute(u"viewport.setAntiAliasing", {{u"mode"_s, u"msaa16"_s}}));
+    EXPECT_FALSE(m_commands.execute(u"viewport.setAntiAliasing"));
+    EXPECT_FALSE(m_history.canUndo()) << "a preference, not a document change";
+    const Meow2::Result<QJsonValue> info = m_commands.execute(u"viewport.info");
+    ASSERT_TRUE(info) << info.error().message;
+    EXPECT_EQ((*info)[u"antiAliasing"][u"game"].toString(), u"msaa4"_s);
+
+    // The Game window's drop-down shows it and runs the command; upscaling takes over.
+    window.tick();
+    Meow2::Editor::GameViewportDock& dock = window.gameDock();
+    EXPECT_EQ(dock.antiAliasingBox().currentData().toString(), u"msaa4"_s);
+    dock.antiAliasingBox().setCurrentIndex(dock.antiAliasingBox().findData(u"msaa8"_s));
+    emit dock.antiAliasingBox().activated(dock.antiAliasingBox().currentIndex());
+    EXPECT_EQ(m_config.getString("editor.gameAntiAliasing", ""), "msaa8");
+    ASSERT_TRUE(m_commands.execute(u"viewport.setUpscaling", {{u"method"_s, u"taa"_s}}));
+    window.tick();
+    EXPECT_FALSE(dock.antiAliasingBox().isEnabled());
+    const Meow2::Result<QJsonValue> replaced =
+        m_commands.execute(u"viewport.setAntiAliasing", {{u"mode"_s, u"fxaa"_s}});
+    ASSERT_TRUE(replaced) << replaced.error().message;
+    EXPECT_TRUE((*replaced)[u"replacedByUpscaling"].toBool()) << "set, but not what the view shows";
+}
+
 TEST_F(ViewportCommandsTest, DefaultSceneHasAMainCamera)
 {
     ASSERT_TRUE(m_world.buildDefaultScene(nullptr));

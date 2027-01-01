@@ -281,6 +281,23 @@ NebulaPass::NebulaPass(RenderDevice& device, PipelineLibrary& pipelines, AssetId
     {
         MEOW2_LOG_ERROR(log, "Nebula pipeline not built: {}", made.error());
     }
+    if (Result<PipelineId> made = pipelines.add(GraphicsPipelineRequest{.shader = shader,
+                                                                        .options = {{"MULTISAMPLED", "1"}},
+                                                                        .vertexEntry = "vsFullscreen",
+                                                                        .pixelEntry = "psNebula",
+                                                                        .colorFormat = colorFormat,
+                                                                        .depthFormat = Rhi::RhiFormat::Unknown,
+                                                                        .depthWrite = false,
+                                                                        .blend = Rhi::BlendMode::Alpha,
+                                                                        .multisampled = true,
+                                                                        .name = "Nebulas (per sample)"}))
+    {
+        m_applyPerSample = *made;
+    }
+    else
+    {
+        MEOW2_LOG_ERROR(log, "Nebula pipeline not built: {}", made.error());
+    }
     // The textures come back on demand; only the average over the last frames is lost.
     m_deviceUser = device.addUser(
         "NebulaPass", [this](Rhi::IRhiDevice& old) { release(old); },
@@ -485,7 +502,7 @@ std::uint32_t NebulaPass::addPasses(RenderGraph& graph, const NebulaPassInputs& 
     }
     const bool perspective = inputs.projection._34 != 0.0F;
     const std::vector<Seen> seen = perspective ? nebulasInView(m_volumes, inputs) : std::vector<Seen>{};
-    if (seen.empty() || !m_light || !m_march || !m_average || !m_apply || !ensureNoise(graph))
+    if (seen.empty() || !m_light || !m_march || !m_average || !m_apply || !m_applyPerSample || !ensureNoise(graph))
     {
         if (known != m_views.end())
         {
@@ -638,16 +655,20 @@ std::uint32_t NebulaPass::addPasses(RenderGraph& graph, const NebulaPassInputs& 
         averaging.push_back({*before.resource, ResourceState::ShaderRead});
     }
     addCompute("Average the nebulas", *m_average, std::move(averaging));
+    // With several samples each is dimmed by what's in front of its own surface, or edges would have a seam.
+    const bool perSample = inputs.samples > 1;
+    const PipelineId apply = perSample ? m_pipelines.variant(*m_applyPerSample, inputs.samples) : *m_apply;
+    push.userData = perSample ? device.bindlessIndex(inputs.sampleDepthTexture) : 0;
     graph.addPass({.name = "Nebulas",
                    .accesses = {{inputs.color, ResourceState::ColorTarget},
-                                {inputs.depth, ResourceState::ShaderRead},
+                                {perSample ? inputs.sampleDepth : inputs.depth, ResourceState::ShaderRead},
                                 {average, ResourceState::ShaderRead},
                                 {depths, ResourceState::ShaderRead}},
                    .record =
-                       [this, push, color = inputs.colorTexture](Rhi::IRhiCommandList& list)
+                       [this, push, apply, color = inputs.colorTexture](Rhi::IRhiCommandList& list)
                    {
                        list.beginRendering(Rhi::RenderTargets{.color = color});
-                       list.setPipeline(m_pipelines.get(*m_apply));
+                       list.setPipeline(m_pipelines.get(apply));
                        list.setPushConstants(push);
                        list.draw(3);
                        list.endRendering();

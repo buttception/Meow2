@@ -15,3 +15,7 @@ stage = "vertex"
 [[entry]]
 name = "psFog"
 stage = "pixel"
+
+# 1: into a multi-sampled picture, sample by sample.
+[options]
+MULTISAMPLED = [0, 1]

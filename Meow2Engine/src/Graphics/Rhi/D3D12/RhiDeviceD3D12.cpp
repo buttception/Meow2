@@ -349,6 +349,22 @@ Result<void> RhiDeviceD3D12::pickAdapter()
             options.TypedUAVLoadAdditionalFormats != FALSE &&
             SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &pairs, sizeof(pairs))) &&
             (pairs.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD) != 0;
+        // The formats scenes are drawn in; 4 samples are guaranteed for them, 8 nearly everywhere.
+        for (std::uint32_t samples = 2; samples <= 8; samples *= 2)
+        {
+            const auto supports = [&](DXGI_FORMAT format)
+            {
+                D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels{.Format = format, .SampleCount = samples};
+                return SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &levels,
+                                                               sizeof(levels))) &&
+                       levels.NumQualityLevels > 0;
+            };
+            if (!supports(DXGI_FORMAT_R16G16B16A16_FLOAT) || !supports(DXGI_FORMAT_D32_FLOAT))
+            {
+                break;
+            }
+            m_adapter.maxSamples = samples;
+        }
         MEOW2_LOG_INFO(m_log, "GPU: {} (D3D12, {})", m_adapter.name, m_adapter.apiVersion);
         MEOW2_LOG_INFO(m_log, "Mesh shaders: {}",
                        m_adapter.meshShaders ? "yes" : "no (scenes draw through the indirect path)");

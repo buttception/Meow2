@@ -20,6 +20,7 @@
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/GameUi/UiLayout.h>
 #include <Meow2/GameUi/UiWidgets.h>
+#include <Meow2/Graphics/Renderer/AntiAliasing.h>
 #include <Meow2/Graphics/Renderer/Upscaling.h>
 #include <Meow2/Platform/Input/InputSystem.h>
 
@@ -81,6 +82,8 @@ struct ViewportControllerDeps
 ///   `editor.gameRenderScale`;
 /// - `viewport.setAspectRatio {ratio}`: the game viewport's shape (`free`, `16:9`, …), saved as
 ///   `editor.gameAspectRatio`;
+/// - `viewport.setAntiAliasing {mode, viewport}`: smooth edges within each frame, in the game viewport or the editor's
+///   own, saved as `editor.gameAntiAliasing` and `editor.viewAntiAliasing`;
 /// - `viewport.setUpscaling {method, quality, sharpness}`: the game viewport's temporal anti-aliasing and upscaling
 ///   (each optional), saved as `editor.gameUpscaling*`; it replaces the render scale while it's on;
 /// - `viewport.viewFrom {side}`: looks from +x, -x, +y, -y, +z or -z (the view-axis gizmo in the top-right corner);
@@ -196,6 +199,11 @@ public:
     /// @return 25 to 100.
     [[nodiscard]] int renderScalePercent() const;
 
+    /// @brief How a viewport's edges are smoothed, from the settings.
+    /// @param game The game viewport; false: the editor's own.
+    /// @return The setting.
+    [[nodiscard]] Renderer::AntiAliasing antiAliasing(bool game) const;
+
     /// @brief The game viewport's upscaling, from the settings.
     /// @return It.
     [[nodiscard]] Renderer::UpscalingSettings upscaling() const;
@@ -210,6 +218,8 @@ public:
 private:
     /// @brief Registers `viewport.*`.
     void registerCommands();
+    /// @brief Both viewports' anti-aliasing, for the commands' answers.
+    [[nodiscard]] QJsonObject describeAntiAliasing() const;
     /// @brief The game viewport's upscaling and what its last frame really used, for the commands' answers.
     [[nodiscard]] QJsonObject describeUpscaling() const;
     /// @brief Adds the two viewports to the renderer, if their widgets have native windows.

@@ -59,3 +59,30 @@ FourTargets psFourTargets(VertexOutput input)
 void psDepthOnly(VertexOutput input)
 {
 }
+
+/// A triangle whose edge runs almost straight up through the middle of the target: for multi-sampling.
+VertexOutput vsSlope(uint vertexId : SV_VertexID)
+{
+    const float2 positions[3] = {float2(-3.0, -1.0), float2(-0.1, 3.0), float2(0.1, -1.0)};
+    VertexOutput output;
+    output.position = float4(positions[vertexId], 0.5, 1.0);
+    output.color = 1.0;
+    return output;
+}
+
+/// The average of a multi-sampled texture's samples, over the whole target (with vsMain). g_push.userData is the
+/// texture's heap index.
+float4 psAverage(VertexOutput input) : SV_Target
+{
+    const Texture2DMS<float4> image = ResourceDescriptorHeap[g_push.userData];
+    uint width;
+    uint height;
+    uint samples;
+    image.GetDimensions(width, height, samples);
+    float4 sum = 0.0;
+    for (uint i = 0; i < samples; ++i)
+    {
+        sum += image.Load(int2(input.position.xy), i);
+    }
+    return sum / float(samples);
+}

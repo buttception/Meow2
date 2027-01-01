@@ -25,20 +25,23 @@ namespace Meow2::Renderer
 /// @brief The view nebulas are drawn in, from GpuScene. Plain data; the spans are only read during the call.
 struct NebulaPassInputs
 {
-    std::uint32_t view = 0;             ///< Which: each view keeps its own average over the frames.
-    std::uint32_t frameSlot = 0;        ///< IRhiDevice::frameSlot().
-    std::uint32_t frameConstants = 0;   ///< What PushConstants::frameBuffer is for the view.
-    Math::Mat4 viewMatrix{};            ///< World to view space.
-    Math::Mat4 projection{};            ///< Without an upscaler's shift; reversed Z.
-    Math::Vec3 camera{};                ///< Where the camera is.
-    std::optional<Math::Mat4> previous; ///< The last frame's: relative to its camera to clip space.
-    Math::Vec3 previousCamera{};        ///< And where that was.
-    std::span<const LightDesc> lights;  ///< The lamps, and the suns that are lamps (LightDesc::everywhere).
-    SunLight sun{};                     ///< The main sun.
-    GraphResource color{};              ///< Drawn over, in HDR.
-    Rhi::TextureHandle colorTexture;    ///< The same texture.
-    GraphResource depth{};              ///< The scene's depth, only read.
-    Rhi::TextureHandle depthTexture;    ///< The same texture.
+    std::uint32_t view = 0;                  ///< Which: each view keeps its own average over the frames.
+    std::uint32_t frameSlot = 0;             ///< IRhiDevice::frameSlot().
+    std::uint32_t frameConstants = 0;        ///< What PushConstants::frameBuffer is for the view.
+    Math::Mat4 viewMatrix{};                 ///< World to view space.
+    Math::Mat4 projection{};                 ///< Without an upscaler's shift; reversed Z.
+    Math::Vec3 camera{};                     ///< Where the camera is.
+    std::optional<Math::Mat4> previous;      ///< The last frame's: relative to its camera to clip space.
+    Math::Vec3 previousCamera{};             ///< And where that was.
+    std::span<const LightDesc> lights;       ///< The lamps, and the suns that are lamps (LightDesc::everywhere).
+    SunLight sun{};                          ///< The main sun.
+    GraphResource color{};                   ///< Drawn over, in HDR.
+    Rhi::TextureHandle colorTexture;         ///< The same texture.
+    GraphResource depth{};                   ///< The scene's depth, only read.
+    Rhi::TextureHandle depthTexture;         ///< The same texture.
+    std::uint32_t samples = 1;               ///< Samples per pixel of `color`; `depth` is always one per pixel.
+    GraphResource sampleDepth{};             ///< With several: the depth of each sample.
+    Rhi::TextureHandle sampleDepthTexture{}; ///< The same texture.
 };
 
 /// @brief Draws nebulas over the opaque scene.
@@ -130,6 +133,7 @@ private:
     std::optional<PipelineId> m_light;
     std::optional<PipelineId> m_march;
     std::optional<PipelineId> m_average;
+    std::optional<PipelineId> m_applyPerSample; ///< Into a multi-sampled picture.
     std::optional<PipelineId> m_apply;
     std::vector<Effects::NebulaVolume> m_volumes;
     std::vector<std::byte> m_noiseTexels; ///< Kept for a backend switch.

@@ -117,6 +117,8 @@ Edit → Settings…: one field per editor setting. A change runs `settings.set`
 | `editor.undoLimit` | 200 | 10–10000 | applies at once |
 | `editor.gameRenderScale` | 100 | 25–100 (%) | applies at once; also the Game dock's drop-down |
 | `editor.gameAspectRatio` | free | free, 1:1, 5:4, 4:3, 3:2, 16:10, 16:9, 21:9, 9:16 | applies at once; also the Game dock's drop-down |
+| `editor.gameAntiAliasing` | off | off, fxaa, msaa2, msaa4, msaa8 | applies at once; also the Game dock's drop-down ([Anti-aliasing](AntiAliasing.md)) |
+| `editor.viewAntiAliasing` | off | ditto | the editor's own view |
 | `editor.gameUpscaling` | off | off, taa, fsr | applies at once; also the Game dock's drop-down ([Upscaling](Upscaling.md)) |
 | `editor.gameUpscalingQuality` | quality | native, quality, balanced, performance, ultraPerformance | ditto; decides the scene's size while upscaling is on |
 | `editor.gameUpscalingSharpness` | 0 | 0–100 (%) | FSR's sharpening |
@@ -372,6 +374,7 @@ The engine's `InputSystem` is fed by `QtInputSource`, an event filter on both vi
 | `viewport.setCameraMode` | action | `mode` (`orbit`, `fly`) | The editor camera's mode (View menu). |
 | `viewport.setAspectRatio` | action | `ratio` (`free`, `16:9`, …) | The game view's shape; saved as `editor.gameAspectRatio`. |
 | `viewport.setRenderScale` | action | `percent` (25–100) | The game view's render scale; saved as `editor.gameRenderScale`. |
+| `viewport.setAntiAliasing` | action | `mode` (`off`, `fxaa`, `msaa2`, `msaa4`, `msaa8`), `viewport` (`game`, `editor`; optional) | A view's [anti-aliasing](AntiAliasing.md); saved as `editor.gameAntiAliasing` or `editor.viewAntiAliasing`. Returns both, and whether upscaling replaces the game view's (`replacedByUpscaling`). |
 | `viewport.setUpscaling` | action | `method` (`off`, `taa`, `fsr`), `quality`, `sharpness` (0–100), each optional | The game view's [upscaling](Upscaling.md); saved as `editor.gameUpscaling…`. Returns the settings and what's `running`. |
 | `viewport.setGizmo` | action | `mode` (`translate`, `rotate`, `scale`), `space` (`world`, `local`), `snap` (each optional) | The gizmo's mode, axes and snapping (toolbar, W/E/R). |
 | `viewport.set2DView` | action | `enabled` | In a 2D scene: the 2D view (front, orthographic, the gizmo in the plane) or the 3D camera and full gizmo, keeping what the view shows (the toolbar's 2D button). On again for each 2D scene opened; nothing in a 3D scene. |

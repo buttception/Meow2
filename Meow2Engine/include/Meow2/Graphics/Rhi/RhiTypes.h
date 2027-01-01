@@ -185,8 +185,11 @@ struct TextureDesc
                               ///< in depth too. Not a render target and not block-compressed.
     RhiFormat format = RhiFormat::Rgba8Unorm; ///< Pixel format.
     std::uint32_t mipLevels = 1;              ///< Number of mip levels; >= 1.
-    bool renderTarget = false;                ///< Can be drawn to (colour or depth, by its format).
-    bool storage = false;                     ///< Can be written by shaders; gets a heap slot per mip level too.
+    std::uint32_t samples = 1; ///< More than 1 (2, 4 or 8, up to RhiAdapterInfo::maxSamples): a multi-sampled render
+                               ///< target, for smooth edges. Shaders read it as `Texture2DMS`; it has one mip level,
+                               ///< isn't storage and can't be copied.
+    bool renderTarget = false; ///< Can be drawn to (colour or depth, by its format).
+    bool storage = false;      ///< Can be written by shaders; gets a heap slot per mip level too.
     Memory::MemTag tag = Memory::MemTag::Rhi; ///< What it counts under in GpuMemoryStats.
     std::string name = "Texture";             ///< Shown in debugging tools.
 };
@@ -268,6 +271,7 @@ struct TextureInfo
     std::uint32_t height = 0;              ///< Height in pixels.
     std::uint32_t slices = 1;              ///< Depth of a 3D texture; 1 for a 2D one.
     std::uint32_t mipLevels = 1;           ///< Mip levels.
+    std::uint32_t samples = 1;             ///< Samples per pixel; 1 unless it's multi-sampled.
     RhiFormat format = RhiFormat::Unknown; ///< Its format.
 };
 
@@ -342,6 +346,7 @@ struct GraphicsPipelineDesc
     std::uint8_t colorWrite = c_writeAll; ///< Which channels drawing changes (c_writeRed and so on), in every target.
     FillMode fill = FillMode::Solid;      ///< Filled triangles, or only their edges.
     PrimitiveTopology topology = PrimitiveTopology::Triangles; ///< Triangles or lines; vertex pipelines only.
+    std::uint32_t samples = 1;                                 ///< Samples per pixel of every target it draws to.
     std::string name = "Pipeline";                             ///< Shown in debugging tools.
 };
 
@@ -380,15 +385,16 @@ struct FrameTimings
 /// @brief The GPU a device runs on. Plain data.
 struct RhiAdapterInfo
 {
-    std::string name;          ///< Product name.
-    std::string apiVersion;    ///< API version the driver supports, e.g. `1.3.280`.
-    bool discrete = false;     ///< A dedicated GPU rather than one built into the CPU.
-    bool software = false;     ///< Runs on the CPU, e.g. Mesa's lavapipe.
-    bool meshShaders = false;  ///< Task and mesh shaders work (Vulkan's VK_EXT_mesh_shader, D3D12's mesh shader tier
-                               ///< 1). Optional: without them, draw with vertex pipelines.
-    bool rayQueries = false;   ///< Shaders can trace rays (`RayQuery`) against acceleration structures (Vulkan's
-                               ///< VK_KHR_ray_query, D3D12's raytracing tier 1.1). Optional.
-    bool storageReads = false; ///< Shaders can read storage textures, not only write them (an `RWTexture2D` on the
-                               ///< right of an assignment). Optional; GPUs with ray queries can.
+    std::string name;             ///< Product name.
+    std::string apiVersion;       ///< API version the driver supports, e.g. `1.3.280`.
+    bool discrete = false;        ///< A dedicated GPU rather than one built into the CPU.
+    bool software = false;        ///< Runs on the CPU, e.g. Mesa's lavapipe.
+    bool meshShaders = false;     ///< Task and mesh shaders work (Vulkan's VK_EXT_mesh_shader, D3D12's mesh shader tier
+                                  ///< 1). Optional: without them, draw with vertex pipelines.
+    bool rayQueries = false;      ///< Shaders can trace rays (`RayQuery`) against acceleration structures (Vulkan's
+                                  ///< VK_KHR_ray_query, D3D12's raytracing tier 1.1). Optional.
+    bool storageReads = false;    ///< Shaders can read storage textures, not only write them (an `RWTexture2D` on the
+                                  ///< right of an assignment). Optional; GPUs with ray queries can.
+    std::uint32_t maxSamples = 1; ///< The most samples per pixel colour and depth targets can have: 1, 2, 4 or 8.
 };
 } // namespace Meow2::Rhi

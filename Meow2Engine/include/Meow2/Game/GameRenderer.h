@@ -10,6 +10,7 @@
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
 #include <Meow2/Game/ViewportCamera.h>
+#include <Meow2/Graphics/Renderer/AntiAliasing.h>
 #include <Meow2/Graphics/Renderer/AutoExposure.h>
 #include <Meow2/Graphics/Renderer/Bloom.h>
 #include <Meow2/Graphics/Renderer/Bounce2D.h>
@@ -222,6 +223,20 @@ public:
     /// @param viewport The viewport.
     /// @return 0.25 to 1.
     [[nodiscard]] float renderScale(ViewportId viewport) const;
+
+    /// @brief Sets how a viewport's edges are smoothed within each frame. Off until this is called; ignored while the
+    ///        viewport is upscaled (setUpscaling()), which smooths them too.
+    ///
+    /// MSAA shades the viewport forward, without what needs a G-buffer (GpuScene::setSamples()), and does nothing for
+    /// 2D scenes, which FXAA does smooth.
+    /// @param viewport     The viewport.
+    /// @param antiAliasing The setting.
+    void setAntiAliasing(ViewportId viewport, Renderer::AntiAliasing antiAliasing);
+
+    /// @brief How a viewport's edges are smoothed, as set.
+    /// @param viewport The viewport.
+    /// @return The setting.
+    [[nodiscard]] Renderer::AntiAliasing antiAliasing(ViewportId viewport) const;
 
     /// @brief Sets a viewport's temporal anti-aliasing and upscaling. While it's on, its quality decides the scene's
     /// size
@@ -449,9 +464,11 @@ private:
         std::unique_ptr<Renderer::OffscreenTarget> offscreen; ///< An offscreen viewport's target.
         std::uint32_t width = 0;                              ///< The output's size in pixels.
         std::uint32_t height = 0;
-        float renderScale = 1.0F;                     ///< setRenderScale().
-        Renderer::UpscalingSettings upscaling{};      ///< setUpscaling().
-        std::unique_ptr<Renderer::Upscaler> upscaler; ///< Made when it's first upscaled.
+        float renderScale = 1.0F;                                          ///< setRenderScale().
+        Renderer::UpscalingSettings upscaling{};                           ///< setUpscaling().
+        std::unique_ptr<Renderer::Upscaler> upscaler;                      ///< Made when it's first upscaled.
+        Renderer::AntiAliasing antiAliasing = Renderer::AntiAliasing::Off; ///< setAntiAliasing().
+        std::unique_ptr<Renderer::Fxaa> fxaa;                              ///< Made when it's first used.
         std::uint32_t jitterFrame = 0;                ///< Counts its upscaled frames, each shifted differently.
         bool upscaled = false;                        ///< The last frame was rebuilt by `upscaler`.
         bool visible = true;                          ///< setVisible().
@@ -583,6 +600,7 @@ private:
     std::vector<Renderer::SpriteQuad> m_sortedSprites; ///< What a view sees, sorted for its camera (reused).
     std::optional<ViewportId> m_debugViewport;         ///< setDebugViewport().
     bool m_warnedLights = false;                       ///< Said that a view has too many lights.
+    bool m_warnedSamples = false;                      ///< Said that MSAA couldn't be used.
     bool m_warnedShadows = false;                      ///< Said that a view has too many shadows.
     bool m_gridOn = false;                             ///< setGrid().
     std::unique_ptr<Renderer::FrameCapture> m_capture; ///< The frame capture (F9).

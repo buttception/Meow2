@@ -1111,6 +1111,98 @@ TEST_F(RhiStatesTest, DrawsToFourTargets)
     m_device->destroy(*pipeline);
 }
 
+TEST_F(RhiStatesTest, MultisampledEdgeIsAveraged)
+{
+    constexpr std::uint32_t c_samples = 4;
+    if (m_device->adapter().maxSamples < c_samples)
+    {
+        GTEST_SKIP() << "This GPU has no targets with " << c_samples << " samples";
+    }
+    const std::vector<std::byte> slope = bytecode(c_statesShader, "vsSlope");
+    const std::vector<std::byte> fullscreen = bytecode(c_statesShader, "vsMain");
+    const std::vector<std::byte> white = bytecode(c_statesShader, "psMain");
+    const std::vector<std::byte> average = bytecode(c_statesShader, "psAverage");
+    const auto pipeline = [&](const std::vector<std::byte>& vertex, const char* vertexEntry,
+                              const std::vector<std::byte>& pixel, const char* pixelEntry, std::uint32_t samples)
+    {
+        return m_device->createGraphicsPipeline({.vertexCode = vertex,
+                                                 .vertexEntry = vertexEntry,
+                                                 .pixelCode = pixel,
+                                                 .pixelEntry = pixelEntry,
+                                                 .colorFormat = RhiFormat::Rgba8Unorm,
+                                                 .cull = CullMode::None,
+                                                 .samples = samples,
+                                                 .name = pixelEntry});
+    };
+    Result<PipelineHandle> draw = pipeline(slope, "vsSlope", white, "psMain", c_samples);
+    Result<PipelineHandle> plain = pipeline(slope, "vsSlope", white, "psMain", 1);
+    Result<PipelineHandle> resolve = pipeline(fullscreen, "vsMain", average, "psAverage", 1);
+    ASSERT_TRUE(draw) << draw.error().message;
+    ASSERT_TRUE(plain) << plain.error().message;
+    ASSERT_TRUE(resolve) << resolve.error().message;
+    Result<TextureHandle> multisampled = m_device->createTexture({.width = c_targetSize,
+                                                                  .height = c_targetSize,
+                                                                  .format = RhiFormat::Rgba8Unorm,
+                                                                  .samples = c_samples,
+                                                                  .renderTarget = true,
+                                                                  .name = "Multi-sampled"});
+    ASSERT_TRUE(multisampled) << multisampled.error().message;
+    EXPECT_EQ(m_device->textureInfo(*multisampled).samples, c_samples);
+    const std::array<TextureHandle, 2> targets{makeTarget(), makeTarget()};
+    std::array<BufferHandle, 2> readbacks{};
+    for (BufferHandle& readback : readbacks)
+    {
+        readback = makeBuffer(4 * c_targetSize * c_targetSize, RhiMemory::Readback);
+    }
+    const Shader::PushConstants push{.userData = m_device->bindlessIndex(*multisampled)};
+    runFrame(
+        [&](IRhiCommandList& list)
+        {
+            const auto render = [&list, &push](TextureHandle target, PipelineHandle with)
+            {
+                list.barrier(target, ResourceState::Undefined, ResourceState::ColorTarget);
+                list.beginRendering(RenderTargets{.color = target, .clearColor = Math::Color{.a = 1.0F}});
+                list.setPipeline(with);
+                list.setPushConstants(push);
+                list.draw(3);
+                list.endRendering();
+            };
+            render(*multisampled, *draw);
+            list.barrier(*multisampled, ResourceState::ColorTarget, ResourceState::ShaderRead);
+            render(targets[0], *resolve);
+            render(targets[1], *plain);
+            for (std::size_t i = 0; i < targets.size(); ++i)
+            {
+                list.barrier(targets[i], ResourceState::ColorTarget, ResourceState::CopySource);
+                list.copyTextureToBuffer(targets[i], readbacks[i]);
+                list.barrier(readbacks[i], ResourceState::CopyTarget, ResourceState::HostRead);
+            }
+        });
+    std::array<int, 2> between{};
+    for (std::size_t i = 0; i < targets.size(); ++i)
+    {
+        const int inside = pixelAt(readbacks[i], 2, c_targetSize / 2).g;
+        EXPECT_GT(inside, 200) << i;
+        EXPECT_EQ(pixelAt(readbacks[i], c_targetSize - 2, c_targetSize / 2).g, 0) << i;
+        for (std::uint32_t y = 0; y < c_targetSize; ++y)
+        {
+            for (std::uint32_t x = 0; x < c_targetSize; ++x)
+            {
+                const int value = pixelAt(readbacks[i], x, y).g;
+                between[i] += value > inside / 8 && value < inside * 7 / 8 ? 1 : 0;
+            }
+        }
+        m_device->destroy(targets[i]);
+        m_device->destroy(readbacks[i]);
+    }
+    EXPECT_GT(between[0], static_cast<int>(c_targetSize / 4)) << "in-between pixels along the edge";
+    EXPECT_EQ(between[1], 0) << "one sample per pixel has none";
+    m_device->destroy(*multisampled);
+    m_device->destroy(*draw);
+    m_device->destroy(*plain);
+    m_device->destroy(*resolve);
+}
+
 TEST_F(RhiStatesTest, DrawsDepthOnly)
 {
     // No colour target at all: a pass and a pipeline that only write depth, as shadow maps are drawn.

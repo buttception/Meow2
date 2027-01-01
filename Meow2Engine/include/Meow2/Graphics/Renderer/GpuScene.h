@@ -116,6 +116,7 @@ struct GpuSceneDesc
     AssetId screenSpaceShader{}; ///< `shaders/ScreenSpace.hlsl`: ambient occlusion and reflections of the picture
                                  ///< (setScreenSpace()); unset: none.
     AssetId fogShader{};         ///< `shaders/Fog.hlsl`: fog and light shafts (setFog()); unset: none.
+    AssetId resolveShader{};     ///< `shaders/Resolve.hlsl`: multi-sampling (setSamples()); unset: none.
     std::uint32_t instanceCapacity = 1;                   ///< Most instances; > 0.
     Rhi::RhiFormat colorFormat = Rhi::RhiFormat::Unknown; ///< Format of the colour target.
 };
@@ -794,6 +795,30 @@ public:
         m_deferred = deferred;
     }
 
+    /// @brief Smooths the edges of a view's surfaces: several samples of depth and coverage per pixel (MSAA), averaged
+    ///        once everything is drawn. 1 (none) until this is called.
+    ///
+    /// The view is then shaded forward, whatever setDeferred() says: a G-buffer with several samples would cost as many
+    /// times its memory and lighting. So it has no ray-traced shadows, ambient occlusion, screen reflections or motion
+    /// vectors. Edges drawn inside a surface (textures, cut-out materials) stay as they are. The first use of a count
+    /// builds its pipelines, which takes a moment. Ignored without GpuSceneDesc::resolveShader, for a swapchain, and
+    /// with a pipeline override.
+    /// @param samples 1, 2, 4 or 8; lowered to what the GPU has.
+    /// @param view    Which view.
+    void setSamples(std::uint32_t samples, ViewId view = c_mainView);
+
+    /// @brief How many samples per pixel this frame was drawn with (after addPasses()).
+    /// @param view Which view.
+    /// @return 1, 2, 4 or 8.
+    [[nodiscard]] std::uint32_t drawnSamples(ViewId view = c_mainView) const;
+
+    /// @brief Why multi-sampling that was asked for isn't used, e.g. too little GPU memory.
+    /// @return The message; empty if nothing failed. Another sample count or backend tries again.
+    [[nodiscard]] const std::string& samplesError() const
+    {
+        return m_samplesError;
+    }
+
     /// @brief Whether this frame drew deferred (after addPasses()).
     /// @param view Which view.
     /// @return True if the G-buffer and Lighting passes were added.
@@ -1289,8 +1314,24 @@ private:
         OcclusionStats stats{};   ///< occlusionStats().
     };
 
+    /// @brief One view's multi-sampled targets (GpuSceneSamples.cpp). Made when a view first asks for several samples,
+    ///        released once it's back to one.
+    struct Multisampled
+    {
+        std::uint32_t wanted = 1;    ///< setSamples().
+        std::uint32_t frame = 1;     ///< What this frame draws with.
+        std::uint32_t samples = 1;   ///< The textures'.
+        std::uint32_t width = 0;     ///< Their size.
+        std::uint32_t height = 0;    ///< Ditto.
+        Rhi::TextureHandle color;    ///< Drawn to instead of the view's colour.
+        Rhi::TextureHandle depth;    ///< And of its depth.
+        GraphResource colorResource; ///< In the frame being built.
+        GraphResource depthResource; ///< Ditto.
+    };
+
     struct View
     {
+        Multisampled multisampled; ///< Its targets with several samples per pixel.
         std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> frameBuffers{};   ///< FrameConstants per frame slot.
         std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> cullBuffers{};    ///< CullConstants per frame slot.
         std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> countReadback{};  ///< Meshlet counters, for the CPU.
@@ -1497,6 +1538,18 @@ private:
 
     /// @brief Makes the pipelines glass is drawn with.
     [[nodiscard]] Result<void> createGlassPipelines();
+    /// @brief Builds the pipelines that average multi-sampled targets (GpuSceneDesc::resolveShader).
+    [[nodiscard]] Result<void> createResolvePipelines();
+    /// @brief Decides how many samples a view draws with this frame (Multisampled::frame), and makes the targets and
+    ///        pipelines for it; 1 if they can't be made.
+    void beginSamples(Rhi::IRhiDevice& device, View& view, Rhi::TextureHandle color, bool possible);
+    /// @brief Releases a view's multi-sampled targets.
+    static void destroySamples(Rhi::IRhiDevice& device, Multisampled& samples);
+    /// @brief Adds the pass that averages the samples drawn so far into the view's colour.
+    void addColorResolvePass(View& view, RenderGraph& graph, Rhi::TextureHandle color, GraphResource colorResource);
+    /// @brief Adds the pass that writes the farthest of each pixel's depths into the view's depth, for everything that
+    ///        reads or tests one depth per pixel.
+    void addDepthResolvePass(View& view, RenderGraph& graph, Rhi::TextureHandle depth);
     /// @brief Releases a view's picture behind glass.
     static void destroyGlass(Rhi::IRhiDevice& device, Glass& glass);
     /// @brief Adds the pass that copies the picture drawn so far, and tells the view's shaders where it is; nothing if
@@ -1906,10 +1959,19 @@ private:
     /// @brief Fog.hlsl's pipelines.
     struct FogPipelines
     {
-        PipelineId scatter;   ///< csScatter.
-        PipelineId integrate; ///< csIntegrate.
-        PipelineId apply;     ///< vsFullscreen and psFog.
+        PipelineId scatter;        ///< csScatter.
+        PipelineId integrate;      ///< csIntegrate.
+        PipelineId apply;          ///< vsFullscreen and psFog.
+        PipelineId applyPerSample; ///< The same into a multi-sampled picture.
     };
+    /// @brief The passes that average multi-sampled targets.
+    struct ResolvePipelines
+    {
+        PipelineId color; ///< psResolveColor.
+        PipelineId depth; ///< psResolveDepth.
+    };
+    std::optional<ResolvePipelines> m_resolvePipelines;         ///< Only with GpuSceneDesc::resolveShader.
+    std::string m_samplesError;                                 ///< samplesError().
     std::optional<FogPipelines> m_fogPipelines;                 ///< Only with GpuSceneDesc::fogShader.
     FogSettings m_fogSettings{};                                ///< setFog().
     std::optional<ScreenSpacePipelines> m_screenSpacePipelines; ///< Only with GpuSceneDesc::screenSpaceShader.

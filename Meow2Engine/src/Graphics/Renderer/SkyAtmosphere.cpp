@@ -171,6 +171,7 @@ Result<std::unique_ptr<SkyAtmosphere>> SkyAtmosphere::create(RenderDevice& devic
                                                                     .depthWrite = false,
                                                                     .cull = Rhi::CullMode::None,
                                                                     .blend = Rhi::BlendMode::None,
+                                                                    .multisampled = true,
                                                                     .name = "Sky"});
     if (!draw)
     {
@@ -189,6 +190,7 @@ Result<std::unique_ptr<SkyAtmosphere>> SkyAtmosphere::create(RenderDevice& devic
                                                                             .depthWrite = false,
                                                                             .cull = Rhi::CullMode::None,
                                                                             .blend = blend,
+                                                                            .multisampled = true,
                                                                             .name = name});
         if (!pipeline)
         {
@@ -557,12 +559,12 @@ void SkyAtmosphere::endFrame()
 }
 
 void SkyAtmosphere::drawSky(Rhi::IRhiCommandList& list, std::uint32_t frameSlot, std::uint32_t frameConstants,
-                            const Math::Vec3& camera) const
+                            const Math::Vec3& camera, std::uint32_t samples) const
 {
     Shader::PushConstants push{};
     push.frameBuffer = frameConstants;
     push.userData = m_device.device().bindlessIndex(m_constants[frameSlot]);
-    list.setPipeline(m_pipelines.get(*m_skyPipeline));
+    list.setPipeline(m_pipelines.get(m_pipelines.variant(*m_skyPipeline, samples)));
     list.setPushConstants(push);
     list.draw(3);
 
@@ -578,12 +580,12 @@ void SkyAtmosphere::drawSky(Rhi::IRhiCommandList& list, std::uint32_t frameSlot,
     for (const auto& [distance, star] : order)
     {
         push.instance = star;
-        list.setPipeline(m_pipelines.get(*m_starDiscPipeline));
+        list.setPipeline(m_pipelines.get(m_pipelines.variant(*m_starDiscPipeline, samples)));
         list.setPushConstants(push);
         list.draw(6);
         if (m_stars[star].glow > 0.0F)
         {
-            list.setPipeline(m_pipelines.get(*m_starGlowPipeline));
+            list.setPipeline(m_pipelines.get(m_pipelines.variant(*m_starGlowPipeline, samples)));
             list.setPushConstants(push);
             list.draw(6);
         }

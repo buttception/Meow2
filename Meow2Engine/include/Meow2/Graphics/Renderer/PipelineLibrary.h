@@ -14,7 +14,9 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Meow2::Renderer
@@ -40,7 +42,9 @@ struct GraphicsPipelineRequest
     std::uint8_t colorWrite = Rhi::c_writeAll;            ///< Which channels drawing changes (Rhi::c_writeRed …).
     Rhi::FillMode fill = Rhi::FillMode::Solid;            ///< Filled triangles, or only their edges (debug views).
     Rhi::PrimitiveTopology topology = Rhi::PrimitiveTopology::Triangles; ///< Triangles or lines (debug drawing).
-    std::string name = "Pipeline";                                       ///< Shown in debugging tools.
+    std::uint32_t samples = 1; ///< Samples per pixel of the targets; lowered to what the GPU has.
+    bool multisampled = false; ///< It draws into scenes: also built for the counts of PipelineLibrary::enableSamples().
+    std::string name = "Pipeline"; ///< Shown in debugging tools.
 
     /// @brief Requests are equal when every field is.
     friend bool operator==(const GraphicsPipelineRequest&, const GraphicsPipelineRequest&) = default;
@@ -113,6 +117,19 @@ public:
     /// @pre `id` came from this library (asserted).
     [[nodiscard]] Rhi::PipelineHandle get(PipelineId id) const;
 
+    /// @brief Builds every pipeline with GraphicsPipelineRequest::multisampled, those added later too, for another
+    ///        sample count. Does nothing for a count that's enabled already.
+    /// @param samples 2, 4 or 8, up to Rhi::RhiAdapterInfo::maxSamples.
+    /// @return Nothing, or the first error; the count then isn't enabled.
+    [[nodiscard]] Result<void> enableSamples(std::uint32_t samples);
+
+    /// @brief A pipeline for another sample count.
+    /// @param id      A pipeline added with GraphicsPipelineRequest::multisampled.
+    /// @param samples A count given to enableSamples(), or 1.
+    /// @return The pipeline to draw with into targets with that many samples; `id` itself for 1.
+    /// @pre The variant exists (asserted).
+    [[nodiscard]] PipelineId variant(PipelineId id, std::uint32_t samples) const;
+
     /// @brief Rebuilds everything that uses a shader. Runs by itself on Assets::ShaderReloaded.
     /// @param shader The shader.
     void rebuild(AssetId shader);
@@ -131,9 +148,13 @@ private:
     /// @param entry The entry.
     /// @return The new pipeline.
     [[nodiscard]] Result<Rhi::PipelineHandle> build(const Entry& entry);
+    /// @brief Builds a pipeline for another sample count, if it hasn't been.
+    [[nodiscard]] Result<void> addVariant(PipelineId id, std::uint32_t samples);
 
     PipelineLibraryDeps m_deps;
     std::vector<Entry> m_entries;
+    std::vector<std::uint32_t> m_sampleCounts;                                ///< enableSamples().
+    std::map<std::pair<std::uint32_t, std::uint32_t>, PipelineId> m_variants; ///< By pipeline and sample count.
     DeviceUser m_deviceUser;         ///< Releases and rebuilds the pipelines when the backend changes.
     Events::Subscription m_onReload; ///< Last: it stops calling back before the members it uses go away.
 };

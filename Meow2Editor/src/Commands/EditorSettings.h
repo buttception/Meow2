@@ -29,6 +29,10 @@ inline constexpr const char* c_gameAspectRatioKey = "editor.gameAspectRatio";
 inline constexpr const char* c_gameAspectRatios[] = {"free",  "1:1",  "5:4",  "4:3", "3:2",
                                                      "16:10", "16:9", "21:9", "9:16"};
 
+/// @brief `editor.gameAntiAliasing`: how the game viewport's edges are smoothed within a frame.
+inline constexpr const char* c_gameAntiAliasingKey = "editor.gameAntiAliasing";
+/// @brief `editor.viewAntiAliasing`: how the editor viewport's are.
+inline constexpr const char* c_viewAntiAliasingKey = "editor.viewAntiAliasing";
 /// @brief `editor.gameUpscaling`: what smooths and upscales the game viewport.
 inline constexpr const char* c_gameUpscalingKey = "editor.gameUpscaling";
 /// @brief `editor.gameUpscalingQuality`: how large its scene is drawn then.

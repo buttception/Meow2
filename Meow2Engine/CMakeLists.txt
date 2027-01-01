@@ -92,6 +92,7 @@ target_sources(Meow2Engine
         src/GameUi/UiWorld.cpp
         src/Core/Version.cpp
         src/Graphics/Renderer/AutoExposure.cpp
+        src/Graphics/Renderer/AntiAliasing.cpp
         src/Graphics/Renderer/Bloom.cpp
         src/Graphics/Renderer/CameraEffects.cpp
         src/Graphics/Renderer/ComputePass.cpp
@@ -111,6 +112,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/GpuSceneOcclusion.cpp
         src/Graphics/Renderer/GpuSceneProbes.cpp
         src/Graphics/Renderer/GpuSceneRayShadows.cpp
+        src/Graphics/Renderer/GpuSceneSamples.cpp
         src/Graphics/Renderer/GpuSceneFog.cpp
         src/Graphics/Renderer/GpuSceneGlass.cpp
         src/Graphics/Renderer/GpuSceneScreenSpace.cpp
@@ -279,6 +281,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/FramePacket.h
             include/Meow2/Graphics/Renderer/DebugLines.h
             include/Meow2/Graphics/Renderer/AutoExposure.h
+            include/Meow2/Graphics/Renderer/AntiAliasing.h
             include/Meow2/Graphics/Renderer/Bloom.h
             include/Meow2/Graphics/Renderer/CameraEffects.h
             include/Meow2/Graphics/Renderer/ComputePass.h

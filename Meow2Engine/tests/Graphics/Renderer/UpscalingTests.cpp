@@ -1,6 +1,8 @@
 /// @file
-/// @brief Tests for the upscaling arithmetic: sizes, jitter, texture sharpness and names (#323). No GPU.
+/// @brief Tests for the upscaling arithmetic: sizes, jitter, texture sharpness and names (#323), and the names
+///        of the anti-aliasing settings (#376). No GPU.
 
+#include <Meow2/Graphics/Renderer/AntiAliasing.h>
 #include <Meow2/Graphics/Renderer/Upscaling.h>
 
 #include <gtest/gtest.h>
@@ -71,6 +73,22 @@ TEST(Upscaling, MipBiasSharpensLowerResolutions)
         last = bias;
     }
     EXPECT_EQ(upscalingMipBias({}), 0.0F) << "off changes nothing";
+}
+
+TEST(AntiAliasing, Names)
+{
+    const std::pair<AntiAliasing, std::uint32_t> samples[] = {{AntiAliasing::Off, 1},
+                                                              {AntiAliasing::Fxaa, 1},
+                                                              {AntiAliasing::Msaa2, 2},
+                                                              {AntiAliasing::Msaa4, 4},
+                                                              {AntiAliasing::Msaa8, 8}};
+    for (const auto& [setting, count] : samples)
+    {
+        EXPECT_EQ(parseAntiAliasing(antiAliasingName(setting)), setting);
+        EXPECT_EQ(antiAliasingSamples(setting), count);
+    }
+    EXPECT_FALSE(parseAntiAliasing("msaa16"));
+    EXPECT_FALSE(parseAntiAliasing(""));
 }
 
 TEST(Upscaling, NamesRoundTrip)

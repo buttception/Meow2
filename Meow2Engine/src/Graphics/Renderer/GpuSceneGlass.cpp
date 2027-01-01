@@ -42,6 +42,7 @@ Result<void> GpuScene::createGlassPipelines()
                                             .colorFormat = m_desc.colorFormat,
                                             .depthFormat = Rhi::RhiFormat::D32Float,
                                             .cull = c_culled[list],
+                                            .multisampled = !motion, // the motion target is deferred shading's
                                             .name = motion ? "Draw glass (with motion)" : "Draw glass"};
             if (motion)
             {
@@ -117,6 +118,7 @@ std::vector<GpuScene::BlendDraw> GpuScene::blendDraws(const View& view) const
             draw.glass = true;
             draw.pipeline = (draw.motion ? m_glassPipelines->motion : m_glassPipelines->forward)[list];
         }
+        draw.pipeline = m_pipelines.variant(draw.pipeline, view.multisampled.frame);
         draws.push_back(draw);
     }
     return draws;
