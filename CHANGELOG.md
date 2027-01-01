@@ -8,6 +8,12 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.1.0] — 2027-01-02
+
+Smooth edges, and two fixes for problems found while making a game. Anti-aliasing is off until you choose it, so existing projects look the same but for the fixes. Projects made with 1.0 open as they are.
+
+To update, unpack the zip into a new folder and open your project with its `Meow2Editor.exe`. Commit the project first: a file saved by this version may not open in 1.0 again. Exported games get the changes when you export them again. What's needed to run it is the same as for 1.0.0.
+
 ### Added
 - Anti-aliasing for smooth edges: MSAA (2, 4 or 8 samples), which keeps thin glowing lines whole even in fast motion, and FXAA, which is cheap and works in 2D too. Choose it in the Game window, for the editor's view in the settings, with `player.antiAliasing` in games, or with `viewport.setAntiAliasing`. (#377)
 

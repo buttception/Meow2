@@ -13,10 +13,10 @@ A modular C++20 game engine with Vulkan and Direct3D 12 behind a common RHI (swi
 
 ## Status
 
-**Version 1.0.0, the first stable release** (Windows; Linux builds and is tested in CI, but isn't released). A project made with 1.0 opens, plays and exports the same in every 1.x version ([what that covers](techstack.md#21-versioning)).
+**Version 1.1.0** (Windows; Linux builds and is tested in CI, but isn't released). A project made with 1.0 opens, plays and exports the same in every 1.x version ([what that covers](techstack.md#21-versioning)).
 
 - **Editor:** scenes, prefabs, materials, particles, behaviour trees, tilemaps and game UI edited in a Unity-style window, with Play, undo and debug views; everything in it can also be driven by AI agents over MCP
-- **Rendering** on Vulkan and Direct3D 12: physically based materials, hundreds of lights, soft and ray-traced shadows, bounced light with or without ray tracing, glass, fog, nebulas, day, night and space skies, camera effects, FSR upscaling; lit sprites and tilemaps for 2D
+- **Rendering** on Vulkan and Direct3D 12: physically based materials, hundreds of lights, soft and ray-traced shadows, bounced light with or without ray tracing, glass, fog, nebulas, day, night and space skies, camera effects, MSAA and FXAA, FSR upscaling; lit sprites and tilemaps for 2D
 - **Gameplay:** Lua or C# scripts, 3D and 2D physics, animation blending, navigation meshes, flight through open space, behaviour trees, sound, game UI on the screen and in the world, named input actions, saved games, compute shaders of a project's own
 - **Export:** a folder that runs on a Windows PC with nothing to install, or an installer
 
