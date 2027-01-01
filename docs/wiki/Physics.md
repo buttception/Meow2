@@ -53,7 +53,7 @@ for (const ContactEvent& event : world->contactEvents()) { /* play a sound on Be
   - `Static`: never moves, cheapest. `Kinematic`: moved by code with `moveKinematic()`, which gives it the velocity to get there in one step, so it pushes what's in the way. `Dynamic`: moved by the simulation.
   - A destroyed body's id stays invalid even when the library reuses its slot.
 - **Shapes** (plain data, `ShapeDesc` is a `std::variant`): `SphereShape`, `BoxShape` (half extents), `CapsuleShape` (along local Y: half the cylinder's height and a radius), `ConvexHullShape` (points; at least 4, not flat), `MeshShape` (triangles, clockwise seen from the front like the renderer's; static and kinematic bodies only) and `CompoundShape` (convex parts placed in the body).
-- **Moving things**: `setTransform` (a teleport), `moveKinematic`, `setLinearVelocity` / `setAngularVelocity`, `addForce` (during the next step), `addImpulse` (at once). Each wakes the body.
+- **Moving things**: `setTransform` (a teleport), `moveKinematic`, `setLinearVelocity` / `setAngularVelocity`, `addForce` (during the next step), `addImpulse` (at once), and for spin `addTorque` and `addAngularImpulse`. Each wakes the body.
 - **Queries**: `castRay(origin, translation)` gives the nearest hit with its point, outward normal and fraction; `castShape` sweeps a convex shape and gives its first hit; `overlap` lists every body a shape overlaps, sorted. A `QueryFilter` limits them to some layers, skips one body, and includes or leaves out sensors.
 - **Height fields** (`HeightFieldShape`): a square grid of `sampleCount` × `sampleCount` heights (row by row along Z, each row along X), `spacingX` and `spacingZ` metres apart, starting at the body's origin. Static bodies only, at least 4 samples a side; not a query shape.
 - **Joints** (`createJoint(JointDesc)`, `destroyJoint`, `contains`): `Fixed`, `Hinge`, `Slider` and `Distance` between body A and body B, or the world when B is unset, with the anchor and axis in world space where the joint is made; limits in radians (hinge) or metres. Refused: no body A, a body joined to itself, two bodies that can't move. Destroying a body destroys its joints first.
@@ -63,6 +63,25 @@ for (const ContactEvent& event : world->contactEvents()) { /* play a sound on Be
 ### Collision layers
 
 A world has up to 32 layers (`PhysicsWorldDesc::layerCount`), and `layerMasks[a]` has bit `b` set when layer `a` collides with layer `b`. Two layers collide only when both masks allow it. Everything collides with everything by default. Queries take a layer mask of their own.
+
+#### Layers in a project
+
+Games name their layers: "Ships", "Shots", "Rocks". They belong to the project, not to a scene, so every scene and prefab means the same by them.
+
+- **Windows → Layers** lists them. Select one and untick the layers it passes through. "Default" is always there, can't be removed, and is what an entity without a layer is in. At most 32.
+- **On an entity**, the `PhysicsLayer` component picks a layer by name; it goes for every collider under the entity too, unless one has its own. A rigid body is in one layer as a whole.
+- **Scripts** limit their queries to some layers ([Scripting](Scripting.md#physics)).
+- **Changes count from the next Play.** A scene that names a layer that has been removed says so when it starts, and the entity counts as "Default". Renaming is adding a layer and removing the old one, because scenes, prefabs and scripts hold the name.
+
+The project file keeps them ([Packaging](Packaging.md)), with what each one ignores:
+
+```toml
+[[collisionLayers]]
+name = "Shots"
+ignores = ["Shots"]
+```
+
+`CollisionLayers::create()` checks the list and turns it into `layerMasks`, in order, with "Default" as layer 0. A pair named in either layer ignores each other both ways. Agents use `physics.layers`, `physics.setLayer` and `physics.removeLayer`.
 
 ### Events
 
@@ -136,6 +155,9 @@ The scene layer (`Meow2Engine/tests/Physics/PhysicsSceneTests.cpp`):
 | `Physics.PhysicsSceneTest.ScaleAndOffset` | World scale and `center` size and place colliders (rays hit inside the scaled box, miss outside it, find the offset shape). |
 | `Physics.PhysicsSceneTest.MeshColliders` | A ball rests on a static mesh's triangles, and a dynamic mesh (made a hull) lands on it, with no warnings. |
 | `Physics.PhysicsSceneTest.KinematicFollowsTransform` | A kinematic body follows its entity and pushes a dynamic one. |
+| `Physics.PhysicsWorldTest.TorqueSpinsBodies` | A torque held for a second and an angular impulse give a sphere the spin its inertia says; static bodies ignore both. |
+| `Physics.CollisionLayers.ChecksAndMasks` | Names become masks that agree both ways; bad lists are refused with a reason. |
+| `Physics.PhysicsSceneTest.BodiesTakeTheirLayer` | The nearest `PhysicsLayer` at or above a body counts, an unknown name is a warning; `teleport()` takes a dynamic body along. |
 | `Physics.PhysicsSceneTest.ComponentsRoundTrip` | Both components survive a scene file, enums as text. |
 | `Physics.PhysicsSceneTest.CharacterAndJointComponents` | Joint components hold a box to the world and another to it (a Joint without a body is a warning); a CharacterController walks 4 m/s from `setCharacterInput`, jumps once and lands, its `LocalTransform` following; both components survive a scene file, the connected entity found again by its id. |
 | `Physics.PhysicsSceneTest.HeightFieldFromTexture` | `heightMapFromImage` reads the red channel into a square grid (capped); a height-field Collider is terrain of its size (rays hit at the expected heights, miss past its edge); a missing texture and a height field under a RigidBody are warnings. |

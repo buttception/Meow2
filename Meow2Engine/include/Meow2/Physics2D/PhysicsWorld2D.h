@@ -176,6 +176,12 @@ public:
     /// @pre contains(body) (asserted).
     void addImpulse(BodyId body, Math::Vec2 impulse);
 
+    /// @brief Changes a dynamic body's spin at once, as a hit off its centre would, and wakes it.
+    /// @param body    The body.
+    /// @param impulse kg·m²/s, counter-clockwise.
+    /// @pre contains(body) (asserted).
+    void addAngularImpulse(BodyId body, float impulse);
+
     /// @brief A dynamic body's mass.
     /// @param body The body.
     /// @return kg; 0 for static and kinematic bodies.

@@ -130,11 +130,12 @@ private:
     Log::Logger& m_log;
     std::uint64_t m_shownRevision = ~std::uint64_t{0}; ///< The revision last shown.
     bool m_scrubbing = false;                          ///< A number is pressed or dragged: refresh() waits.
-    bool m_updating = false;                           ///< Set while the widgets change from code, not the user.
-    Assets::MaterialParameters m_values;               ///< As drawn: the resolved values.
-    QJsonObject m_shown;                               ///< The last material.get answer.
-    QImage m_preview;                                  ///< preview().
-    std::unordered_map<AssetId, QImage> m_textures;    ///< textureImage().
+    bool m_picking = false;  ///< The colour picker is open: refresh() waits, so nothing is made again under it.
+    bool m_updating = false; ///< Set while the widgets change from code, not the user.
+    Assets::MaterialParameters m_values;            ///< As drawn: the resolved values.
+    QJsonObject m_shown;                            ///< The last material.get answer.
+    QImage m_preview;                               ///< preview().
+    std::unordered_map<AssetId, QImage> m_textures; ///< textureImage().
     std::array<Row, static_cast<std::size_t>(Assets::MaterialParam::Count)> m_rows{}; ///< By MaterialParam.
     QLabel* m_previewLabel = nullptr;                                                 ///< Owned by Qt.
     QLabel* m_parentLabel = nullptr;                                                  ///< Owned by Qt.

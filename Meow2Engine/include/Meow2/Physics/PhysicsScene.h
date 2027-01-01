@@ -6,6 +6,7 @@
 #include <Meow2/Assets/Texture/Image.h>
 #include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Core/Log/Logger.h>
+#include <Meow2/Physics/CollisionLayers.h>
 #include <Meow2/Physics/CollisionMeshes.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics/PhysicsWorld.h>
@@ -54,6 +55,8 @@ struct PhysicsSceneDeps
     MeshOfEntity meshOf;                   ///< Which mesh an entity shows; unset: mesh Colliders are skipped.
     Log::Logger& log;                      ///< Receives what couldn't be built.
     HeightMapOf heightMapOf{};             ///< Height-field Colliders' heights; unset: they're skipped.
+    /// @brief The project's layers, those `world` was made with (PhysicsLayer names them); null: only "Default".
+    const CollisionLayers* layers = nullptr;
 };
 
 /// @brief Turns a scene's RigidBody and Collider components into PhysicsWorld bodies, and keeps the two in step each
@@ -111,6 +114,14 @@ public:
     /// @param entity The entity.
     /// @return Its body, or nothing (a child Collider is part of its RigidBody's body).
     [[nodiscard]] std::optional<BodyId> bodyOf(entt::entity entity) const;
+
+    /// @brief Puts an entity's dynamic body where its transform was just set to: a teleport, keeping its speed. Without
+    ///        it the next step() would put the entity back where the body is. Other bodies follow their entity (or
+    ///        never move), so nothing happens to them.
+    /// @param entity   The entity.
+    /// @param position Its new position in the world.
+    /// @param rotation Its new rotation in the world.
+    void teleport(entt::entity entity, const Math::WorldPosition& position, const Math::Quat& rotation);
 
     /// @brief How many bodies it made.
     /// @return The count.

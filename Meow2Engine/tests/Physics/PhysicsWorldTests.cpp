@@ -205,6 +205,38 @@ TEST_F(PhysicsWorldTest, LayersFilterCollisions)
     EXPECT_FALSE(makeWorld(tooMany));
 }
 
+// #362 T1: a torque spins a body up step by step, an angular impulse at once; a static body ignores both.
+TEST_F(PhysicsWorldTest, TorqueSpinsBodies)
+{
+    const auto add = [this](float x, MotionType motion)
+    {
+        return m_world->createBody({.shape = SphereShape{0.5F},
+                                    .position = Vec3{x, 0.0F, 0.0F},
+                                    .motion = motion,
+                                    .mass = 1.0F,
+                                    .linearDamping = 0.0F,
+                                    .angularDamping = 0.0F,
+                                    .gravityScale = 0.0F});
+    };
+    const Result<BodyId> pushed = add(0.0F, MotionType::Dynamic);
+    const Result<BodyId> kicked = add(5.0F, MotionType::Dynamic);
+    const Result<BodyId> fixed = add(10.0F, MotionType::Static);
+    ASSERT_TRUE(pushed && kicked && fixed);
+    m_world->addAngularImpulse(*kicked, Vec3{0.0F, 0.0F, 0.1F});
+    m_world->addAngularImpulse(*fixed, Vec3{0.0F, 0.0F, 0.1F});
+    for (int i = 0; i < 60; ++i)
+    {
+        m_world->addTorque(*pushed, Vec3{0.0F, 0.1F, 0.0F});
+        m_world->addTorque(*fixed, Vec3{0.0F, 0.1F, 0.0F});
+        m_world->step(c_step);
+    }
+    // A solid sphere's inertia: 2/5 · 1 kg · (0.5 m)² = 0.1 kg·m²; so 0.1 N·m for 1 s, or 0.1 N·m·s, is 1 rad/s.
+    EXPECT_NEAR(m_world->angularVelocity(*pushed).y, 1.0F, 0.02F);
+    EXPECT_NEAR(m_world->angularVelocity(*kicked).z, 1.0F, 0.02F);
+    EXPECT_NEAR(m_world->linearVelocity(*pushed).x, 0.0F, 1e-4F) << "turning only";
+    EXPECT_FLOAT_EQ(m_world->angularVelocity(*fixed).y, 0.0F);
+}
+
 // T4: rays, shape casts and overlaps find the right bodies, with points, normals and fractions.
 TEST_F(PhysicsWorldTest, Queries)
 {

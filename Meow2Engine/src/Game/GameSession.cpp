@@ -57,6 +57,7 @@ Physics2D::TileGrid tileGridOf(const Renderer::Tilemap& map)
 ///        sees bodies and sounds), then the sound, then the 2D and 3D physics, each scene before its world.
 struct GameSession::Parts
 {
+    Physics::CollisionLayers layers;                           ///< The project's; the physics and scripts point at it.
     std::unique_ptr<Physics::PhysicsWorld> physicsWorld;       ///< With physics.
     std::unique_ptr<Physics::PhysicsScene> physicsScene;       ///< With physics; goes before its world.
     std::unique_ptr<Physics2D::PhysicsWorld2D> physicsWorld2D; ///< With 2D bodies.
@@ -103,13 +104,20 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
     Parts& parts = *session->m_parts;
     GameWorld& world = deps.world;
     std::vector<std::string>& warnings = session->m_warnings;
+    Result<Physics::CollisionLayers> layers = Physics::CollisionLayers::create(deps.collisionLayers);
+    if (!layers)
+    {
+        return Unexpected<Error>{layers.error()};
+    }
+    parts.layers = std::move(*layers);
     world.animations().setPreview(entt::null, {}, 0.0F); // bodies are made where the scene has them
     world.hierarchy().update();
     const Navigation::NavGeometrySource shapes = shapesOf(world);
     if (deps.physics != nullptr)
     {
         Result<std::unique_ptr<Physics::PhysicsWorld>> physicsWorld =
-            Physics::PhysicsWorld::create({.library = *deps.physics, .jobs = deps.jobs, .log = deps.log}, {});
+            Physics::PhysicsWorld::create({.library = *deps.physics, .jobs = deps.jobs, .log = deps.log},
+                                          {.layerCount = parts.layers.count(), .layerMasks = parts.layers.masks()});
         if (!physicsWorld)
         {
             return Unexpected<Error>{physicsWorld.error()};
@@ -122,7 +130,8 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
                                                                               .meshes = world.collisionMeshes(),
                                                                               .meshOf = shapes.meshOf,
                                                                               .log = deps.log,
-                                                                              .heightMapOf = shapes.heightMapOf});
+                                                                              .heightMapOf = shapes.heightMapOf,
+                                                                              .layers = &parts.layers});
         warnings = parts.physicsScene->build();
     }
     // 2D bodies (RigidBody2D, Collider2D) in their own world: in a 2D scene, where a script may spawn some, or when
@@ -134,7 +143,8 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
         (is2D || !registry.view<Physics2D::RigidBody2D>().empty() || !registry.view<Physics2D::Collider2D>().empty()))
     {
         Result<std::unique_ptr<Physics2D::PhysicsWorld2D>> world2D =
-            Physics2D::PhysicsWorld2D::create({.library = *deps.physics2D, .jobs = deps.jobs, .log = deps.log}, {});
+            Physics2D::PhysicsWorld2D::create({.library = *deps.physics2D, .jobs = deps.jobs, .log = deps.log},
+                                              {.layerCount = parts.layers.count(), .layerMasks = parts.layers.masks()});
         if (world2D)
         {
             parts.physicsWorld2D = std::move(*world2D);
@@ -143,7 +153,8 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
                                               .transforms = world.hierarchy(),
                                               .world = *parts.physicsWorld2D,
                                               .log = deps.log,
-                                              .tilesOf = shapes.tilesOf});
+                                              .tilesOf = shapes.tilesOf,
+                                              .layers = &parts.layers});
             std::vector<std::string> warnings2D = parts.physicsScene2D->build();
             warnings.insert(warnings.end(), warnings2D.begin(), warnings2D.end());
         }
@@ -264,13 +275,15 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
         .physics = Scripting::ScriptPhysics{.scene = parts.physicsScene.get(),
                                             .world = parts.physicsWorld.get(),
                                             .scene2D = parts.physicsScene2D.get(),
-                                            .world2D = parts.physicsWorld2D.get()},
+                                            .world2D = parts.physicsWorld2D.get(),
+                                            .layers = &parts.layers},
         .audio = Scripting::ScriptAudio{.scene = parts.audioScene.get(), .system = deps.audio},
         .animation = Scripting::ScriptAnimation{.system = &world.animations(), .library = &world.animationLibrary()},
         .effects = &world.effects(),
         .nebulas = &world.nebulas(),
         .time = &session->m_time,
         .cameraShake = &world.cameraShake(),
+        .viewAspect = [&world] { return world.viewAspect(); },
         .ai = parts.ai.get(),
         .navigation = parts.navigation.get(),
         .prefabs =

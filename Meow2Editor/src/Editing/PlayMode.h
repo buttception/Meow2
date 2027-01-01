@@ -62,6 +62,8 @@ struct PlayModeDeps
     std::function<std::optional<Scripting::ScriptLanguage>()> projectLanguage{};
     /// @brief The open project's input actions, asked at each Play; empty: the game has none.
     std::function<std::vector<Input::InputAction>()> inputActions{};
+    /// @brief The open project's collision layers, asked at each Play; empty: everything is in "Default".
+    std::function<std::vector<Physics::CollisionLayerDesc>()> collisionLayers{};
     NavigationCommands* navigation = nullptr; ///< Shows the playing game's navigation; null: nothing does.
     /// @brief Empties the GPU scene when a script changes the scene; unset: without a GPU.
     Game::GameWorld::FreshGpu freshGpu{};

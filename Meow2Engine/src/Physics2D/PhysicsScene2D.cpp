@@ -533,6 +533,7 @@ std::vector<std::string> PhysicsScene2D::make(const std::unordered_set<entt::ent
     {
         const MotionType motion = desc.motion;
         desc.userData = static_cast<std::uint64_t>(entt::to_integral(entity));
+        desc.layer = Physics::layerOf(m_deps.layers, scene, entity, warnings);
         Result<BodyId> made = m_deps.world.createBody(desc);
         if (!made)
         {
@@ -739,6 +740,16 @@ void PhysicsScene2D::writeBack(entt::entity entity, Math::Vec2 position, float a
     m_deps.transforms.setLocal(entity, next);
 }
 
+void PhysicsScene2D::teleport(entt::entity entity, Math::Vec2 position, float angle)
+{
+    const auto* rigidBody = m_deps.scene.registry().try_get<RigidBody2D>(entity);
+    const std::optional<BodyId> body = bodyOf(entity);
+    if (body && rigidBody != nullptr && rigidBody->motion == MotionType::Dynamic)
+    {
+        m_deps.world.setTransform(*body, position, angle);
+    }
+}
+
 std::optional<BodyId> PhysicsScene2D::bodyOf(entt::entity entity) const
 {
     const auto found = m_bodyOf.find(entity);
@@ -875,6 +886,7 @@ void PhysicsScene2D::buildCharacters(const std::unordered_set<entt::entity>* ent
                           .position = pose->position,
                           .maxSlope = controller.maxSlope * std::numbers::pi_v<float> / 180.0F,
                           .stepHeight = controller.stepHeight,
+                          .layer = Physics::layerOf(m_deps.layers, scene, entity, warnings),
                           .userData = static_cast<std::uint64_t>(entt::to_integral(entity))});
         if (!made)
         {

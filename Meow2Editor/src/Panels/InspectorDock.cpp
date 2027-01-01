@@ -4,6 +4,7 @@
 #include "Panels/InspectorDock.h"
 
 #include "Panels/AnchorPresetButton.h"
+#include "Panels/ColorPicker.h"
 #include "Panels/FieldWidgets.h"
 #include "Panels/FittingScrollArea.h"
 #include "Panels/NumberScrub.h"
@@ -19,6 +20,7 @@
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
 #include <Meow2/Navigation/NavMesh.h>
+#include <Meow2/Physics/CollisionLayers.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 #include <Meow2/Scripting/ScriptComponents.h>
 
@@ -65,6 +67,55 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
+/// @brief A drop-down of the project's collision layers by name, asked for anew each time it opens, since layers are
+///        added while the Inspector stays as it is. The item data is the name as the field holds it ("" for "Default").
+/// @par Thread safety
+/// Not thread-safe; the GUI thread.
+class LayerBox final : public QComboBox
+{
+public:
+    /// @brief The box, showing the field's layer.
+    LayerBox(EditorCommandRegistry& commands, QString held, QWidget* parent)
+        : QComboBox(parent)
+        , m_commands(commands)
+        , m_held(std::move(held))
+    {
+        fill();
+    }
+
+    /// @brief Lists the layers there are now.
+    void showPopup() override
+    {
+        fill();
+        QComboBox::showPopup();
+    }
+
+private:
+    void fill()
+    {
+        const QSignalBlocker blocker{this};
+        clear();
+        const Result<QJsonValue> answer = m_commands.execute(u"physics.layers"_s, {});
+        const QJsonArray layers = answer ? answer->toObject().value(u"layers").toArray() : QJsonArray{};
+        const QString standard = QString::fromUtf8(Physics::c_defaultLayer);
+        for (const QJsonValue& layer : layers)
+        {
+            const QString name = layer.toObject().value(u"name").toString();
+            addItem(name, name == standard ? QString{} : name);
+        }
+        int index = findData(m_held == standard ? QString{} : m_held);
+        if (index < 0)
+        {
+            addItem(u"%1 (missing)"_s.arg(m_held), m_held); // removed from the project: still said, not hidden
+            index = count() - 1;
+        }
+        setCurrentIndex(index);
+    }
+
+    EditorCommandRegistry& m_commands;
+    QString m_held; ///< What the field holds.
+};
+
 /// @brief The kind of asset a source file is, as FieldDesc::assetKind names them ("texture", "sound", ...); "" for
 ///        others (models are listed by their meshes). Sound groups are sounds too: they play wherever a sound does.
 QString assetKindOf(const std::string& path)
@@ -261,6 +312,10 @@ void InspectorDock::setField(const QString& component, const QString& field, con
 
 void InspectorDock::refresh()
 {
+    if (m_picking)
+    {
+        return; // the colour picker is open over a field
+    }
     if (m_scrubbing)
     {
         if ((QApplication::mouseButtons() & Qt::LeftButton) != 0)
@@ -980,6 +1035,22 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                 shown.push_back(number.toDouble());
             }
         }
+        ColorSwatch* swatch = nullptr;
+        if (type == u"color"_s)
+        {
+            swatch = new ColorSwatch(numbers, row);
+            swatch->setObjectName(objectName + u".pick"_s);
+            connect(swatch, &QPushButton::clicked, this,
+                    [this, numbers, component, fieldName]
+                    {
+                        pickColor(
+                            *this, numbers, {}, m_picking, [this, component, fieldName](const QJsonArray& now)
+                            { setField(component, fieldName, now, QJsonValue::Undefined, true); },
+                            [this, component, fieldName, numbers](const QJsonArray& now)
+                            { setField(component, fieldName, now, numbers); });
+                    });
+            layout->addWidget(swatch);
+        }
         std::vector<QDoubleSpinBox*> boxes;
         std::vector<QLabel*> axes; // per box; null past the letters
         const QStringList letters =
@@ -1051,10 +1122,14 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                                                  : c_numberScrubStep;
         const ScrubField dragged{.value = rowValue,
                                  .send =
-                                     [this, boxValues, component, fieldName, last](const QJsonValue& now,
-                                                                                   const QJsonValue& from, bool preview)
+                                     [this, boxValues, component, fieldName, last,
+                                      swatch](const QJsonValue& now, const QJsonValue& from, bool preview)
                                  {
                                      *last = preview ? *last : boxValues();
+                                     if (swatch != nullptr)
+                                     {
+                                         swatch->setColor(now.toArray());
+                                     }
                                      setField(component, fieldName, now, from, preview);
                                  },
                                  .busy = &m_scrubbing};
@@ -1069,6 +1144,14 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
         }
         scrubRow(*row, boxes, nameLabel, step, dragged);
         return row;
+    }
+    if (type == u"string"_s && field.value(u"assetKind").toString() == u"collisionLayer"_s)
+    {
+        auto* box = new LayerBox(m_commands, value.toString(), parent);
+        box->setObjectName(objectName);
+        connect(box, &QComboBox::activated, this, [this, box, component, fieldName](int index)
+                { setField(component, fieldName, box->itemData(index).toString()); });
+        return box;
     }
     if (type == u"asset"_s || type == u"entity"_s)
     {

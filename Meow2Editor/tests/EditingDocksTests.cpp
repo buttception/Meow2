@@ -6,11 +6,13 @@
 #include "EditorTestRig.h"
 #include "EditorTheme.h"
 #include "Panels/AnchorPresetButton.h"
+#include "Panels/ColorPicker.h"
 #include "Panels/HierarchyDock.h"
 #include "Panels/InspectorDock.h"
 #include "Panels/NumberScrub.h"
 #include "Viewports/ViewportController.h"
 
+#include <Meow2/Effects/EffectComponents.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Scene/TransformHierarchy.h>
@@ -21,9 +23,11 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QCompleter>
 #include <QCoreApplication>
@@ -38,6 +42,8 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QPushButton>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
@@ -453,6 +459,104 @@ TEST_F(InspectorDockTest, NumberBoxesShowTheirValuesAndFit)
         EXPECT_GE(window.hierarchyDock().minimumWidth(), 180) << "docks have minimum sizes";
     }
     qApp->setStyleSheet({});
+}
+
+// Owner request: colour fields have a picker. Given a glowing beam, when a colour is tried, then the scene shows it at
+// once without an undo step, even while the docks refresh; Cancel puts it back; OK is one undo step; what isn't
+// touched (the exact channels, the brightness) stays as it was.
+TEST_F(InspectorDockTest, ColorsArePicked)
+{
+    Meow2::Editor::EditorMainWindow window{windowDeps()};
+    const QString id = create(m_commands, u"Laser"_s);
+    ok(m_commands, u"component.add", {{u"id"_s, id}, {u"component"_s, u"Beam"_s}});
+    ok(m_commands, u"component.setField",
+       {{u"id"_s, id},
+        {u"component"_s, u"Beam"_s},
+        {u"field"_s, u"colorStart"_s},
+        {u"value"_s, QJsonArray{4.0, 1.0, 0.0, 0.5}}});
+    ok(m_commands, u"selection.set", {{u"ids"_s, QJsonArray{id}}});
+    window.tick();
+    const auto color = [&]() -> Meow2::Math::Color
+    {
+        return m_world.scene().registry().get<Meow2::Effects::Beam>(entityOf(m_world, id)).colorStart;
+    };
+    const auto swatch = [&]
+    {
+        auto* button = window.inspectorDock().findChild<QPushButton*>(u"Beam.colorStart.pick"_s);
+        return dynamic_cast<Meow2::Editor::ColorSwatch*>(button);
+    };
+    ASSERT_NE(swatch(), nullptr);
+    EXPECT_EQ(swatch()->color().red(), 255) << "brighter than white: shown as bright as a screen can";
+    EXPECT_EQ(swatch()->color().green(), 137) << "a quarter of the red, in sRGB";
+    EXPECT_EQ(swatch()->color().alpha(), 128);
+    const qsizetype steps = m_history.undoLabels().size();
+
+    // Opens the picker, and does something in it once it's up.
+    const auto pick = [&](const std::function<void(QColorDialog&)>& act)
+    {
+        bool opened = false;
+        QTimer::singleShot(0, &window,
+                           [&]
+                           {
+                               auto* dialog = qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+                               ASSERT_NE(dialog, nullptr);
+                               opened = true;
+                               act(*dialog);
+                           });
+        swatch()->click();
+        EXPECT_TRUE(opened);
+        window.tick();
+    };
+
+    pick(
+        [&](QColorDialog& dialog)
+        {
+            dialog.setCurrentColor(QColor(0, 0, 255, 128));
+            EXPECT_FLOAT_EQ(color().r, 0.0F) << "shown while choosing";
+            EXPECT_FLOAT_EQ(color().b, 4.0F) << "as bright as before";
+            EXPECT_EQ(m_history.undoLabels().size(), steps);
+            const auto* before = swatch();
+            ok(m_commands, u"entity.create", {{u"name"_s, u"Meanwhile"_s}});
+            window.tick();
+            EXPECT_EQ(swatch(), before) << "nothing is made again under the dialog";
+            ok(m_commands, u"edit.undo");
+            dialog.reject();
+        });
+    EXPECT_FLOAT_EQ(color().r, 4.0F) << "Cancel puts it back";
+    EXPECT_FLOAT_EQ(color().g, 1.0F);
+    EXPECT_EQ(m_history.undoLabels().size(), steps);
+
+    pick([](QColorDialog& dialog) { dialog.accept(); });
+    EXPECT_EQ(m_history.undoLabels().size(), steps) << "nothing chosen, nothing recorded";
+
+    pick(
+        [](QColorDialog& dialog)
+        {
+            dialog.setCurrentColor(QColor(0, 255, 0, 255));
+            dialog.accept();
+        });
+    EXPECT_FLOAT_EQ(color().g, 4.0F);
+    EXPECT_FLOAT_EQ(color().a, 1.0F);
+    EXPECT_EQ(swatch()->color(), QColor(0, 255, 0)) << "the swatch follows";
+    EXPECT_EQ(m_history.undoLabels().size(), steps + 1) << "one step, however many were tried";
+    ok(m_commands, u"edit.undo");
+    window.tick();
+    EXPECT_FLOAT_EQ(color().r, 4.0F);
+    EXPECT_FLOAT_EQ(color().a, 0.5F);
+
+    // Only the brightness: the channels keep their exact ratio.
+    pick(
+        [](QColorDialog& dialog)
+        {
+            auto* brightness = dialog.findChild<QDoubleSpinBox*>(u"ColorBrightness"_s);
+            ASSERT_NE(brightness, nullptr);
+            EXPECT_DOUBLE_EQ(brightness->value(), 4.0);
+            brightness->setValue(8.0);
+            dialog.accept();
+        });
+    EXPECT_FLOAT_EQ(color().r, 8.0F);
+    EXPECT_FLOAT_EQ(color().g, 2.0F);
+    EXPECT_FLOAT_EQ(color().a, 0.5F);
 }
 
 namespace

@@ -139,6 +139,12 @@ public:
     ///         when the file can't be written. The project keeps what it had then.
     [[nodiscard]] Result<void> setInputActions(std::vector<Input::InputAction> actions);
 
+    /// @brief Replaces the project's collision layers and saves the project file (for the `physics.*Layer*` commands).
+    /// @param layers The whole list, without "Default".
+    /// @return Nothing; InvalidArgument for a bad one (Physics::CollisionLayers::create()), NotFound without a project,
+    ///         or IoError when the file can't be written. The project keeps what it had then.
+    [[nodiscard]] Result<void> setCollisionLayers(std::vector<Physics::CollisionLayerDesc> layers);
+
     /// @brief The language every script of the project is written in; unset until it's chosen (owner decision
     ///        2026-12-13: chosen once, never changed).
     [[nodiscard]] std::optional<Scripting::ScriptLanguage> projectLanguage() const

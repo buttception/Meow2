@@ -143,6 +143,11 @@ void PhysicsWorld2D::addImpulse(BodyId /*body*/, Math::Vec2 /*impulse*/)
     unreachable();
 }
 
+void PhysicsWorld2D::addAngularImpulse(BodyId /*body*/, float /*impulse*/)
+{
+    unreachable();
+}
+
 float PhysicsWorld2D::mass(BodyId /*body*/) const
 {
     unreachable();

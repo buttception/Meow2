@@ -12,16 +12,19 @@
 #include <Meow2/Effects/NebulaScene.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/GameUi/UiWidgets.h>
+#include <Meow2/Math/Camera.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
 #include <Meow2/Math/Transform.h>
 #include <Meow2/Navigation/NavigationScene.h>
+#include <Meow2/Physics/CollisionLayers.h>
 #include <Meow2/Physics/PhysicsScene.h>
 #include <Meow2/Physics/PhysicsWorld.h>
 #include <Meow2/Physics2D/PhysicsScene2D.h>
 #include <Meow2/Physics2D/PhysicsWorld2D.h>
 #include <Meow2/Platform/Input/InputActions.h>
 #include <Meow2/Platform/Input/InputSystem.h>
+#include <Meow2/Scene/Camera.h>
 #include <Meow2/Scene/CameraShake.h>
 #include <Meow2/Scene/Environment.h>
 #include <Meow2/Scene/TransformHierarchy.h>
@@ -379,6 +382,53 @@ Result<ScriptValue> entitySet(ApiContext& context, Arguments arguments)
     return ScriptValue{};
 }
 
+/// @brief Where an entity is in the world now, from the local transforms at and above it: its WorldTransform is only
+///        brought up to date once the scripts have run, so it wouldn't know what they just moved.
+Math::Transform worldOf(const ApiContext& context, entt::entity entity)
+{
+    const auto& registry = context.scene.registry();
+    Math::Transform world{};
+    for (entt::entity at = entity; at != entt::null && registry.valid(at);)
+    {
+        if (const auto* local = registry.try_get<Scene::LocalTransform>(at); local != nullptr)
+        {
+            world = Math::combine(world, local->value);
+        }
+        const auto* parent = registry.try_get<Scene::Parent>(at);
+        at = parent != nullptr ? parent->entity : entt::null;
+    }
+    return world;
+}
+
+/// @brief How an entity's parent is turned in the world; not at all for a root.
+Math::Quat parentRotationOf(const ApiContext& context, entt::entity entity)
+{
+    const auto* parent = context.scene.registry().try_get<Scene::Parent>(entity);
+    return parent != nullptr && parent->entity != entt::null ? worldOf(context, parent->entity).rotation : Math::Quat{};
+}
+
+/// @brief After a script moved or turned an entity: its children follow, and so does its dynamic body, which would
+///        otherwise put the entity back with the next step.
+void moved(ApiContext& context, entt::entity entity)
+{
+    context.transforms.markDirty(entity);
+    const ScriptPhysics& physics = context.physics;
+    if (physics.scene == nullptr && physics.scene2D == nullptr)
+    {
+        return;
+    }
+    const Math::Transform world = worldOf(context, entity);
+    if (physics.scene != nullptr)
+    {
+        physics.scene->teleport(entity, world.position, world.rotation);
+    }
+    if (physics.scene2D != nullptr)
+    {
+        const Math::Vec3 x = Math::rotate(world.rotation, {1.0F, 0.0F, 0.0F});
+        physics.scene2D->teleport(entity, {world.position.x, world.position.y}, std::atan2(x.y, x.x));
+    }
+}
+
 Result<ScriptValue> entityPosition(ApiContext& context, Arguments arguments)
 {
     MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
@@ -403,8 +453,209 @@ Result<ScriptValue> entitySetPosition(ApiContext& context, Arguments arguments)
     (*transform)->value.position = {static_cast<float>(std::get<double>(arguments[1])),
                                     static_cast<float>(std::get<double>(arguments[2])),
                                     static_cast<float>(std::get<double>(arguments[3]))};
-    context.transforms.markDirty(entity);
+    moved(context, entity);
     return ScriptValue{};
+}
+
+/// @brief Three number arguments, one after the other (the last may be left out: 0).
+Result<Math::Vec3> threeNumbers(Arguments arguments, std::string_view names)
+{
+    const Math::Vec3 vector{
+        static_cast<float>(std::get<double>(arguments[0])), static_cast<float>(std::get<double>(arguments[1])),
+        static_cast<float>(std::holds_alternative<double>(arguments[2]) ? std::get<double>(arguments[2]) : 0.0)};
+    if (!std::isfinite(vector.x) || !std::isfinite(vector.y) || !std::isfinite(vector.z))
+    {
+        return fail(ErrorCode::InvalidArgument, std::format("{} must be finite", names));
+    }
+    return vector;
+}
+
+/// @brief Three numbers for a script.
+std::vector<double> numbersOf(const Math::Vec3& vector)
+{
+    return {Scene::Detail::floatToDouble(vector.x), Scene::Detail::floatToDouble(vector.y),
+            Scene::Detail::floatToDouble(vector.z)};
+}
+
+/// @brief Degrees about X, Y and Z (the Inspector's) as a rotation.
+Math::Quat rotationOf(const Math::Vec3& degrees)
+{
+    return Math::fromEuler({Math::toRadians(degrees.x), Math::toRadians(degrees.y), Math::toRadians(degrees.z)});
+}
+
+Result<ScriptValue> entityWorldPosition(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<Scene::LocalTransform*> transform = transformOf(context, entity); !transform)
+    {
+        return Unexpected<Error>{transform.error()};
+    }
+    return numbersOf(worldOf(context, entity).position);
+}
+
+Result<ScriptValue> entityRotation(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    Result<Scene::LocalTransform*> transform = transformOf(context, entity);
+    if (!transform)
+    {
+        return Unexpected<Error>{transform.error()};
+    }
+    const Math::Vec3 radians = Math::toEuler((*transform)->value.rotation);
+    return numbersOf({Math::toDegrees(radians.x), Math::toDegrees(radians.y), Math::toDegrees(radians.z)});
+}
+
+/// @brief setRotation (`added` false) and rotate (true: on top of the turn it has, about its own axes).
+Result<ScriptValue> turn(ApiContext& context, Arguments arguments, bool added)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    Result<Scene::LocalTransform*> transform = transformOf(context, entity);
+    const Result<Math::Vec3> degrees = threeNumbers(arguments.subspan(1), "x, y and z");
+    if (!transform || !degrees)
+    {
+        return Unexpected<Error>{!transform ? transform.error() : degrees.error()};
+    }
+    Math::Quat& rotation = (*transform)->value.rotation;
+    // The new turn first, then the old one: about the entity's own axes. Normalised, since thousands of small turns
+    // would otherwise add up to a rotation that also scales.
+    rotation = added ? Math::normalize(Math::combine(rotationOf(*degrees), rotation)) : rotationOf(*degrees);
+    moved(context, entity);
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entitySetRotation(ApiContext& context, Arguments arguments)
+{
+    return turn(context, arguments, false);
+}
+
+Result<ScriptValue> entityRotate(ApiContext& context, Arguments arguments)
+{
+    return turn(context, arguments, true);
+}
+
+/// @brief One of an entity's own axes as a direction in the world.
+Result<ScriptValue> axisOf(ApiContext& context, Arguments arguments, const Math::Vec3& axis)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    return numbersOf(Math::rotate(worldOf(context, entity).rotation, axis));
+}
+
+Result<ScriptValue> entityForward(ApiContext& context, Arguments arguments)
+{
+    return axisOf(context, arguments, {0.0F, 0.0F, 1.0F});
+}
+
+Result<ScriptValue> entityRight(ApiContext& context, Arguments arguments)
+{
+    return axisOf(context, arguments, {1.0F, 0.0F, 0.0F});
+}
+
+Result<ScriptValue> entityUp(ApiContext& context, Arguments arguments)
+{
+    return axisOf(context, arguments, {0.0F, 1.0F, 0.0F});
+}
+
+Result<ScriptValue> entityWorldDirection(ApiContext& context, Arguments arguments)
+{
+    const Result<Math::Vec3> direction = threeNumbers(arguments.subspan(1), "x, y and z");
+    if (!direction)
+    {
+        return Unexpected<Error>{direction.error()};
+    }
+    return axisOf(context, arguments, *direction);
+}
+
+Result<ScriptValue> entityLocalDirection(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const Result<Math::Vec3> direction = threeNumbers(arguments.subspan(1), "x, y and z");
+    if (!direction)
+    {
+        return Unexpected<Error>{direction.error()};
+    }
+    return numbersOf(Math::rotate(Math::inverse(worldOf(context, entity).rotation), *direction));
+}
+
+/// @brief The world rotation with which an entity faces a point: its front (+Z) in a 3D scene, kept upright; its right
+///        side (+X) in a 2D one, where nothing turns but about Z. Nothing when the point is where the entity is.
+std::optional<Math::Quat> facing(const ApiContext& context, const Math::Transform& world, const Math::Vec3& target)
+{
+    Math::Vec3 to{target.x - world.position.x, target.y - world.position.y, target.z - world.position.z};
+    if (Scene::is2D(context.scene))
+    {
+        return std::hypot(to.x, to.y) > 1e-5F
+                   ? std::optional{Math::fromAxisAngle({0.0F, 0.0F, 1.0F}, std::atan2(to.y, to.x))}
+                   : std::nullopt;
+    }
+    const float length = std::hypot(to.x, to.y, to.z);
+    if (length <= 1e-5F)
+    {
+        return std::nullopt;
+    }
+    to = {to.x / length, to.y / length, to.z / length};
+    // Straight up or down, "upright" says nothing: keep the entity's own up, or what was its front if that's the
+    // direction too, so it doesn't spin there.
+    Math::Vec3 up{0.0F, 1.0F, 0.0F};
+    if (std::abs(to.y) > 0.9999F)
+    {
+        const auto along = [&to](const Math::Vec3& axis)
+        {
+            return std::abs(axis.x * to.x + axis.y * to.y + axis.z * to.z);
+        };
+        up = Math::rotate(world.rotation, {0.0F, 1.0F, 0.0F});
+        if (along(up) > 0.99F)
+        {
+            up = Math::rotate(world.rotation, {0.0F, 0.0F, to.y > 0.0F ? -1.0F : 1.0F});
+        }
+    }
+    return Math::lookRotation(to, up);
+}
+
+/// @brief lookAt and turnTowards: turns an entity to face a point, by at most `most` radians.
+/// @return The radians still missing afterwards.
+Result<float> faceTowards(ApiContext& context, Arguments arguments, float most)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    Result<Scene::LocalTransform*> transform = transformOf(context, entity);
+    const Result<Math::Vec3> target = threeNumbers(arguments.subspan(1), "x, y and z");
+    if (!transform || !target)
+    {
+        return Unexpected<Error>{!transform ? transform.error() : target.error()};
+    }
+    const Math::Transform world = worldOf(context, entity);
+    const std::optional<Math::Quat> wanted = facing(context, world, *target);
+    if (!wanted)
+    {
+        return 0.0F; // it's there: every direction is as good
+    }
+    const float angle = Math::angleBetween(world.rotation, *wanted);
+    const bool reached = angle <= most;
+    const Math::Quat turned = reached ? *wanted : Math::slerp(world.rotation, *wanted, most / angle);
+    (*transform)->value.rotation =
+        Math::normalize(Math::combine(turned, Math::inverse(parentRotationOf(context, entity))));
+    moved(context, entity);
+    return reached ? 0.0F : angle - most;
+}
+
+Result<ScriptValue> entityLookAt(ApiContext& context, Arguments arguments)
+{
+    const Result<float> left = faceTowards(context, arguments, Math::c_twoPi);
+    return left ? Result<ScriptValue>{ScriptValue{}} : Result<ScriptValue>{Unexpected<Error>{left.error()}};
+}
+
+Result<ScriptValue> entityTurnTowards(ApiContext& context, Arguments arguments)
+{
+    const double most = std::get<double>(arguments[4]);
+    if (!std::isfinite(most) || most < 0.0)
+    {
+        return fail(ErrorCode::InvalidArgument, "maxDegrees must be a finite number ≥ 0");
+    }
+    const Result<float> left = faceTowards(context, arguments, Math::toRadians(static_cast<float>(most)));
+    if (!left)
+    {
+        return Unexpected<Error>{left.error()};
+    }
+    return Scene::Detail::floatToDouble(Math::toDegrees(*left));
 }
 
 Result<ScriptValue> entityParent(ApiContext& context, Arguments arguments)
@@ -1326,13 +1577,6 @@ Result<Math::Vec3> vectorArgument(const ScriptValue& value, std::string_view nam
                       numbers.size() == 3 ? static_cast<float>(numbers[2]) : 0.0F};
 }
 
-/// @brief Three numbers for a script.
-std::vector<double> numbersOf(const Math::Vec3& vector)
-{
-    return {Scene::Detail::floatToDouble(vector.x), Scene::Detail::floatToDouble(vector.y),
-            Scene::Detail::floatToDouble(vector.z)};
-}
-
 /// @brief The body an entity owns: one of the 3D world's, or one of the 2D world's. Plain data.
 struct EntityBody
 {
@@ -1395,15 +1639,19 @@ std::vector<ScriptEntity> entitiesOf(const ApiContext& context, const BodyIds& b
     return entities;
 }
 
-/// @brief What a body function changes: a force, an impulse, or the velocity.
+/// @brief What a body function changes: its movement, or its spin.
 enum class BodyChange : std::uint8_t
 {
     Force,
     Impulse,
     Velocity,
+    Torque,
+    AngularImpulse,
+    AngularVelocity, ///< Given in degrees per second.
 };
 
-/// @brief Applies a change to an entity's body, in whichever world it's in (2D bodies ignore z).
+/// @brief Applies a change to an entity's body, in whichever world it's in. 2D bodies ignore z when they move, and all
+///        but z when they spin.
 Result<ScriptValue> changeBody(ApiContext& context, Arguments arguments, BodyChange change)
 {
     MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
@@ -1412,13 +1660,13 @@ Result<ScriptValue> changeBody(ApiContext& context, Arguments arguments, BodyCha
     {
         return Unexpected<Error>{found.error()};
     }
-    const Math::Vec3 vector{
-        static_cast<float>(std::get<double>(arguments[1])), static_cast<float>(std::get<double>(arguments[2])),
-        static_cast<float>(std::holds_alternative<double>(arguments[3]) ? std::get<double>(arguments[3]) : 0.0)};
-    if (!std::isfinite(vector.x) || !std::isfinite(vector.y) || !std::isfinite(vector.z))
+    const Result<Math::Vec3> given = threeNumbers(arguments.subspan(1), "x, y and z");
+    if (!given)
     {
-        return fail(ErrorCode::InvalidArgument, "x, y and z must be finite");
+        return Unexpected<Error>{given.error()};
     }
+    const Math::Vec3 vector = *given;
+    const Math::Vec3 radians{Math::toRadians(vector.x), Math::toRadians(vector.y), Math::toRadians(vector.z)};
     if (found->body)
     {
         Physics::PhysicsWorld& world = *context.physics.world;
@@ -1432,6 +1680,15 @@ Result<ScriptValue> changeBody(ApiContext& context, Arguments arguments, BodyCha
                 break;
             case BodyChange::Velocity:
                 world.setLinearVelocity(*found->body, vector);
+                break;
+            case BodyChange::Torque:
+                world.addTorque(*found->body, vector);
+                break;
+            case BodyChange::AngularImpulse:
+                world.addAngularImpulse(*found->body, vector);
+                break;
+            case BodyChange::AngularVelocity:
+                world.setAngularVelocity(*found->body, radians);
                 break;
         }
         return ScriptValue{};
@@ -1448,6 +1705,15 @@ Result<ScriptValue> changeBody(ApiContext& context, Arguments arguments, BodyCha
             break;
         case BodyChange::Velocity:
             world.setLinearVelocity(*found->body2D, planar);
+            break;
+        case BodyChange::Torque:
+            world.addTorque(*found->body2D, vector.z);
+            break;
+        case BodyChange::AngularImpulse:
+            world.addAngularImpulse(*found->body2D, vector.z);
+            break;
+        case BodyChange::AngularVelocity:
+            world.setAngularVelocity(*found->body2D, radians.z);
             break;
     }
     return ScriptValue{};
@@ -1466,6 +1732,35 @@ Result<ScriptValue> entityAddImpulse(ApiContext& context, Arguments arguments)
 Result<ScriptValue> entitySetVelocity(ApiContext& context, Arguments arguments)
 {
     return changeBody(context, arguments, BodyChange::Velocity);
+}
+
+Result<ScriptValue> entityAddTorque(ApiContext& context, Arguments arguments)
+{
+    return changeBody(context, arguments, BodyChange::Torque);
+}
+
+Result<ScriptValue> entityAddAngularImpulse(ApiContext& context, Arguments arguments)
+{
+    return changeBody(context, arguments, BodyChange::AngularImpulse);
+}
+
+Result<ScriptValue> entitySetAngularVelocity(ApiContext& context, Arguments arguments)
+{
+    return changeBody(context, arguments, BodyChange::AngularVelocity);
+}
+
+Result<ScriptValue> entityAngularVelocity(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    const Result<EntityBody> found = bodyOf(context, entity);
+    if (!found)
+    {
+        return Unexpected<Error>{found.error()};
+    }
+    const Math::Vec3 spin = found->body
+                                ? context.physics.world->angularVelocity(*found->body)
+                                : Math::Vec3{0.0F, 0.0F, context.physics.world2D->angularVelocity(*found->body2D)};
+    return numbersOf({Math::toDegrees(spin.x), Math::toDegrees(spin.y), Math::toDegrees(spin.z)});
 }
 
 /// @brief The character an entity's controller made: one of the 3D world's, or one of the 2D world's. Plain data.
@@ -1582,27 +1877,24 @@ Result<ScriptValue> entityVelocity(ApiContext& context, Arguments arguments)
     return numbersOf({velocity.x, velocity.y, 0.0F});
 }
 
-/// @brief A ray's checked arguments: start, unit direction, length, and the entity to skip. Plain data.
-struct RayArguments
+/// @brief A unit direction and a length, checked. Plain data.
+struct Travel
 {
-    Math::Vec3 origin{};
-    Math::Vec3 direction{};
-    float distance = 0.0F;
-    entt::entity ignore = entt::null;
+    Math::Vec3 direction{}; ///< Unit length.
+    float distance = 0.0F;  ///< Metres, ≥ 0.
 };
 
-/// @brief Reads `(origin, direction, distance, ignore)`.
-Result<RayArguments> rayArguments(const ApiContext& context, Arguments arguments, bool planar)
+/// @brief Reads `(direction, distance)`.
+Result<Travel> travelArguments(const ScriptValue& directionValue, const ScriptValue& distanceValue, bool planar)
 {
-    Result<Math::Vec3> origin = vectorArgument(arguments[0], "origin", planar);
-    Result<Math::Vec3> direction = vectorArgument(arguments[1], "direction", planar);
-    if (!origin || !direction)
+    const Result<Math::Vec3> direction = vectorArgument(directionValue, "direction", planar);
+    if (!direction)
     {
-        return Unexpected<Error>{!origin ? origin.error() : direction.error()};
+        return Unexpected<Error>{direction.error()};
     }
     const Math::Vec3 d = planar ? Math::Vec3{direction->x, direction->y, 0.0F} : *direction;
-    const float length = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-    const double distance = std::get<double>(arguments[2]);
+    const float length = std::hypot(d.x, d.y, d.z);
+    const double distance = std::get<double>(distanceValue);
     if (length < 1e-6F)
     {
         return fail(ErrorCode::InvalidArgument, "direction must not be zero");
@@ -1611,104 +1903,226 @@ Result<RayArguments> rayArguments(const ApiContext& context, Arguments arguments
     {
         return fail(ErrorCode::InvalidArgument, "distance must be a finite number ≥ 0");
     }
-    RayArguments ray{.origin = *origin,
-                     .direction = {d.x / length, d.y / length, d.z / length},
-                     .distance = static_cast<float>(distance),
-                     .ignore = entt::null};
-    if (const auto* ignore = std::get_if<ScriptEntity>(&arguments[3]);
-        ignore != nullptr && context.scene.contains(ignore->entity))
+    return Travel{.direction = {d.x / length, d.y / length, d.z / length}, .distance = static_cast<float>(distance)};
+}
+
+/// @brief The layers a query may hit, from a list of names; all of them without a list.
+Result<std::uint32_t> layerMaskOf(const ApiContext& context, const ScriptValue& value)
+{
+    const auto* names = std::get_if<std::vector<std::string>>(&value);
+    if (names == nullptr)
     {
-        ray.ignore = ignore->entity;
+        return Physics::c_allLayers;
     }
-    return ray;
+    const Physics::CollisionLayers onlyDefault;
+    const Physics::CollisionLayers& layers = context.physics.layers != nullptr ? *context.physics.layers : onlyDefault;
+    std::uint32_t mask = 0;
+    for (const std::string& name : *names)
+    {
+        const std::optional<Physics::CollisionLayer> layer = layers.find(name);
+        if (!layer)
+        {
+            return fail(ErrorCode::NotFound, std::format("the project has no collision layer '{}'", name));
+        }
+        mask |= 1U << *layer;
+    }
+    return mask;
+}
+
+/// @brief What a 3D query skips, from its `ignore` and `layers` arguments.
+Result<Physics::QueryFilter> filterOf(const ApiContext& context, const ScriptValue& ignore, const ScriptValue& layers)
+{
+    const Result<std::uint32_t> mask = layerMaskOf(context, layers);
+    if (!mask)
+    {
+        return Unexpected<Error>{mask.error()};
+    }
+    Physics::QueryFilter filter{};
+    filter.layerMask = *mask;
+    const auto* skipped = std::get_if<ScriptEntity>(&ignore);
+    if (skipped != nullptr && context.physics.scene != nullptr)
+    {
+        if (const std::optional<Physics::BodyId> body = context.physics.scene->bodyOf(skipped->entity))
+        {
+            filter.ignore = *body;
+        }
+    }
+    return filter;
+}
+
+/// @brief What a 2D query skips, from its `ignore` and `layers` arguments.
+Result<Physics2D::QueryFilter> filterOf2D(const ApiContext& context, const ScriptValue& ignore,
+                                          const ScriptValue& layers)
+{
+    const Result<std::uint32_t> mask = layerMaskOf(context, layers);
+    if (!mask)
+    {
+        return Unexpected<Error>{mask.error()};
+    }
+    Physics2D::QueryFilter filter{};
+    filter.layerMask = *mask;
+    const auto* skipped = std::get_if<ScriptEntity>(&ignore);
+    if (skipped != nullptr && context.physics.scene2D != nullptr)
+    {
+        if (const std::optional<Physics2D::BodyId> body = context.physics.scene2D->bodyOf(skipped->entity))
+        {
+            filter.ignore = *body;
+        }
+    }
+    return filter;
+}
+
+/// @brief A radius argument, checked.
+Result<float> radiusArgument(const ScriptValue& value)
+{
+    const auto radius = static_cast<float>(std::get<double>(value));
+    if (!std::isfinite(radius) || radius <= 0.0F)
+    {
+        return fail(ErrorCode::InvalidArgument, "radius must be a finite number > 0");
+    }
+    return radius;
+}
+
+/// @brief Half a box's size, from the full size scripts give.
+Result<Math::Vec3> halfSizeArgument(const ScriptValue& value, bool planar)
+{
+    const Result<Math::Vec3> size = vectorArgument(value, "size", planar);
+    if (!size)
+    {
+        return Unexpected<Error>{size.error()};
+    }
+    if (size->x <= 0.0F || size->y <= 0.0F || (!planar && size->z <= 0.0F))
+    {
+        return fail(ErrorCode::InvalidArgument, "size must be above 0 along each axis");
+    }
+    return Math::Vec3{size->x * 0.5F, size->y * 0.5F, size->z * 0.5F};
+}
+
+/// @brief An angle in degrees as radians, checked.
+Result<float> angleArgument(const ScriptValue& value)
+{
+    const auto degrees = static_cast<float>(std::get<double>(value));
+    if (!std::isfinite(degrees))
+    {
+        return fail(ErrorCode::InvalidArgument, "angle must be finite");
+    }
+    return Math::toRadians(degrees);
 }
 
 Result<ScriptValue> physicsRaycast(ApiContext& context, Arguments arguments)
 {
-    Result<RayArguments> ray = rayArguments(context, arguments, false);
-    if (!ray)
+    const Result<Math::Vec3> origin = vectorArgument(arguments[0], "origin", false);
+    if (!origin)
     {
-        return Unexpected<Error>{ray.error()};
+        return Unexpected<Error>{origin.error()};
     }
-    const ScriptPhysics& physics = context.physics;
-    if (physics.world == nullptr)
+    const Result<Travel> travel = travelArguments(arguments[1], arguments[2], false);
+    if (!travel)
+    {
+        return Unexpected<Error>{travel.error()};
+    }
+    const Result<Physics::QueryFilter> filter = filterOf(context, arguments[3], arguments[4]);
+    if (!filter)
+    {
+        return Unexpected<Error>{filter.error()};
+    }
+    if (context.physics.world == nullptr)
     {
         return ScriptValue{}; // no 3D physics: nothing to hit
     }
-    Physics::QueryFilter filter{};
-    if (const std::optional<Physics::BodyId> skip =
-            physics.scene != nullptr && ray->ignore != entt::null ? physics.scene->bodyOf(ray->ignore) : std::nullopt)
-    {
-        filter.ignore = *skip;
-    }
-    const Math::Vec3 translation{ray->direction.x * ray->distance, ray->direction.y * ray->distance,
-                                 ray->direction.z * ray->distance};
-    const std::optional<Physics::RayHit> hit = physics.world->castRay(ray->origin, translation, filter);
+    const Math::Vec3& d = travel->direction;
+    const std::optional<Physics::RayHit> hit = context.physics.world->castRay(
+        *origin, {d.x * travel->distance, d.y * travel->distance, d.z * travel->distance}, *filter);
     if (!hit)
     {
         return ScriptValue{};
     }
-    return hitRecord(entityOfBody(context, hit->userData), hit->point, hit->normal, hit->fraction * ray->distance);
+    return hitRecord(entityOfBody(context, hit->userData), hit->point, hit->normal, hit->fraction * travel->distance);
 }
 
-Result<ScriptValue> physicsRaycast2D(ApiContext& context, Arguments arguments)
+/// @brief Moves a shape from a point and says what it touches first: the 3D sweeps.
+/// @param rest `(direction, distance, ignore, layers)`.
+Result<ScriptValue> sweep(const ApiContext& context, const Physics::ShapeDesc& shape, const ScriptValue& originValue,
+                          const Math::Quat& rotation, Arguments rest)
 {
-    Result<RayArguments> ray = rayArguments(context, arguments, true);
-    if (!ray)
+    const Result<Math::Vec3> origin = vectorArgument(originValue, "origin", false);
+    if (!origin)
     {
-        return Unexpected<Error>{ray.error()};
+        return Unexpected<Error>{origin.error()};
     }
-    const ScriptPhysics& physics = context.physics;
-    if (physics.world2D == nullptr)
+    const Result<Travel> travel = travelArguments(rest[0], rest[1], false);
+    if (!travel)
+    {
+        return Unexpected<Error>{travel.error()};
+    }
+    const Result<Physics::QueryFilter> filter = filterOf(context, rest[2], rest[3]);
+    if (!filter)
+    {
+        return Unexpected<Error>{filter.error()};
+    }
+    if (context.physics.world == nullptr)
     {
         return ScriptValue{};
     }
-    Physics2D::QueryFilter filter{};
-    if (const std::optional<Physics2D::BodyId> skip = physics.scene2D != nullptr && ray->ignore != entt::null
-                                                          ? physics.scene2D->bodyOf(ray->ignore)
-                                                          : std::nullopt)
-    {
-        filter.ignore = *skip;
-    }
-    const std::optional<Physics2D::RayHit> hit = physics.world2D->castRay(
-        {ray->origin.x, ray->origin.y}, {ray->direction.x * ray->distance, ray->direction.y * ray->distance}, filter);
+    const Math::Vec3& d = travel->direction;
+    const Result<std::optional<Physics::ShapeHit>> hit = context.physics.world->castShape(
+        shape, *origin, rotation, {d.x * travel->distance, d.y * travel->distance, d.z * travel->distance}, *filter);
     if (!hit)
     {
+        return Unexpected<Error>{hit.error()};
+    }
+    if (!*hit)
+    {
         return ScriptValue{};
     }
-    return hitRecord(entityOfBody(context, hit->userData), {hit->point.x, hit->point.y, 0.0F},
-                     {hit->normal.x, hit->normal.y, 0.0F}, hit->fraction * ray->distance);
+    const Physics::ShapeHit& found = **hit;
+    return hitRecord(entityOfBody(context, found.userData), found.point, found.normal,
+                     found.fraction * travel->distance);
 }
 
-/// @brief Reads `(center, radius)`.
-Result<std::pair<Math::Vec3, float>> overlapArguments(Arguments arguments, bool planar)
+Result<ScriptValue> physicsSweepSphere(ApiContext& context, Arguments arguments)
 {
-    Result<Math::Vec3> center = vectorArgument(arguments[0], "center", planar);
+    const Result<float> radius = radiusArgument(arguments[1]);
+    if (!radius)
+    {
+        return Unexpected<Error>{radius.error()};
+    }
+    return sweep(context, Physics::SphereShape{.radius = *radius}, arguments[0], Math::Quat{}, arguments.subspan(2));
+}
+
+Result<ScriptValue> physicsSweepBox(ApiContext& context, Arguments arguments)
+{
+    const Result<Math::Vec3> half = halfSizeArgument(arguments[1], false);
+    const Result<Math::Vec3> degrees = vectorArgument(arguments[2], "rotation", false);
+    if (!half || !degrees)
+    {
+        return Unexpected<Error>{!half ? half.error() : degrees.error()};
+    }
+    return sweep(context, Physics::BoxShape{.halfExtents = *half}, arguments[0], rotationOf(*degrees),
+                 arguments.subspan(3));
+}
+
+/// @brief The entities a shape touches where it stands: the 3D overlaps.
+/// @param rest `(ignore, layers)`.
+Result<ScriptValue> overlapping(const ApiContext& context, const Physics::ShapeDesc& shape,
+                                const ScriptValue& centerValue, const Math::Quat& rotation, Arguments rest)
+{
+    const Result<Math::Vec3> center = vectorArgument(centerValue, "center", false);
     if (!center)
     {
         return Unexpected<Error>{center.error()};
     }
-    const double radius = std::get<double>(arguments[1]);
-    if (!std::isfinite(radius) || radius <= 0.0)
+    const Result<Physics::QueryFilter> filter = filterOf(context, rest[0], rest[1]);
+    if (!filter)
     {
-        return fail(ErrorCode::InvalidArgument, "radius must be a finite number > 0");
-    }
-    return std::pair{*center, static_cast<float>(radius)};
-}
-
-Result<ScriptValue> physicsOverlapSphere(ApiContext& context, Arguments arguments)
-{
-    Result<std::pair<Math::Vec3, float>> sphere = overlapArguments(arguments, false);
-    if (!sphere)
-    {
-        return Unexpected<Error>{sphere.error()};
+        return Unexpected<Error>{filter.error()};
     }
     if (context.physics.world == nullptr)
     {
         return std::vector<ScriptEntity>{};
     }
-    Result<std::vector<Physics::BodyId>> bodies =
-        context.physics.world->overlap(Physics::SphereShape{.radius = sphere->second}, sphere->first, Math::Quat{});
+    const Result<std::vector<Physics::BodyId>> bodies =
+        context.physics.world->overlap(shape, *center, rotation, *filter);
     if (!bodies)
     {
         return Unexpected<Error>{bodies.error()};
@@ -1716,24 +2130,173 @@ Result<ScriptValue> physicsOverlapSphere(ApiContext& context, Arguments argument
     return entitiesOf(context, *bodies, *context.physics.world);
 }
 
-Result<ScriptValue> physicsOverlapCircle(ApiContext& context, Arguments arguments)
+Result<ScriptValue> physicsOverlapSphere(ApiContext& context, Arguments arguments)
 {
-    Result<std::pair<Math::Vec3, float>> circle = overlapArguments(arguments, true);
-    if (!circle)
+    const Result<float> radius = radiusArgument(arguments[1]);
+    if (!radius)
     {
-        return Unexpected<Error>{circle.error()};
+        return Unexpected<Error>{radius.error()};
+    }
+    return overlapping(context, Physics::SphereShape{.radius = *radius}, arguments[0], Math::Quat{},
+                       arguments.subspan(2));
+}
+
+Result<ScriptValue> physicsOverlapBox(ApiContext& context, Arguments arguments)
+{
+    const Result<Math::Vec3> half = halfSizeArgument(arguments[1], false);
+    const Result<Math::Vec3> degrees = vectorArgument(arguments[2], "rotation", false);
+    if (!half || !degrees)
+    {
+        return Unexpected<Error>{!half ? half.error() : degrees.error()};
+    }
+    return overlapping(context, Physics::BoxShape{.halfExtents = *half}, arguments[0], rotationOf(*degrees),
+                       arguments.subspan(3));
+}
+
+Result<ScriptValue> physicsRaycast2D(ApiContext& context, Arguments arguments)
+{
+    const Result<Math::Vec3> origin = vectorArgument(arguments[0], "origin", true);
+    if (!origin)
+    {
+        return Unexpected<Error>{origin.error()};
+    }
+    const Result<Travel> travel = travelArguments(arguments[1], arguments[2], true);
+    if (!travel)
+    {
+        return Unexpected<Error>{travel.error()};
+    }
+    const Result<Physics2D::QueryFilter> filter = filterOf2D(context, arguments[3], arguments[4]);
+    if (!filter)
+    {
+        return Unexpected<Error>{filter.error()};
+    }
+    if (context.physics.world2D == nullptr)
+    {
+        return ScriptValue{};
+    }
+    const std::optional<Physics2D::RayHit> hit = context.physics.world2D->castRay(
+        {origin->x, origin->y}, {travel->direction.x * travel->distance, travel->direction.y * travel->distance},
+        *filter);
+    if (!hit)
+    {
+        return ScriptValue{};
+    }
+    return hitRecord(entityOfBody(context, hit->userData), {hit->point.x, hit->point.y, 0.0F},
+                     {hit->normal.x, hit->normal.y, 0.0F}, hit->fraction * travel->distance);
+}
+
+/// @brief The 2D sweeps, as sweep().
+/// @param angle Radians, counter-clockwise.
+/// @param rest  `(direction, distance, ignore, layers)`.
+Result<ScriptValue> sweep2D(const ApiContext& context, const Physics2D::ShapeDesc& shape,
+                            const ScriptValue& originValue, float angle, Arguments rest)
+{
+    const Result<Math::Vec3> origin = vectorArgument(originValue, "origin", true);
+    if (!origin)
+    {
+        return Unexpected<Error>{origin.error()};
+    }
+    const Result<Travel> travel = travelArguments(rest[0], rest[1], true);
+    if (!travel)
+    {
+        return Unexpected<Error>{travel.error()};
+    }
+    const Result<Physics2D::QueryFilter> filter = filterOf2D(context, rest[2], rest[3]);
+    if (!filter)
+    {
+        return Unexpected<Error>{filter.error()};
+    }
+    if (context.physics.world2D == nullptr)
+    {
+        return ScriptValue{};
+    }
+    const Result<std::optional<Physics2D::ShapeHit>> hit = context.physics.world2D->castShape(
+        shape, {origin->x, origin->y}, angle,
+        {travel->direction.x * travel->distance, travel->direction.y * travel->distance}, *filter);
+    if (!hit)
+    {
+        return Unexpected<Error>{hit.error()};
+    }
+    if (!*hit)
+    {
+        return ScriptValue{};
+    }
+    const Physics2D::ShapeHit& found = **hit;
+    return hitRecord(entityOfBody(context, found.userData), {found.point.x, found.point.y, 0.0F},
+                     {found.normal.x, found.normal.y, 0.0F}, found.fraction * travel->distance);
+}
+
+Result<ScriptValue> physicsSweepCircle(ApiContext& context, Arguments arguments)
+{
+    const Result<float> radius = radiusArgument(arguments[1]);
+    if (!radius)
+    {
+        return Unexpected<Error>{radius.error()};
+    }
+    return sweep2D(context, Physics2D::CircleShape{.radius = *radius}, arguments[0], 0.0F, arguments.subspan(2));
+}
+
+Result<ScriptValue> physicsSweepBox2D(ApiContext& context, Arguments arguments)
+{
+    const Result<Math::Vec3> half = halfSizeArgument(arguments[1], true);
+    const Result<float> angle = angleArgument(arguments[2]);
+    if (!half || !angle)
+    {
+        return Unexpected<Error>{!half ? half.error() : angle.error()};
+    }
+    return sweep2D(context, Physics2D::BoxShape{.halfExtents = {half->x, half->y}}, arguments[0], *angle,
+                   arguments.subspan(3));
+}
+
+/// @brief The 2D overlaps, as overlapping().
+/// @param angle Radians, counter-clockwise.
+/// @param rest  `(ignore, layers)`.
+Result<ScriptValue> overlapping2D(const ApiContext& context, const Physics2D::ShapeDesc& shape,
+                                  const ScriptValue& centerValue, float angle, Arguments rest)
+{
+    const Result<Math::Vec3> center = vectorArgument(centerValue, "center", true);
+    if (!center)
+    {
+        return Unexpected<Error>{center.error()};
+    }
+    const Result<Physics2D::QueryFilter> filter = filterOf2D(context, rest[0], rest[1]);
+    if (!filter)
+    {
+        return Unexpected<Error>{filter.error()};
     }
     if (context.physics.world2D == nullptr)
     {
         return std::vector<ScriptEntity>{};
     }
-    Result<std::vector<Physics2D::BodyId>> bodies = context.physics.world2D->overlap(
-        Physics2D::CircleShape{.radius = circle->second}, {circle->first.x, circle->first.y}, 0.0F);
+    const Result<std::vector<Physics2D::BodyId>> bodies =
+        context.physics.world2D->overlap(shape, {center->x, center->y}, angle, *filter);
     if (!bodies)
     {
         return Unexpected<Error>{bodies.error()};
     }
     return entitiesOf(context, *bodies, *context.physics.world2D);
+}
+
+Result<ScriptValue> physicsOverlapCircle(ApiContext& context, Arguments arguments)
+{
+    const Result<float> radius = radiusArgument(arguments[1]);
+    if (!radius)
+    {
+        return Unexpected<Error>{radius.error()};
+    }
+    return overlapping2D(context, Physics2D::CircleShape{.radius = *radius}, arguments[0], 0.0F, arguments.subspan(2));
+}
+
+Result<ScriptValue> physicsOverlapBox2D(ApiContext& context, Arguments arguments)
+{
+    const Result<Math::Vec3> half = halfSizeArgument(arguments[1], true);
+    const Result<float> angle = angleArgument(arguments[2]);
+    if (!half || !angle)
+    {
+        return Unexpected<Error>{!half ? half.error() : angle.error()};
+    }
+    return overlapping2D(context, Physics2D::BoxShape{.halfExtents = {half->x, half->y}}, arguments[0], *angle,
+                         arguments.subspan(3));
 }
 
 // ---- audio -------------------------------------------------------------------------------------------------------
@@ -2548,6 +3111,64 @@ Result<ScriptValue> cameraShake(ApiContext& context, Arguments arguments)
     return ScriptValue{};
 }
 
+Result<ScriptValue> cameraWorldToScreen(ApiContext& context, Arguments arguments)
+{
+    const Result<Math::Vec3> point = vectorArgument(arguments[0], "position", true);
+    const Result<float> margin = rangedArgument(arguments[1], "margin", 0.0F, 0.5F);
+    if (!point || !margin)
+    {
+        return Unexpected<Error>{!point ? point.error() : margin.error()};
+    }
+    const std::optional<entt::entity> camera = Scene::findMainCamera(context.scene);
+    if (!camera)
+    {
+        return ScriptValue{};
+    }
+    // As the picture shows it but for the shake: a marker that trembled against its target would be worse.
+    const Math::Transform eye = worldOf(context, *camera);
+    const Math::CameraLens& lens = context.scene.registry().get<Scene::Camera>(*camera).lens;
+    const float aspect = context.viewAspect ? context.viewAspect() : 16.0F / 9.0F;
+    const Math::Vec3 to{point->x - eye.position.x, point->y - eye.position.y, point->z - eye.position.z};
+    const Math::Vec3 view = Math::rotate(Math::inverse(eye.rotation), to); // right, up and ahead of the camera
+    const bool perspective = lens.type == Math::ProjectionType::Perspective;
+    const bool behind = view.z <= (perspective ? 1e-4F : 0.0F);
+    // Half the picture's height, in metres at the point's depth. Behind a perspective camera the depth's size is used,
+    // so x and y keep their sides instead of being mirrored.
+    const float halfHeight = perspective ? std::max(std::abs(view.z), 1e-4F) * std::tan(lens.verticalFov * 0.5F)
+                                         : lens.orthographicHeight * 0.5F;
+    const float x = view.x / (halfHeight * aspect); // −1 (left edge) to 1 (right edge)
+    const float y = view.y / halfHeight;
+    const bool visible = !behind && std::abs(x) <= 1.0F && std::abs(y) <= 1.0F;
+    // The marker's place: along the line from the middle to the point, where that line meets the edge less the margin.
+    const float limit = 1.0F - 2.0F * *margin;
+    float markerX = x;
+    float markerY = y;
+    if (behind && std::max(std::abs(x), std::abs(y)) < 1e-4F)
+    {
+        markerY = -1.0F; // straight behind: any side will do, and the bottom reads as "behind you"
+    }
+    const float reach = std::max(std::abs(markerX), std::abs(markerY));
+    if (behind || reach > limit)
+    {
+        markerX *= limit / reach;
+        markerY *= limit / reach;
+    }
+    // Square pixels, or an arrow on a wide screen would point past its target.
+    const float angle = std::atan2(markerY, markerX * aspect);
+    const auto number = [](float value)
+    {
+        return Scene::Detail::floatToDouble(value);
+    };
+    return ScriptRecord{{{"x", number(x * 0.5F + 0.5F)},
+                         {"y", number(y * 0.5F + 0.5F)},
+                         {"visible", visible},
+                         {"behind", behind},
+                         {"distance", number(std::hypot(to.x, to.y, to.z))},
+                         {"edgeX", number(markerX * 0.5F + 0.5F)},
+                         {"edgeY", number(markerY * 0.5F + 0.5F)},
+                         {"angle", number(Math::toDegrees(angle))}}};
+}
+
 // ---- game UI -----------------------------------------------------------------------------------------------------
 
 Result<ScriptValue> entityText(ApiContext& context, Arguments arguments)
@@ -2991,6 +3612,60 @@ std::span<const ApiFunction> scriptApi()
          {c_self, {"x", Number}, {"y", Number}, {"z", Number}},
          Nil,
          entitySetPosition},
+        {"entity",
+         "worldPosition",
+         "Its position in the world, whatever it's under: {x, y, z}.",
+         {c_self},
+         Numbers,
+         entityWorldPosition},
+        {"entity",
+         "rotation",
+         "How it's turned relative to its parent, as the Inspector shows it: degrees about X (pitch), Y (yaw) and Z "
+         "(roll).",
+         {c_self},
+         Numbers,
+         entityRotation},
+        {"entity",
+         "setRotation",
+         "Turns it, relative to its parent, to degrees about X, Y and Z.",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number}},
+         Nil,
+         entitySetRotation},
+        {"entity",
+         "rotate",
+         "Turns it further by degrees about its own axes: call it with speed × dt to spin something without a body.",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number}},
+         Nil,
+         entityRotate},
+        {"entity", "forward", "The direction its front (+Z) points in the world.", {c_self}, Numbers, entityForward},
+        {"entity", "right", "The direction its right side (+X) points in the world.", {c_self}, Numbers, entityRight},
+        {"entity", "up", "The direction its top (+Y) points in the world.", {c_self}, Numbers, entityUp},
+        {"entity",
+         "worldDirection",
+         "A direction given as the entity sees it ({0, 0, 1} is its front), as a direction in the world.",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number}},
+         Numbers,
+         entityWorldDirection},
+        {"entity",
+         "localDirection",
+         "A direction in the world as the entity sees it: z > 0 is ahead, x > 0 to its right, y > 0 above.",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number}},
+         Numbers,
+         entityLocalDirection},
+        {"entity",
+         "lookAt",
+         "Turns it to face a point of the world, upright. In a 2D scene its right side (+X) faces the point (z may be "
+         "left out).",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number, true}},
+         Nil,
+         entityLookAt},
+        {"entity",
+         "turnTowards",
+         "As lookAt, but by at most maxDegrees (a speed × dt): for turrets and missiles. Returns how many degrees are "
+         "left, 0 once it faces the point. In a 2D scene z is ignored.",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number}, {"maxDegrees", Number}},
+         Number,
+         entityTurnTowards},
         {"entity", "parent", "Its parent; nil for a root.", {c_self}, Entity, entityParent},
         {"entity",
          "setParent",
@@ -3013,6 +3688,31 @@ std::span<const ApiFunction> scriptApi()
          {c_self, {"x", Number}, {"y", Number}, {"z", Number, true}},
          Nil,
          entityAddImpulse},
+        {"entity",
+         "addTorque",
+         "Spins its body up during this step, in newton-metres about the world's axes (2D bodies use only z); call it "
+         "every fixed step for a steady turn.",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number, true}},
+         Nil,
+         entityAddTorque},
+        {"entity",
+         "addAngularImpulse",
+         "Changes its body's spin at once, as a hit at its side would (2D bodies use only z).",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number, true}},
+         Nil,
+         entityAddAngularImpulse},
+        {"entity",
+         "angularVelocity",
+         "How fast its body spins: {x, y, z}, degrees per second about the world's axes.",
+         {c_self},
+         Numbers,
+         entityAngularVelocity},
+        {"entity",
+         "setAngularVelocity",
+         "Sets its body's spin in degrees per second about the world's axes (2D bodies use only z).",
+         {c_self, {"x", Number}, {"y", Number}, {"z", Number, true}},
+         Nil,
+         entitySetAngularVelocity},
         {"entity",
          "velocity",
          "Its body's or character's velocity in m/s: {x, y, z}.",
@@ -3463,6 +4163,16 @@ std::span<const ApiFunction> scriptApi()
          {{"strength", Number}, {"options", Record, true}},
          Nil,
          cameraShake},
+        {"camera",
+         "worldToScreen",
+         "Where a point of the world is on the screen: {x, y, visible, behind, distance, edgeX, edgeY, angle}. x and y "
+         "go from 0 to 1 from the bottom left, as UI anchors do (outside that, or behind, it isn't visible). edgeX and "
+         "edgeY are where a marker for it goes: the point itself, or the place at the screen's edge nearest its "
+         "direction, `margin` (0 to 0.5, optional) from the edge; angle is the way an arrow there points, in degrees "
+         "counter-clockwise from right. Nil without a camera.",
+         {{"position", Numbers}, {"margin", Number, true}},
+         Record,
+         cameraWorldToScreen},
         {"nebula",
          "density",
          "How thick the nebulas are at a point {x, y, z} of the world: 0 (clear) to 1 (their thickest parts).",
@@ -3521,16 +4231,56 @@ std::span<const ApiFunction> scriptApi()
         {"physics",
          "raycast",
          "The first 3D body a ray hits: {entity, point, normal, distance}, or nil. Sensors aren't hit; the body of "
-         "`ignore` (an entity, optional) is skipped.",
-         {{"origin", Numbers}, {"direction", Numbers}, {"distance", Number}, {"ignore", Entity, true}},
+         "`ignore` (an entity, optional) is skipped, and with `layers` (names of collision layers, optional) only "
+         "bodies in those are hit.",
+         {{"origin", Numbers},
+          {"direction", Numbers},
+          {"distance", Number},
+          {"ignore", Entity, true},
+          {"layers", Strings, true}},
          Record,
          physicsRaycast},
         {"physics",
+         "sweepSphere",
+         "As raycast, with a sphere moved along the ray instead: for wide shots, and aim that forgives a near miss. "
+         "distance is how far its centre got.",
+         {{"origin", Numbers},
+          {"radius", Number},
+          {"direction", Numbers},
+          {"distance", Number},
+          {"ignore", Entity, true},
+          {"layers", Strings, true}},
+         Record,
+         physicsSweepSphere},
+        {"physics",
+         "sweepBox",
+         "As sweepSphere, with a box: its full size and its rotation, degrees about X, Y and Z.",
+         {{"origin", Numbers},
+          {"size", Numbers},
+          {"rotation", Numbers},
+          {"direction", Numbers},
+          {"distance", Number},
+          {"ignore", Entity, true},
+          {"layers", Strings, true}},
+         Record,
+         physicsSweepBox},
+        {"physics",
          "overlapSphere",
-         "The entities whose 3D bodies a sphere touches (sensors left out).",
-         {{"center", Numbers}, {"radius", Number}},
+         "The entities whose 3D bodies a sphere touches (sensors left out), without `ignore` and only those in "
+         "`layers` (both optional).",
+         {{"center", Numbers}, {"radius", Number}, {"ignore", Entity, true}, {"layers", Strings, true}},
          Entities,
          physicsOverlapSphere},
+        {"physics",
+         "overlapBox",
+         "As overlapSphere, with a box: its full size and its rotation, degrees about X, Y and Z.",
+         {{"center", Numbers},
+          {"size", Numbers},
+          {"rotation", Numbers},
+          {"ignore", Entity, true},
+          {"layers", Strings, true}},
+         Entities,
+         physicsOverlapBox},
         {"navigation",
          "findPath",
          "The shortest walk between two places: {points, complete, length}, points being x, y, z of each corner one "
@@ -3559,16 +4309,54 @@ std::span<const ApiFunction> scriptApi()
         {"physics2d",
          "raycast",
          "The first 2D body a ray in the XY plane hits ({x, y}; a z is ignored): {entity, point, normal, distance}, "
-         "or nil.",
-         {{"origin", Numbers}, {"direction", Numbers}, {"distance", Number}, {"ignore", Entity, true}},
+         "or nil. ignore and layers as in 3D.",
+         {{"origin", Numbers},
+          {"direction", Numbers},
+          {"distance", Number},
+          {"ignore", Entity, true},
+          {"layers", Strings, true}},
          Record,
          physicsRaycast2D},
         {"physics2d",
+         "sweepCircle",
+         "As raycast, with a circle moved along the ray. distance is how far its centre got.",
+         {{"origin", Numbers},
+          {"radius", Number},
+          {"direction", Numbers},
+          {"distance", Number},
+          {"ignore", Entity, true},
+          {"layers", Strings, true}},
+         Record,
+         physicsSweepCircle},
+        {"physics2d",
+         "sweepBox",
+         "As sweepCircle, with a box: its full size {x, y} and its angle in degrees, counter-clockwise.",
+         {{"origin", Numbers},
+          {"size", Numbers},
+          {"angle", Number},
+          {"direction", Numbers},
+          {"distance", Number},
+          {"ignore", Entity, true},
+          {"layers", Strings, true}},
+         Record,
+         physicsSweepBox2D},
+        {"physics2d",
          "overlapCircle",
-         "The entities whose 2D bodies a circle touches (sensors left out).",
-         {{"center", Numbers}, {"radius", Number}},
+         "The entities whose 2D bodies a circle touches (sensors left out), without `ignore` and only those in "
+         "`layers` (both optional).",
+         {{"center", Numbers}, {"radius", Number}, {"ignore", Entity, true}, {"layers", Strings, true}},
          Entities,
          physicsOverlapCircle},
+        {"physics2d",
+         "overlapBox",
+         "As overlapCircle, with a box: its full size {x, y} and its angle in degrees, counter-clockwise.",
+         {{"center", Numbers},
+          {"size", Numbers},
+          {"angle", Number},
+          {"ignore", Entity, true},
+          {"layers", Strings, true}},
+         Entities,
+         physicsOverlapBox2D},
         {"audio",
          "play",
          "Plays a sound asset (its ID) once and returns the voice (0 in a game without sound). Options (a record, "

@@ -12,6 +12,7 @@
 #include "Meow2/Core/Log/Logger.h"
 #include "Meow2/Core/Result.h"
 #include "Meow2/Packaging/GamePackager.h"
+#include "Meow2/Physics/CollisionLayers.h"
 #include "Meow2/Platform/Input/InputActions.h"
 
 #include <cstddef>
@@ -42,6 +43,8 @@ struct OpenedGame
     std::vector<std::byte> apiImage{};
     /// @brief The game's named input actions, from its project file (GameSessionDeps::actions).
     std::vector<Input::InputAction> actions{};
+    /// @brief The game's collision layers, from its project file (GameSessionDeps::collisionLayers).
+    std::vector<Physics::CollisionLayerDesc> collisionLayers{};
 };
 
 /// @brief Opens a game package and mounts it: its project folder at c_gameMount (read-only), its cooked folder at

@@ -123,13 +123,13 @@ TEST(ProjectFile, ReadsAndWrites)
     EXPECT_EQ(Meow2::Packaging::writeProjectFile(*old).find("scriptLanguage"), std::string::npos);
 
     for (const char* bad :
-         {"not toml [", "format = \"other\"\nversion = 1\n", "format = \"meow2-project\"\nversion = 3\n",
+         {"not toml [", "format = \"other\"\nversion = 1\n", "format = \"meow2-project\"\nversion = 4\n",
           "format = \"meow2-project\"\nversion = 1\nscriptLanguage = \"python\"\n",
           "format = \"meow2-project\"\nversion = 1\nstartScene = \"../outside.m2scene\"\n"})
     {
         EXPECT_EQ(Meow2::Packaging::parseProjectFile(bad).error().code, ErrorCode::ParseError) << bad;
     }
-    EXPECT_NE(Meow2::Packaging::parseProjectFile("format = \"meow2-project\"\nversion = 3\n")
+    EXPECT_NE(Meow2::Packaging::parseProjectFile("format = \"meow2-project\"\nversion = 4\n")
                   .error()
                   .message.find("newer engine"),
               std::string::npos);
@@ -159,6 +159,29 @@ TEST(ProjectFile, ActionsRoundTrip)
              {"[[actions]]\nname = \"Fire\"\ndeadZone = 2.0", "dead zone"},
              {"[[actions]]\nname = \"W\"", "another"},
              {"[[actions]]\nname = \"Fire\"\n[[actions]]\nname = \"fire\"", "two actions"}})
+    {
+        const Meow2::Result<ProjectFile> refused = Meow2::Packaging::parseProjectFile(head + bad);
+        ASSERT_FALSE(refused) << bad;
+        EXPECT_NE(refused.error().message.find(why), std::string::npos) << refused.error().message;
+    }
+}
+
+// #362 T5: collision layers are kept, make the file version 3, and are refused with a reason when they're wrong.
+TEST(ProjectFile, CollisionLayers)
+{
+    ProjectFile project{.name = "Cat",
+                        .collisionLayers = {{.name = "Ships", .ignores = {}},
+                                            {.name = "My \"shots\"", .ignores = {"Ships", "Default"}}}};
+    const std::string text = Meow2::Packaging::writeProjectFile(project);
+    EXPECT_NE(text.find("version = 3"), std::string::npos) << text;
+    const Meow2::Result<ProjectFile> read = Meow2::Packaging::parseProjectFile(text);
+    ASSERT_TRUE(read) << read.error().message;
+    EXPECT_EQ(*read, project);
+    const std::string head = "format = \"meow2-project\"\nversion = 3\nname = \"Cat\"\n";
+    for (const auto& [bad, why] : std::vector<std::pair<std::string, std::string>>{
+             {"collisionLayers = [1]", "isn't a table"},
+             {"[[collisionLayers]]\nignores = []", "needs a name"},
+             {"[[collisionLayers]]\nname = \"Ships\"\nignores = [\"Nope\"]", "Nope"}})
     {
         const Meow2::Result<ProjectFile> refused = Meow2::Packaging::parseProjectFile(head + bad);
         ASSERT_FALSE(refused) << bad;

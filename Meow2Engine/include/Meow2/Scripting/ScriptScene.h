@@ -125,7 +125,9 @@ struct ScriptSceneDeps
     Effects::NebulaScene* nebulas = nullptr;    ///< What `nebula.*` asks; null: they fail.
     Time::TimeScale* time = nullptr;            ///< What `time.slow` and its like change; null: they fail.
     Scene::CameraShake* cameraShake = nullptr;  ///< What `camera.shake` adds to; null: it fails.
-    Ai::AiScene* ai = nullptr;                  ///< What scripts' behaviour tree functions use; null: they fail.
+    /// @brief Width divided by height of the picture the game is seen in, for `camera.worldToScreen`; unset: 16:9.
+    std::function<float()> viewAspect{};
+    Ai::AiScene* ai = nullptr; ///< What scripts' behaviour tree functions use; null: they fail.
     /// @brief What scripts' navigation functions use; null: they fail.
     Navigation::NavigationScene* navigation = nullptr;
     ScriptPrefabs prefabs{};         ///< What `scene.spawn` and `scene.preload` use; unset: they fail.

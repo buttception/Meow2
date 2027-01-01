@@ -3,6 +3,7 @@
 
 #include "Panels/SceneSettingsDock.h"
 
+#include "Panels/ColorPicker.h"
 #include "Panels/FieldWidgets.h"
 #include "Panels/FittingScrollArea.h"
 #include "Panels/NumberScrub.h"
@@ -15,7 +16,6 @@
 #include <memory>
 #include <QApplication>
 #include <QCheckBox>
-#include <QColorDialog>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -53,35 +53,6 @@ QString labelFor(const QString& name)
     }
     return out;
 }
-
-/// @brief How many times brighter than a screen's white a linear colour is; 1 if it isn't.
-double brightnessOf(const QJsonArray& linear)
-{
-    return std::max({1.0, linear.at(0).toDouble(), linear.at(1).toDouble(), linear.at(2).toDouble()});
-}
-
-/// @brief A linear colour as a screen shows it, without the brightness above white.
-QColor shownColor(const QJsonArray& linear)
-{
-    const double brightness = brightnessOf(linear);
-    const auto encoded = [&](qsizetype i)
-    {
-        const double channel = std::clamp(linear.at(i).toDouble() / brightness, 0.0, 1.0);
-        return Math::linearToSrgb(static_cast<float>(channel));
-    };
-    return QColor::fromRgbF(encoded(0), encoded(1), encoded(2));
-}
-
-/// @brief What the picker returned as a linear colour, as bright as before and with the alpha of before.
-QJsonArray pickedColor(const QColor& picked, const QJsonArray& before)
-{
-    const double brightness = brightnessOf(before);
-    const auto linear = [&](float channel)
-    {
-        return static_cast<double>(Math::srgbToLinear(channel)) * brightness;
-    };
-    return {linear(picked.redF()), linear(picked.greenF()), linear(picked.blueF()), before.at(3).toDouble(1.0)};
-}
 } // namespace
 
 SceneSettingsDock::SceneSettingsDock(EditorCommandRegistry& commands, const GameWorld& world, Log::Logger& log,
@@ -107,6 +78,10 @@ void SceneSettingsDock::run(const QString& command, const QJsonObject& parameter
 
 void SceneSettingsDock::refresh()
 {
+    if (m_picking)
+    {
+        return; // the colour picker is open over a field
+    }
     if (m_scrubbing)
     {
         if ((QApplication::mouseButtons() & Qt::LeftButton) != 0)
@@ -254,21 +229,15 @@ void SceneSettingsDock::build()
                 std::vector<QDoubleSpinBox*> boxes;
                 std::vector<QLabel*> axes;
                 const QStringList letters{u"R"_s, u"G"_s, u"B"_s, u"A"_s};
-                auto* swatch = new QPushButton(row);
+                auto* swatch = new ColorSwatch(numbers, row);
                 swatch->setObjectName(objectName + u".pick"_s);
-                swatch->setFixedWidth(28);
-                swatch->setToolTip(u"Pick a colour"_s);
-                swatch->setStyleSheet(u"background-color: %1;"_s.arg(shownColor(numbers).name()));
                 connect(swatch, &QPushButton::clicked, this,
-                        [this, numbers, name, fieldName]
+                        [this, numbers, send]
                         {
-                            const QColor picked = QColorDialog::getColor(shownColor(numbers), this, u"Colour"_s);
-                            if (picked.isValid())
-                            {
-                                run(u"scene.setSetting"_s, {{u"setting"_s, name},
-                                                            {u"field"_s, fieldName},
-                                                            {u"value"_s, pickedColor(picked, numbers)}});
-                            }
+                            pickColor(
+                                *this, numbers, {.alpha = false}, m_picking,
+                                [send](const QJsonArray& now) { send(now, QJsonValue::Undefined, true); },
+                                [send, numbers](const QJsonArray& now) { send(now, numbers, false); });
                         });
                 rowLayout->addWidget(swatch);
                 for (qsizetype i = 0; i < 4; ++i)
@@ -303,8 +272,9 @@ void SceneSettingsDock::build()
                 const ScrubField dragged{
                     .value = [rowValue] { return QJsonValue{rowValue()}; },
                     .send =
-                        [send, rowValue, last](const QJsonValue& now, const QJsonValue& from, bool preview)
+                        [send, rowValue, last, swatch](const QJsonValue& now, const QJsonValue& from, bool preview)
                     {
+                        swatch->setColor(now.toArray());
                         *last = preview ? *last : rowValue();
                         send(now, from, preview);
                     },

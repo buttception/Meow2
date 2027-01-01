@@ -275,6 +275,24 @@ public:
         m_viewers = std::move(viewers);
     }
 
+    /// @brief Tells how large the picture the game is seen in is, for scripts asking where something is on screen.
+    /// @param width  Its width in pixels; a picture without a size changes nothing.
+    /// @param height Its height in pixels.
+    void setViewSize(std::uint32_t width, std::uint32_t height)
+    {
+        if (width > 0 && height > 0)
+        {
+            m_viewAspect = static_cast<float>(width) / static_cast<float>(height);
+        }
+    }
+
+    /// @brief The shape of the picture the game is seen in.
+    /// @return Width divided by height; 16:9 until setViewSize().
+    [[nodiscard]] float viewAspect() const
+    {
+        return m_viewAspect;
+    }
+
     /// @brief How the characters were animated in the last update().
     /// @return The counts; zeros without setViewers().
     [[nodiscard]] const AnimationStats& animationStats() const
@@ -722,6 +740,7 @@ private:
     Effects::NebulaScene m_nebulas;                           ///< nebulas().
     float m_effectSeconds = 0.0F;                             ///< advanceEffects() since the last update().
     Scene::CameraShake m_cameraShake;                         ///< cameraShake().
+    float m_viewAspect = 16.0F / 9.0F;                        ///< viewAspect().
     float m_animationSeconds = 0.0F;                          ///< Of the last updateAnimations().
     std::unique_ptr<MeshPoser> m_poser;                       ///< Bends meshes in m_materialGpu.
     Renderer::RenderMeshes m_meshes;                          ///< Mesh AssetId → GPU mesh and material.

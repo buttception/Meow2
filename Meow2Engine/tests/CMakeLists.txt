@@ -300,7 +300,7 @@ meow2_add_test_suite(
 meow2_add_test_suite(
     TARGET    Meow2EnginePhysicsTests
     MODULE    Physics
-    SOURCES   Physics/PhysicsSceneTests.cpp Physics/PhysicsWorldTests.cpp)
+    SOURCES   Physics/CollisionLayersTests.cpp Physics/PhysicsSceneTests.cpp Physics/PhysicsWorldTests.cpp)
 
 # 2D physics: the contract every backend (MEOW2_PHYSICS2D_BACKEND) must pass; skipped in a build without it.
 meow2_add_test_suite(

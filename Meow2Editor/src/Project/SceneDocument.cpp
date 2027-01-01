@@ -280,6 +280,21 @@ Result<void> SceneDocument::setInputActions(std::vector<Input::InputAction> acti
     return saved;
 }
 
+Result<void> SceneDocument::setCollisionLayers(std::vector<Physics::CollisionLayerDesc> layers)
+{
+    if (const Result<Physics::CollisionLayers> checked = Physics::CollisionLayers::create(layers); !checked)
+    {
+        return Unexpected<Error>{checked.error()};
+    }
+    std::swap(m_project.collisionLayers, layers);
+    Result<void> saved = saveProjectFile();
+    if (!saved)
+    {
+        std::swap(m_project.collisionLayers, layers);
+    }
+    return saved;
+}
+
 Result<Packaging::InstallerDetails> SceneDocument::installerDetails(UuidGenerator& ids)
 {
     if (!m_project.gameId.isValid())

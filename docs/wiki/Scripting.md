@@ -121,15 +121,28 @@ function Pickup:onTriggerEnter(other) other:destroy() end  -- a sensor Collider
 - **Bodies:** `addForce(x, y, z)` (newtons, this step: call it every fixed step for a steady push), `addImpulse(x, y, z)`
   (newton-seconds, at once: a jump), `setVelocity(x, y, z)`, `velocity()`. 2D bodies use x and y. An entity without a
   body is an error.
+- **Spin:** `addTorque(x, y, z)` (newton-metres, this step), `addAngularImpulse(x, y, z)` (at once),
+  `setAngularVelocity(x, y, z)` and `angularVelocity()`, in degrees per second around the world's axes. 2D bodies use
+  only z.
 - **Characters:** `walk(x, z)` walks an entity's `CharacterController` at a velocity in m/s, until it's called again:
   walls stop it, it climbs steps and falls. `walk(0, 0)` stops it. The script turns the entity itself. `jump()` jumps
   from the ground, `isOnGround()` says whether it stands on something, and `velocity()` is what it really moved at, so
   a character held by a wall reads as slow. `setPosition()` teleports it, through walls: walk with `walk()`. A
   `CharacterController2D` walks along x (`walk(x)`). Leave `playerInput` off, or the keyboard steers it too. An entity
   without a controller is an error.
-- **Queries:** `physics.raycast(origin, direction, distance[, ignore])` returns the first body hit as
-  `{entity, point, normal, distance}`, or nil; `physics.overlapSphere(center, radius)` the entities around a point.
-  `physics2d.raycast` and `physics2d.overlapCircle` are the 2D ones (`{x, y}`). Sensors aren't hit.
+- **Queries:** `physics.raycast(origin, direction, distance[, ignore][, layers])` returns the first body hit as
+  `{entity, point, normal, distance}`, or nil. `physics.sweepSphere(origin, radius, direction, distance, …)` and
+  `physics.sweepBox(origin, size, rotation, direction, distance, …)` move a shape along the line instead, so a wide
+  beam or a fast shot doesn't slip past an edge. `physics.overlapSphere(center, radius, …)` and
+  `physics.overlapBox(center, size, rotation, …)` list the entities in a shape. Sizes are full widths, rotations Euler
+  degrees. `physics2d` has `raycast`, `sweepCircle`, `sweepBox`, `overlapCircle` and `overlapBox`, with `{x, y}` and
+  one angle. Sensors aren't hit.
+- **What a query may hit:** every query ends with `ignore`, one entity to skip, and `layers`, a list of the project's
+  [collision layers](Physics.md#layers-in-a-project). Left out (or nil), it hits them all; a name the project doesn't
+  have is an error:
+  ```lua
+  local hit = physics.sweepSphere(muzzle, 0.5, self.entity:forward(), 200, self.entity, { "Enemies", "Rocks" })
+  ```
 - **Events** after each fixed step's physics, to the scripts of both entities: `onCollisionEnter(other, point, normal)`,
   `onCollisionExit(other)`, `onTriggerEnter(other)` and `onTriggerExit(other)` (both the sensor and the body hear it).
   `other` is nil when that entity is gone, also when an earlier callback of the same step destroyed it (C#:
@@ -139,6 +152,55 @@ function Pickup:onTriggerEnter(other) other:destroy() end  -- a sensor Collider
 - **Game UI events** before `onUpdate`, to the widget's scripts: `onClick()` for a button, `onValueChanged(value)` for
   a toggle (1 or 0), a slider or a drop-down (the chosen index), `onTextChanged(text)` and `onSubmit(text)` for an
   input field ([GameUi](GameUi.md#input-fields-scroll-views-and-drop-downs)).
+
+## Turning and aiming
+
+Angles are in degrees, as in the Inspector: `{pitch, yaw, roll}` around x, y and z.
+
+```lua
+function Turret:onUpdate(dt)
+    local target = scene.find("Player")
+    if not target then return end
+    local p = target:worldPosition()
+    local left = self.entity:turnTowards(p[1], p[2], p[3], 90 * dt)   -- at most 90 degrees a second
+    if left < 5 then self:shoot(self.entity:forward()) end
+end
+```
+
+- **Where it is and faces:** `worldPosition()` (`position()` is relative to the parent), `rotation()` and
+  `setRotation(x, y, z)` (relative to the parent), `rotate(x, y, z)` (around its own axes, added to what it has),
+  `forward()`, `right()` and `up()` as world directions.
+- **Between its own axes and the world's:** `worldDirection(x, y, z)`, `localDirection(x, y, z)`.
+- **Facing a point:** `lookAt(x, y[, z])` at once; `turnTowards(x, y, z, degrees)` by at most that much, returning
+  the degrees left. Both keep +Y up. In a 2D scene they turn around Z only, so the entity's **right side** (+X) faces
+  the point.
+- **With a body**, these and `setPosition` move the body too. To have physics turn it, use torque or an angular
+  velocity instead.
+
+## Where things are on screen
+
+`camera.worldToScreen(position[, margin])` says where a point of the world is in the game's picture:
+
+| Field | Meaning |
+|---|---|
+| `x`, `y` | 0 to 1 from the **bottom left** corner, the way UI anchors count; beyond that it's beside the picture |
+| `visible`, `behind` | inside the picture; behind the camera |
+| `distance` | metres from the camera |
+| `edgeX`, `edgeY` | the same place, held `margin` (0 to 0.5) inside the picture's edge: where an arrow goes |
+| `angle` | which way that arrow points, degrees counter-clockwise from right |
+
+It's nil in a scene without a camera. A marker is then a `UiRect` whose anchors are set to the place:
+
+```lua
+local s = camera.worldToScreen(target:worldPosition(), 0.05)
+if s then
+    for field, value in pairs({ anchorMinX = s.edgeX, anchorMaxX = s.edgeX, anchorMinY = s.edgeY, anchorMaxY = s.edgeY }) do
+        self.marker:set("UiRect", field, value)
+    end
+end
+```
+
+A lead indicator is the same call on the point where shot and target meet, worked out from the target's velocity.
 
 ## Sound
 
@@ -170,17 +232,17 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 
 | Module | Functions |
 |---|---|
-| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `blackboard(key)`, `setBlackboard(key, value)`, `restartBehavior()`, `moveTo(x, y[, z])`, `stopMoving()`, `isMoving()`, `playAnimation(name[, options])`, `stopAnimation([fade])`, `isPlayingAnimation([name])`, `animationLength(name)`, `playEffect()`, `stopEffect()`, `isPlayingEffect()`, `emitParticles(count)` ([Effects](Effects.md#explosions-from-scripts)), `setAnimationBlend(value)`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `walk(x[, z])`, `jump()`, `isOnGround()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)`, `options()`, `setOptions(list)` ([GameUi](GameUi.md)). `get` and `set` reach every component's fields, e.g. `set("Light", "intensity", 4)` ([Lights](Lights.md)) |
+| `entity` (methods) | `valid()`, `id()`, `name()`, `setName(n)`, `has(c)`, `add(c)`, `remove(c)`, `get(c, field)`, `set(c, field, value)`, `position()`, `setPosition(x, y, z)`, `worldPosition()`, `rotation()`, `setRotation(x, y, z)`, `rotate(x, y, z)`, `forward()`, `right()`, `up()`, `worldDirection(x, y, z)`, `localDirection(x, y, z)`, `lookAt(x, y[, z])`, `turnTowards(x, y, z, degrees)` ([above](#turning-and-aiming)), `parent()`, `setParent(e)`, `destroy()`, `addForce(x, y[, z])`, `blackboard(key)`, `setBlackboard(key, value)`, `restartBehavior()`, `moveTo(x, y[, z])`, `stopMoving()`, `isMoving()`, `playAnimation(name[, options])`, `stopAnimation([fade])`, `isPlayingAnimation([name])`, `animationLength(name)`, `playEffect()`, `stopEffect()`, `isPlayingEffect()`, `emitParticles(count)` ([Effects](Effects.md#explosions-from-scripts)), `setAnimationBlend(value)`, `addImpulse(x, y[, z])`, `setVelocity(x, y[, z])`, `velocity()`, `addTorque(x, y, z)`, `addAngularImpulse(x, y, z)`, `setAngularVelocity(x, y, z)`, `angularVelocity()`, `walk(x[, z])`, `jump()`, `isOnGround()`, `playSound([fadeIn])`, `stopSound([fade])`, `isPlayingSound()`, `setSoundVolume(volume[, fade])`, `text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)`, `options()`, `setOptions(list)` ([GameUi](GameUi.md)). `get` and `set` reach every component's fields, e.g. `set("Light", "intensity", 4)` ([Lights](Lights.md)) |
 | `regex` | `test(pattern, text[, flags])`, `match(pattern, text[, flags])` (the whole match and its groups, empty when none), `findAll(pattern, text[, flags])`, `replace(pattern, text, replacement[, flags])` (`$1`, `${name}`, ``text()`, `setText(text)`, `uiValue()`, `setUiValue(v)`, `setInteractable(on)` ([GameUi](GameUi.md)) |`, `$`), `split(pattern, text[, flags])`; flags `i`, `m`, `s`. The engine's linear-time [regex](Regex.md), the same in every language; a bad pattern is an error naming where |
 | `scene` | `find(name)`, `findById(id)`, `create(name)`, `spawn(prefab[, options])`, `preload(prefab)` ([Prefabs](Prefabs.md#from-scripts)), `open(scene[, options])`, `current()`, `loadingProgress()` ([Scenes and saves](ScenesAndSaves.md)), `setting(setting, field)`, `setSetting(setting, field, value)` (the scene's settings, such as its [sky](Sky.md#from-scripts)), `randomizeSky(seed[, keepColors])` |
 | `game` | `set(name, value)`, `get(name[, default])`, `clear()`, `quit()`: values kept between scenes ([Scenes and saves](ScenesAndSaves.md#values-kept-between-scenes)) |
 | `save` | `write(name, values[, version])`, `read(name)`, `version(name)`, `exists(name)`, `delete(name)`, `list()` ([Scenes and saves](ScenesAndSaves.md#saving-the-game)) |
 | `input` | `isDown(name)`, `wasPressed(name)`, `wasReleased(name)`, `value(name)`, `axis(negative, positive)`, `vector(left, right, down, up)`, `mouseDelta()`, `wheel()`, `lockMouse(locked)`, `isMouseLocked()`, `gamepadConnected()`, `usingGamepad()`, `rumble(low, high, seconds)`, `controls(action)`, `setControls(action, controls)`, `resetControls([action])`, `pressedControl()` ([below](#input)) |
 | `time` | `delta()`, `seconds()`, `slow(scale, seconds[, fade])`, `setScale(scale[, fade])`, `scale()`, `realDelta()` ([Game feel](GameFeel.md#slow-motion)) |
-| `camera` | `shake(strength[, options])` ([Game feel](GameFeel.md#camera-shake)) |
+| `camera` | `shake(strength[, options])` ([Game feel](GameFeel.md#camera-shake)), `worldToScreen(position[, margin])` ([above](#where-things-are-on-screen)) |
 | `log` | `info(text)`, `warn(text)`, `error(text)`; `print` writes to the log too |
-| `physics` | `raycast(origin, direction, distance[, ignore])`, `overlapSphere(center, radius)` |
-| `physics2d` | `raycast(origin, direction, distance[, ignore])`, `overlapCircle(center, radius)` |
+| `physics` | `raycast(origin, direction, distance)`, `sweepSphere(origin, radius, direction, distance)`, `sweepBox(origin, size, rotation, direction, distance)`, `overlapSphere(center, radius)`, `overlapBox(center, size, rotation)`, all with `[, ignore][, layers]` at the end |
+| `physics2d` | `raycast(origin, direction, distance)`, `sweepCircle(origin, radius, direction, distance)`, `sweepBox(origin, size, angle, direction, distance)`, `overlapCircle(center, radius)`, `overlapBox(center, size, angle)`, likewise |
 | `navigation` | `findPath(from, to)`, `nearestPoint(position[, distance])`, `raycast(from, to)`, `randomPoint(around, radius)` ([Navigation](Navigation.md)) |
 | `audio` | `play(sound[, options])`, `stop(voice[, fade])`, `setVolume(voice, volume[, fade])`, `isPlaying(voice)`, `setBusVolume(bus, volume)`, `busVolume(bus)` |
 | (global) | `require(path)` |
@@ -208,7 +270,7 @@ result per function. In Lua the modules are globals, and the `entity` module's f
   ```
   In C#: `Input.Vector(...)`, `Input.MouseDelta()[0]`, `Input.SetControls("Fire", ["F", "PadSouth"])`.
 - Wrong arguments are errors with the script's line: `entity.setPosition: x must be number, not string`. Parameters
-  in brackets may be left out (or nil): `physics.raycast takes 3 to 4 arguments, not 2`.
+  in brackets may be left out (or nil): `physics.raycast takes 3 to 5 arguments, not 2`.
 
 ## C# scripts
 

@@ -6,6 +6,7 @@
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/LogSystem.h>
+#include <Meow2/Physics/CollisionLayers.h>
 #include <Meow2/Physics/CollisionMeshes.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
@@ -441,4 +442,65 @@ TEST_F(PhysicsSceneTest, HeightFieldFromTexture)
         EXPECT_NEAR(hit->point.y, (x + 3.0F) * 0.5F, 0.02F) << x;
     }
     EXPECT_FALSE(m_world->castRay(Vec3{4.0F, 10.0F, 0.0F}, Vec3{0.0F, -20.0F, 0.0F})) << "off its edge";
+}
+
+// #362 T3: a body is in the layer of the nearest PhysicsLayer at or above it; an unknown name is said and counts as
+//          Default. teleport() takes a dynamic body along.
+TEST_F(PhysicsSceneTest, BodiesTakeTheirLayer)
+{
+    const Result<Physics::CollisionLayers> layers =
+        Physics::CollisionLayers::create({{.name = "Ships", .ignores = {"Ghosts"}}, {.name = "Ghosts", .ignores = {}}});
+    ASSERT_TRUE(layers);
+    m_physics.reset(); // the world is made anew, with the layers
+    Result<std::unique_ptr<PhysicsWorld>> world =
+        PhysicsWorld::create({.library = m_library, .jobs = m_jobs, .log = m_log},
+                             {.layerCount = layers->count(), .layerMasks = layers->masks()});
+    ASSERT_TRUE(world) << world.error().message;
+    m_world = std::move(*world);
+    m_physics = std::make_unique<PhysicsScene>(PhysicsSceneDeps{.scene = m_scene,
+                                                                .transforms = m_transforms,
+                                                                .world = *m_world,
+                                                                .meshes = m_meshes,
+                                                                .meshOf = {},
+                                                                .log = m_log,
+                                                                .layers = &*layers});
+
+    const auto place = [this](std::string_view name, float x, entt::entity parent = entt::null)
+    {
+        const entt::entity entity =
+            make(name, {.position = {x, 0.0F, 0.0F}, .rotation = {}, .scale = {1, 1, 1}}, parent);
+        m_scene.registry().emplace<Collider>(entity);
+        return entity;
+    };
+    const entt::entity ship = place("Ship", 0.0F);
+    m_scene.registry().emplace<Physics::PhysicsLayer>(ship, Physics::PhysicsLayer{.layer = "Ships"});
+    place("Turret", 10.0F, ship); // the ship's layer
+    const entt::entity ghost = place("Ghost", 20.0F);
+    m_scene.registry().emplace<Physics::PhysicsLayer>(ghost, Physics::PhysicsLayer{.layer = "Ghosts"});
+    m_scene.registry().emplace<RigidBody>(ghost, RigidBody{.gravityScale = 0.0F});
+    place("Rock", 30.0F);
+    const entt::entity lost = place("Lost", 40.0F);
+    m_scene.registry().emplace<Physics::PhysicsLayer>(lost, Physics::PhysicsLayer{.layer = "Nowhere"});
+    m_transforms.update();
+    const std::vector<std::string> warnings = m_physics->build();
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_NE(warnings[0].find("Nowhere"), std::string::npos) << warnings[0];
+
+    const auto hits = [this](float x, std::uint32_t layer)
+    {
+        return m_world->castRay({x, 5.0F, 0.0F}, {0.0F, -10.0F, 0.0F}, {.layerMask = 1U << layer}).has_value();
+    };
+    EXPECT_TRUE(hits(0.0F, 1));
+    EXPECT_FALSE(hits(0.0F, 0));
+    EXPECT_TRUE(hits(10.0F, 1)) << "under the ship";
+    EXPECT_TRUE(hits(20.0F, 2));
+    EXPECT_TRUE(hits(30.0F, 0));
+    EXPECT_TRUE(hits(40.0F, 0)) << "no such layer: Default";
+
+    // The ghost is put inside the ship, and stays there: the two layers pass through each other.
+    m_scene.registry().get<Scene::LocalTransform>(ghost).value.position = {0.2F, 0.0F, 0.0F};
+    m_transforms.markDirty(ghost);
+    m_physics->teleport(ghost, {0.2F, 0.0F, 0.0F}, Math::Quat{});
+    run(0.5F);
+    EXPECT_NEAR(worldPosition(ghost).x, 0.2F, 1e-3F);
 }

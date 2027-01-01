@@ -91,6 +91,8 @@ Result<void> PlayMode::start()
         .physics2D = m_deps.physics2D,
         .input = m_deps.input,
         .actions = &m_actions,
+        .collisionLayers =
+            m_deps.collisionLayers ? m_deps.collisionLayers() : std::vector<Physics::CollisionLayerDesc>{},
         .dotnet = m_deps.dotnet,
         .audio = m_deps.audio,
         .sounds = m_deps.sounds,
