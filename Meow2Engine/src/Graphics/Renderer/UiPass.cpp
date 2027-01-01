@@ -22,7 +22,7 @@ struct UiQuadGpu
     Math::Vec4 box;          ///< x, y, width, height in pixels.
     Math::Vec4 uv;           ///< uv0, uv1.
     Math::Vec4 color;        ///< Linear colour and opacity.
-    Math::Vec4 outlineColor; ///< Text: the outline's colour.
+    Math::Vec4 outlineColor; ///< Text: the outline's colour; arc: UiQuad::arc.
     Math::Vec4 clip;         ///< left, top, right, bottom in pixels.
     Math::Vec4 parameters;   ///< x: texture (bits), y: kind (bits), z: distance scale, w: outline width.
     Math::Vec4 style;        ///< Text: x: dilation in pixels (bold), y: slant (italic), z: baseline y in pixels.
@@ -179,7 +179,9 @@ std::optional<std::uint32_t> UiPass::upload(std::uint32_t frameSlot, std::span<c
             .box = {quad.box.x, quad.box.y, quad.box.width, quad.box.height},
             .uv = {quad.uv0.x, quad.uv0.y, quad.uv1.x, quad.uv1.y},
             .color = {quad.color.r, quad.color.g, quad.color.b, quad.color.a},
-            .outlineColor = {quad.outlineColor.r, quad.outlineColor.g, quad.outlineColor.b, quad.outlineColor.a},
+            .outlineColor = quad.kind == GameUi::UiQuadKind::Arc ? quad.arc
+                                                                 : Math::Vec4{quad.outlineColor.r, quad.outlineColor.g,
+                                                                              quad.outlineColor.b, quad.outlineColor.a},
             .clip = {quad.clip.x, quad.clip.y, quad.clip.x + quad.clip.width, quad.clip.y + quad.clip.height},
             .parameters = {std::bit_cast<float>(quad.texture),
                            std::bit_cast<float>(static_cast<std::uint32_t>(quad.kind)), quad.distanceScale,

@@ -32,6 +32,71 @@ bool visible(const UiBox& box, const UiBox& clip) noexcept
     return box.width > 0.0F && box.height > 0.0F && overlap.width > 0.0F && overlap.height > 0.0F;
 }
 
+/// @brief Adds an arc's quad: the square around its circle, with a pixel more for the smooth edge.
+void addArc(const UiArc& arc, const Math::Color& color, const UiElement& element, std::vector<UiQuad>& out)
+{
+    constexpr float c_turn = 360.0F;
+    const float outer = std::min(element.box.width, element.box.height) * 0.5F;
+    const float sweep = std::clamp(arc.sweep, -c_turn, c_turn) * std::clamp(arc.fill, 0.0F, 1.0F);
+    if (!(outer > 0.0F) || !(std::abs(sweep) > 0.01F))
+    {
+        return;
+    }
+    // Always clockwise from here: an anticlockwise arc starts where it would end.
+    const float start = arc.startAngle + element.turn + std::min(sweep, 0.0F);
+    const float inner = arc.thickness > 0.0F ? std::max(outer - arc.thickness * element.scale, 0.0F) : 0.0F;
+    const float reach = outer + 1.0F;
+    const UiQuad quad{.box = {.x = element.box.x + element.box.width * 0.5F - reach,
+                              .y = element.box.y + element.box.height * 0.5F - reach,
+                              .width = reach * 2.0F,
+                              .height = reach * 2.0F},
+                      .uv0 = {-reach, -reach},
+                      .uv1 = {reach, reach},
+                      .color = color,
+                      .kind = UiQuadKind::Arc,
+                      .clip = element.clip,
+                      .entity = static_cast<std::uint32_t>(element.entity),
+                      .arc = {inner, outer, Math::toRadians(start), Math::toRadians(std::abs(sweep))}};
+    if (visible(quad.box, quad.clip))
+    {
+        out.push_back(quad);
+    }
+}
+
+/// @brief Adds a frame's four corners: two solid quads each.
+void addBrackets(const UiBrackets& brackets, const Math::Color& color, const UiElement& element,
+                 std::vector<UiQuad>& out)
+{
+    const UiBox& box = element.box;
+    // A small frame keeps gaps between its corners, or it would close into a box.
+    const float across = std::min(brackets.length * element.scale, box.width / 3.0F);
+    const float up = std::min(brackets.length * element.scale, box.height / 3.0F);
+    const float thick = std::min({brackets.thickness * element.scale, across, up});
+    const float right = box.x + box.width;
+    const float bottom = box.y + box.height;
+    // The arms up and down stop where the ones across are, so a see-through colour isn't drawn twice at the corners.
+    const float arm = up - thick;
+    for (const UiBox& part : {UiBox{.x = box.x, .y = box.y, .width = across, .height = thick},
+                              UiBox{.x = right - across, .y = box.y, .width = across, .height = thick},
+                              UiBox{.x = box.x, .y = bottom - thick, .width = across, .height = thick},
+                              UiBox{.x = right - across, .y = bottom - thick, .width = across, .height = thick},
+                              UiBox{.x = box.x, .y = box.y + thick, .width = thick, .height = arm},
+                              UiBox{.x = right - thick, .y = box.y + thick, .width = thick, .height = arm},
+                              UiBox{.x = box.x, .y = bottom - up, .width = thick, .height = arm},
+                              UiBox{.x = right - thick, .y = bottom - up, .width = thick, .height = arm}})
+    {
+        const UiQuad quad{.box = part,
+                          .color = color,
+                          .kind = UiQuadKind::Solid,
+                          .clip = element.clip,
+                          .entity = static_cast<std::uint32_t>(element.entity)};
+        if (visible(quad.box, quad.clip))
+        {
+            out.push_back(quad);
+        }
+    }
+}
+
 /// @brief Adds an image's quads: one (Simple, or a solid colour), or up to nine (Sliced).
 void addImage(const UiImage& image, const UiElement& element, const UiTextureLookup& textures, std::vector<UiQuad>& out)
 {
@@ -461,21 +526,34 @@ void buildUiQuads(const Scene::Scene& scene, std::span<const UiElement> elements
         tints.emplace_back(tint.target != entt::null ? tint.target : widget,
                            tintColor(tint, scene, widget, states != nullptr ? *states : noStates));
     }
+    // An element's colour with the tints of the widgets that target it.
+    const auto tinted = [&tints](entt::entity entity, Math::Color own)
+    {
+        for (const auto& [target, color] : tints)
+        {
+            if (target == entity)
+            {
+                own = {own.r * color.r, own.g * color.g, own.b * color.b, own.a * color.a};
+            }
+        }
+        return own;
+    };
     TextScratch scratch; // reused, so its buffers aren't allocated per text
     for (const UiElement& element : elements)
     {
         if (const UiImage* image = registry.try_get<UiImage>(element.entity))
         {
-            UiImage tinted = *image;
-            for (const auto& [target, color] : tints)
-            {
-                if (target == element.entity)
-                {
-                    tinted.color = {tinted.color.r * color.r, tinted.color.g * color.g, tinted.color.b * color.b,
-                                    tinted.color.a * color.a};
-                }
-            }
-            addImage(tinted, element, textures, out);
+            UiImage shown = *image;
+            shown.color = tinted(element.entity, image->color);
+            addImage(shown, element, textures, out);
+        }
+        if (const UiArc* arc = registry.try_get<UiArc>(element.entity))
+        {
+            addArc(*arc, tinted(element.entity, arc->color), element, out);
+        }
+        if (const UiBrackets* brackets = registry.try_get<UiBrackets>(element.entity))
+        {
+            addBrackets(*brackets, tinted(element.entity, brackets->color), element, out);
         }
         if (const UiText* text = registry.try_get<UiText>(element.entity))
         {

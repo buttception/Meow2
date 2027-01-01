@@ -32,6 +32,7 @@ enum class UiQuadKind : std::uint32_t
     Solid, ///< Its colour.
     Image, ///< Its texture's part, tinted.
     Text,  ///< A glyph from a distance-field atlas: coverage from the distance, with an optional outline.
+    Arc,   ///< A ring, a part of one or a pie, from a formula (UiQuad::arc).
 };
 
 /// @brief One rectangle on screen. Plain data.
@@ -51,6 +52,9 @@ struct UiQuad
     float dilate = 0.0F;   ///< Text: how far the letters' edge moves out, screen pixels (bold); 0 none.
     float slant = 0.0F;    ///< Text: horizontal shift per pixel above the baseline (italic); 0 upright.
     float baseline = 0.0F; ///< Text: the baseline's height on screen, pixels (what italic slants around).
+    /// @brief Arc: the inner and outer radius in pixels, where it starts (radians clockwise from the top) and how far
+    ///        it goes (radians, > 0). Its uv0 and uv1 are then the corners' offsets from the centre, in pixels.
+    Math::Vec4 arc{};
 };
 
 /// @brief A texture as the UI sees it: where shaders find it and its size. Plain data.
@@ -89,7 +93,8 @@ using UiFontLookup = std::function<std::optional<UiFont>(AssetId)>;
 /// @return False when the font can't be had (`out` is then empty).
 bool layoutElementText(const UiText& text, const UiElement& element, const UiFontLookup& fonts, UiTextLayout& out);
 
-/// @brief The quads that draw the elements, in their order: for each, its UiImage, then its UiText (shadow first,
+/// @brief The quads that draw the elements, in their order: for each, its UiImage, its UiArc, its UiBrackets, then its
+/// UiText (shadow first,
 ///        then the glyphs; underlines and strikethroughs after their glyphs). The text element of the input field
 ///        being edited also gets its selection (behind the text) and its blinking caret (UiStates::editing).
 /// @param scene    The scene the elements are from.

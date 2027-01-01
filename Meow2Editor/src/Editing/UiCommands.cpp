@@ -10,6 +10,7 @@
 #include <Meow2/GameUi/UiLayout.h>
 #include <Meow2/GameUi/UiRectEdit.h>
 #include <Meow2/GameUi/UiWidgets.h>
+#include <Meow2/GameUi/UiWorld.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
 #include <array>
@@ -50,7 +51,7 @@ entt::entity canvasAbove(const Scene::Scene& scene, entt::entity entity)
     return entt::null;
 }
 
-/// @brief The first root canvas in the scene, or null.
+/// @brief The first canvas over the screen in the scene, or null.
 entt::entity anyCanvas(const Scene::Scene& scene)
 {
     const Scene::Scene::Registry& registry = scene.registry();
@@ -58,6 +59,10 @@ entt::entity anyCanvas(const Scene::Scene& scene)
     EntityId foundId{};
     for (const auto [entity, canvas] : registry.view<const GameUi::UiCanvas>().each())
     {
+        if (registry.all_of<GameUi::UiWorldCanvas>(entity))
+        {
+            continue; // a panel in the world only gets what is put on it by name
+        }
         // The lowest ID, so the choice doesn't depend on the registry's order.
         const EntityId id = scene.idOf(entity);
         if (found == entt::null || id < foundId)
@@ -69,12 +74,13 @@ entt::entity anyCanvas(const Scene::Scene& scene)
     return found;
 }
 
-/// @brief The `kind` parameter: canvas, image, text or rect.
+/// @brief The `kind` parameter: what ui.create makes.
 QJsonObject kindSchema()
 {
     QJsonObject schema = propertySchema(u"string"_s, u"What to make."_s);
     schema.insert(u"enum", QJsonArray{u"canvas"_s, u"image"_s, u"text"_s, u"rect"_s, u"button"_s, u"toggle"_s,
-                                      u"slider"_s, u"progressBar"_s, u"inputField"_s, u"scrollView"_s, u"dropdown"_s});
+                                      u"slider"_s, u"progressBar"_s, u"inputField"_s, u"scrollView"_s, u"dropdown"_s,
+                                      u"arc"_s, u"brackets"_s, u"targetMarker"_s, u"worldCanvas"_s});
     return schema;
 }
 
@@ -331,6 +337,18 @@ void SceneEditor::makeWidget(entt::entity element, const QString& kind)
         label(dropdown.itemTemplate, itemLabel, "Option", UiAlignX::Left);
         registry.emplace<UiDropdown>(element, dropdown);
     }
+    else if (kind == u"targetMarker")
+    {
+        // Brackets around the target and, at the screen's edge, a short arc pointing to it.
+        registry.emplace<UiRect>(element, UiRect{.width = 120.0F, .height = 120.0F});
+        UiFollow follow{.fit = true, .stayOnScreen = true};
+        follow.frame = part(element, "Frame", c_fill);
+        registry.emplace<UiBrackets>(follow.frame, UiBrackets{.color = c_accent});
+        follow.pointer = part(element, "Pointer", UiRect{.width = 64.0F, .height = 64.0F});
+        registry.emplace<UiArc>(follow.pointer,
+                                UiArc{.color = c_accent, .startAngle = -30.0F, .sweep = 60.0F, .thickness = 8.0F});
+        registry.emplace<UiFollow>(element, follow);
+    }
     else // progressBar
     {
         registry.emplace<UiRect>(element, UiRect{.width = 300.0F, .height = 20.0F});
@@ -364,6 +382,9 @@ void SceneEditor::registerUiCommands()
              u"input "
              u"field with a text and a placeholder, a scroll view with a masked content column and a scrollbar, a "
              u"drop-down with a caption and a hidden list holding the item template. "
+             u"worldCanvas is a canvas that stands in the world as a panel (UiWorldCanvas: metres, curve, facing); "
+             u"name it as `parent` to put elements on it. arc is a ring or part of one (a gauge), brackets mark the "
+             u"corners of their rectangle, and targetMarker follows an entity on the screen (set UiFollow.target). "
              u"Change fields with component.setField (UiRect, UiImage, UiText, UiSlider, ...)."_s,
          .parameters = objectSchema(
              {{.name = u"kind"_s, .schema = kindSchema(), .required = true},
@@ -380,10 +401,13 @@ void SceneEditor::registerUiCommands()
             if (!kindSchema().value(u"enum").toArray().contains(kind))
             {
                 return fail(ErrorCode::InvalidArgument,
-                            "kind is canvas, image, text, rect, button, toggle, slider or progressBar");
+                            "kind is canvas, image, text, rect, button, toggle, slider, progressBar, inputField, "
+                            "scrollView, dropdown, arc, brackets, targetMarker or worldCanvas");
             }
             Scene::Scene& scene = m_deps.world.scene();
             Scene::Scene::Registry& registry = scene.registry();
+            const bool worldCanvas = kind == u"worldCanvas";
+            const bool isCanvas = kind == u"canvas" || worldCanvas;
             entt::entity parent = entt::null;
             if (!parameters.value(u"parent").toString().isEmpty())
             {
@@ -396,13 +420,23 @@ void SceneEditor::registerUiCommands()
                 {
                     return fail(ErrorCode::InvalidArgument, "the parent has no transform");
                 }
-                if (kind != u"canvas" && canvasAbove(scene, *found) == entt::null)
+                const entt::entity above = canvasAbove(scene, *found);
+                if (!isCanvas && above == entt::null)
                 {
                     return fail(ErrorCode::InvalidArgument, "the parent isn't a canvas or under one");
                 }
+                if (worldCanvas && above != entt::null)
+                {
+                    return fail(ErrorCode::InvalidArgument, "a canvas in the world can't be inside another canvas");
+                }
+                if (kind == u"targetMarker" && registry.all_of<GameUi::UiWorldCanvas>(GameUi::canvasOf(scene, *found)))
+                {
+                    return fail(ErrorCode::InvalidArgument,
+                                "a target marker goes on a canvas over the screen, not on one in the world");
+                }
                 parent = *found;
             }
-            else if (kind != u"canvas")
+            else if (!isCanvas)
             {
                 parent = anyCanvas(scene);
             }
@@ -410,7 +444,16 @@ void SceneEditor::registerUiCommands()
             // The first entity made: undo destroys it and everything under it.
             entt::entity first = entt::null;
             entt::entity canvas = parent != entt::null ? canvasAbove(scene, parent) : entt::null;
-            if (kind == u"canvas" || parent == entt::null)
+            if (worldCanvas)
+            {
+                // A panel in front of wherever it's put: its size is in metres, so it has no rectangle of its own.
+                canvas = scene.create(parameters.value(u"name").toString(u"World canvas"_s).toStdString());
+                m_deps.world.hierarchy().add(canvas, {}, parent);
+                registry.emplace<GameUi::UiCanvas>(canvas);
+                registry.emplace<GameUi::UiWorldCanvas>(canvas);
+                first = canvas;
+            }
+            else if (kind == u"canvas" || parent == entt::null)
             {
                 // A canvas fills its parent (the screen): its rectangle stretched to every edge.
                 const std::string name =
@@ -428,14 +471,14 @@ void SceneEditor::registerUiCommands()
                 parent = canvas;
             }
             entt::entity element = canvas;
-            if (kind != u"canvas")
+            if (!isCanvas)
             {
-                QString defaultName = kind;
+                QString defaultName = kind == u"targetMarker" ? u"target marker"_s : kind;
                 defaultName[0] = defaultName[0].toUpper();
                 element = scene.create(parameters.value(u"name").toString(defaultName).toStdString());
                 m_deps.world.hierarchy().add(element, {}, parent);
                 if (kind == u"button" || kind == u"toggle" || kind == u"slider" || kind == u"progressBar" ||
-                    kind == u"inputField" || kind == u"scrollView" || kind == u"dropdown")
+                    kind == u"inputField" || kind == u"scrollView" || kind == u"dropdown" || kind == u"targetMarker")
                 {
                     makeWidget(element, kind);
                 }
@@ -452,6 +495,14 @@ void SceneEditor::registerUiCommands()
                     if (kind == u"image")
                     {
                         registry.emplace<GameUi::UiImage>(element);
+                    }
+                    else if (kind == u"arc")
+                    {
+                        registry.emplace<GameUi::UiArc>(element);
+                    }
+                    else if (kind == u"brackets")
+                    {
+                        registry.emplace<GameUi::UiBrackets>(element);
                     }
                 }
                 if (first == entt::null)
@@ -588,7 +639,12 @@ void SceneEditor::registerUiCommands()
                         u"drawing order."_s,
          .kind = CommandKind::Query,
          .parameters =
-             objectSchema({{.name = u"width"_s,
+             objectSchema({{.name = u"canvas"_s,
+                            .schema = propertySchema(u"string"_s, u"The ID of a canvas in the world: laid out on its "
+                                                                  u"own page, in its units, instead of the screen's "
+                                                                  u"canvases."_s),
+                            .required = false},
+                           {.name = u"width"_s,
                             .schema = propertySchema(u"number"_s, u"The screen's width in pixels (default 1920)."_s),
                             .required = false},
                            {.name = u"height"_s,
@@ -604,7 +660,25 @@ void SceneEditor::registerUiCommands()
             }
             const Scene::Scene& scene = m_deps.world.scene();
             std::vector<GameUi::UiElement> elements;
-            GameUi::layoutUi(scene, static_cast<float>(width), static_cast<float>(height), elements);
+            if (!parameters.value(u"canvas").toString().isEmpty())
+            {
+                const Result<entt::entity> canvas = entityParameter(parameters, u"canvas"_s);
+                if (!canvas)
+                {
+                    return Unexpected<Error>{canvas.error()};
+                }
+                const std::optional<GameUi::UiPanel> panel = GameUi::worldPanel(scene, *canvas);
+                if (!panel)
+                {
+                    return fail(ErrorCode::InvalidArgument, "canvas: the entity isn't a canvas in the world");
+                }
+                const Math::Vec2 page = GameUi::panelPage(*panel);
+                GameUi::layoutCanvas(scene, *canvas, page.x, page.y, 1.0F, elements);
+            }
+            else
+            {
+                GameUi::layoutUi(scene, static_cast<float>(width), static_cast<float>(height), elements);
+            }
             QJsonArray list;
             for (const GameUi::UiElement& element : elements)
             {
@@ -739,8 +813,19 @@ void SceneEditor::registerUiCommands()
                 return fail(ErrorCode::InvalidArgument, "the entity isn't a UI element (a canvas has no anchors)");
             }
             std::vector<GameUi::UiElement> elements;
-            const auto [width, height] = m_uiScreen;
-            GameUi::layoutUi(scene, width, height, elements);
+            auto [width, height] = m_uiScreen;
+            if (const std::optional<GameUi::UiPanel> panel =
+                    GameUi::worldPanel(scene, GameUi::canvasOf(scene, *entity)))
+            {
+                const Math::Vec2 page = GameUi::panelPage(*panel);
+                width = page.x;
+                height = page.y;
+                GameUi::layoutCanvas(scene, panel->canvas, width, height, 1.0F, elements);
+            }
+            else
+            {
+                GameUi::layoutUi(scene, width, height, elements);
+            }
             const std::optional<GameUi::UiParentInfo> parent = GameUi::uiParentOf(scene, elements, *entity, height);
             if (!parent)
             {

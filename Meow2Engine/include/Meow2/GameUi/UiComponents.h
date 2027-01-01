@@ -2,11 +2,13 @@
 
 /// @file
 /// @brief The game UI components (Unity's uGUI model): a UiCanvas at the root, UiRect on every element (anchors,
-///        pivot, size), UiImage and UiText to draw, UiLayoutGroup and UiLayoutElement to arrange children, and the
-///        widgets: UiButton, UiToggle, UiSlider, UiProgressBar, tinted by UiColorTint.
+///        pivot, size), UiImage, UiText, UiArc and UiBrackets to draw, UiLayoutGroup and UiLayoutElement to arrange
+///        children, and the widgets: UiButton, UiToggle, UiSlider, UiProgressBar, tinted by UiColorTint. A
+///        UiWorldCanvas puts a canvas in the world; a UiFollow keeps an element on an entity.
 
 #include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Math/Color.h>
+#include <Meow2/Math/Types.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 
 #include <array>
@@ -85,6 +87,14 @@ enum class UiDirection : std::uint8_t
     TopToBottom, ///< The minimum at the top.
 };
 
+/// @brief Which way a canvas in the world faces.
+enum class UiFacing : std::uint8_t
+{
+    Fixed,         ///< As its entity is turned.
+    Camera,        ///< Always flat towards whichever camera draws it (a health bar over a character).
+    CameraUpright, ///< Turned towards the camera, but kept upright (a sign that stays standing).
+};
+
 /// @brief The root of a UI: its children with a UiRect are laid out over the whole screen and drawn on top of the
 ///        scene, in screen space. A component: plain data.
 ///
@@ -99,6 +109,23 @@ struct UiCanvas
     float match = 0.5F;                                   ///< ScaleWithScreen: 0 follows the width, 1 the height, 0..1.
     float scale = 1.0F;                                   ///< ConstantPixelSize: pixels per unit; > 0.
     std::int32_t sortOrder = 0;                           ///< Canvases are drawn in this order, higher on top.
+};
+
+/// @brief Beside a UiCanvas: the canvas is a panel in the world instead of over the screen. A component: plain data.
+///
+/// The panel is centred on its entity, in the entity's XY plane, and is read looking along +Z (as sprites are); from
+/// behind it shows mirrored. The canvas's own scaling is ignored: the page is always `width × unitsPerMeter` by
+/// `height × unitsPerMeter` units. What's in front of it in the scene hides it. Widgets on it work with the pointer.
+struct UiWorldCanvas
+{
+    float width = 1.6F;                ///< Metres across, along the bend when curved; > 0. The entity's scale counts.
+    float height = 0.9F;               ///< Metres up; > 0.
+    float unitsPerMeter = 1000.0F;     ///< Canvas units in a metre: how big the same elements come out; > 0.
+    float curve = 0.0F;                ///< Degrees of bend around the vertical axis, −350..350: 0 flat; positive
+                                       ///< brings the sides towards the reader, as a cockpit's screens do.
+    UiFacing facing = UiFacing::Fixed; ///< Whether it turns to the camera.
+    bool onTop = false;                ///< Drawn over the scene instead of hidden by what's in front of it.
+    float brightness = 1.0F;           ///< Multiplies its colours; above 1 it glows, with the scene's bloom; ≥ 0.
 };
 
 /// @brief A UI element's rectangle, relative to its parent's (Unity's RectTransform). A component: plain data.
@@ -162,6 +189,49 @@ struct UiText
     float shadowY = 0.0F;                             ///< Its offset up (negative: below).
     Math::Color shadowColor{0.0F, 0.0F, 0.0F, 0.5F};  ///< The shadow's colour.
     bool richText = true; ///< Read TextMeshPro-style tags (`<color>`, `<b>`, `<size>`, …; UiRichText.h) in the text.
+};
+
+/// @brief Draws a ring, a part of one or a pie, in the largest circle that fits the element's rectangle. A component:
+///        plain data.
+///
+/// As a slider's or progress bar's fill it's filled by the value (its `fill`) instead of being stretched.
+struct UiArc
+{
+    Math::Color color{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear colour and opacity.
+    float startAngle = 0.0F;                   ///< Where it starts, degrees clockwise from the top.
+    float sweep = 360.0F;                      ///< How far it goes, −360..360 degrees; negative: anticlockwise.
+    float thickness = 10.0F;                   ///< The ring's width inwards, canvas units; 0: a pie.
+    float fill = 1.0F;                         ///< How much of the sweep is drawn, from its start, 0..1.
+};
+
+/// @brief Draws the four corners of a frame around the element's rectangle, as around a target. A component: plain
+///        data.
+struct UiBrackets
+{
+    Math::Color color{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear colour and opacity.
+    float length = 24.0F;                      ///< Each arm's length, canvas units; at most a third of its side.
+    float thickness = 3.0F;                    ///< Each arm's width, canvas units.
+};
+
+/// @brief Keeps an element of a screen canvas where an entity is on screen: a name over a character, brackets around a
+///        target, an arrow at the edge towards something out of view. A component: plain data.
+///
+/// The element's pivot goes to the target's place; its anchors and x, y are ignored. Nothing is written to the element:
+/// where it goes is worked out each frame for the camera that shows the game. Without a target it stays where its
+/// UiRect puts it while editing, and is hidden while the game runs.
+struct UiFollow
+{
+    entt::entity target = entt::null;  ///< The entity; none: nothing to follow.
+    Math::Vec3 offset{};               ///< Added to the target's place, metres along the world's axes (up: above it).
+    bool fit = false;                  ///< Sized to the target's meshes as seen; its middle is then their middle.
+    float padding = 12.0F;             ///< Fit: canvas units kept free on each side.
+    float minSize = 48.0F;             ///< Fit: the least width and height, canvas units.
+    float maxDistance = 0.0F;          ///< Hidden further from the camera than this, metres; 0: never.
+    bool stayOnScreen = false;         ///< Out of view it waits at the screen's edge instead of being hidden.
+    float edgeMargin = 60.0F;          ///< StayOnScreen: how far inside the edge, canvas units.
+    entt::entity frame = entt::null;   ///< An element under it shown only while the target is in view; optional.
+    entt::entity pointer = entt::null; ///< One shown only at the edge, whose UiArc is turned so the top of the circle
+                                       ///< points to the target; optional.
 };
 
 /// @brief Arranges the element's children (those with a UiRect) in a row, a column or a grid, replacing their own
@@ -374,6 +444,14 @@ struct Meow2::Scene::EnumNames<Meow2::GameUi::UiLineType>
 {
     /// @brief By value.
     static constexpr std::array<std::string_view, 2> c_names{"singleLine", "multiLine"};
+};
+
+/// @brief Names of GameUi::UiFacing's values.
+template <>
+struct Meow2::Scene::EnumNames<Meow2::GameUi::UiFacing>
+{
+    /// @brief By value.
+    static constexpr std::array<std::string_view, 3> c_names{"fixed", "camera", "cameraUpright"};
 };
 
 /// @brief Names of GameUi::UiScaleMode's values.

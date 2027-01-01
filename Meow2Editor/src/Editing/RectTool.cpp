@@ -189,6 +189,14 @@ void quadsToViewport(const UiPageView& view, std::vector<GameUi::UiQuad>& quads)
         // Text's distance field and outline are in screen pixels: they grow with the zoom like everything else.
         quad.distanceScale *= view.zoom;
         quad.outlineWidth *= view.zoom;
+        if (quad.kind == GameUi::UiQuadKind::Arc)
+        {
+            // An arc's radii and the offsets from its centre are pixels as well.
+            quad.arc.x *= view.zoom;
+            quad.arc.y *= view.zoom;
+            quad.uv0 = {quad.uv0.x * view.zoom, quad.uv0.y * view.zoom};
+            quad.uv1 = {quad.uv1.x * view.zoom, quad.uv1.y * view.zoom};
+        }
     }
 }
 

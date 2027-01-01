@@ -4,6 +4,8 @@
 #include <Meow2/Assets/Gltf/GltfImporter.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Game/GameWorld.h>
+#include <Meow2/GameUi/UiFollow.h>
+#include <Meow2/Math/Camera.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Scene/Camera.h>
 
@@ -92,6 +94,9 @@ void GameWorld::adopt(Fresh fresh)
     m_waitingUploads.clear();
     m_checkMissing = true;
     m_uiInteraction = {}; // its entities: the new scene's may have the same handles
+    m_uiElements.clear();
+    m_worldCanvases.clear();
+    m_uiHeld.reset();
     m_uiEvents.clear();
     m_instances.clear();
     m_bounds = {.center = {0.0F, 0.0F, 0.0F}, .radius = 5.0F};
@@ -727,48 +732,41 @@ std::optional<GameUi::UiFont> GameWorld::defaultUiFont()
     return m_materialLibrary != nullptr && m_materialGpu != nullptr ? fonts().font({}) : std::nullopt;
 }
 
-std::vector<GameUi::UiQuad> GameWorld::buildUi(std::uint32_t width, std::uint32_t height,
+std::optional<GameUi::UiTexture> GameWorld::uiTexture(AssetId texture)
+{
+    // Images through the same library as sprites: each texture uploaded once, with its import settings.
+    if (m_failedSpriteTextures.contains(texture))
+    {
+        return std::nullopt;
+    }
+    Result<std::uint32_t> index = m_materialLibrary->requireTexture(texture);
+    if (!index)
+    {
+        m_failedSpriteTextures.insert(texture);
+        MEOW2_LOG_WARN(m_deps.log, "UI texture {} can't be loaded: {}", texture.uuid().toString(), index.error());
+        return std::nullopt;
+    }
+    const std::array<std::uint32_t, 2> size = m_materialGpu->textureSize(*index);
+    return GameUi::UiTexture{.heapIndex = m_materialGpu->textureHeapIndex(*index), .width = size[0], .height = size[1]};
+}
+
+std::vector<GameUi::UiQuad> GameWorld::uiQuads(std::span<const GameUi::UiElement> elements, float width, float height,
                                                std::span<const EntityId> selected)
 {
     std::vector<GameUi::UiQuad> quads;
-    if (width == 0 || height == 0)
-    {
-        return quads;
-    }
-    // Laid out even without a GPU (headless tests), so the UI's input has rectangles to work on.
-    GameUi::applyUiWidgets(*m_scene); // fills, handles and checkmarks follow the values, in editing as in Play
-    GameUi::layoutUi(*m_scene, static_cast<float>(width), static_cast<float>(height), m_uiElements);
-    if (m_materialLibrary == nullptr || m_materialGpu == nullptr || m_uiElements.empty())
+    if (m_materialLibrary == nullptr || m_materialGpu == nullptr || elements.empty())
     {
         return quads; // the library is made by update() with a GPU scene
     }
-    Renderer::GpuScene* const gpu = m_materialGpu;
-    Renderer::FontLibrary& uiFonts = fonts();
-    // Images through the same library as sprites: each texture uploaded once, with its import settings.
-    const auto textures = [this, gpu](AssetId texture) -> std::optional<GameUi::UiTexture>
-    {
-        if (m_failedSpriteTextures.contains(texture))
-        {
-            return std::nullopt;
-        }
-        Result<std::uint32_t> index = m_materialLibrary->requireTexture(texture);
-        if (!index)
-        {
-            m_failedSpriteTextures.insert(texture);
-            MEOW2_LOG_WARN(m_deps.log, "UI texture {} can't be loaded: {}", texture.uuid().toString(), index.error());
-            return std::nullopt;
-        }
-        const std::array<std::uint32_t, 2> size = gpu->textureSize(*index);
-        return GameUi::UiTexture{.heapIndex = gpu->textureHeapIndex(*index), .width = size[0], .height = size[1]};
-    };
-    GameUi::buildUiQuads(*m_scene, m_uiElements, textures, uiFonts.lookup(), quads, &m_uiInteraction.states());
+    GameUi::buildUiQuads(
+        *m_scene, elements, [this](AssetId texture) { return uiTexture(texture); }, fonts().lookup(), quads,
+        &m_uiInteraction.states());
 
     // The selection: an orange frame around each selected element's rectangle, over everything, so an element with
     // nothing to draw (a layout group) can still be found. Drawn as four thin solid quads by the same pass.
     constexpr float c_frame = 2.0F;
     constexpr Math::Color c_orange{.r = 1.0F, .g = 0.45F, .b = 0.05F, .a = 1.0F};
-    const GameUi::UiBox screen{
-        .x = 0.0F, .y = 0.0F, .width = static_cast<float>(width), .height = static_cast<float>(height)};
+    const GameUi::UiBox page{.x = 0.0F, .y = 0.0F, .width = width, .height = height};
     for (const EntityId id : selected)
     {
         const std::optional<entt::entity> entity = m_scene->find(id);
@@ -776,9 +774,9 @@ std::vector<GameUi::UiQuad> GameWorld::buildUi(std::uint32_t width, std::uint32_
         {
             continue;
         }
-        const auto found = std::ranges::find_if(m_uiElements, [&entity](const GameUi::UiElement& candidate)
+        const auto found = std::ranges::find_if(elements, [&entity](const GameUi::UiElement& candidate)
                                                 { return candidate.entity == *entity; });
-        if (found == m_uiElements.end())
+        if (found == elements.end())
         {
             continue;
         }
@@ -792,11 +790,314 @@ std::vector<GameUi::UiQuad> GameWorld::buildUi(std::uint32_t width, std::uint32_
             quads.push_back(GameUi::UiQuad{.box = edge,
                                            .color = c_orange,
                                            .kind = GameUi::UiQuadKind::Solid,
-                                           .clip = screen,
+                                           .clip = page,
                                            .entity = static_cast<std::uint32_t>(*entity)});
         }
     }
     return quads;
+}
+
+GameUi::UiPlacements GameWorld::placeFollowers(float width, float height)
+{
+    const Scene::Scene::Registry& registry = m_scene->registry();
+    const auto followers = registry.view<const GameUi::UiFollow>();
+    if (followers.begin() == followers.end())
+    {
+        return {};
+    }
+    // Without the camera's shake: a HUD that jumps with every hit can't be read.
+    const std::optional<entt::entity> main = Scene::findMainCamera(*m_scene);
+    const std::optional<Math::Transform> camera = main ? Scene::cameraTransform(*m_scene, *main) : std::nullopt;
+    if (!camera)
+    {
+        return {};
+    }
+    std::vector<entt::entity> targets;
+    for (const auto [entity, follow] : followers.each())
+    {
+        if (follow.fit && registry.valid(follow.target))
+        {
+            targets.push_back(follow.target);
+        }
+    }
+    const std::unordered_map<entt::entity, Math::Sphere> bounds = turningBounds(targets);
+    return GameUi::placeFollowers(*m_scene,
+                                  {.camera = *camera,
+                                   .lens = registry.get<Scene::Camera>(*main).lens,
+                                   .width = width,
+                                   .height = height,
+                                   .playing = m_playing},
+                                  [&bounds](entt::entity target) -> std::optional<Math::Sphere>
+                                  {
+                                      const auto found = bounds.find(target);
+                                      return found != bounds.end() ? std::optional{found->second} : std::nullopt;
+                                  });
+}
+
+std::unordered_map<entt::entity, Math::Sphere> GameWorld::turningBounds(std::span<const entt::entity> targets) const
+{
+    std::unordered_map<entt::entity, Math::Sphere> result;
+    if (targets.empty())
+    {
+        return result;
+    }
+    const std::unordered_set<entt::entity> wanted{targets.begin(), targets.end()};
+    const Scene::Scene::Registry& registry = m_scene->registry();
+    // The spheres of the parts each target has; one entity can be under several targets.
+    std::unordered_map<entt::entity, std::vector<Math::Sphere>> parts;
+    // One component in the view: EnTT's view of two on a const registry needs an allocator with a default constructor.
+    for (const auto [entity, renderer] : registry.view<const Renderer::MeshRenderer>().each())
+    {
+        const auto* place = registry.try_get<Scene::WorldTransform>(entity);
+        if (place == nullptr)
+        {
+            continue;
+        }
+        std::vector<Math::Sphere> own;
+        for (entt::entity at = entity; at != entt::null && registry.valid(at);)
+        {
+            if (wanted.contains(at))
+            {
+                if (own.empty())
+                {
+                    const Renderer::PlacedParts placed = Renderer::placedParts(m_meshes, renderer, place->matrix);
+                    const Math::Mat4& m = placed.world;
+                    const float scale = std::max({std::hypot(m._11, m._12, m._13), std::hypot(m._21, m._22, m._23),
+                                                  std::hypot(m._31, m._32, m._33)});
+                    for (const Renderer::GpuSubmesh& part : placed.parts)
+                    {
+                        // A sphere around the part's own box, so turning it changes nothing.
+                        const Math::Vec3& c = part.bounds.center;
+                        const Math::Vec3& e = part.bounds.extents;
+                        own.push_back({.center = {c.x * m._11 + c.y * m._21 + c.z * m._31 + m._41,
+                                                  c.x * m._12 + c.y * m._22 + c.z * m._32 + m._42,
+                                                  c.x * m._13 + c.y * m._23 + c.z * m._33 + m._43},
+                                       .radius = std::hypot(e.x, e.y, e.z) * scale});
+                    }
+                }
+                std::vector<Math::Sphere>& list = parts[at];
+                list.insert(list.end(), own.begin(), own.end());
+            }
+            const auto* parent = registry.try_get<Scene::Parent>(at);
+            at = parent != nullptr ? parent->entity : entt::entity{entt::null};
+        }
+    }
+    for (const auto& [target, spheres] : parts)
+    {
+        if (spheres.empty())
+        {
+            continue;
+        }
+        Math::Sphere around{.center = {}, .radius = 0.0F};
+        for (const Math::Sphere& sphere : spheres)
+        {
+            around.center.x += sphere.center.x / static_cast<float>(spheres.size());
+            around.center.y += sphere.center.y / static_cast<float>(spheres.size());
+            around.center.z += sphere.center.z / static_cast<float>(spheres.size());
+        }
+        for (const Math::Sphere& sphere : spheres)
+        {
+            around.radius =
+                std::max(around.radius, std::hypot(sphere.center.x - around.center.x, sphere.center.y - around.center.y,
+                                                   sphere.center.z - around.center.z) +
+                                            sphere.radius);
+        }
+        result.emplace(target, around);
+    }
+    // A target of sprites alone (2D games): around them as they are now.
+    for (const entt::entity target : wanted)
+    {
+        if (!result.contains(target))
+        {
+            if (const std::optional<Math::MinMax> box = spriteBounds(*m_scene, m_sprites, target))
+            {
+                result.emplace(target, sphereAround(*box));
+            }
+        }
+    }
+    return result;
+}
+
+std::vector<GameUi::UiQuad> GameWorld::buildUi(std::uint32_t width, std::uint32_t height,
+                                               std::span<const EntityId> selected)
+{
+    if (width == 0 || height == 0)
+    {
+        return {};
+    }
+    // Laid out even without a GPU (headless tests), so the UI's input has rectangles to work on.
+    m_uiScreen = {static_cast<float>(width), static_cast<float>(height)};
+    GameUi::applyUiWidgets(*m_scene); // fills, handles and checkmarks follow the values, in editing as in Play
+    const GameUi::UiPlacements placements = placeFollowers(m_uiScreen.x, m_uiScreen.y);
+    GameUi::layoutUi(*m_scene, m_uiScreen.x, m_uiScreen.y, m_uiElements, &placements);
+    return uiQuads(m_uiElements, m_uiScreen.x, m_uiScreen.y, selected);
+}
+
+std::vector<GameUi::UiPanelPicture> GameWorld::buildWorldUi(std::span<const EntityId> selected)
+{
+    std::vector<GameUi::UiPanelPicture> pictures;
+    m_worldCanvases.clear();
+    const std::vector<GameUi::UiPanel> panels = GameUi::worldPanels(*m_scene);
+    if (panels.empty())
+    {
+        return pictures;
+    }
+    GameUi::applyUiWidgets(*m_scene); // also when no viewport has a screen's UI built
+    for (const GameUi::UiPanel& panel : panels)
+    {
+        WorldCanvas canvas{.panel = panel};
+        const Math::Vec2 page = GameUi::panelPage(panel);
+        GameUi::layoutCanvas(*m_scene, panel.canvas, page.x, page.y, 1.0F, canvas.elements);
+        pictures.push_back({.panel = panel, .quads = uiQuads(canvas.elements, page.x, page.y, selected)});
+        m_worldCanvases.push_back(std::move(canvas));
+    }
+    return pictures;
+}
+
+std::vector<GameUi::UiQuad> GameWorld::buildUiPage(entt::entity canvas, float width, float height,
+                                                   std::span<const EntityId> selected,
+                                                   std::vector<GameUi::UiElement>& elements)
+{
+    elements.clear();
+    if (width <= 0.0F || height <= 0.0F)
+    {
+        return {};
+    }
+    GameUi::applyUiWidgets(*m_scene);
+    if (canvas == entt::null)
+    {
+        GameUi::layoutUi(*m_scene, width, height, elements);
+    }
+    else
+    {
+        GameUi::layoutCanvas(*m_scene, canvas, width, height, 1.0F, elements);
+    }
+    return uiQuads(elements, width, height, selected);
+}
+
+void GameWorld::interactUi(const GameUi::UiPointerInput& pointer, const GameUi::UiNavigationInput& navigation,
+                           float deltaSeconds)
+{
+    // The fonts place an input field's caret where it's clicked; before the first buildUi() there are none.
+    const GameUi::UiFontLookup fonts = m_fonts != nullptr ? m_fonts->lookup() : GameUi::UiFontLookup{};
+    const GameUi::UiFontLookup* const fontLookup = m_fonts != nullptr ? &fonts : nullptr;
+    const std::optional<ViewportCamera> camera = m_worldCanvases.empty() ? std::nullopt : gameCamera();
+    if (!camera || m_uiScreen.x <= 0.0F || m_uiScreen.y <= 0.0F)
+    {
+        m_uiHeld.reset();
+        m_uiInteraction.update(*m_scene, m_uiElements, pointer, navigation, m_uiEvents, deltaSeconds, fontLookup);
+        return;
+    }
+    // One UI for the interaction: the panels' pages lie beside the screen, far enough apart that nothing overlaps, and
+    // the pointer is moved to the page it's on. So hovering, dragging and the focus work the same everywhere.
+    constexpr float c_gap = 4096.0F;
+    m_uiSpaces = m_uiElements;
+    float left = m_uiScreen.x + c_gap;
+    for (WorldCanvas& canvas : m_worldCanvases)
+    {
+        canvas.left = left;
+        for (GameUi::UiElement element : canvas.elements)
+        {
+            element.box.x += left;
+            element.clip.x += left;
+            m_uiSpaces.push_back(element);
+        }
+        left += GameUi::panelPage(canvas.panel).x + c_gap;
+    }
+    const Math::CameraMatrices matrices =
+        Math::cameraMatrices(camera->transform, camera->lens, m_uiScreen.x / m_uiScreen.y);
+    const Math::Viewport viewport{.width = m_uiScreen.x, .height = m_uiScreen.y};
+    const auto hit = [&](const WorldCanvas& canvas, float x, float y)
+    {
+        return GameUi::hitPanel(canvas.panel, GameUi::panelMatrix(canvas.panel, camera->transform),
+                                Math::rayFromScreen(x, y, matrices, viewport));
+    };
+    // Which page a place on the screen is on (null: the screen's own), and where there.
+    const auto choose = [&](float x, float y) -> std::pair<entt::entity, Math::Vec2>
+    {
+        std::pair<entt::entity, Math::Vec2> chosen{entt::null, {x, y}};
+        if (GameUi::takesPointer(*m_scene, GameUi::elementAt(m_uiElements, x, y)))
+        {
+            return chosen;
+        }
+        float nearest = 0.0F;
+        bool nearestOnTop = false;
+        for (const WorldCanvas& canvas : m_worldCanvases)
+        {
+            const std::optional<GameUi::UiPanelHit> at = hit(canvas, x, y);
+            // As they're drawn: those on top cover the others, then the nearer one does.
+            if (at && (chosen.first == entt::null || (canvas.panel.onTop && !nearestOnTop) ||
+                       (canvas.panel.onTop == nearestOnTop && at->distance < nearest)))
+            {
+                chosen = {canvas.panel.canvas, {at->x + canvas.left, at->y}};
+                nearest = at->distance;
+                nearestOnTop = canvas.panel.onTop;
+            }
+        }
+        return chosen;
+    };
+    const auto place = [&](float x, float y) -> Math::Vec2
+    {
+        if (!m_uiHeld)
+        {
+            return choose(x, y).second;
+        }
+        if (*m_uiHeld == entt::null)
+        {
+            return {x, y};
+        }
+        // Dragged off the panel, a slider stays where it was last.
+        for (const WorldCanvas& canvas : m_worldCanvases)
+        {
+            if (canvas.panel.canvas == *m_uiHeld)
+            {
+                if (const std::optional<GameUi::UiPanelHit> at = hit(canvas, x, y))
+                {
+                    m_uiHeldAt = {at->x + canvas.left, at->y};
+                }
+            }
+        }
+        return m_uiHeldAt;
+    };
+    const auto press = [&](float x, float y)
+    {
+        const auto [canvas, at] = choose(x, y);
+        m_uiHeld = canvas;
+        m_uiHeldAt = at;
+        return at;
+    };
+    GameUi::UiPointerInput moved = pointer;
+    std::vector<GameUi::UiPointerEdge> edges{pointer.edges.begin(), pointer.edges.end()};
+    if (edges.empty())
+    {
+        if (pointer.pressed)
+        {
+            edges.push_back({.x = pointer.x, .y = pointer.y, .down = true});
+        }
+        if (pointer.released)
+        {
+            edges.push_back({.x = pointer.x, .y = pointer.y, .down = false});
+        }
+    }
+    for (GameUi::UiPointerEdge& edge : edges)
+    {
+        const Math::Vec2 at = edge.down ? press(edge.x, edge.y) : place(edge.x, edge.y);
+        edge.x = at.x;
+        edge.y = at.y;
+        if (!edge.down)
+        {
+            m_uiHeld.reset();
+        }
+    }
+    if (!pointer.down && !pointer.pressed)
+    {
+        m_uiHeld.reset(); // a release outside the window is never reported
+    }
+    const Math::Vec2 at = pointer.inside || m_uiHeld ? place(pointer.x, pointer.y) : Math::Vec2{pointer.x, pointer.y};
+    moved.x = at.x;
+    moved.y = at.y;
+    moved.edges = edges;
+    m_uiInteraction.update(*m_scene, m_uiSpaces, moved, navigation, m_uiEvents, deltaSeconds, fontLookup);
 }
 
 entt::entity GameWorld::instanceEntity(std::uint32_t slot) const
@@ -1153,6 +1454,22 @@ std::optional<Math::Sphere> GameWorld::boundsOf(entt::entity entity) const
                 any ? Math::Vec3{std::max(high.x, box.max.x), std::max(high.y, box.max.y), std::max(high.z, box.max.z)}
                     : box.max;
             any = true;
+        }
+    }
+    // A canvas in the world: its corners and, bent, its middle.
+    if (const std::optional<GameUi::UiPanel> panel = GameUi::worldPanel(*m_scene, entity))
+    {
+        const Math::Vec2 page = GameUi::panelPage(*panel);
+        for (const float across : {0.0F, 0.25F, 0.5F, 0.75F, 1.0F})
+        {
+            for (const float down : {0.0F, 1.0F})
+            {
+                const Math::Vec3 p = Math::storeVec3(DirectX::XMVector3TransformCoord(
+                    Math::load(GameUi::panelPoint(*panel, page.x * across, page.y * down)), Math::load(panel->world)));
+                low = any ? Math::Vec3{std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)} : p;
+                high = any ? Math::Vec3{std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)} : p;
+                any = true;
+            }
         }
     }
     // The sprites and Tilemaps there too (a Tilemap's tiles all name the map).

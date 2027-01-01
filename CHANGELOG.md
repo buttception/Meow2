@@ -47,6 +47,9 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Collision layers: name them in Windows → Layers, choose which collide, and give an entity one with the new PhysicsLayer component. Script queries can be limited to some layers. (#363)
 - `camera.worldToScreen` tells scripts where something is on screen, for target markers, lead indicators and arrows at the edge. (#363)
 - Colour fields in the Inspector have a swatch that opens a colour picker. It shows the colour in the viewports while you choose, and has a brightness for colours that glow. Scene settings and materials use the same picker. (#363)
+- UI in the world: a canvas can stand in the scene as a panel, flat or curved, fixed or turned to the camera, and players click its buttons and drag its sliders. *Edit → Create UI → Canvas in the world*. (#365)
+- Target markers: brackets that follow an entity on the screen, sized to it, with a pointer at the screen's edge while it's out of view. (#365)
+- Arcs and rings for round gauges, and brackets, as game UI elements. (#365)
 
 ### Fixed
 - The editor's and Meow2Renderer's grid no longer breaks up when the camera is far from the origin. (#354)

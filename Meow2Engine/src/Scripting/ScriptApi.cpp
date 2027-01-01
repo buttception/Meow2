@@ -3128,45 +3128,19 @@ Result<ScriptValue> cameraWorldToScreen(ApiContext& context, Arguments arguments
     const Math::Transform eye = worldOf(context, *camera);
     const Math::CameraLens& lens = context.scene.registry().get<Scene::Camera>(*camera).lens;
     const float aspect = context.viewAspect ? context.viewAspect() : 16.0F / 9.0F;
-    const Math::Vec3 to{point->x - eye.position.x, point->y - eye.position.y, point->z - eye.position.z};
-    const Math::Vec3 view = Math::rotate(Math::inverse(eye.rotation), to); // right, up and ahead of the camera
-    const bool perspective = lens.type == Math::ProjectionType::Perspective;
-    const bool behind = view.z <= (perspective ? 1e-4F : 0.0F);
-    // Half the picture's height, in metres at the point's depth. Behind a perspective camera the depth's size is used,
-    // so x and y keep their sides instead of being mirrored.
-    const float halfHeight = perspective ? std::max(std::abs(view.z), 1e-4F) * std::tan(lens.verticalFov * 0.5F)
-                                         : lens.orthographicHeight * 0.5F;
-    const float x = view.x / (halfHeight * aspect); // −1 (left edge) to 1 (right edge)
-    const float y = view.y / halfHeight;
-    const bool visible = !behind && std::abs(x) <= 1.0F && std::abs(y) <= 1.0F;
-    // The marker's place: along the line from the middle to the point, where that line meets the edge less the margin.
-    const float limit = 1.0F - 2.0F * *margin;
-    float markerX = x;
-    float markerY = y;
-    if (behind && std::max(std::abs(x), std::abs(y)) < 1e-4F)
-    {
-        markerY = -1.0F; // straight behind: any side will do, and the bottom reads as "behind you"
-    }
-    const float reach = std::max(std::abs(markerX), std::abs(markerY));
-    if (behind || reach > limit)
-    {
-        markerX *= limit / reach;
-        markerY *= limit / reach;
-    }
-    // Square pixels, or an arrow on a wide screen would point past its target.
-    const float angle = std::atan2(markerY, markerX * aspect);
+    const Math::ScreenPlace place = Math::placeOnScreen(eye, lens, aspect, *point, *margin, *margin);
     const auto number = [](float value)
     {
         return Scene::Detail::floatToDouble(value);
     };
-    return ScriptRecord{{{"x", number(x * 0.5F + 0.5F)},
-                         {"y", number(y * 0.5F + 0.5F)},
-                         {"visible", visible},
-                         {"behind", behind},
-                         {"distance", number(std::hypot(to.x, to.y, to.z))},
-                         {"edgeX", number(markerX * 0.5F + 0.5F)},
-                         {"edgeY", number(markerY * 0.5F + 0.5F)},
-                         {"angle", number(Math::toDegrees(angle))}}};
+    return ScriptRecord{{{"x", number(place.x)},
+                         {"y", number(place.y)},
+                         {"visible", place.visible},
+                         {"behind", place.behind},
+                         {"distance", number(place.distance)},
+                         {"edgeX", number(place.edgeX)},
+                         {"edgeY", number(place.edgeY)},
+                         {"angle", number(Math::toDegrees(place.angle))}}};
 }
 
 // ---- game UI -----------------------------------------------------------------------------------------------------

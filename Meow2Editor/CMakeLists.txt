@@ -188,6 +188,8 @@ add_library(Meow2EditorCore STATIC
     src/Viewports/GameTypes.h
     src/Viewports/GameViewportDock.cpp
     src/Viewports/GameViewportDock.h
+    src/Viewports/PanelPicks.cpp
+    src/Viewports/PanelPicks.h
     src/Viewports/QtInputSource.cpp
     src/Viewports/QtInputSource.h
     src/Viewports/ViewportController.cpp

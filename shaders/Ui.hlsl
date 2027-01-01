@@ -5,17 +5,16 @@
 ///   float4 box          x, y (top-left), width, height, in pixels (y down)
 ///   float4 uv           uv0 (top-left), uv1 (bottom-right)
 ///   float4 color        linear colour and opacity
-///   float4 outlineColor text: the outline's colour
+///   float4 outlineColor text: the outline's colour; arc: inner and outer radius in pixels, its start (radians
+///                       clockwise from the top) and its sweep (radians)
 ///   float4 clip         left, top, right, bottom in pixels: nothing is drawn outside
-///   float4 parameters   x: texture heap index (bits), y: kind (0 solid, 1 image, 2 text; bits),
+///   float4 parameters   x: texture heap index (bits), y: kind (0 solid, 1 image, 2 text, 3 arc; bits),
 ///                       z: text: pixels per unit of the sampled distance, w: text: outline width in pixels
 ///   float4 style        text: x: how far the edge moves out in pixels (bold), y: slant per pixel of height
 ///                       (italic), z: the baseline's y in pixels (what the slant leans around)
 
 #include "Common.hlsli"
-
-/// The atlas's value on a glyph's outline (Meow2/Assets/Font/Font.h: 128 of 255).
-static const float c_edge = 128.0 / 255.0;
+#include "UiShapes.hlsli"
 
 struct VertexOutput
 {
@@ -69,6 +68,11 @@ float4 psMain(VertexOutput input) : SV_Target
     {
         return input.color;
     }
+    if (kind == 3)
+    {
+        // Its texture coordinates are the offset from the circle's centre, in pixels.
+        return float4(input.color.rgb, input.color.a * arcCoverage(input.uv, input.outlineColor, 1.0));
+    }
     const Texture2D<float4> image = ResourceDescriptorHeap[NonUniformResourceIndex(asuint(input.parameters.x))];
     const float4 texel = image.Sample(heapSampler(input.samplerIndex), input.uv);
     if (kind == 1)
@@ -78,7 +82,7 @@ float4 psMain(VertexOutput input) : SV_Target
     // Text: the stored distance to the outline, in screen pixels (positive inside). Coverage ramps over one pixel
     // around the edge, so letters are smooth at any size; the outline is the same ramp moved outwards.
     // Bold moves the edge outwards by input.dilate pixels: the same distance field, read further out.
-    const float distance = (texel.r - c_edge) * input.parameters.z + input.dilate;
+    const float distance = (texel.r - c_glyphEdge) * input.parameters.z + input.dilate;
     const float fill = saturate(distance + 0.5);
     const float outlineWidth = input.parameters.w;
     if (outlineWidth <= 0.0)

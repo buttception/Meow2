@@ -817,6 +817,51 @@ TEST_F(UiCommands, CreateWidgets)
     EXPECT_EQ(registry.view<Meow2::Scene::NameComponent>().size(), before + 1 + 2 + 4 + 4);
 }
 
+// #364 T9: ui.create makes a canvas in the world, and an arc, brackets and a target marker; one undo removes each; a
+//          panel's elements are laid out, and given anchors, on its own page; a marker can't go on a panel.
+TEST_F(UiCommands, CreateWorldCanvasArcAndMarker)
+{
+    using namespace Meow2::GameUi;
+    const auto& registry = m_world.scene().registry();
+    const QString panelId = ok(m_commands, u"ui.create", {{u"kind"_s, u"worldCanvas"_s}}).value(u"id").toString();
+    const entt::entity panel = entityOf(m_world, panelId);
+    EXPECT_TRUE((registry.all_of<UiCanvas, UiWorldCanvas>(panel)));
+    EXPECT_FALSE(registry.all_of<UiRect>(panel));
+
+    const QString arcId =
+        ok(m_commands, u"ui.create", {{u"kind"_s, u"arc"_s}, {u"parent"_s, panelId}}).value(u"id").toString();
+    const entt::entity arc = entityOf(m_world, arcId);
+    EXPECT_TRUE(registry.all_of<UiArc>(arc));
+    m_world.update(nullptr);
+    ok(m_commands, u"ui.anchorPreset",
+       {{u"id"_s, arcId}, {u"x"_s, u"stretch"_s}, {u"y"_s, u"stretch"_s}, {u"position"_s, true}});
+    const QJsonArray page = ok(m_commands, u"ui.layout", {{u"canvas"_s, panelId}}).value(u"elements").toArray();
+    ASSERT_EQ(page.size(), 2);
+    EXPECT_DOUBLE_EQ(page[1].toObject().value(u"width").toDouble(), 1600.0);
+    EXPECT_DOUBLE_EQ(page[1].toObject().value(u"height").toDouble(), 900.0);
+    EXPECT_TRUE(ok(m_commands, u"ui.layout").value(u"elements").toArray().isEmpty());
+
+    EXPECT_FALSE(m_commands.execute(u"ui.create", {{u"kind"_s, u"targetMarker"_s}, {u"parent"_s, panelId}}));
+    // Without a parent it makes a canvas over the screen, not one more element on the panel.
+    const QJsonObject made = ok(m_commands, u"ui.create", {{u"kind"_s, u"targetMarker"_s}});
+    EXPECT_NE(made.value(u"canvas").toString(), panelId);
+    const entt::entity marker = entityOf(m_world, made.value(u"id").toString());
+    const UiFollow& follow = registry.get<UiFollow>(marker);
+    EXPECT_TRUE(registry.all_of<UiBrackets>(follow.frame));
+    EXPECT_TRUE(registry.all_of<UiArc>(follow.pointer));
+    EXPECT_TRUE(registry.all_of<UiBrackets>(
+        entityOf(m_world, ok(m_commands, u"ui.create", {{u"kind"_s, u"brackets"_s}}).value(u"id").toString())));
+
+    ok(m_commands, u"edit.undo"); // the brackets
+    ok(m_commands, u"edit.undo"); // the marker, its parts and its canvas
+    EXPECT_FALSE(registry.valid(marker));
+    ok(m_commands, u"edit.undo"); // the anchors
+    ok(m_commands, u"edit.undo"); // the arc
+    EXPECT_FALSE(registry.valid(arc));
+    ok(m_commands, u"edit.undo");
+    EXPECT_FALSE(registry.valid(panel));
+}
+
 // #290 T18: ui.create makes an input field (text and placeholder), a scroll view (masked, a content column and a
 //           scrollbar) and a drop-down (caption, hidden list and item template); one undo removes each; regex.test
 //           reports whole and partial matches, groups, every match and replacements, and refuses a broken pattern.

@@ -57,6 +57,15 @@ bool assign(T& target, const T& value)
 /// @brief Stretches a fill's anchors over the part 0..t along a direction; across, its anchors stay.
 void placeFill(Scene::Scene::Registry& registry, entt::entity fill, float t, UiDirection direction)
 {
+    // An arc is filled along its sweep instead of being stretched.
+    if (UiArc* arc = registry.valid(fill) ? registry.try_get<UiArc>(fill) : nullptr)
+    {
+        if (assign(arc->fill, t))
+        {
+            registry.patch<UiArc>(fill);
+        }
+        return;
+    }
     UiRect* rect = registry.valid(fill) ? registry.try_get<UiRect>(fill) : nullptr;
     if (rect == nullptr)
     {
@@ -476,6 +485,12 @@ std::size_t inputFieldDisplayOffset(const UiInputField& field, std::size_t textO
 std::size_t inputFieldTextOffset(const UiInputField& field, std::size_t displayOffset)
 {
     return masked(field) ? offsetOfCodepoint(field.text, displayOffset) : std::min(displayOffset, field.text.size());
+}
+
+bool takesPointer(const Scene::Scene& scene, entt::entity entity)
+{
+    return entity != entt::null &&
+           (widgetFor(scene, entity) != entt::null || scrollRectFor(scene, entity) != entt::null);
 }
 
 void applyUiWidgets(Scene::Scene& scene)
@@ -1509,6 +1524,10 @@ void UiInteraction::navigate(Scene::Scene& scene, std::span<const UiElement> ele
             return;
         }
     }
+    const auto space = [&registry](const UiElement& element)
+    {
+        return registry.all_of<UiWorldCanvas>(element.canvas) ? element.canvas : entt::entity{entt::null};
+    };
     // Screen space: x right, y down; the move's up is −y.
     const float dirX = static_cast<float>(moveX);
     const float dirY = static_cast<float>(-moveY);
@@ -1518,7 +1537,9 @@ void UiInteraction::navigate(Scene::Scene& scene, std::span<const UiElement> ele
     float bestScore = std::numeric_limits<float>::max();
     for (const UiElement& element : elements)
     {
-        if (element.entity == m_states.focused || !candidate(element.entity))
+        // The focus stays on the screen, or on its panel in the world: where the two are side by side here means
+        // nothing to the player.
+        if (element.entity == m_states.focused || !candidate(element.entity) || space(element) != space(*from))
         {
             continue;
         }

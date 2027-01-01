@@ -80,11 +80,13 @@ target_sources(Meow2Engine
         src/Game/SceneShapes.cpp
         src/GameUi/UiComponents.cpp
         src/GameUi/UiDraw.cpp
+        src/GameUi/UiFollow.cpp
         src/GameUi/UiLayout.cpp
         src/GameUi/UiRectEdit.cpp
         src/GameUi/UiRichText.cpp
         src/GameUi/UiTextLayout.cpp
         src/GameUi/UiWidgets.cpp
+        src/GameUi/UiWorld.cpp
         src/Core/Version.cpp
         src/Graphics/Renderer/AutoExposure.cpp
         src/Graphics/Renderer/Bloom.cpp
@@ -128,6 +130,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/Suns.cpp
         src/Graphics/Renderer/ToneMapPass.cpp
         src/Graphics/Renderer/UiPass.cpp
+        src/Graphics/Renderer/WorldUiPass.cpp
         src/Graphics/Renderer/Upscaling.cpp
         src/Graphics/Rhi/GpuPassLog.cpp
         src/Graphics/Rhi/GpuPassLog.h
@@ -255,11 +258,13 @@ target_sources(Meow2Engine
             include/Meow2/Game/ViewportCamera.h
             include/Meow2/GameUi/UiComponents.h
             include/Meow2/GameUi/UiDraw.h
+            include/Meow2/GameUi/UiFollow.h
             include/Meow2/GameUi/UiLayout.h
             include/Meow2/GameUi/UiRectEdit.h
             include/Meow2/GameUi/UiRichText.h
             include/Meow2/GameUi/UiTextLayout.h
             include/Meow2/GameUi/UiWidgets.h
+            include/Meow2/GameUi/UiWorld.h
             include/Meow2/Graphics/Renderer/FontLibrary.h
             include/Meow2/Graphics/Renderer/FrameCapture.h
             include/Meow2/Graphics/Renderer/FrameFlow.h
@@ -293,6 +298,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/Sprites.h
             include/Meow2/Graphics/Renderer/ToneMapPass.h
             include/Meow2/Graphics/Renderer/UiPass.h
+            include/Meow2/Graphics/Renderer/WorldUiPass.h
             include/Meow2/Graphics/Renderer/Upscaling.h
             include/Meow2/Graphics/Rhi/IRhiCommandList.h
             include/Meow2/Graphics/Rhi/IRhiDevice.h

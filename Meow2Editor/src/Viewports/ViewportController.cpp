@@ -8,11 +8,13 @@
 #include "Editing/ColliderLines.h"
 #include "Editing/NavigationCommands.h"
 #include "Viewports/AspectFrame.h"
+#include "Viewports/PanelPicks.h"
 #include "Viewports/QtInputSource.h"
 
 #include <Meow2/Game/GameInput.h>
 #include <Meow2/GameUi/UiDraw.h>
 #include <Meow2/GameUi/UiRectEdit.h>
+#include <Meow2/GameUi/UiWorld.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Scene/Camera.h>
@@ -276,6 +278,15 @@ void ViewportController::applyPick(const PickResult& result)
         // A sprite's hit names its entity (a tile, its Tilemap's); a mesh's, its GPU instance slot.
         entities.push_back(hit.sprite != 0 ? static_cast<entt::entity>(hit.instance)
                                            : m_deps.world.instanceEntity(hit.instance));
+    }
+    if (const auto [width, height] = sizeOf(m_deps.editorViewport); width > 0 && height > 0)
+    {
+        entities = withPanels(m_deps.world.scene(),
+                              {.camera = m_camera.transform(),
+                               .lens = m_camera.lens(),
+                               .width = static_cast<float>(width),
+                               .height = static_cast<float>(height)},
+                              result, entities);
     }
     const std::vector<EntityId> hits = ClickSelection::resolve(m_deps.world.scene(), entities);
     m_clicked = hits.empty() ? std::nullopt : std::optional{hits.front()};
@@ -688,7 +699,9 @@ Result<void> ViewportController::frame(const std::optional<EntityId>& target)
 {
     const Scene::Scene& scene = m_deps.world.scene();
     const std::optional<entt::entity> entity = target ? scene.find(*target) : std::nullopt;
-    if (entity && scene.registry().any_of<GameUi::UiRect, GameUi::UiCanvas>(*entity))
+    // A canvas in the world is a thing in the scene; its elements are edited on its page.
+    if (entity && scene.registry().any_of<GameUi::UiRect, GameUi::UiCanvas>(*entity) &&
+        !GameUi::worldPanel(scene, *entity))
     {
         setUiView(true);
         m_frameUi = true;
@@ -871,6 +884,23 @@ void ViewportController::pickUi(float x, float y, bool toggle)
     }
 }
 
+entt::entity ViewportController::pageCanvas()
+{
+    const Scene::Scene& scene = m_deps.world.scene();
+    const std::vector<EntityId> selection = m_deps.sceneEditor.selection();
+    if (!selection.empty())
+    {
+        const std::optional<entt::entity> entity = scene.find(selection.back());
+        const entt::entity canvas = entity ? GameUi::canvasOf(scene, *entity) : entt::entity{entt::null};
+        if (canvas != entt::null)
+        {
+            m_pageCanvas = GameUi::worldPanel(scene, canvas) ? scene.idOf(canvas) : EntityId{};
+        }
+    }
+    const std::optional<entt::entity> shown = scene.find(m_pageCanvas);
+    return shown && GameUi::worldPanel(scene, *shown) ? *shown : entt::entity{entt::null};
+}
+
 void ViewportController::tickUiView(bool editorFocused)
 {
     using Input::Key;
@@ -891,13 +921,19 @@ void ViewportController::tickUiView(bool editorFocused)
         pageWidth = std::round(1080.0F * std::max(ratio, 1.0F));
         pageHeight = std::round(1080.0F / std::min(ratio, 1.0F));
     }
+    m_deps.sceneEditor.setUiScreenSize(pageWidth, pageHeight); // ui.anchorPreset lays out on the same page
+    if (const std::optional<GameUi::UiPanel> panel = GameUi::worldPanel(m_deps.world.scene(), pageCanvas()))
+    {
+        const Math::Vec2 page = GameUi::panelPage(*panel);
+        pageWidth = page.x;
+        pageHeight = page.y;
+    }
     if (pageWidth != m_page.pageWidth || pageHeight != m_page.pageHeight)
     {
         m_page.pageWidth = pageWidth;
         m_page.pageHeight = pageHeight;
         m_frameUi = true;
     }
-    m_deps.sceneEditor.setUiScreenSize(pageWidth, pageHeight); // ui.anchorPreset lays out on the same page
     const auto [viewportWidth, viewportHeight] = sizeOf(m_deps.editorViewport);
     if (m_frameUi && viewportWidth > 0 && viewportHeight > 0)
     {
@@ -1011,10 +1047,8 @@ std::vector<GameUi::UiQuad> ViewportController::uiViewQuads(std::uint32_t width,
                      .clip = viewport});
     const bool playing = m_deps.world.playing();
     const std::vector<EntityId> selection = playing ? std::vector<EntityId>{} : m_deps.sceneEditor.selection();
-    std::vector<GameUi::UiQuad> game = m_deps.world.buildUi(static_cast<std::uint32_t>(m_page.pageWidth),
-                                                            static_cast<std::uint32_t>(m_page.pageHeight), selection);
-    const std::span<const GameUi::UiElement> elements = m_deps.world.uiElements();
-    m_pageElements.assign(elements.begin(), elements.end());
+    std::vector<GameUi::UiQuad> game =
+        m_deps.world.buildUiPage(pageCanvas(), m_page.pageWidth, m_page.pageHeight, selection, m_pageElements);
     quadsToViewport(m_page, game);
     quads.insert(quads.end(), game.begin(), game.end());
     if (!playing)
@@ -1244,6 +1278,7 @@ void ViewportController::tick(float deltaSeconds)
         addOverlay(m_deps.gameViewport, quads);
         renderer->setUi(*m_gameViewport, std::move(quads));
     }
+    renderer->setWorldUi(m_deps.world.buildWorldUi(m_deps.world.playing() ? std::span<const EntityId>{} : selection));
     m_debugTools.apply(); // the Debug dock's choices, set through debug.* commands
     if (Result<void> drawn = renderer->renderFrame(cameras); !drawn)
     {
@@ -1552,6 +1587,9 @@ void ViewportController::registerCommands()
                     {u"upscaling"_s, describeUpscaling()},
                     {u"view2D"_s, m_camera.is2D()},
                     {u"uiView"_s, m_uiView},
+                    {u"pageCanvas"_s, GameUi::worldPanel(m_deps.world.scene(), pageCanvas())
+                                          ? QString::fromStdString(m_pageCanvas.uuid().toString())
+                                          : QString{}},
                     {u"page"_s, QJsonObject{{u"width"_s, static_cast<double>(m_page.pageWidth)},
                                             {u"height"_s, static_cast<double>(m_page.pageHeight)},
                                             {u"zoom"_s, static_cast<double>(m_page.zoom)}}},
