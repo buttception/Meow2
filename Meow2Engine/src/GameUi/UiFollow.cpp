@@ -1,6 +1,7 @@
 /// @file
 /// @brief Placing the UI's followers (UiFollow.h).
 
+#include <Meow2/GameUi/UiEffects.h>
 #include <Meow2/GameUi/UiFollow.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
@@ -61,8 +62,12 @@ UiPlacements placeFollowers(const Scene::Scene& scene, const UiFollowView& view,
         UiPlacement& placement = placements[entity];
         placement.hidden = tooFar || (!inView && !follow.stayOnScreen);
         placement.moved = true;
-        placement.x = waiting ? place.edgeX * view.width : x;
-        placement.y = waiting ? (1.0F - place.edgeY) * view.height : y;
+        // On a bulging canvas, where it has to be laid out to show there.
+        const Math::Vec2 laidOut =
+            lensSource(canvasLens(scene, canvas), {view.width, view.height},
+                       {waiting ? place.edgeX * view.width : x, waiting ? (1.0F - place.edgeY) * view.height : y});
+        placement.x = laidOut.x;
+        placement.y = laidOut.y;
         if (follow.fit && !waiting)
         {
             // Not past the screen's own size: inside the sphere it would grow without end.

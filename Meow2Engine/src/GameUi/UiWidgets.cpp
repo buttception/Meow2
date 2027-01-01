@@ -5,6 +5,7 @@
 #include <Meow2/Core/Text/Utf8.h>
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/GameUi/UiDraw.h>
+#include <Meow2/GameUi/UiEffects.h>
 #include <Meow2/GameUi/UiWidgets.h>
 #include <Meow2/Scene/TransformHierarchy.h>
 
@@ -1524,9 +1525,10 @@ void UiInteraction::navigate(Scene::Scene& scene, std::span<const UiElement> ele
             return;
         }
     }
-    const auto space = [&registry](const UiElement& element)
+    const auto space = [&registry, &scene](const UiElement& element)
     {
-        return registry.all_of<UiWorldCanvas>(element.canvas) ? element.canvas : entt::entity{entt::null};
+        const bool apart = registry.all_of<UiWorldCanvas>(element.canvas) || canvasLens(scene, element.canvas) != 0.0F;
+        return apart ? element.canvas : entt::entity{entt::null};
     };
     // Screen space: x right, y down; the move's up is −y.
     const float dirX = static_cast<float>(moveX);

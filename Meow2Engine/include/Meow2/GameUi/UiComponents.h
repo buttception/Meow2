@@ -4,7 +4,7 @@
 /// @brief The game UI components (Unity's uGUI model): a UiCanvas at the root, UiRect on every element (anchors,
 ///        pivot, size), UiImage, UiText, UiArc and UiBrackets to draw, UiLayoutGroup and UiLayoutElement to arrange
 ///        children, and the widgets: UiButton, UiToggle, UiSlider, UiProgressBar, tinted by UiColorTint. A
-///        UiWorldCanvas puts a canvas in the world; a UiFollow keeps an element on an entity.
+///        UiWorldCanvas puts a canvas in the world, UiEffects distorts it; a UiFollow keeps an element on an entity.
 
 #include <Meow2/Core/Id/Uuid.h>
 #include <Meow2/Math/Color.h>
@@ -202,6 +202,22 @@ struct UiArc
     float sweep = 360.0F;                      ///< How far it goes, −360..360 degrees; negative: anticlockwise.
     float thickness = 10.0F;                   ///< The ring's width inwards, canvas units; 0: a pie.
     float fill = 1.0F;                         ///< How much of the sweep is drawn, from its start, 0..1.
+};
+
+/// @brief Beside a UiCanvas: distorts its picture, on the screen or in the world. A component: plain data.
+///
+/// Only the picture: layout and scripts see the canvas as if it weren't there, and the pointer is moved back through
+/// the bulge, so a button is clicked where it shows. Waves and glitches move while the game runs.
+struct UiEffects
+{
+    float colorFringe = 0.0F;  ///< Chromatic aberration: how far red and blue come apart at the corners, canvas units;
+                               ///< none in the middle, as through a lens.
+    float colorSplit = 0.0F;   ///< The same everywhere and only sideways, canvas units.
+    float lens = 0.0F;         ///< Above 0 the picture bulges like an old screen, below it's pinched; −0.3..1.
+    float waveSize = 0.0F;     ///< How far rows sway sideways, canvas units; ≥ 0.
+    float waveLength = 200.0F; ///< From one wave to the next, down the canvas, canvas units; > 0.
+    float waveSpeed = 0.5F;    ///< Waves that pass in a second; negative: the other way.
+    float glitch = 0.0F;       ///< How far random strips jump sideways, 12 times a second, canvas units; ≥ 0.
 };
 
 /// @brief Draws the four corners of a frame around the element's rectangle, as around a target. A component: plain

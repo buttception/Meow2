@@ -46,6 +46,7 @@ Press **Play**, click the button in the game view (or tab to it with the arrows 
 | `UiBrackets` | The four corners of its rectangle: how long and how thick. |
 | `UiFollow` | Keeps an element of a screen's canvas on an entity: see [Markers that follow entities](#markers-that-follow-entities). |
 | `UiWorldCanvas` | Beside a `UiCanvas`: the canvas stands in the world as a panel. See [UI in the world](#ui-in-the-world). |
+| `UiEffects` | Beside a `UiCanvas`, on the screen or in the world: colour fringes, a bulge, waves, glitches. See [Effects](#effects-chromatic-aberration-and-distortion). |
 | `UiColorTint` | Multiplies an image's colour (its `target`'s, or the widget's own) by the widget's state: normal, highlighted (pointer over it), pressed, selected (focused), disabled. A click (pointer, Enter, gamepad, `ui.press`) shows `pressed` for `fadeDuration` seconds (0.1), so even a quick click is seen. Give the image a white colour and let the tint's colours be the look, as Unity does: a tint on a dark image barely changes it. |
 
 An element is an entity with a `UiRect` under a canvas (directly or through other elements). Hierarchy order is drawing order: a parent draws under its children, a later sibling over an earlier one.
@@ -134,6 +135,34 @@ marker:set("UiFollow", "target", enemy)
 | `frame`, `pointer` | Elements under it shown only while the target is in view, and only while it isn't; the pointer's `UiArc` is turned towards the target. |
 
 Where a marker goes is worked out each frame and never written to its `UiRect`, so nothing is saved by accident and undo isn't filled. It doesn't follow the camera's shake, so it stays readable. In the editor the game view shows it in place, and the UI view shows it where its `UiRect` is. Without a target it's hidden while the game runs.
+
+## Effects: chromatic aberration and distortion
+
+Add a `UiEffects` component to a canvas, one on the screen or one in the world. Everything on that canvas is distorted together; other canvases aren't touched.
+
+| Field | What it does |
+|---|---|
+| `colorFringe` | Chromatic aberration as through a lens: how far red and blue come apart at the corners, in canvas units; none in the middle |
+| `colorSplit` | The same everywhere, sideways only |
+| `lens` | Above 0 the picture bulges like an old screen, below 0 it's pinched; −0.3 to 1. Nothing is pushed out of the page |
+| `waveSize`, `waveLength`, `waveSpeed` | Rows sway sideways by that many units, with that far between waves, and that many waves a second |
+| `glitch` | How far random strips jump sideways, twelve times a second |
+
+Scripts change the fields like any other component's, for example to let a cockpit flicker when it's hit:
+
+```lua
+function Cockpit:onUpdate(dt)
+    self.shock = math.max(self.shock - dt * 2, 0) -- set to 1 by the hit
+    self.entity:set("UiEffects", "colorSplit", 14 * self.shock)
+    self.entity:set("UiEffects", "glitch", 60 * self.shock)
+end
+```
+
+- Waves and glitches move only while the game runs. In the editor they stand still, and the UI view shows the canvas without effects, so it can be laid out.
+- The pointer goes through the bulge or pinch: a button is clicked where it shows. Colours, waves and glitches don't move it.
+- Markers that follow entities stay on their target on a bulging canvas.
+
+How it works: nothing is drawn into a texture first, so text stays sharp. Each quad is drawn over the area it can end up in (`effectBounds`), and each pixel looks up the place of the page it shows (`effectSource` in `shaders/UiShapes.hlsli`). When the colours come apart, the canvas is drawn three times, each time changing only red, green or blue of what's there. So a canvas with fringes costs three times its usual drawing; the bulge and waves alone cost next to nothing extra.
 
 ## Rich text
 
@@ -255,6 +284,10 @@ On an entity without the component they need these are errors that stop that scr
 | `GameUi.UiArc.RadiiAndFill`, `GameUi.UiBrackets.EightSolidQuads` | The quads of arcs and brackets |
 | `GameUi.UiFollowTest.*` | Markers in view, fitted, at the edge, too far away and without a target |
 | `RhiGpu.WorldUiPassTest.*` (gpu) | Panels drawn in place, hidden by the scene or on top of it, bent without gaps, arcs |
+| `GameUi.UiEffects.*` | The bulge, the area a distorted quad needs, limits, and that only its own canvas is distorted |
+| `RhiGpu.UiPassTest.EffectsPerCanvas`, `RhiGpu.WorldUiPassTest.ColorsComeApartAndBulge` (gpu) | Red, green and blue beside each other, the bulge and waves, on the screen and on panels |
+| `Game.WorldUi.BulgingButtonsAreClickedWhereTheyShow` | The pointer through a bulge, on the screen and on a panel |
+| `Editor.PanelPicks.PanelsSortedAmongMeshes` | Clicking panels among meshes in the editor |
 | `Game.WorldUi.*` | Clicks and drags on flat and bent panels through the game's camera |
 | `Editor.UiCommands.CreateWorldCanvasArcAndMarker` | The new `ui.create` kinds, a panel's page and undo |
 

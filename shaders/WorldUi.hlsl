@@ -1,7 +1,8 @@
 /// Canvases in the world (Meow2/Graphics/Renderer/WorldUiPass.h): the same rectangles as Ui.hlsl, on a flat or bent
 /// panel in the scene. Drawn into the HDR picture after the scene, hidden by its depth, one draw per panel.
 /// g_push.frameBuffer is the heap index of a buffer of panels and their quads; g_push.instance is the byte offset of
-/// this draw's panel, g_push.userData that of its first quad.
+/// this draw's panel, g_push.userData that of its first quad, and g_push.instanceBuffer its effect and channel
+/// (UiShapes.hlsli).
 ///
 /// Positions on a panel are in page units: x right, y down from its top-left corner.
 
@@ -38,16 +39,15 @@ struct Quad
     float slant;         ///< Text: shift right per unit above the baseline (italic).
     float baseline;      ///< Text: the baseline's y.
     float padding;       ///< Unused.
-    float2 part;         ///< The part's left and right edge.
-    float2 padding2;     ///< Unused.
+    float2 part;         ///< The part's left and right edge in the picture.
+    float2 rows;         ///< Its top and bottom.
 };
 
 struct VertexOutput
 {
     float4 position : SV_Position;
     float2 at : TEXCOORD0; ///< Place on the page.
-    float2 uv : TEXCOORD1;
-    nointerpolation uint quad : TEXCOORD2; ///< Byte offset of the quad.
+    nointerpolation uint quad : TEXCOORD1; ///< Byte offset of the quad.
 };
 
 /// A place on the page in the panel's own metres, laid around its bend.
@@ -80,8 +80,9 @@ VertexOutput vsMain(uint vertexId : SV_VertexID)
     const uint corner = vertexId % 6;
     const bool right = corner == 1 || corner == 2 || corner == 4;
     const bool low = corner == 2 || corner == 4 || corner == 5;
-    float2 at = float2(right ? quad.part.y : quad.part.x, low ? quad.box.y + quad.box.w : quad.box.y);
-    if (quad.kind == 0 || quad.kind == 3)
+    float2 at = float2(right ? quad.part.y : quad.part.x, low ? quad.rows.y : quad.rows.x);
+    const bool distorted = effectOffset(g_push.instanceBuffer) != 0; // its part already has room for everything
+    if (!distorted && (quad.kind == 0 || quad.kind == 3))
     {
         // Room for the smooth edge: a pixel more on the rectangle's own sides, not where a bent panel cuts it. So a
         // line thinner than a pixel is drawn faintly all along instead of in pieces.
@@ -93,32 +94,14 @@ VertexOutput vsMain(uint vertexId : SV_VertexID)
         at.y += low ? pixel : -pixel;
     }
     VertexOutput output;
-    output.uv = quad.uv.xy + (quad.uv.zw - quad.uv.xy) * (at - quad.box.xy) / max(quad.box.zw, 1e-6);
-    at.x += (quad.baseline - at.y) * quad.slant; // italic
+    if (!distorted)
+    {
+        at.x += (quad.baseline - at.y) * quad.slant; // italic
+    }
     output.at = at;
     output.position = toClip(panel, at);
     output.quad = offset;
     return output;
-}
-
-/// How much of a pixel `size` wide around x lies between two edges.
-float between(float x, float size, float low, float high)
-{
-    return saturate((min(high, x + size * 0.5) - max(low, x - size * 0.5)) / size);
-}
-
-/// The colour of a glyph at a place on its atlas. pixel: a screen pixel's size in page units.
-float4 glyph(Quad quad, float stored, float pixel)
-{
-    const float distance = (stored - c_glyphEdge) * quad.distanceScale + quad.dilate;
-    const float fill = saturate(distance / pixel + 0.5);
-    if (quad.outlineWidth <= 0.0)
-    {
-        return float4(quad.color.rgb, quad.color.a * fill);
-    }
-    const float edge = saturate((distance + quad.outlineWidth) / pixel + 0.5);
-    const float4 color = lerp(quad.outlineColor, quad.color, fill);
-    return float4(color.rgb, color.a * edge);
 }
 
 float4 psMain(VertexOutput input) : SV_Target
@@ -127,11 +110,21 @@ float4 psMain(VertexOutput input) : SV_Target
     const Panel panel = data.Load<Panel>(g_push.instance);
     const Quad quad = data.Load<Quad>(input.quad);
     // Before anything may leave: derivatives need all four pixels of a block.
-    const float2 footprint = max(fwidth(input.at), 1e-6);
-    const float pixel = 0.5 * (footprint.x + footprint.y);
-    const float2 uvX = ddx(input.uv);
-    const float2 uvY = ddy(input.uv);
-    if (any(input.at < quad.clip.xy) || any(input.at >= quad.clip.zw))
+    const uint effectAt = effectOffset(g_push.instanceBuffer);
+    float2 at = input.at;
+    UiEffect effect = (UiEffect)0;
+    if (effectAt != 0)
+    {
+        effect = data.Load<UiEffect>(effectAt);
+        at = effectLens(effect, at);
+    }
+    const float2 atX = ddx(at);
+    const float2 atY = ddy(at);
+    if (effectAt != 0)
+    {
+        at = effectSource(effect, input.at, at, effectChannel(g_push.instanceBuffer));
+    }
+    if (any(at < quad.clip.xy) || any(at >= quad.clip.zw))
     {
         discard;
     }
@@ -148,40 +141,9 @@ float4 psMain(VertexOutput input) : SV_Target
             discard;
         }
     }
-    float4 color = quad.color;
-    if (quad.kind == 0)
-    {
-        color.a *= between(input.at.x, footprint.x, quad.box.x, quad.box.x + quad.box.z) *
-                   between(input.at.y, footprint.y, quad.box.y, quad.box.y + quad.box.w);
-    }
-    else if (quad.kind == 3)
-    {
-        color.a *= arcCoverage(input.uv, quad.outlineColor, pixel);
-    }
-    else
-    {
-        const Texture2D<float4> image = ResourceDescriptorHeap[NonUniformResourceIndex(quad.image)];
-        const SamplerState linearClamp = heapSampler(panel.samplerIndex);
-        if (quad.kind == 1)
-        {
-            color *= image.SampleGrad(linearClamp, input.uv, uvX, uvY);
-        }
-        else
-        {
-            // Far away a pixel covers more than a letter's stroke, and one sample would flicker between on and off:
-            // several within the pixel are averaged, weighted by how much they cover.
-            const uint side = pixel <= 1.0 ? 1 : (pixel <= 3.0 ? 2 : 4);
-            float4 sum = 0.0;
-            for (uint i = 0; i < side * side; ++i)
-            {
-                const float2 offset = (float2(i % side, i / side) + 0.5) / float(side) - 0.5;
-                const float stored = image.SampleLevel(linearClamp, input.uv + uvX * offset.x + uvY * offset.y, 0).r;
-                const float4 one = glyph(quad, stored, pixel / float(side));
-                sum += float4(one.rgb * one.a, one.a);
-            }
-            color = float4(sum.rgb / max(sum.a, 1e-6), sum.a / float(side * side));
-        }
-    }
+    const Shape shape = {quad.box,           quad.uv,           quad.color,  quad.outlineColor, quad.image,    quad.kind,
+                         quad.distanceScale, quad.outlineWidth, quad.dilate, quad.slant,        quad.baseline};
+    float4 color = shapeColor(shape, at, atX, atY, heapSampler(panel.samplerIndex), effectAt != 0);
     color.rgb *= panel.brightness;
     return color;
 }

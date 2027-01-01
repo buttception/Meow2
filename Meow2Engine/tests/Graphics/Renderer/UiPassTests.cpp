@@ -210,4 +210,47 @@ TEST_F(UiPassTest, DrawsTextAndImage)
     draw({}); // nothing to draw: the target is just cleared
     expectColor(pixel(24, 8), 0.0F, 0.0F, 0.0F, "cleared");
 }
+
+// #364 T11: effects on the screen: red, green and blue of a white box beside each other over what's already there; a
+// bulge pulls the corners in; quads without effects, before and after, stay as they are.
+TEST_F(UiPassTest, EffectsPerCanvas)
+{
+    const Math::Color white{1.0F, 1.0F, 1.0F, 1.0F};
+    std::vector<UiQuad> quads;
+    quads.push_back({.box = {.x = 0.0F, .y = 0.0F, .width = 64.0F, .height = 8.0F},
+                     .color = Math::Color{0.0F, 1.0F, 0.0F, 1.0F},
+                     .clip = c_screen});
+    UiQuad box{.box = {.x = 20.0F, .y = 0.0F, .width = 24.0F, .height = 32.0F}, .color = white, .clip = c_screen};
+    box.effect = {.page = {64.0F, 64.0F}, .split = 6.0F};
+    quads.push_back(box);
+    UiQuad image = textured({.x = 20.0F, .y = 40.0F, .width = 24.0F, .height = 24.0F}, 0, UiQuadKind::Image, white);
+    image.effect = box.effect;
+    quads.push_back(image);
+    quads.push_back({.box = {.x = 0.0F, .y = 32.0F, .width = 8.0F, .height = 8.0F}, .color = white, .clip = c_screen});
+    draw(quads);
+    expectColor(pixel(10, 20), 0.0F, 0.0F, 0.0F, "left of it");
+    expectColor(pixel(17, 20), 0.0F, 0.0F, 1.0F, "blue alone");
+    expectColor(pixel(23, 20), 0.0F, 1.0F, 1.0F, "blue and green");
+    expectColor(pixel(32, 20), 1.0F, 1.0F, 1.0F, "all three");
+    expectColor(pixel(47, 20), 1.0F, 0.0F, 0.0F, "red alone");
+    expectColor(pixel(17, 4), 0.0F, 1.0F, 1.0F, "blue over the green already there");
+    expectColor(pixel(47, 4), 1.0F, 1.0F, 0.0F, "red over it");
+    expectColor(pixel(17, 50), 0.0F, 0.0F, 0.0F, "a red picture has no blue");
+    expectColor(pixel(47, 50), 1.0F, 0.0F, 0.0F, "its red is moved");
+    expectColor(pixel(4, 36), 1.0F, 1.0F, 1.0F, "without effects");
+
+    UiQuad bulge{.box = c_screen, .color = white, .clip = c_screen};
+    bulge.effect = {.page = {64.0F, 64.0F}, .lens = 1.0F};
+    draw({bulge});
+    expectColor(pixel(32, 32), 1.0F, 1.0F, 1.0F, "the middle");
+    expectColor(pixel(3, 3), 0.0F, 0.0F, 0.0F, "the corner");
+    expectColor(pixel(3, 32), 0.0F, 0.0F, 0.0F, "the side");
+
+    UiQuad sway{.box = {.x = 24.0F, .y = 0.0F, .width = 16.0F, .height = 64.0F}, .color = white, .clip = c_screen};
+    sway.effect = {.page = {64.0F, 64.0F}, .wave = 8.0F, .waveNumber = 6.2831853F / 64.0F};
+    draw({sway});
+    expectColor(pixel(18, 16), 1.0F, 1.0F, 1.0F, "swayed left");
+    expectColor(pixel(38, 16), 0.0F, 0.0F, 0.0F, "and away from the right");
+    expectColor(pixel(45, 48), 1.0F, 1.0F, 1.0F, "further down the other way");
+}
 } // namespace Meow2::Renderer

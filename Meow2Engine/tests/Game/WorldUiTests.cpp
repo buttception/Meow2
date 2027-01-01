@@ -140,4 +140,30 @@ TEST_F(WorldUi, SliderOnAPanelIsDragged)
     m_world.interactUi({.inside = true, .x = 400.0F, .y = 500.0F}, {});
     EXPECT_NEAR(registry.get<GameUi::UiSlider>(slider).value, 0.75F, 0.02F) << "let go";
 }
+
+// #364 T12: on a bulging canvas a button is clicked where it shows, not where it's laid out; on a panel too.
+TEST_F(WorldUi, BulgingButtonsAreClickedWhereTheyShow)
+{
+    Scene::Scene::Registry& registry = m_world.scene().registry();
+    const entt::entity screen = m_world.scene().create("Canvas");
+    m_world.hierarchy().add(screen, {});
+    registry.emplace<GameUi::UiCanvas>(screen, GameUi::UiCanvas{.scaleMode = GameUi::UiScaleMode::ConstantPixelSize});
+    const entt::entity button = element(screen, {.x = 300.0F, .width = 40.0F, .height = 40.0F});
+    registry.emplace<GameUi::UiButton>(button);
+    frame();
+    EXPECT_EQ(clicks(button, 800.0F, 500.0F), 1);
+    registry.emplace<GameUi::UiEffects>(screen, GameUi::UiEffects{.lens = 1.0F});
+    frame();
+    EXPECT_EQ(clicks(button, 800.0F, 500.0F), 0);
+    EXPECT_EQ(clicks(button, 764.0F, 500.0F), 1);
+
+    const entt::entity canvas = panel(0.0F);
+    registry.emplace<GameUi::UiEffects>(canvas, GameUi::UiEffects{.lens = 1.0F});
+    // 70 to 90 units left of the middle; 80 show at about 64, which is 160 pixels.
+    const entt::entity onPanel = element(canvas, {.x = -80.0F, .width = 20.0F, .height = 40.0F});
+    registry.emplace<GameUi::UiButton>(onPanel);
+    frame();
+    EXPECT_EQ(clicks(onPanel, 340.0F, 500.0F), 1);
+    EXPECT_EQ(clicks(onPanel, 300.0F, 500.0F), 0);
+}
 } // namespace Meow2::Game

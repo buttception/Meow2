@@ -186,6 +186,16 @@ void registerUiComponents(Scene::ComponentRegistry& registry)
                                field<W>("onTop", [](W& c) -> auto& { return c.onTop; }),
                                field<W>("brightness", [](W& c) -> auto& { return c.brightness; })}));
 
+    using X = UiEffects;
+    registry.add(component<X>("UiEffects", 1,
+                              {field<X>("colorFringe", [](X& c) -> auto& { return c.colorFringe; }),
+                               field<X>("colorSplit", [](X& c) -> auto& { return c.colorSplit; }),
+                               field<X>("lens", [](X& c) -> auto& { return c.lens; }),
+                               field<X>("waveSize", [](X& c) -> auto& { return c.waveSize; }),
+                               field<X>("waveLength", [](X& c) -> auto& { return c.waveLength; }),
+                               field<X>("waveSpeed", [](X& c) -> auto& { return c.waveSpeed; }),
+                               field<X>("glitch", [](X& c) -> auto& { return c.glitch; })}));
+
     using A = UiArc;
     registry.add(component<A>("UiArc", 1,
                               {field<A>("color", [](A& c) -> auto& { return c.color; }),

@@ -1,6 +1,7 @@
 /// @file
 /// @brief Canvases in the world (UiWorld.h).
 
+#include <Meow2/GameUi/UiEffects.h>
 #include <Meow2/GameUi/UiLayout.h>
 #include <Meow2/GameUi/UiWorld.h>
 #include <Meow2/Scene/TransformHierarchy.h>
@@ -53,7 +54,8 @@ std::optional<UiPanel> worldPanel(const Scene::Scene& scene, entt::entity canvas
                    .bend = std::abs(bend) < c_flat ? 0.0F : bend,
                    .facing = settings->facing,
                    .onTop = settings->onTop,
-                   .brightness = std::max(settings->brightness, 0.0F)};
+                   .brightness = std::max(settings->brightness, 0.0F),
+                   .lens = canvasLens(scene, canvas)};
 }
 
 std::vector<UiPanel> worldPanels(const Scene::Scene& scene)
@@ -152,9 +154,10 @@ std::optional<UiPanelHit> hitPanel(const UiPanel& panel, const Math::Mat4& world
         }
         if (std::abs(along) <= panel.width * 0.5F && std::abs(p.y) <= panel.height * 0.5F)
         {
-            best = UiPanelHit{.x = (along + panel.width * 0.5F) * panel.unitsPerMeter,
-                              .y = (panel.height * 0.5F - p.y) * panel.unitsPerMeter,
-                              .distance = t};
+            const Math::Vec2 at = lensSource(panel.lens, panelPage(panel),
+                                             {(along + panel.width * 0.5F) * panel.unitsPerMeter,
+                                              (panel.height * 0.5F - p.y) * panel.unitsPerMeter});
+            best = UiPanelHit{.x = at.x, .y = at.y, .distance = t};
         }
     };
     if (panel.bend == 0.0F)

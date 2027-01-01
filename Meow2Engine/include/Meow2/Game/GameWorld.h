@@ -571,6 +571,7 @@ public:
         m_cameraShake.clear();
         m_uiInteraction.reset(); // hover, press and focus belong to one run
         m_uiHeld.reset();
+        m_uiSeconds = 0.0F;
         m_uiEvents.clear();
     }
 
@@ -796,8 +797,10 @@ private:
     std::vector<WorldCanvas> m_worldCanvases;  ///< Of the last buildWorldUi().
     std::vector<GameUi::UiElement> m_uiSpaces; ///< interactUi(): the screen's elements and the panels' beside them.
     Math::Vec2 m_uiScreen{};                   ///< The size of the last buildUi().
-    std::optional<entt::entity> m_uiHeld;      ///< The panel the button went down on, null for the screen.
+    std::optional<entt::entity> m_uiHeld;      ///< The panel or bulging canvas the button went down on, null for
+                                               ///< the rest of the screen.
     Math::Vec2 m_uiHeldAt{};                   ///< Where the pointer last was on it, as interactUi() places it.
+    float m_uiSeconds = 0.0F;                  ///< How long interactUi() has run: what UiEffects move by.
     bool m_playing = false;                    ///< playing().
     GameUi::UiInteraction m_uiInteraction;     ///< The game UI's hover, press and focus while playing.
     std::vector<GameUi::UiEvent> m_uiEvents;   ///< What its widgets did, until takeUiEvents().

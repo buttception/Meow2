@@ -772,7 +772,8 @@ Result<PipelineHandle> RhiDeviceD3D12::createGraphicsPipeline(const GraphicsPipe
                                                .DestBlendAlpha = additive ? D3D12_BLEND_ONE : D3D12_BLEND_INV_SRC_ALPHA,
                                                .BlendOpAlpha = D3D12_BLEND_OP_ADD,
                                                .LogicOp = D3D12_LOGIC_OP_NOOP,
-                                               .RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL};
+                                               // The bits of c_writeRed and so on are D3D12's.
+                                               .RenderTargetWriteMask = desc.colorWrite};
     pipelineDesc.SampleMask = UINT_MAX;
     // Clockwise front faces, as on Vulkan (CullMode).
     pipelineDesc.RasterizerState = {.FillMode = desc.fill == FillMode::Wireframe ? D3D12_FILL_MODE_WIREFRAME
@@ -835,6 +836,7 @@ Result<PipelineHandle> RhiDeviceD3D12::createGraphicsPipeline(const GraphicsPipe
     key.addValue(pipelineDesc.BlendState.RenderTarget[0].SrcBlend);
     key.addValue(pipelineDesc.BlendState.RenderTarget[0].DestBlend);
     key.addValue(pipelineDesc.BlendState.RenderTarget[0].DestBlendAlpha);
+    key.addValue(pipelineDesc.BlendState.RenderTarget[0].RenderTargetWriteMask);
     const std::wstring name = key.name(meshPipeline ? L"m" : L"g");
     Result<ID3D12PipelineState*> state = Unexpected<Error>{Error{}};
     if (meshPipeline)

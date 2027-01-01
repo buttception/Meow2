@@ -80,6 +80,7 @@ target_sources(Meow2Engine
         src/Game/SceneShapes.cpp
         src/GameUi/UiComponents.cpp
         src/GameUi/UiDraw.cpp
+        src/GameUi/UiEffects.cpp
         src/GameUi/UiFollow.cpp
         src/GameUi/UiLayout.cpp
         src/GameUi/UiRectEdit.cpp
@@ -258,6 +259,7 @@ target_sources(Meow2Engine
             include/Meow2/Game/ViewportCamera.h
             include/Meow2/GameUi/UiComponents.h
             include/Meow2/GameUi/UiDraw.h
+            include/Meow2/GameUi/UiEffects.h
             include/Meow2/GameUi/UiFollow.h
             include/Meow2/GameUi/UiLayout.h
             include/Meow2/GameUi/UiRectEdit.h

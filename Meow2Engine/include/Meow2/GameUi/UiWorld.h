@@ -34,6 +34,7 @@ struct UiPanel
     UiFacing facing = UiFacing::Fixed; ///< Whether it turns to the camera.
     bool onTop = false;                ///< Drawn over the scene.
     float brightness = 1.0F;           ///< Multiplies its colours.
+    float lens = 0.0F;                 ///< Its UiEffects' bulge or pinch (canvasLens()).
 };
 
 /// @brief A panel and what's on it, for the renderer. Plain data.
@@ -84,7 +85,7 @@ struct UiPanelHit
 /// @param panel The panel.
 /// @param world Its panelMatrix() for the camera the ray is from.
 /// @param ray   The ray, in the world.
-/// @return The place on its page, or nothing when the ray passes it.
+/// @return The place on its page that shows there (its bulge or pinch undone), or nothing when the ray passes it.
 [[nodiscard]] std::optional<UiPanelHit> hitPanel(const UiPanel& panel, const Math::Mat4& world,
                                                  const Math::Ray& ray) noexcept;
 } // namespace Meow2::GameUi

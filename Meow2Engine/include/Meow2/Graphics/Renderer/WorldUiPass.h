@@ -78,7 +78,8 @@ public:
 
 private:
     /// @brief The pipeline for a target format, built the first time; nothing when it can't be.
-    [[nodiscard]] std::optional<PipelineId> pipelineFor(Rhi::RhiFormat format);
+    /// @param channel 0 for all colours at once, or 1, 2, 3 for red, green (with the opacity), blue alone.
+    [[nodiscard]] std::optional<PipelineId> pipelineFor(Rhi::RhiFormat format, std::uint32_t channel);
 
     /// @brief Makes the sampler on a device.
     [[nodiscard]] Result<void> makeSampler(Rhi::IRhiDevice& device);
@@ -94,8 +95,14 @@ private:
     PipelineLibrary& m_pipelines;
     Log::Logger& m_log;
     AssetId m_shader;
-    std::vector<std::pair<Rhi::RhiFormat, std::optional<PipelineId>>> m_pipelinesByFormat; ///< Tried formats.
-    bool m_warned = false; ///< c_maxQuads or a buffer that wasn't made was reported.
+    /// @brief The pipelines tried for one target format. Plain data.
+    struct FormatPipelines
+    {
+        Rhi::RhiFormat format = Rhi::RhiFormat::Unknown;                     ///< The target's.
+        std::array<std::optional<std::optional<PipelineId>>, 4> byChannel{}; ///< Unset: not tried; empty: not built.
+    };
+    std::vector<FormatPipelines> m_pipelinesByFormat; ///< Tried formats.
+    bool m_warned = false;                            ///< c_maxQuads or a buffer that wasn't made was reported.
     std::array<std::vector<Rhi::BufferHandle>, Rhi::c_maxFramesInFlight> m_buffers{}; ///< Per slot, one per pass.
     std::array<std::vector<std::uint64_t>, Rhi::c_maxFramesInFlight> m_bufferBytes{}; ///< Their sizes.
     std::array<std::size_t, Rhi::c_maxFramesInFlight> m_used{};                       ///< Used this frame, per slot.

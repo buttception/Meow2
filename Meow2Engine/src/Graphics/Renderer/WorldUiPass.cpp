@@ -4,6 +4,7 @@
 #include "Meow2/Graphics/Renderer/WorldUiPass.h"
 
 #include <Meow2/Core/Assert.h>
+#include <Meow2/GameUi/UiEffects.h>
 #include <Meow2/Math/Camera.h>
 
 #include <algorithm>
@@ -49,8 +50,8 @@ struct QuadGpu
     float slant;             ///< Text: italic.
     float baseline;          ///< Text.
     float padding;           ///< Unused.
-    Math::Vec2 part;         ///< The part's left and right edge.
-    Math::Vec2 padding2;     ///< To a multiple of 16 bytes.
+    Math::Vec2 part;         ///< The part's left and right edge in the picture.
+    Math::Vec2 rows;         ///< Its top and bottom.
 };
 static_assert(sizeof(QuadGpu) == 128, "WorldUi.hlsl reads 128 bytes per quad");
 
@@ -74,21 +75,29 @@ QuadGpu toGpu(const GameUi::UiQuad& quad)
             .baseline = quad.baseline,
             .padding = 0.0F,
             .part = {quad.box.x, quad.box.x + quad.box.width},
-            .padding2 = {}};
+            .rows = {quad.box.y, quad.box.y + quad.box.height}};
 }
 
 /// @brief Adds a quad, cut where the panel's facets meet.
 void addCut(const GameUi::UiQuad& quad, float pageWidth, std::size_t facets, std::vector<QuadGpu>& out)
 {
     QuadGpu whole = toGpu(quad);
+    // Only what's on the page: an image may be wider than its panel, and its clip hides the rest anyway.
+    float left = std::max(quad.box.x, quad.clip.x - 2.0F);
+    float right = std::min(quad.box.x + quad.box.width, quad.clip.x + quad.clip.width + 2.0F);
+    if (quad.effect.any())
+    {
+        const GameUi::UiBox shown = GameUi::shownArea(quad);
+        left = shown.x;
+        right = shown.x + shown.width;
+        whole.part = {left, right};
+        whole.rows = {shown.y, shown.y + shown.height};
+    }
     if (facets <= 1)
     {
         out.push_back(whole);
         return;
     }
-    // Only what's on the page: an image may be wider than its panel, and its clip hides the rest anyway.
-    const float left = std::max(quad.box.x, quad.clip.x - 2.0F);
-    const float right = std::min(quad.box.x + quad.box.width, quad.clip.x + quad.clip.width + 2.0F);
     const float facet = pageWidth / static_cast<float>(facets);
     float from = left;
     while (from < right)
@@ -128,14 +137,21 @@ WorldUiPass::~WorldUiPass()
     }
 }
 
-std::optional<PipelineId> WorldUiPass::pipelineFor(Rhi::RhiFormat format)
+std::optional<PipelineId> WorldUiPass::pipelineFor(Rhi::RhiFormat format, std::uint32_t channel)
 {
-    const auto found =
-        std::ranges::find_if(m_pipelinesByFormat, [format](const auto& entry) { return entry.first == format; });
-    if (found != m_pipelinesByFormat.end())
+    auto entry = std::ranges::find(m_pipelinesByFormat, format, &FormatPipelines::format);
+    if (entry == m_pipelinesByFormat.end())
     {
-        return found->second;
+        entry = m_pipelinesByFormat.insert(entry, FormatPipelines{.format = format});
     }
+    std::optional<std::optional<PipelineId>>& tried = entry->byChannel[channel];
+    if (tried)
+    {
+        return *tried;
+    }
+    // A colour on its own changes only its channel; the opacity goes with green, so it's added up once.
+    constexpr std::array<std::uint8_t, 4> c_writes{Rhi::c_writeAll, Rhi::c_writeRed,
+                                                   Rhi::c_writeGreen | Rhi::c_writeAlpha, Rhi::c_writeBlue};
     // Seen from both sides, and no depth target: the shader compares with the scene's depth itself.
     Result<PipelineId> pipeline = m_pipelines.add(GraphicsPipelineRequest{.shader = m_shader,
                                                                           .colorFormat = format,
@@ -144,6 +160,7 @@ std::optional<PipelineId> WorldUiPass::pipelineFor(Rhi::RhiFormat format)
                                                                           .depthWrite = false,
                                                                           .cull = Rhi::CullMode::None,
                                                                           .blend = Rhi::BlendMode::Alpha,
+                                                                          .colorWrite = c_writes[channel],
                                                                           .name = "World UI"});
     std::optional<PipelineId> made;
     if (pipeline)
@@ -154,7 +171,7 @@ std::optional<PipelineId> WorldUiPass::pipelineFor(Rhi::RhiFormat format)
     {
         MEOW2_LOG_ERROR(m_log, "World UI pipeline not built: {}", pipeline.error());
     }
-    m_pipelinesByFormat.emplace_back(format, made);
+    tried = made;
     return made;
 }
 
@@ -249,11 +266,13 @@ void WorldUiPass::addPass(RenderGraph& graph, const WorldUiInputs& inputs,
     /// One panel's draw. Plain data.
     struct Draw
     {
-        bool onTop = false;      ///< After all the others.
-        float distance = 0.0F;   ///< Ahead of the camera.
-        std::uint32_t panel = 0; ///< Byte offset.
-        std::uint32_t quads = 0; ///< First quad: its index, then its byte offset.
-        std::uint32_t count = 0; ///< How many quads.
+        bool onTop = false;            ///< After all the others.
+        float distance = 0.0F;         ///< Ahead of the camera.
+        std::uint32_t panel = 0;       ///< Byte offset.
+        std::uint32_t quads = 0;       ///< First quad: its index, then its byte offset.
+        std::uint32_t count = 0;       ///< How many quads.
+        std::uint32_t effectAt = 0;    ///< Its effect's byte offset.
+        GameUi::UiQuadEffect effect{}; ///< Theirs.
     };
     std::vector<Draw> draws;
     std::vector<PanelGpu> panelData;
@@ -269,11 +288,24 @@ void WorldUiPass::addPass(RenderGraph& graph, const WorldUiInputs& inputs,
         world._41 -= inputs.camera.position.x;
         world._42 -= inputs.camera.position.y;
         world._43 -= inputs.camera.position.z;
-        const auto first = static_cast<std::uint32_t>(quadData.size());
+        const std::size_t first = quadData.size();
+        const std::size_t firstDraw = draws.size();
         const auto facets = static_cast<std::size_t>(std::ceil(std::abs(panel.bend) / c_facet));
+        // Neighbours with the same effects are one draw; on most panels that's everything.
         for (const GameUi::UiQuad& quad : picture.quads)
         {
+            if (draws.size() == firstDraw || draws.back().effect != quad.effect)
+            {
+                draws.push_back({.onTop = panel.onTop,
+                                 .distance = world._41 * ahead.x + world._42 * ahead.y + world._43 * ahead.z,
+                                 .panel = static_cast<std::uint32_t>(panelData.size() * sizeof(PanelGpu)),
+                                 .quads = static_cast<std::uint32_t>(quadData.size()),
+                                 .count = 0,
+                                 .effectAt = 0,
+                                 .effect = quad.effect});
+            }
             addCut(quad, GameUi::panelPage(panel).x, facets, quadData);
+            draws.back().count = static_cast<std::uint32_t>(quadData.size()) - draws.back().quads;
         }
         if (quadData.size() > c_maxQuads)
         {
@@ -283,15 +315,11 @@ void WorldUiPass::addPass(RenderGraph& graph, const WorldUiInputs& inputs,
                                c_maxQuads);
             }
             quadData.resize(first);
+            draws.resize(firstDraw);
             continue;
         }
         // How long a metre of the panel is in the world: its entity's scale.
         const float scale = std::max(std::hypot(world._21, world._22, world._23), 1e-6F);
-        draws.push_back({.onTop = panel.onTop,
-                         .distance = world._41 * ahead.x + world._42 * ahead.y + world._43 * ahead.z,
-                         .panel = static_cast<std::uint32_t>(panelData.size() * sizeof(PanelGpu)),
-                         .quads = first,
-                         .count = static_cast<std::uint32_t>(quadData.size()) - first});
         panelData.push_back(
             {.toClip = Math::storeMat4(XMMatrixMultiply(Math::load(world), viewProjection)),
              .page = {panel.width, panel.height, panel.unitsPerMeter, panel.bend},
@@ -304,46 +332,72 @@ void WorldUiPass::addPass(RenderGraph& graph, const WorldUiInputs& inputs,
              .samplerIndex = device.bindlessIndex(m_sampler),
              .padding = {}});
     }
-    const std::optional<PipelineId> pipeline =
-        draws.empty() ? std::nullopt : pipelineFor(device.textureInfo(inputs.colorTexture).format);
-    if (!pipeline)
+    if (draws.empty())
     {
         return;
     }
-    // All panels, then all quads, in one buffer.
+    const Rhi::RhiFormat format = device.textureInfo(inputs.colorTexture).format;
+    // All panels, then each draw's effect, then all quads, in one buffer.
     const std::size_t panelBytes = panelData.size() * sizeof(PanelGpu);
-    std::vector<std::byte> data(panelBytes + quadData.size() * sizeof(QuadGpu));
+    const std::size_t quadsAt = panelBytes + draws.size() * sizeof(GameUi::UiQuadEffect);
+    std::vector<std::byte> data(quadsAt + quadData.size() * sizeof(QuadGpu));
     std::memcpy(data.data(), panelData.data(), panelBytes);
-    std::memcpy(data.data() + panelBytes, quadData.data(), quadData.size() * sizeof(QuadGpu));
+    std::memcpy(data.data() + quadsAt, quadData.data(), quadData.size() * sizeof(QuadGpu));
+    for (std::size_t i = 0; i < draws.size(); ++i)
+    {
+        std::memcpy(data.data() + panelBytes + i * sizeof(GameUi::UiQuadEffect), &draws[i].effect,
+                    sizeof(GameUi::UiQuadEffect));
+        draws[i].effectAt = static_cast<std::uint32_t>(panelBytes + i * sizeof(GameUi::UiQuadEffect));
+        draws[i].quads = static_cast<std::uint32_t>(quadsAt + draws[i].quads * sizeof(QuadGpu));
+    }
     const std::optional<std::uint32_t> buffer = upload(inputs.frameSlot, data);
     if (!buffer)
     {
         return;
     }
-    for (Draw& draw : draws)
-    {
-        draw.quads = static_cast<std::uint32_t>(panelBytes + draw.quads * sizeof(QuadGpu));
-    }
-    // Furthest first, so a see-through panel shows the one behind it.
+    // Furthest first, so a see-through panel shows the one behind it; a panel's own draws keep their order.
     std::ranges::stable_sort(draws, [](const Draw& a, const Draw& b)
                              { return a.onTop != b.onTop ? b.onTop : a.distance > b.distance; });
+
+    /// One draw as it's recorded: all colours, or one of a draw whose colours come apart. Plain data.
+    struct Recorded
+    {
+        PipelineId pipeline{};        ///< Which channels it changes.
+        Shader::PushConstants push{}; ///< Its panel, quads and effect.
+        std::uint32_t vertices = 0;   ///< Six for each quad.
+    };
+    std::vector<Recorded> recorded;
+    for (const Draw& draw : draws)
+    {
+        const bool apart = draw.effect.colorsApart();
+        for (std::uint32_t channel = apart ? 1 : 0; channel <= (apart ? 3U : 0U); ++channel)
+        {
+            const std::optional<PipelineId> pipeline = pipelineFor(format, channel);
+            if (!pipeline)
+            {
+                return;
+            }
+            Recorded one{.pipeline = *pipeline, .vertices = draw.count * 6};
+            one.push.frameBuffer = *buffer;
+            one.push.instanceBuffer = draw.effect.any() ? GameUi::packEffect(draw.effectAt, channel) : 0U;
+            one.push.instance = draw.panel;
+            one.push.userData = draw.quads;
+            recorded.push_back(one);
+        }
+    }
     graph.addPass(
         {.name = "World UI",
          .accesses = {{inputs.color, Rhi::ResourceState::ColorTarget}, {inputs.depth, Rhi::ResourceState::ShaderRead}},
          .record =
-             [this, draws = std::move(draws), index = *buffer, pipeline,
+             [this, recorded = std::move(recorded),
               targets = Rhi::RenderTargets{.color = inputs.colorTexture}](Rhi::IRhiCommandList& list)
          {
              list.beginRendering(targets);
-             list.setPipeline(m_pipelines.get(*pipeline));
-             for (const Draw& draw : draws)
+             for (const Recorded& one : recorded)
              {
-                 Shader::PushConstants push{};
-                 push.frameBuffer = index;
-                 push.instance = draw.panel;
-                 push.userData = draw.quads;
-                 list.setPushConstants(push);
-                 list.draw(draw.count * 6);
+                 list.setPipeline(m_pipelines.get(one.pipeline));
+                 list.setPushConstants(one.push);
+                 list.draw(one.vertices);
              }
              list.endRendering();
          },

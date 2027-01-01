@@ -99,6 +99,7 @@ Creating a pipeline is where the driver compiles shaders for the exact GPU, whic
 
 - `setScissor(ScissorRect)` clips the following draws to a rectangle in pixels from the target's top-left corner, the same on both backends (Vulkan's flipped viewport doesn't move scissors). `beginRendering()` resets it to the whole target.
 - `GraphicsPipelineDesc::blend`: `BlendMode::None` overwrites, `BlendMode::Alpha` blends straight alpha (`src × a + dst × (1 − a)`), for UI.
+- `GraphicsPipelineDesc::colorWrite`: which channels drawing changes (`c_writeRed`, `c_writeGreen`, …), all by default. The UI draws red, green and blue on their own for chromatic aberration.
 - `barrier(IRhiSwapchain&)` orders colour writes to a swapchain image between command lists: two render passes in different lists that draw to the same swapchain (the scene, then the UI) aren't ordered against each other without it. Swapchain images stay `ColorTarget` for the whole frame.
 - `draw()` has no first vertex: D3D12's `SV_VertexID` leaves it out and Vulkan's includes it, so a shader that needs an offset takes it from the push constants.
 

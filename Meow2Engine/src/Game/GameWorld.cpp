@@ -4,6 +4,7 @@
 #include <Meow2/Assets/Gltf/GltfImporter.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Game/GameWorld.h>
+#include <Meow2/GameUi/UiEffects.h>
 #include <Meow2/GameUi/UiFollow.h>
 #include <Meow2/Math/Camera.h>
 #include <Meow2/Math/Quaternion.h>
@@ -930,7 +931,9 @@ std::vector<GameUi::UiQuad> GameWorld::buildUi(std::uint32_t width, std::uint32_
     GameUi::applyUiWidgets(*m_scene); // fills, handles and checkmarks follow the values, in editing as in Play
     const GameUi::UiPlacements placements = placeFollowers(m_uiScreen.x, m_uiScreen.y);
     GameUi::layoutUi(*m_scene, m_uiScreen.x, m_uiScreen.y, m_uiElements, &placements);
-    return uiQuads(m_uiElements, m_uiScreen.x, m_uiScreen.y, selected);
+    std::vector<GameUi::UiQuad> quads = uiQuads(m_uiElements, m_uiScreen.x, m_uiScreen.y, selected);
+    GameUi::applyUiEffects(*m_scene, m_uiElements, m_uiSeconds, quads);
+    return quads;
 }
 
 std::vector<GameUi::UiPanelPicture> GameWorld::buildWorldUi(std::span<const EntityId> selected)
@@ -949,6 +952,7 @@ std::vector<GameUi::UiPanelPicture> GameWorld::buildWorldUi(std::span<const Enti
         const Math::Vec2 page = GameUi::panelPage(panel);
         GameUi::layoutCanvas(*m_scene, panel.canvas, page.x, page.y, 1.0F, canvas.elements);
         pictures.push_back({.panel = panel, .quads = uiQuads(canvas.elements, page.x, page.y, selected)});
+        GameUi::applyUiEffects(*m_scene, canvas.elements, m_uiSeconds, pictures.back().quads);
         m_worldCanvases.push_back(std::move(canvas));
     }
     return pictures;
@@ -981,20 +985,56 @@ void GameWorld::interactUi(const GameUi::UiPointerInput& pointer, const GameUi::
     // The fonts place an input field's caret where it's clicked; before the first buildUi() there are none.
     const GameUi::UiFontLookup fonts = m_fonts != nullptr ? m_fonts->lookup() : GameUi::UiFontLookup{};
     const GameUi::UiFontLookup* const fontLookup = m_fonts != nullptr ? &fonts : nullptr;
+    m_uiSeconds += deltaSeconds;
     const std::optional<ViewportCamera> camera = m_worldCanvases.empty() ? std::nullopt : gameCamera();
-    if (!camera || m_uiScreen.x <= 0.0F || m_uiScreen.y <= 0.0F)
+    /// A canvas on the screen that bulges or is pinched: the pointer is moved to what shows there. Plain data.
+    struct LensCanvas
+    {
+        entt::entity canvas = entt::null; ///< The canvas.
+        float lens = 0.0F;                ///< GameUi::canvasLens().
+        float left = 0.0F;                ///< Where its page is beside the screen.
+    };
+    std::vector<LensCanvas> lenses;
+    for (const GameUi::UiElement& element : m_uiElements)
+    {
+        const float lens = element.entity == element.canvas ? GameUi::canvasLens(*m_scene, element.canvas) : 0.0F;
+        if (lens != 0.0F)
+        {
+            lenses.push_back({.canvas = element.canvas, .lens = lens});
+        }
+    }
+    if ((!camera && lenses.empty()) || m_uiScreen.x <= 0.0F || m_uiScreen.y <= 0.0F)
     {
         m_uiHeld.reset();
         m_uiInteraction.update(*m_scene, m_uiElements, pointer, navigation, m_uiEvents, deltaSeconds, fontLookup);
         return;
     }
-    // One UI for the interaction: the panels' pages lie beside the screen, far enough apart that nothing overlaps, and
-    // the pointer is moved to the page it's on. So hovering, dragging and the focus work the same everywhere.
+    // One UI for the interaction: the pages of panels and of bulging canvases lie beside the screen, far enough apart
+    // that nothing overlaps, and the pointer is moved to the page it's on. So hovering, dragging and the focus work the
+    // same everywhere.
     constexpr float c_gap = 4096.0F;
     m_uiSpaces = m_uiElements;
     float left = m_uiScreen.x + c_gap;
+    for (LensCanvas& lens : lenses)
+    {
+        lens.left = left;
+        for (GameUi::UiElement& element : m_uiSpaces)
+        {
+            if (element.canvas == lens.canvas)
+            {
+                element.box.x += left;
+                element.clip.x += left;
+            }
+        }
+        left += m_uiScreen.x + c_gap;
+    }
+    const std::size_t screenElements = m_uiSpaces.size();
     for (WorldCanvas& canvas : m_worldCanvases)
     {
+        if (!camera)
+        {
+            break; // nobody sees them
+        }
         canvas.left = left;
         for (GameUi::UiElement element : canvas.elements)
         {
@@ -1005,10 +1045,20 @@ void GameWorld::interactUi(const GameUi::UiPointerInput& pointer, const GameUi::
         left += GameUi::panelPage(canvas.panel).x + c_gap;
     }
     const Math::CameraMatrices matrices =
-        Math::cameraMatrices(camera->transform, camera->lens, m_uiScreen.x / m_uiScreen.y);
+        camera ? Math::cameraMatrices(camera->transform, camera->lens, m_uiScreen.x / m_uiScreen.y)
+               : Math::CameraMatrices{};
     const Math::Viewport viewport{.width = m_uiScreen.x, .height = m_uiScreen.y};
-    const auto hit = [&](const WorldCanvas& canvas, float x, float y)
+    const auto lensed = [&](const LensCanvas& lens, float x, float y) -> Math::Vec2
     {
+        const Math::Vec2 at = GameUi::lensSource(lens.lens, m_uiScreen, {x, y});
+        return {at.x + lens.left, at.y};
+    };
+    const auto hit = [&](const WorldCanvas& canvas, float x, float y) -> std::optional<GameUi::UiPanelHit>
+    {
+        if (!camera)
+        {
+            return std::nullopt;
+        }
         return GameUi::hitPanel(canvas.panel, GameUi::panelMatrix(canvas.panel, camera->transform),
                                 Math::rayFromScreen(x, y, matrices, viewport));
     };
@@ -1016,7 +1066,29 @@ void GameWorld::interactUi(const GameUi::UiPointerInput& pointer, const GameUi::
     const auto choose = [&](float x, float y) -> std::pair<entt::entity, Math::Vec2>
     {
         std::pair<entt::entity, Math::Vec2> chosen{entt::null, {x, y}};
-        if (GameUi::takesPointer(*m_scene, GameUi::elementAt(m_uiElements, x, y)))
+        // Canvases over the screen first, the one drawn last on top, each with its own idea of where the pointer is.
+        const std::span<const GameUi::UiElement> screen{m_uiSpaces.data(), screenElements};
+        std::ptrdiff_t top = -1;
+        const auto offer = [&](entt::entity canvas, const Math::Vec2& at)
+        {
+            const entt::entity element = GameUi::elementAt(screen, at.x, at.y);
+            if (GameUi::takesPointer(*m_scene, element))
+            {
+                const std::ptrdiff_t index =
+                    std::ranges::find(screen, element, &GameUi::UiElement::entity) - screen.begin();
+                if (index > top)
+                {
+                    top = index;
+                    chosen = {canvas, at};
+                }
+            }
+        };
+        offer(entt::null, {x, y});
+        for (const LensCanvas& lens : lenses)
+        {
+            offer(lens.canvas, lensed(lens, x, y));
+        }
+        if (top >= 0)
         {
             return chosen;
         }
@@ -1045,6 +1117,13 @@ void GameWorld::interactUi(const GameUi::UiPointerInput& pointer, const GameUi::
         if (*m_uiHeld == entt::null)
         {
             return {x, y};
+        }
+        for (const LensCanvas& lens : lenses)
+        {
+            if (lens.canvas == *m_uiHeld)
+            {
+                return lensed(lens, x, y);
+            }
         }
         // Dragged off the panel, a slider stays where it was last.
         for (const WorldCanvas& canvas : m_worldCanvases)

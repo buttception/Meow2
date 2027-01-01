@@ -73,7 +73,8 @@ public:
 
 private:
     /// @brief The pipeline for a target format, built the first time; nothing when it can't be.
-    [[nodiscard]] std::optional<PipelineId> pipelineFor(Rhi::RhiFormat format);
+    /// @param channel 0 for all colours at once, or 1, 2, 3 for red, green (with the opacity), blue alone.
+    [[nodiscard]] std::optional<PipelineId> pipelineFor(Rhi::RhiFormat format, std::uint32_t channel);
 
     /// @brief Makes the sampler on a device.
     [[nodiscard]] Result<void> makeSampler(Rhi::IRhiDevice& device);
@@ -81,10 +82,21 @@ private:
     /// @brief Destroys the buffers and the sampler (a backend switch, or the end).
     void release(Rhi::IRhiDevice& device);
 
-    /// @brief Writes the header and `quads` into this call's buffer for the frame slot, grown as needed.
-    /// @return The buffer's heap index, or nothing when it couldn't be made.
-    [[nodiscard]] std::optional<std::uint32_t> upload(std::uint32_t frameSlot, std::span<const GameUi::UiQuad> quads,
-                                                      std::uint32_t width, std::uint32_t height);
+    /// @brief One draw: neighbouring quads with the same effects, all colours or one. Plain data.
+    struct Draw
+    {
+        PipelineId pipeline{};        ///< Which channels it changes.
+        Shader::PushConstants push{}; ///< Its buffer, first quad and effect.
+        std::uint32_t vertices = 0;   ///< Six for each quad.
+    };
+
+    /// @brief Writes the header, `quads` and their effects into this call's buffer for the frame slot, grown as needed.
+    /// @return The draws, in order; empty when the buffer or the pipeline couldn't be made.
+    [[nodiscard]] std::vector<Draw> upload(std::uint32_t frameSlot, std::span<const GameUi::UiQuad> quads,
+                                           std::uint32_t width, std::uint32_t height, Rhi::RhiFormat format);
+
+    /// @brief Records the draws inside a rendering pass that has begun.
+    void record(Rhi::IRhiCommandList& list, std::span<const Draw> draws);
 
     /// @brief Clips the count to c_maxQuads (warning once).
     [[nodiscard]] std::span<const GameUi::UiQuad> limited(std::span<const GameUi::UiQuad> quads);
@@ -93,8 +105,14 @@ private:
     PipelineLibrary& m_pipelines;
     Log::Logger& m_log;
     AssetId m_shader;
-    std::vector<std::pair<Rhi::RhiFormat, std::optional<PipelineId>>> m_pipelinesByFormat; ///< Tried formats.
-    bool m_warnedFull = false;                                                             ///< c_maxQuads was reported.
+    /// @brief The pipelines tried for one target format. Plain data.
+    struct FormatPipelines
+    {
+        Rhi::RhiFormat format = Rhi::RhiFormat::Unknown;                     ///< The target's.
+        std::array<std::optional<std::optional<PipelineId>>, 4> byChannel{}; ///< Unset: not tried; empty: not built.
+    };
+    std::vector<FormatPipelines> m_pipelinesByFormat; ///< Tried formats.
+    bool m_warnedFull = false;                        ///< c_maxQuads was reported.
     /// @brief Per frame slot, one buffer per pass added in a frame (reused frame after frame).
     std::array<std::vector<Rhi::BufferHandle>, Rhi::c_maxFramesInFlight> m_buffers{};
     std::array<std::vector<std::uint64_t>, Rhi::c_maxFramesInFlight> m_bufferBytes{}; ///< Their sizes.

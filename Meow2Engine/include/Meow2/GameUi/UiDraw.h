@@ -16,6 +16,8 @@
 #include <Meow2/Math/Types.h>
 #include <Meow2/Scene/Scene.h>
 
+#include <array>
+#include <bit>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -33,6 +35,43 @@ enum class UiQuadKind : std::uint32_t
     Image, ///< Its texture's part, tinted.
     Text,  ///< A glyph from a distance-field atlas: coverage from the distance, with an optional outline.
     Arc,   ///< A ring, a part of one or a pie, from a formula (UiQuad::arc).
+};
+
+/// @brief A canvas's UiEffects at one moment, as the shaders read them (UiShapes.hlsli). Plain data.
+struct UiQuadEffect
+{
+    Math::Vec2 page{};        ///< The page's width and height, pixels.
+    float fringe = 0.0F;      ///< Red and blue apart at the corners, pixels.
+    float split = 0.0F;       ///< Red and blue apart sideways, pixels.
+    float lens = 0.0F;        ///< Bulge (> 0) or pinch (< 0).
+    float wave = 0.0F;        ///< Sway, pixels.
+    float waveNumber = 0.0F;  ///< Radians per pixel down the page.
+    float wavePhase = 0.0F;   ///< Radians.
+    float glitch = 0.0F;      ///< Strips' jump, pixels.
+    float glitchSeed = 0.0F;  ///< A whole number that changes with each jump.
+    float glitchSlice = 1.0F; ///< A strip's height, pixels; > 0.
+    float padding = 0.0F;     ///< To a multiple of 16 bytes.
+
+    /// @brief Whether red, green and blue are in different places, so each is drawn on its own.
+    /// @return True if so.
+    [[nodiscard]] constexpr bool colorsApart() const noexcept
+    {
+        return fringe != 0.0F || split != 0.0F || glitch > 0.0F;
+    }
+    /// @brief Whether it does anything.
+    /// @return True if so.
+    [[nodiscard]] constexpr bool any() const noexcept
+    {
+        return colorsApart() || lens != 0.0F || wave > 0.0F;
+    }
+    /// @brief Effects are equal when every field has the same bits.
+    /// @param other The other.
+    /// @return True if so.
+    [[nodiscard]] constexpr bool operator==(const UiQuadEffect& other) const noexcept
+    {
+        using Bits = std::array<std::uint32_t, 12>;
+        return std::bit_cast<Bits>(*this) == std::bit_cast<Bits>(other);
+    }
 };
 
 /// @brief One rectangle on screen. Plain data.
@@ -55,6 +94,7 @@ struct UiQuad
     /// @brief Arc: the inner and outer radius in pixels, where it starts (radians clockwise from the top) and how far
     ///        it goes (radians, > 0). Its uv0 and uv1 are then the corners' offsets from the centre, in pixels.
     Math::Vec4 arc{};
+    UiQuadEffect effect{}; ///< Its canvas's UiEffects (applyUiEffects()); none by default.
 };
 
 /// @brief A texture as the UI sees it: where shaders find it and its size. Plain data.

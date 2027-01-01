@@ -247,6 +247,7 @@ meow2_add_test_suite(
     SOURCES
         GameUi/UiComponentsTests.cpp
         GameUi/UiDrawTests.cpp
+        GameUi/UiEffectsTests.cpp
         GameUi/UiFollowTests.cpp
         GameUi/UiInputTests.cpp
         GameUi/UiLayoutTests.cpp

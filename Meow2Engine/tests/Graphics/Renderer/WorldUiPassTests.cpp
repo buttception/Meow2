@@ -262,4 +262,34 @@ TEST_F(WorldUiPassTest, DrawsArcs)
     EXPECT_EQ(pixel(32, 32), '.') << "the middle";
     EXPECT_EQ(pixel(17, 17), '.') << "the corner";
 }
+
+// #364 T11: chromatic aberration and the bulge on a panel: the colours are beside each other, each whole, and the
+// corners are pulled in.
+TEST_F(WorldUiPassTest, ColorsComeApartAndBulge)
+{
+    for (const float curve : {0.0F, 60.0F})
+    {
+        UiPanelPicture picture = panelAt(2.0F);
+        picture.panel.bend = Math::toRadians(curve);
+        UiQuad white = solid({.x = 25.0F, .y = 0.0F, .width = 50.0F, .height = 100.0F}, Math::Color{});
+        white.color = {1.0F, 1.0F, 1.0F, 1.0F};
+        white.effect = {.page = {100.0F, 100.0F}, .split = 12.5F};
+        picture.quads.push_back(white);
+        draw({picture});
+        EXPECT_EQ(pixel(18, 32), '.') << curve;
+        EXPECT_EQ(pixel(21, 32), 'b') << curve;
+        EXPECT_EQ(pixel(32, 32), 'w') << curve;
+        EXPECT_EQ(pixel(42, 32), 'r') << curve;
+        EXPECT_EQ(pixel(46, 32), '.') << curve;
+    }
+    UiPanelPicture bulge = panelAt(2.0F);
+    UiQuad red = solid(c_page, c_red);
+    red.effect = {.page = {100.0F, 100.0F}, .lens = 1.0F};
+    bulge.quads.push_back(red);
+    draw({bulge});
+    EXPECT_EQ(pixel(32, 32), 'r');
+    EXPECT_EQ(pixel(22, 32), 'r');
+    EXPECT_EQ(pixel(18, 32), '.') << "the side";
+    EXPECT_EQ(pixel(20, 20), '.') << "the corner";
+}
 } // namespace Meow2::Renderer
