@@ -4,13 +4,13 @@
 #include "Panels/MaterialEditorDock.h"
 
 #include "Editing/MaterialPreview.h"
+#include "Panels/ColorPicker.h"
 #include "Panels/NumberScrub.h"
 
 #include <algorithm>
 #include <cmath>
 #include <QApplication>
 #include <QCheckBox>
-#include <QColorDialog>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
@@ -172,20 +172,6 @@ bool isLight(Assets::MaterialParam param)
            param == Assets::MaterialParam::GridColor;
 }
 
-/// @brief Linear 0..1 to an sRGB-encoded 0..255 channel, for swatches.
-int srgbByte(double linear)
-{
-    linear = std::clamp(linear, 0.0, 1.0);
-    const double encoded = linear <= 0.0031308 ? linear * 12.92 : 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
-    return static_cast<int>(std::lround(encoded * 255.0));
-}
-
-/// @brief An sRGB-encoded 0..1 channel to linear.
-double linearOf(double encoded)
-{
-    return encoded <= 0.04045 ? encoded / 12.92 : std::pow((encoded + 0.055) / 1.055, 2.4);
-}
-
 /// @brief A colour value's [r, g, b, a] in doubles, for the widgets (Qt's colours and spin boxes are double).
 struct Rgba
 {
@@ -277,19 +263,15 @@ MaterialEditorDock::MaterialEditorDock(EditorCommandRegistry& commands, QString 
                         {
                             const Rgba now = rgbaOf(m_shown.value(u"values").toObject().value(
                                 QString::fromUtf8(Assets::materialParams()[static_cast<std::size_t>(param)].name)));
-                            const double brightness = std::max({1.0, now.r, now.g, now.b});
-                            const QColor picked = QColorDialog::getColor(
-                                QColor(srgbByte(now.r / brightness), srgbByte(now.g / brightness),
-                                       srgbByte(now.b / brightness), srgbByte(now.a)),
-                                this, u"Colour"_s, QColorDialog::ShowAlphaChannel);
-                            if (picked.isValid())
-                            {
-                                // The picker works in sRGB; materials hold linear light. Glows keep their brightness.
-                                setValue(param, QJsonArray{linearOf(static_cast<double>(picked.redF())) * brightness,
-                                                           linearOf(static_cast<double>(picked.greenF())) * brightness,
-                                                           linearOf(static_cast<double>(picked.blueF())) * brightness,
-                                                           static_cast<double>(picked.alphaF())});
-                            }
+                            pickColor(
+                                *this, QJsonArray{now.r, now.g, now.b, now.a},
+                                {.alpha = true, .brightness = isLight(param)}, m_picking,
+                                [this, param](const QJsonArray& tried)
+                                {
+                                    static_cast<void>(Assets::setMaterialValue(m_values, param, colorOf(tried)));
+                                    renderPreview();
+                                },
+                                [this, param](const QJsonArray& picked) { setValue(param, picked); });
                         });
                 row.editor = swatch;
                 if (isLight(param))
@@ -459,6 +441,10 @@ void MaterialEditorDock::scrubValue(Assets::MaterialParam param, QDoubleSpinBox&
 
 void MaterialEditorDock::refresh()
 {
+    if (m_picking)
+    {
+        return; // the colour picker is open over a field
+    }
     if (m_scrubbing)
     {
         if ((QApplication::mouseButtons() & Qt::LeftButton) != 0)
@@ -549,9 +535,7 @@ void MaterialEditorDock::load()
             case Assets::MaterialValueKind::Color:
             {
                 const Rgba color = rgbaOf(value);
-                const double brightness = std::max({1.0, color.r, color.g, color.b});
-                const QColor shown(srgbByte(color.r / brightness), srgbByte(color.g / brightness),
-                                   srgbByte(color.b / brightness));
+                const QColor shown = shownColor(value.toArray());
                 auto* swatch = static_cast<QPushButton*>(row.editor);
                 swatch->setStyleSheet(
                     u"QPushButton { background: %1; border: 1px solid #34343A; }"_s.arg(shown.name()));

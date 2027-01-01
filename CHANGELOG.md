@@ -46,6 +46,7 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Wider hit checks for scripts: spheres, circles and boxes swept through space, and boxes that list what is in them. (#363)
 - Collision layers: name them in Windows → Layers, choose which collide, and give an entity one with the new PhysicsLayer component. Script queries can be limited to some layers. (#363)
 - `camera.worldToScreen` tells scripts where something is on screen, for target markers, lead indicators and arrows at the edge. (#363)
+- Colour fields in the Inspector have a swatch that opens a colour picker. It shows the colour in the viewports while you choose, and has a brightness for colours that glow. Scene settings and materials use the same picker. (#363)
 
 ### Fixed
 - The editor's and Meow2Renderer's grid no longer breaks up when the camera is far from the origin. (#354)

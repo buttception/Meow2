@@ -4,6 +4,7 @@
 #include "Panels/InspectorDock.h"
 
 #include "Panels/AnchorPresetButton.h"
+#include "Panels/ColorPicker.h"
 #include "Panels/FieldWidgets.h"
 #include "Panels/FittingScrollArea.h"
 #include "Panels/NumberScrub.h"
@@ -311,6 +312,10 @@ void InspectorDock::setField(const QString& component, const QString& field, con
 
 void InspectorDock::refresh()
 {
+    if (m_picking)
+    {
+        return; // the colour picker is open over a field
+    }
     if (m_scrubbing)
     {
         if ((QApplication::mouseButtons() & Qt::LeftButton) != 0)
@@ -1030,6 +1035,22 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                 shown.push_back(number.toDouble());
             }
         }
+        ColorSwatch* swatch = nullptr;
+        if (type == u"color"_s)
+        {
+            swatch = new ColorSwatch(numbers, row);
+            swatch->setObjectName(objectName + u".pick"_s);
+            connect(swatch, &QPushButton::clicked, this,
+                    [this, numbers, component, fieldName]
+                    {
+                        pickColor(
+                            *this, numbers, {}, m_picking, [this, component, fieldName](const QJsonArray& now)
+                            { setField(component, fieldName, now, QJsonValue::Undefined, true); },
+                            [this, component, fieldName, numbers](const QJsonArray& now)
+                            { setField(component, fieldName, now, numbers); });
+                    });
+            layout->addWidget(swatch);
+        }
         std::vector<QDoubleSpinBox*> boxes;
         std::vector<QLabel*> axes; // per box; null past the letters
         const QStringList letters =
@@ -1101,10 +1122,14 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
                                                  : c_numberScrubStep;
         const ScrubField dragged{.value = rowValue,
                                  .send =
-                                     [this, boxValues, component, fieldName, last](const QJsonValue& now,
-                                                                                   const QJsonValue& from, bool preview)
+                                     [this, boxValues, component, fieldName, last,
+                                      swatch](const QJsonValue& now, const QJsonValue& from, bool preview)
                                  {
                                      *last = preview ? *last : boxValues();
+                                     if (swatch != nullptr)
+                                     {
+                                         swatch->setColor(now.toArray());
+                                     }
                                      setField(component, fieldName, now, from, preview);
                                  },
                                  .busy = &m_scrubbing};

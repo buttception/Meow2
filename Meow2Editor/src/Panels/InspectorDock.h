@@ -40,7 +40,8 @@ namespace Meow2::Editor
 /// |---|---|
 /// | bool | check box |
 /// | int, float | spin box |
-/// | vec3, color | a row of 3 or 4 spin boxes |
+/// | vec3 | a row of 3 spin boxes |
+/// | color | a swatch that opens the colour picker, and 4 spin boxes |
 /// | quat | Euler angles in degrees (X pitch, Y yaw, Z roll) |
 /// | enum | drop-down |
 /// | string, asset, entity | text |
@@ -175,6 +176,7 @@ private:
     bool m_built = false;                              ///< build() ran at least once.
     bool m_scrubbing =
         false; ///< A number is pressed or dragged: refresh() waits, so the box isn't rebuilt under the mouse.
+    bool m_picking = false; ///< The colour picker is open: refresh() waits, so nothing is made again under it.
     /// @brief Euler angles (degrees) the user typed, by "<entity> <component>.<field>", kept while they still give
     ///        the stored rotation.
     std::map<QString, Math::Vec3> m_typedAngles;

@@ -133,6 +133,8 @@ add_library(Meow2EditorCore STATIC
     src/Panels/BehaviorGraphView.h
     src/Panels/BehaviorTreeDock.cpp
     src/Panels/BehaviorTreeDock.h
+    src/Panels/ColorPicker.cpp
+    src/Panels/ColorPicker.h
     src/Panels/ConsoleDock.cpp
     src/Panels/ConsoleDock.h
     src/Panels/DebugDock.cpp
