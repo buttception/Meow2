@@ -329,6 +329,7 @@ target_sources(Meow2Engine
             include/Meow2/Packaging/Installer.h
             include/Meow2/Packaging/PlayerBuild.h
             include/Meow2/Packaging/ProjectFile.h
+            include/Meow2/Physics/CollisionLayers.h
             include/Meow2/Physics/CollisionMeshes.h
             include/Meow2/Physics/PhysicsComponents.h
             include/Meow2/Physics/PhysicsLibrary.h
@@ -479,6 +480,7 @@ endif()
 # Physics (techstack.md §14): the backend MEOW2_PHYSICS_BACKEND picks (cmake/Meow2External.cmake), behind
 # Meow2/Physics; the checks every backend shares are always built.
 target_sources(Meow2Engine PRIVATE
+    src/Physics/CollisionLayers.cpp
     src/Physics/CollisionMeshes.cpp
     src/Physics/PhysicsComponents.cpp
     src/Physics/PhysicsScene.cpp

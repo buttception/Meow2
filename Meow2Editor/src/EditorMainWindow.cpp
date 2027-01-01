@@ -7,6 +7,7 @@
 #include "Editing/AssetCommands.h"
 #include "Editing/EffectPresets.h"
 #include "Editing/InputCommands.h"
+#include "Editing/LayerCommands.h"
 #include "Editing/NavigationCommands.h"
 #include "Editing/NebulaPresets.h"
 #include "Editing/PlayMode.h"
@@ -23,6 +24,7 @@
 #include "Panels/HierarchyDock.h"
 #include "Panels/InputDock.h"
 #include "Panels/InspectorDock.h"
+#include "Panels/LayersDock.h"
 #include "Panels/MaterialEditorDock.h"
 #include "Panels/RenderGraphDock.h"
 #include "Panels/SceneSettingsDock.h"
@@ -133,6 +135,7 @@ constexpr QLatin1StringView c_assetsPanel{"assets"};
 constexpr QLatin1StringView c_animationPanel{"animation"};
 constexpr QLatin1StringView c_audioPanel{"audio"};
 constexpr QLatin1StringView c_inputPanel{"input"};
+constexpr QLatin1StringView c_layersPanel{"layers"};
 constexpr QLatin1StringView c_hierarchyPanel{"hierarchy"};
 constexpr QLatin1StringView c_inspectorPanel{"inspector"};
 constexpr QLatin1StringView c_sceneSettingsPanel{"sceneSettings"};
@@ -170,6 +173,7 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     , m_animationDock(new AnimationDock(deps.commands, deps.editor, deps.world, deps.log, this))
     , m_audioDock(new AudioDock(deps.commands, this))
     , m_inputDock(new InputDock(deps.commands, deps.input, this))
+    , m_layersDock(new LayersDock(deps.commands, this))
     , m_renderGraphDock(new RenderGraphDock(deps.commands, deps.log, this))
 {
     m_viewport->setObjectName(u"EditorViewport"_s);
@@ -230,6 +234,7 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     m_animationDock->setMinimumSize(280, 160);
     m_audioDock->setMinimumSize(280, 160);
     m_inputDock->setMinimumSize(280, 160);
+    m_layersDock->setMinimumSize(280, 160);
     m_renderGraphDock->setMinimumSize(320, 200);
     m_assetsDock->setProject(QString::fromStdString(m_document.projectFolder().string()));
     m_assetsDock->onActivate([this](const QString& path) { activateAsset(path); });
@@ -318,30 +323,33 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                                                                               .navigation = deps.navigation});
     m_inputCommands = std::make_unique<InputCommands>(
         InputCommandsDeps{.commands = deps.commands, .document = deps.document, .log = deps.log});
-    m_playMode =
-        std::make_unique<PlayMode>(PlayModeDeps{.commands = deps.commands,
-                                                .history = deps.commands.history(),
-                                                .world = deps.world,
-                                                .jobs = deps.world.jobs(),
-                                                .physics = deps.physics,
-                                                .log = deps.log,
-                                                .input = &deps.input,
-                                                .physics2D = deps.physics2D,
-                                                .dotnet = deps.dotnet,
-                                                .audio = deps.audio,
-                                                .sounds = deps.sounds,
-                                                .projectLanguage = [this] { return m_document.projectLanguage(); },
-                                                .inputActions = [this] { return m_document.project().actions; },
-                                                .navigation = deps.navigation,
-                                                .freshGpu = [this] { return m_document.freshGpu(); },
-                                                .files = &deps.world.assets().files(),
-                                                .project =
-                                                    [this]
-                                                {
-                                                    return PlayedProject{.mount = m_document.mount(),
-                                                                         .folder = m_document.projectFolder(),
-                                                                         .scene = m_document.scenePath().toStdString()};
-                                                }});
+    m_layerCommands = std::make_unique<LayerCommands>(
+        LayerCommandsDeps{.commands = deps.commands, .document = deps.document, .log = deps.log});
+    m_playMode = std::make_unique<PlayMode>(
+        PlayModeDeps{.commands = deps.commands,
+                     .history = deps.commands.history(),
+                     .world = deps.world,
+                     .jobs = deps.world.jobs(),
+                     .physics = deps.physics,
+                     .log = deps.log,
+                     .input = &deps.input,
+                     .physics2D = deps.physics2D,
+                     .dotnet = deps.dotnet,
+                     .audio = deps.audio,
+                     .sounds = deps.sounds,
+                     .projectLanguage = [this] { return m_document.projectLanguage(); },
+                     .inputActions = [this] { return m_document.project().actions; },
+                     .collisionLayers = [this] { return m_document.project().collisionLayers; },
+                     .navigation = deps.navigation,
+                     .freshGpu = [this] { return m_document.freshGpu(); },
+                     .files = &deps.world.assets().files(),
+                     .project =
+                         [this]
+                     {
+                         return PlayedProject{.mount = m_document.mount(),
+                                              .folder = m_document.projectFolder(),
+                                              .scene = m_document.scenePath().toStdString()};
+                     }});
     connect(&m_gameDock->aspectRatioBox(), &QComboBox::activated, this,
             [this](int index)
             {
@@ -392,6 +400,7 @@ void EditorMainWindow::tick(float deltaSeconds)
     m_statsDock->refresh();
     m_audioDock->refresh();
     m_inputDock->refresh();
+    m_layersDock->refresh();
     if (m_tilePaletteDock != nullptr)
     {
         m_tilePaletteDock->refresh();
@@ -439,7 +448,7 @@ void EditorMainWindow::applyDefaultLayout()
     const std::vector<QDockWidget*> middle{m_sceneDock, m_gameDock};
     const std::vector<QDockWidget*> right{m_inspectorDock, m_sceneSettingsDock, m_debugDock, m_tilePaletteDock};
     const std::vector<QDockWidget*> bottom{m_assetsDock,      m_console,   m_animationDock, m_statsDock,
-                                           m_renderGraphDock, m_audioDock, m_inputDock};
+                                           m_renderGraphDock, m_audioDock, m_inputDock,     m_layersDock};
     for (const std::vector<QDockWidget*>* group : {&left, &middle, &right, &bottom})
     {
         for (QDockWidget* dock : *group)
@@ -487,7 +496,8 @@ void EditorMainWindow::applyDefaultLayout()
     for (QDockWidget* dock : {static_cast<QDockWidget*>(m_sceneSettingsDock), static_cast<QDockWidget*>(m_debugDock),
                               static_cast<QDockWidget*>(m_tilePaletteDock), static_cast<QDockWidget*>(m_statsDock),
                               static_cast<QDockWidget*>(m_renderGraphDock), static_cast<QDockWidget*>(m_audioDock),
-                              static_cast<QDockWidget*>(m_inputDock), static_cast<QDockWidget*>(m_animationDock)})
+                              static_cast<QDockWidget*>(m_inputDock), static_cast<QDockWidget*>(m_layersDock),
+                              static_cast<QDockWidget*>(m_animationDock)})
     {
         if (dock != nullptr)
         {
@@ -638,6 +648,7 @@ void EditorMainWindow::refreshActions()
     m_animationAction->setChecked(m_animationDock->isVisible());
     m_audioAction->setChecked(m_audioDock->isVisible());
     m_inputAction->setChecked(m_inputDock->isVisible());
+    m_layersAction->setChecked(m_layersDock->isVisible());
     m_tilePaletteAction->setEnabled(m_tilePaletteDock != nullptr);
     m_tilePaletteAction->setChecked(m_tilePaletteDock != nullptr && m_tilePaletteDock->isVisible());
     m_renderGraphAction->setChecked(m_renderGraphDock->isVisible());
@@ -913,6 +924,10 @@ void EditorMainWindow::createMenusAndToolbar(NavigationCommands* navigation)
     m_inputAction->setCheckable(true);
     connect(m_inputAction, &QAction::triggered, this,
             [this](bool shown) { run(u"view.showPanel"_s, {{u"panel"_s, c_inputPanel}, {u"visible"_s, shown}}); });
+    m_layersAction = new QAction(u"Layers"_s, this);
+    m_layersAction->setCheckable(true);
+    connect(m_layersAction, &QAction::triggered, this,
+            [this](bool shown) { run(u"view.showPanel"_s, {{u"panel"_s, c_layersPanel}, {u"visible"_s, shown}}); });
     m_tilePaletteAction = new QAction(u"Tile palette"_s, this);
     m_tilePaletteAction->setCheckable(true);
     connect(m_tilePaletteAction, &QAction::triggered, this, [this](bool shown)
@@ -1146,6 +1161,7 @@ void EditorMainWindow::createMenusAndToolbar(NavigationCommands* navigation)
     window->addAction(m_statsAction);
     window->addAction(m_audioAction);
     window->addAction(m_inputAction);
+    window->addAction(m_layersAction);
     window->addAction(m_tilePaletteAction);
     window->addAction(m_renderGraphAction);
     window->addSeparator();
@@ -1198,6 +1214,7 @@ QWidget* EditorMainWindow::panelWidget(const QString& name) const
                                                              {c_hierarchyPanel, m_hierarchyDock},
                                                              {c_inputPanel, m_inputDock},
                                                              {c_inspectorPanel, m_inspectorDock},
+                                                             {c_layersPanel, m_layersDock},
                                                              {c_renderGraphPanel, m_renderGraphDock},
                                                              {c_scenePanel, m_sceneDock},
                                                              {c_sceneSettingsPanel, m_sceneSettingsDock},
@@ -1211,17 +1228,19 @@ QWidget* EditorMainWindow::panelWidget(const QString& name) const
 void EditorMainWindow::registerViewCommands()
 {
     QJsonObject panel = propertySchema(u"string"_s, u"Which panel."_s);
-    const QJsonArray names{c_animationPanel,     c_assetsPanel,    c_audioPanel,       c_consolePanel,
-                           c_debugPanel,         c_exportPanel,    c_gamePanel,        c_hierarchyPanel,
-                           c_inputPanel,         c_inspectorPanel, c_renderGraphPanel, c_scenePanel,
-                           c_sceneSettingsPanel, c_settingsPanel,  c_statsPanel,       c_tilePalettePanel};
+    const QJsonArray names{c_animationPanel,  c_assetsPanel,        c_audioPanel,    c_consolePanel,
+                           c_debugPanel,      c_exportPanel,        c_gamePanel,     c_hierarchyPanel,
+                           c_inputPanel,      c_inspectorPanel,     c_layersPanel,   c_renderGraphPanel,
+                           c_scenePanel,      c_sceneSettingsPanel, c_settingsPanel, c_statsPanel,
+                           c_tilePalettePanel};
     panel.insert(u"enum", names);
     [[maybe_unused]] const Result<void> added = m_commands.add(
         {.name = u"view.showPanel"_s,
          .description =
              u"Opens (in front) or closes a window: the Animation, Assets, Audio, console, Debug, game view, "
              u"Hierarchy, Input, "
-             u"Inspector, Render graph, scene view, Scene settings, Stats or Tile palette dock, or the Export game or "
+             u"Inspector, Layers, Render graph, scene view, Scene settings, Stats or Tile palette dock, or the Export "
+             u"game or "
              u"settings window. view.panels says which are open."_s,
          .parameters = objectSchema({{.name = u"panel"_s, .schema = panel, .required = true},
                                      {.name = u"visible"_s,
@@ -1334,6 +1353,11 @@ StatsDock& EditorMainWindow::statsDock()
 AnimationDock& EditorMainWindow::animationDock()
 {
     return *m_animationDock;
+}
+
+LayersDock& EditorMainWindow::layersDock()
+{
+    return *m_layersDock;
 }
 
 InputDock& EditorMainWindow::inputDock()

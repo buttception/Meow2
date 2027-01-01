@@ -329,6 +329,7 @@ int main(int argc, char** argv)
                                                            .physics2D = &physics2D,
                                                            .input = &input,
                                                            .actions = &actions,
+                                                           .collisionLayers = game->collisionLayers,
                                                            .dotnet = &dotnet,
                                                            .audio = audio.get(),
                                                            .sounds = sounds.get(),
@@ -467,6 +468,7 @@ int main(int argc, char** argv)
              }
              world.setViewers(std::vector{
                  Meow2::Game::Viewer{.width = static_cast<float>(width), .height = static_cast<float>(height)}});
+             world.setViewSize(width, height);
              world.update(renderer ? &renderer->scene() : nullptr);
              std::vector<Meow2::GameUi::UiQuad> ui = world.buildUi(width, height);
              if (renderer && viewport)

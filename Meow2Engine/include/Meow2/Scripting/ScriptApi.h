@@ -33,6 +33,7 @@ class TransformHierarchy;
 
 namespace Meow2::Physics
 {
+class CollisionLayers;
 class PhysicsScene;
 class PhysicsWorld;
 } // namespace Meow2::Physics
@@ -177,6 +178,8 @@ struct ScriptPhysics
     Physics::PhysicsWorld* world = nullptr;       ///< The 3D world (with `scene`).
     Physics2D::PhysicsScene2D* scene2D = nullptr; ///< 2D bodies by entity.
     Physics2D::PhysicsWorld2D* world2D = nullptr; ///< The 2D world (with `scene2D`).
+    /// @brief The project's collision layers, which queries name; null: only "Default".
+    const Physics::CollisionLayers* layers = nullptr;
 };
 
 /// @brief The sound scripts reach: the scene's AudioSources and one-shots (AudioScene), and the voices and buses
@@ -252,6 +255,7 @@ struct ApiContext
     Effects::NebulaScene* nebulas = nullptr;           ///< What `nebula.*` asks; null: they fail.
     Time::TimeScale* time = nullptr;                   ///< What `time.slow` and its like change; null: they fail.
     Scene::CameraShake* cameraShake = nullptr;         ///< What `camera.shake` adds to; null: it fails.
+    std::function<float()> viewAspect{};               ///< The picture's width / height; unset: 16:9.
     Ai::AiScene* ai = nullptr;                         ///< What the behaviour tree functions use; null: they fail.
     Navigation::NavigationScene* navigation = nullptr; ///< What the navigation functions use; null: they fail.
     ScriptPrefabs prefabs{};                           ///< What `scene.spawn` and `scene.preload` use.

@@ -49,7 +49,7 @@ Result<OpenedGame> openGame(FileSystem::FileSystem& files, const std::filesystem
                     std::format("{}: its scripts are {}, which this build doesn't run", path.string(),
                                 Scripting::scriptLanguageName(manifest->scriptLanguage)));
     }
-    // The project file, for what the manifest doesn't repeat: the input actions.
+    // The project file, for what the manifest doesn't repeat: the input actions and collision layers.
     Result<std::vector<std::byte>> projectBytes =
         opened.read(std::format("{}/{}", c_packageProjectFolder, manifest->projectFile));
     if (!projectBytes)
@@ -67,7 +67,8 @@ Result<OpenedGame> openGame(FileSystem::FileSystem& files, const std::filesystem
                     .startScene = {},
                     .compiledScripts = {},
                     .apiImage = {},
-                    .actions = std::move(project->actions)};
+                    .actions = std::move(project->actions),
+                    .collisionLayers = std::move(project->collisionLayers)};
     if (game.manifest.scriptLanguage == Scripting::ScriptLanguage::CSharp)
     {
         Result<std::vector<std::byte>> api =

@@ -1,6 +1,7 @@
 /// @file
 /// @brief Registering the physics components (PhysicsComponents.h).
 
+#include <Meow2/Physics/CollisionLayers.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 
 namespace Meow2::Physics
@@ -67,5 +68,10 @@ void registerPhysicsComponents(Scene::ComponentRegistry& registry)
          field<CharacterController>("moveSpeed", [](CharacterController& c) -> auto& { return c.moveSpeed; }),
          field<CharacterController>("jumpSpeed", [](CharacterController& c) -> auto& { return c.jumpSpeed; }),
          field<CharacterController>("playerInput", [](CharacterController& c) -> auto& { return c.playerInput; })}));
+
+    registry.add(component<PhysicsLayer>(
+        "PhysicsLayer", 1,
+        {withAssetKind(field<PhysicsLayer>("layer", [](PhysicsLayer& c) -> auto& { return c.layer; }),
+                       "collisionLayer")}));
 }
 } // namespace Meow2::Physics

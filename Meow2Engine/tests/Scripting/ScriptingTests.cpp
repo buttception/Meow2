@@ -21,6 +21,7 @@
 #include <Meow2/GameUi/UiComponents.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
+#include <Meow2/Physics/CollisionLayers.h>
 #include <Meow2/Physics/PhysicsComponents.h>
 #include <Meow2/Physics/PhysicsLibrary.h>
 #include <Meow2/Physics/PhysicsScene.h>
@@ -32,6 +33,7 @@
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Platform/Input/InputActions.h>
 #include <Meow2/Platform/Input/InputSystem.h>
+#include <Meow2/Scene/Camera.h>
 #include <Meow2/Scene/CameraShake.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Environment.h>
@@ -51,6 +53,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <memory_resource>
@@ -148,6 +151,7 @@ protected:
                             .nebulas = m_scriptNebulas,
                             .time = m_scriptTime,
                             .cameraShake = m_scriptShake,
+                            .viewAspect = m_viewAspect,
                             .prefabs = m_prefabs,
                             .readFile = [this](std::string_view path) -> Result<std::string>
                             {
@@ -160,6 +164,66 @@ protected:
                             },
                             .dotnet = m_dotnet.get(),
                             .projectLanguage = m_projectLanguage});
+    }
+
+    /// @brief Plays one frame of a script on a turret, 2 m in front of a base at (10, 0, 0) that looks along +X, and
+    ///        checks where it ends up and the numbers it wrote into its name (#362).
+    void runTurningScript(AssetId script)
+    {
+        const entt::entity base = make("Base");
+        m_transforms.setLocal(base, {.position = {10.0F, 0.0F, 0.0F},
+                                     .rotation = Math::fromEuler({0.0F, Math::toRadians(90.0F), 0.0F}),
+                                     .scale = {1.0F, 1.0F, 1.0F}});
+        const entt::entity turret = make("Turret", {script});
+        m_transforms.setLocal(turret, {.position = {0.0F, 0.0F, 2.0F}, .rotation = {}, .scale = {1.0F, 1.0F, 1.0F}});
+        m_transforms.setParent(turret, base);
+        std::unique_ptr<ScriptScene> scene = scripts();
+        const std::vector<std::string> report = scene->build();
+        ASSERT_TRUE(report.empty()) << report.front();
+        // Where it is; its front; the world's +X as it sees it; facing +Z: front and local rotation; then turning
+        // back towards +X: what's left after 30° and after 90° more; nine turns of 10°; straight up; itself.
+        EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(turret).name,
+                  "120,0,0 10,0,0 0,0,10 0,0,10 0,-900,0 600 0 0,900,0 0,10,0 0,10,0 refused:2");
+    }
+
+    /// @brief The same in a 2D scene: the right side faces the target, and only Z turns (#362).
+    void runTurningScript2D(AssetId script)
+    {
+        m_scene.registry().ctx().insert_or_assign(Scene::Environment{.mode = Scene::SceneMode::TwoD});
+        const entt::entity ship = make("Ship", {script});
+        std::unique_ptr<ScriptScene> scene = scripts();
+        const std::vector<std::string> report = scene->build();
+        ASSERT_TRUE(report.empty()) << report.front();
+        EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(ship).name, "0,0,900 0,10,0 450 0,0,450");
+    }
+
+    /// @brief What `camera.worldToScreen` answers from a camera at z = -10 with a 90° view twice as wide as high: a
+    ///        frame with the camera, one without (#362).
+    void runScreenScript(AssetId script)
+    {
+        m_viewAspect = []
+        {
+            return 2.0F;
+        };
+        const entt::entity camera = make("Camera");
+        m_transforms.setLocal(camera, {.position = {0.0F, 0.0F, -10.0F}, .rotation = {}, .scale = {1.0F, 1.0F, 1.0F}});
+        Scene::Camera lens{.main = true};
+        lens.lens.verticalFov = Math::toRadians(90.0F);
+        m_scene.registry().emplace<Scene::Camera>(camera, lens);
+        const entt::entity hud = make("Hud", {script});
+        std::unique_ptr<ScriptScene> scene = scripts();
+        const std::vector<std::string> report = scene->build();
+        ASSERT_TRUE(report.empty()) << report.front();
+        scene->update(1.0F / 60.0F);
+        EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+        // x, y, edgeX, edgeY in hundredths; visible, behind; the angle; the distance. In the picture, off its right
+        // side, behind and above, straight behind.
+        EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(hud).name,
+                  "75,75,75,75 in front 27 15 | 150,50,90,50 out front 0 41 | 50,75,50,90 out behind 90 11 | "
+                  "50,50,50,10 out behind -90 10");
+        m_scene.destroy(camera);
+        scene->update(1.0F / 60.0F);
+        EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(hud).name, "nil");
     }
 
     /// @brief Plays one frame of a script that writes what it reads from `input` into its entity's name, with keys, a
@@ -225,6 +289,7 @@ protected:
     Scene::CameraShake* m_scriptShake = nullptr;     ///< The camera's shake (likewise).
     Effects::EffectScene* m_scriptEffects = nullptr; ///< The effects (set by the effect tests).
     Effects::NebulaScene* m_scriptNebulas = nullptr; ///< The nebulas (set by the nebula tests).
+    std::function<float()> m_viewAspect;             ///< The picture's shape (set by the worldToScreen tests).
     ScriptPrefabs m_prefabs{};                       ///< What makes copies of prefabs (set by the spawn tests).
     std::unique_ptr<DotNetLibrary> m_dotnet;         ///< C# fixtures' runtime (started by the first C# script).
     std::optional<ScriptLanguage> m_projectLanguage; ///< The project's one language; unset: every language runs.
@@ -763,21 +828,116 @@ protected:
     /// @brief Makes the bodies of the entities made so far and hands the worlds to scripts().
     void startPhysics()
     {
+        if (m_layers.count() > 1)
+        {
+            // Worlds with the test's layers instead of the ones SetUp() made.
+            m_world = std::move(
+                *Physics::PhysicsWorld::create({.library = *m_library, .jobs = m_jobs, .log = m_log},
+                                               {.layerCount = m_layers.count(), .layerMasks = m_layers.masks()}));
+            if (m_world2D)
+            {
+                m_world2D = std::move(*Physics2D::PhysicsWorld2D::create(
+                    {.library = *m_library2D, .jobs = m_jobs, .log = m_log},
+                    {.layerCount = m_layers.count(), .layerMasks = m_layers.masks()}));
+            }
+        }
         m_bodies = std::make_unique<Physics::PhysicsScene>(Physics::PhysicsSceneDeps{.scene = m_scene,
                                                                                      .transforms = m_transforms,
                                                                                      .world = *m_world,
                                                                                      .meshes = m_meshes,
                                                                                      .meshOf = {},
-                                                                                     .log = m_log});
+                                                                                     .log = m_log,
+                                                                                     .layers = &m_layers});
         EXPECT_TRUE(m_bodies->build().empty());
         if (m_world2D)
         {
             m_bodies2D = std::make_unique<Physics2D::PhysicsScene2D>(Physics2D::PhysicsScene2DDeps{
-                .scene = m_scene, .transforms = m_transforms, .world = *m_world2D, .log = m_log});
+                .scene = m_scene, .transforms = m_transforms, .world = *m_world2D, .log = m_log, .layers = &m_layers});
             EXPECT_TRUE(m_bodies2D->build().empty());
         }
-        m_physics = ScriptPhysics{
-            .scene = m_bodies.get(), .world = m_world.get(), .scene2D = m_bodies2D.get(), .world2D = m_world2D.get()};
+        m_physics = ScriptPhysics{.scene = m_bodies.get(),
+                                  .world = m_world.get(),
+                                  .scene2D = m_bodies2D.get(),
+                                  .world2D = m_world2D.get(),
+                                  .layers = &m_layers};
+    }
+
+    /// @brief Plays a second of a script that spins its entity's body the way the entity's name says, and checks the
+    ///        bodies (#362).
+    void runSpinScript(AssetId script)
+    {
+        if (!m_world2D)
+        {
+            GTEST_SKIP() << "this build has no 2D physics";
+        }
+        const auto add = [this, script](std::string_view name, float x)
+        {
+            const entt::entity entity = makeAt(name, {x, 0.0F, 0.0F}, {script});
+            m_scene.registry().emplace<Physics::RigidBody>(
+                entity, Physics::RigidBody{.mass = 1.0F, .angularDamping = 0.0F, .gravityScale = 0.0F});
+            m_scene.registry().emplace<Physics::Collider>(entity,
+                                                          Physics::Collider{.shape = Physics::ColliderShape::Sphere});
+            return entity;
+        };
+        const entt::entity set = add("Set", 0.0F);
+        const entt::entity kicked = add("Kicked", 5.0F);
+        const entt::entity pushed = add("Pushed", 10.0F);
+        const entt::entity aimed = add("Aimed", 15.0F);
+        const entt::entity flat = makeAt("Flat", {0.0F, 0.0F, 0.0F}, {script});
+        m_scene.registry().emplace<Physics2D::RigidBody2D>(flat, Physics2D::RigidBody2D{.gravityScale = 0.0F});
+        m_scene.registry().emplace<Physics2D::Collider2D>(flat);
+        startPhysics();
+        std::unique_ptr<ScriptScene> scene = scripts();
+        const std::vector<std::string> report = scene->build();
+        ASSERT_TRUE(report.empty()) << report.front();
+        play(*scene, 60);
+        EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+        EXPECT_EQ(nameOf(set), "0,90,0");
+        const auto front = [this](entt::entity entity)
+        {
+            return Math::rotate(m_scene.registry().get<Scene::LocalTransform>(entity).value.rotation,
+                                {0.0F, 0.0F, 1.0F});
+        };
+        EXPECT_NEAR(front(set).x, 1.0F, 0.01F) << "a quarter turn in a second";
+        // A sphere of 1 kg and 0.5 m: 0.1 kg·m².
+        EXPECT_NEAR(m_world->angularVelocity(*m_bodies->bodyOf(kicked)).x, 1.0F, 0.02F);
+        EXPECT_NEAR(m_world->angularVelocity(*m_bodies->bodyOf(pushed)).z, 1.0F, 0.02F);
+        EXPECT_NEAR(front(aimed).x, -1.0F, 1e-3F) << "the body took the turn the script gave its entity";
+        EXPECT_NEAR(m_world2D->angularVelocity(*m_bodies2D->bodyOf(flat)), Math::toRadians(90.0F), 1e-3F);
+        EXPECT_EQ(nameOf(flat), "0,0,90");
+    }
+
+    /// @brief Plays a step of a script that looks for an enemy behind a friend, in 3D and 2D (#362).
+    void runSweepScript(AssetId script)
+    {
+        if (!m_world2D)
+        {
+            GTEST_SKIP() << "this build has no 2D physics";
+        }
+        m_layers =
+            *Physics::CollisionLayers::create({{.name = "Friends", .ignores = {}}, {.name = "Enemies", .ignores = {}}});
+        const auto add = [this](std::string_view name, Math::Vec3 position, std::string layer)
+        {
+            const entt::entity entity = makeAt(name, position);
+            m_scene.registry().emplace<Physics::PhysicsLayer>(entity, Physics::PhysicsLayer{std::move(layer)});
+            return entity;
+        };
+        const Physics::Collider box{.size = {1.0F, 1.0F, 1.0F}};
+        m_scene.registry().emplace<Physics::Collider>(add("Friend", {0.0F, 0.0F, 5.0F}, "Friends"), box);
+        m_scene.registry().emplace<Physics::Collider>(add("Enemy", {0.8F, 0.0F, 10.0F}, "Enemies"), box);
+        m_scene.registry().emplace<Physics2D::Collider2D>(add("Friend2D", {5.0F, 0.0F, 0.0F}, "Friends"));
+        m_scene.registry().emplace<Physics2D::Collider2D>(add("Enemy2D", {10.0F, 0.8F, 0.0F}, "Enemies"));
+        const entt::entity eye = makeAt("Eye", {}, {script});
+        startPhysics();
+        std::unique_ptr<ScriptScene> scene = scripts();
+        const std::vector<std::string> report = scene->build();
+        ASSERT_TRUE(report.empty()) << report.front();
+        play(*scene, 1);
+        EXPECT_TRUE(scene->errors().empty()) << scene->errors().front();
+        // Ray: the friend, or with the enemies' layer only, a near miss. A sphere and a box of half a metre hit it
+        // (the sphere at its corner). Overlaps: the friend, unless it's ignored or of another layer.
+        EXPECT_EQ(nameOf(eye), "Friend 45,nil,Enemy 91,Enemy 90,1,0,0 "
+                               "Friend2D 45,nil,Enemy2D 91,Enemy2D 90,1,0,0 refused:4");
     }
 
     /// @brief Plays `steps` fixed steps as the editor does: scripts, the physics steps, then the events.
@@ -818,6 +978,7 @@ protected:
     std::unique_ptr<Physics2D::PhysicsWorld2D> m_world2D;
     std::unique_ptr<Physics::PhysicsScene> m_bodies;
     std::unique_ptr<Physics2D::PhysicsScene2D> m_bodies2D;
+    Physics::CollisionLayers m_layers; ///< The project's (set before startPhysics()).
 };
 
 /// @brief The physics contract in Lua.
@@ -869,7 +1030,7 @@ TEST_F(ScriptTest, OptionalParameters)
     const std::vector<ScriptValue> two{origin, forward};
     const Result<ScriptValue> few = callApi(*raycast, context, two);
     ASSERT_FALSE(few);
-    EXPECT_NE(few.error().message.find("takes 3 to 4 arguments, not 2"), std::string::npos) << few.error().message;
+    EXPECT_NE(few.error().message.find("takes 3 to 5 arguments, not 2"), std::string::npos) << few.error().message;
 
     // addForce's z may be left out: the count is accepted, and it fails only because the entity has no body.
     const std::vector<ScriptValue> planar{ScriptEntity{entity}, 1.0, 2.0};
@@ -3507,4 +3668,257 @@ public class Pad : Script
 }
 )");
     runActionScript(script);
+}
+
+// ---- Script helpers (#362): turning, spin, sweeps with layers, and world to screen
+// -----------------------------------
+
+// #362 T6: reading and changing which way an entity faces, under a turned parent, and in a 2D scene.
+TEST_F(LuaScriptTest, TurnsEntities)
+{
+    runTurningScript(addScript("Scripts/TurnsEntities.lua", R"(
+local function r(v) return math.floor(v * 10 + 0.5) end
+local function t(v) return r(v[1]) .. "," .. r(v[2]) .. "," .. r(v[3]) end
+return { onStart = function(self)
+    local e, out = self.entity, {}
+    local function add(text) out[#out + 1] = text end
+    add(t(e:worldPosition()))
+    add(t(e:forward()))
+    add(t(e:localDirection(1, 0, 0)))
+    e:lookAt(12, 0, 5)
+    add(t(e:forward()))
+    add(t(e:rotation()))
+    add(r(e:turnTowards(22, 0, 0, 30)))
+    add(r(e:turnTowards(22, 0, 0, 90)))
+    e:setRotation(0, 0, 0)
+    for _ = 1, 9 do e:rotate(0, 10, 0) end
+    add(t(e:rotation()))
+    e:lookAt(12, 9, 0)
+    add(t(e:forward()))
+    e:lookAt(12, 0, 0)
+    add(t(e:worldDirection(0, 0, 1)))
+    local refused = 0
+    if not pcall(e.turnTowards, e, 0, 0, 0, -1) then refused = refused + 1 end
+    if not pcall(e.setRotation, e, 0 / 0, 0, 0) then refused = refused + 1 end
+    add("refused:" .. refused)
+    e:setName(table.concat(out, " "))
+end }
+)"));
+}
+
+TEST_F(CSharpScriptTest, TurnsEntities)
+{
+    runTurningScript(addScript("Scripts/TurnsEntities.cs", R"(
+public class TurnsEntities : Script
+{
+    static int R(double v) => (int)Math.Floor(v * 10 + 0.5);
+    static string T(double[] v) => $"{R(v[0])},{R(v[1])},{R(v[2])}";
+    public void OnStart()
+    {
+        var o = new List<string>();
+        o.Add(T(Entity.WorldPosition()));
+        o.Add(T(Entity.Forward()));
+        o.Add(T(Entity.LocalDirection(1, 0, 0)));
+        Entity.LookAt(12, 0, 5);
+        o.Add(T(Entity.Forward()));
+        o.Add(T(Entity.Rotation()));
+        o.Add(R(Entity.TurnTowards(22, 0, 0, 30)).ToString());
+        o.Add(R(Entity.TurnTowards(22, 0, 0, 90)).ToString());
+        Entity.SetRotation(0, 0, 0);
+        for (int i = 0; i < 9; ++i) { Entity.Rotate(0, 10, 0); }
+        o.Add(T(Entity.Rotation()));
+        Entity.LookAt(12, 9, 0);
+        o.Add(T(Entity.Forward()));
+        Entity.LookAt(12, 0, 0);
+        o.Add(T(Entity.WorldDirection(0, 0, 1)));
+        int refused = 0;
+        try { Entity.TurnTowards(0, 0, 0, -1); } catch (Exception) { ++refused; }
+        try { Entity.SetRotation(double.NaN, 0, 0); } catch (Exception) { ++refused; }
+        o.Add($"refused:{refused}");
+        Entity.SetName(string.Join(" ", o));
+    }
+}
+)"));
+}
+
+TEST_F(LuaScriptTest, TurnsEntitiesIn2D)
+{
+    runTurningScript2D(addScript("Scripts/Turn2D.lua", R"(
+local function r(v) return math.floor(v * 10 + 0.5) end
+local function t(v) return r(v[1]) .. "," .. r(v[2]) .. "," .. r(v[3]) end
+return { onStart = function(self)
+    local e = self.entity
+    e:lookAt(0, 5)
+    local out = { t(e:rotation()), t(e:right()), r(e:turnTowards(5, 0, 7, 45)) }
+    out[4] = t(e:rotation())
+    e:setName(table.concat(out, " "))
+end }
+)"));
+}
+
+// #362 T7: setting a spin, an impulse, a torque held for a second, and a turn given to an entity with a body.
+TEST_F(LuaPhysicsTest, SpinsBodies)
+{
+    runSpinScript(addScript("Scripts/SpinsBodies.lua", R"(
+local Spin = {}
+function Spin:onStart()
+    self.kind = self.entity:name()
+    if self.kind == "Set" then self.entity:setAngularVelocity(0, 90, 0) end
+    if self.kind == "Flat" then self.entity:setAngularVelocity(0, 0, 90) end
+    if self.kind == "Kicked" then self.entity:addAngularImpulse(0.1, 0, 0) end
+    if self.kind == "Aimed" then self.entity:lookAt(-100, 0, 0) end
+end
+function Spin:onFixedUpdate()
+    if self.kind == "Pushed" then self.entity:addTorque(0, 0, 0.1) end
+end
+function Spin:onUpdate()
+    local v = self.entity:angularVelocity()
+    self.entity:setName(string.format("%d,%d,%d", math.floor(v[1] + 0.5), math.floor(v[2] + 0.5), math.floor(v[3] + 0.5)))
+end
+return Spin
+)"));
+}
+
+TEST_F(CSharpPhysicsTest, SpinsBodies)
+{
+    runSpinScript(addScript("Scripts/SpinsBodies.cs", R"(
+public class SpinsBodies : Script
+{
+    string kind = "";
+    static int R(double v) => (int)Math.Floor(v + 0.5);
+    public void OnStart()
+    {
+        kind = Entity.Name();
+        if (kind == "Set") { Entity.SetAngularVelocity(0, 90, 0); }
+        if (kind == "Flat") { Entity.SetAngularVelocity(0, 0, 90); }
+        if (kind == "Kicked") { Entity.AddAngularImpulse(0.1, 0); }
+        if (kind == "Aimed") { Entity.LookAt(-100, 0); }
+    }
+    public void OnFixedUpdate()
+    {
+        if (kind == "Pushed") { Entity.AddTorque(0, 0, 0.1); }
+    }
+    public void OnUpdate()
+    {
+        double[] v = Entity.AngularVelocity();
+        Entity.SetName($"{R(v[0])},{R(v[1])},{R(v[2])}");
+    }
+}
+)"));
+}
+
+// #362 T8: spheres, circles and boxes swept through space, overlapping boxes, and queries limited to layers.
+TEST_F(LuaPhysicsTest, SweepsAndLayers)
+{
+    runSweepScript(addScript("Scripts/SweepsAndLayers.lua", R"(
+local function show(hit) return hit and hit.entity:name() .. " " .. math.floor(hit.distance * 10 + 0.5) or "nil" end
+return { onUpdate = function(self)
+    local enemies, o, z = { "Enemies" }, { 0, 0, 0 }, { 0, 0, 1 }
+    local friend, friend2 = scene.find("Friend"), scene.find("Friend2D")
+    local refused = 0
+    local function refuse(f, ...) if not pcall(f, ...) then refused = refused + 1 end end
+    refuse(physics.raycast, o, z, 10, nil, { "Nobody" })
+    refuse(physics.sweepSphere, o, 0, z, 10)
+    refuse(physics.sweepBox, o, { 1, -1, 1 }, o, z, 10)
+    refuse(physics2d.sweepBox, { 0, 0 }, { 1, 1 }, 0, { 0, 0 }, 10)
+    local three = table.concat({ show(physics.raycast(o, z, 100)), show(physics.raycast(o, z, 100, nil, enemies)),
+        show(physics.sweepSphere(o, 0.5, z, 100, nil, enemies)),
+        show(physics.sweepBox(o, { 1, 1, 1 }, { 0, 0, 0 }, z, 100, nil, enemies)),
+        #physics.overlapBox({ 0, 0, 5 }, { 1, 1, 1 }, { 0, 45, 0 }),
+        #physics.overlapBox({ 0, 0, 5 }, { 1, 1, 1 }, { 0, 0, 0 }, friend),
+        #physics.overlapSphere({ 0, 0, 5 }, 1, nil, enemies) }, ",")
+    local p, x = { 0, 0 }, { 1, 0 }
+    local two = table.concat({ show(physics2d.raycast(p, x, 100)), show(physics2d.raycast(p, x, 100, nil, enemies)),
+        show(physics2d.sweepCircle(p, 0.5, x, 100, nil, enemies)),
+        show(physics2d.sweepBox(p, { 1, 1 }, 0, x, 100, nil, enemies)),
+        #physics2d.overlapBox({ 5, 0 }, { 1, 1 }, 45), #physics2d.overlapBox({ 5, 0 }, { 1, 1 }, 0, friend2),
+        #physics2d.overlapCircle({ 5, 0 }, 1, nil, enemies) }, ",")
+    self.entity:setName(three .. " " .. two .. " refused:" .. refused)
+end }
+)"));
+}
+
+TEST_F(CSharpPhysicsTest, SweepsAndLayers)
+{
+    runSweepScript(addScript("Scripts/SweepsAndLayers.cs", R"(
+public class SweepsAndLayers : Script
+{
+    static string Show(Record? hit) =>
+        hit == null ? "nil" : $"{hit.GetEntity("entity").Name()} {(int)Math.Floor(hit.GetNumber("distance") * 10 + 0.5)}";
+    int refused;
+    void Refuse(Action action)
+    {
+        try { action(); } catch (Exception) { ++refused; }
+    }
+    public void OnUpdate()
+    {
+        refused = 0;
+        string[] enemies = { "Enemies" };
+        double[] o = { 0, 0, 0 }, z = { 0, 0, 1 }, one = { 1, 1, 1 };
+        Entity friend = Scene.Find("Friend"), friend2 = Scene.Find("Friend2D");
+        Refuse(() => Physics.Raycast(o, z, 10, null, new[] { "Nobody" }));
+        Refuse(() => Physics.SweepSphere(o, 0, z, 10));
+        Refuse(() => Physics.SweepBox(o, new double[] { 1, -1, 1 }, o, z, 10));
+        Refuse(() => Physics2D.SweepBox(new double[] { 0, 0 }, new double[] { 1, 1 }, 0, new double[] { 0, 0 }, 10));
+        string three = string.Join(",", Show(Physics.Raycast(o, z, 100)),
+            Show(Physics.Raycast(o, z, 100, null, enemies)), Show(Physics.SweepSphere(o, 0.5, z, 100, null, enemies)),
+            Show(Physics.SweepBox(o, one, o, z, 100, null, enemies)),
+            Physics.OverlapBox(new double[] { 0, 0, 5 }, one, new double[] { 0, 45, 0 }).Length,
+            Physics.OverlapBox(new double[] { 0, 0, 5 }, one, o, friend).Length,
+            Physics.OverlapSphere(new double[] { 0, 0, 5 }, 1, null, enemies).Length);
+        double[] p = { 0, 0 }, x = { 1, 0 }, five = { 5, 0 }, unit = { 1, 1 };
+        string two = string.Join(",", Show(Physics2D.Raycast(p, x, 100)),
+            Show(Physics2D.Raycast(p, x, 100, null, enemies)), Show(Physics2D.SweepCircle(p, 0.5, x, 100, null, enemies)),
+            Show(Physics2D.SweepBox(p, unit, 0, x, 100, null, enemies)), Physics2D.OverlapBox(five, unit, 45).Length,
+            Physics2D.OverlapBox(five, unit, 0, friend2).Length, Physics2D.OverlapCircle(five, 1, null, enemies).Length);
+        Entity.SetName($"{three} {two} refused:{refused}");
+    }
+}
+)"));
+}
+
+// #362 T9: where points are in the picture: in it, beside it and behind the camera; nil without a camera.
+TEST_F(LuaScriptTest, WorldToScreen)
+{
+    runScreenScript(addScript("Scripts/WorldToScreen.lua", R"(
+local function r(v) return math.floor(v + 0.5) end
+local function show(position, margin)
+    local s = camera.worldToScreen(position, margin)
+    if not s then return "nil" end
+    return string.format("%d,%d,%d,%d %s %s %d %d", r(s.x * 100), r(s.y * 100), r(s.edgeX * 100), r(s.edgeY * 100),
+        s.visible and "in" or "out", s.behind and "behind" or "front", r(s.angle), r(s.distance))
+end
+return { onUpdate = function(self)
+    if show({ 0, 0, 0 }) == "nil" then
+        self.entity:setName("nil")
+        return
+    end
+    self.entity:setName(table.concat({ show({ 10, 5, 0 }), show({ 40, 0, 0 }, 0.1), show({ 0, 5, -20 }, 0.1),
+        show({ 0, 0, -20 }, 0.1) }, " | "))
+end }
+)"));
+}
+
+TEST_F(CSharpScriptTest, WorldToScreen)
+{
+    runScreenScript(addScript("Scripts/WorldToScreen.cs", R"(
+public class WorldToScreen : Script
+{
+    static int R(double v) => (int)Math.Floor(v + 0.5);
+    static string Show(double[] position, double margin = 0)
+    {
+        Record? s = Camera.WorldToScreen(position, margin);
+        if (s == null) { return "nil"; }
+        string seen = s.GetBool("visible") ? "in" : "out", side = s.GetBool("behind") ? "behind" : "front";
+        return $"{R(s.GetNumber("x") * 100)},{R(s.GetNumber("y") * 100)},{R(s.GetNumber("edgeX") * 100)},"
+            + $"{R(s.GetNumber("edgeY") * 100)} {seen} {side} {R(s.GetNumber("angle"))} {R(s.GetNumber("distance"))}";
+    }
+    public void OnUpdate()
+    {
+        if (Show(new double[] { 0, 0, 0 }) == "nil") { Entity.SetName("nil"); return; }
+        Entity.SetName(string.Join(" | ", Show(new double[] { 10, 5, 0 }), Show(new double[] { 40, 0, 0 }, 0.1),
+            Show(new double[] { 0, 5, -20 }, 0.1), Show(new double[] { 0, 0, -20 }, 0.1)));
+    }
+}
+)"));
 }

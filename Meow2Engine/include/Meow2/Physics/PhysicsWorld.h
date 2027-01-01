@@ -163,6 +163,18 @@ public:
     /// @pre contains(body) (asserted).
     void addImpulse(BodyId body, Math::Vec3 impulse);
 
+    /// @brief Turns a dynamic body during the next step, and wakes it.
+    /// @param body   The body.
+    /// @param torque N·m around world axes.
+    /// @pre contains(body) (asserted).
+    void addTorque(BodyId body, Math::Vec3 torque);
+
+    /// @brief Changes a dynamic body's spin at once, as a hit off its centre would, and wakes it.
+    /// @param body    The body.
+    /// @param impulse kg·m²/s around world axes.
+    /// @pre contains(body) (asserted).
+    void addAngularImpulse(BodyId body, Math::Vec3 impulse);
+
     /// @brief Whether a body is being simulated (not asleep). Static bodies never are.
     /// @param body The body.
     /// @return True while awake.

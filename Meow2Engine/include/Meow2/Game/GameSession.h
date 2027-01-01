@@ -9,6 +9,7 @@
 #include <Meow2/Core/Result.h>
 #include <Meow2/Core/Time/TimeScale.h>
 #include <Meow2/Game/GameWorld.h>
+#include <Meow2/Physics/CollisionLayers.h>
 #include <Meow2/Physics2D/PhysicsScene2D.h>
 #include <Meow2/Scripting/ScriptApi.h>
 #include <Meow2/Scripting/ScriptScene.h>
@@ -81,6 +82,8 @@ struct GameSessionDeps
     /// @brief The project's named input actions, for scripts; null: none. The app's, so that it can load and save the
     ///        controls the player chose (loadPlayerControls()).
     Input::InputActions* actions = nullptr;
+    /// @brief The project's collision layers besides "Default", for both kinds of physics and scripts' queries.
+    std::vector<Physics::CollisionLayerDesc> collisionLayers{};
     Scripting::DotNetLibrary* dotnet = nullptr; ///< Runs C# scripts; null: they fail to load.
     Audio::AudioSystem* audio = nullptr;        ///< Plays AudioSources and scripts' sounds; null: silence.
     Audio::SoundBank* sounds = nullptr;         ///< The sound assets; null: silence, as without `audio`.

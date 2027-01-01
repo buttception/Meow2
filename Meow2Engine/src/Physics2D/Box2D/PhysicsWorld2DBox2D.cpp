@@ -832,6 +832,11 @@ void PhysicsWorld2D::addImpulse(BodyId body, Math::Vec2 impulse)
     b2Body_ApplyLinearImpulseToCenter(m_impl->handle(body), toB2(impulse), true);
 }
 
+void PhysicsWorld2D::addAngularImpulse(BodyId body, float impulse)
+{
+    b2Body_ApplyAngularImpulse(m_impl->handle(body), impulse, true);
+}
+
 float PhysicsWorld2D::mass(BodyId body) const
 {
     return b2Body_GetMass(m_impl->handle(body));

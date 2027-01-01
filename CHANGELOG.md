@@ -41,6 +41,11 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Nebulas to fly through: clouds with depth, lit from inside by suns, lamps and explosions, that hide what is in them. Edit → Create nebula has a nebula, a lightning storm, a glowing red one, dark dust and a cloud bank. (#361)
 - Lightning storms: streaks flash inside a nebula and strike ships with a `LightningTarget` at random. Scripts hear `onLightning(point, strength, nebula)` and decide what it does; `nebula.visibility` says whether a cloud hides something. (#361)
 - 3D textures in the renderer, on Vulkan and Direct3D 12. (#361)
+- Scripts turn things: face a target at once or at a limited speed (`lookAt`, `turnTowards`), read and set the rotation, and ask which way is forward. (#363)
+- Scripts spin physics bodies with torque, angular impulses and angular velocity. (#363)
+- Wider hit checks for scripts: spheres, circles and boxes swept through space, and boxes that list what is in them. (#363)
+- Collision layers: name them in Windows → Layers, choose which collide, and give an entity one with the new PhysicsLayer component. Script queries can be limited to some layers. (#363)
+- `camera.worldToScreen` tells scripts where something is on screen, for target markers, lead indicators and arrows at the edge. (#363)
 
 ### Fixed
 - The editor's and Meow2Renderer's grid no longer breaks up when the camera is far from the origin. (#354)

@@ -491,6 +491,7 @@ std::vector<std::string> PhysicsScene::make(const std::unordered_set<entt::entit
                          .position = position,
                          .rotation = world->rotation,
                          .motion = MotionType::Static,
+                         .layer = layerOf(m_deps.layers, scene, entity, warnings),
                          .friction = collider.friction,
                          .restitution = collider.restitution,
                          .sensor = collider.sensor,
@@ -572,6 +573,7 @@ std::vector<std::string> PhysicsScene::make(const std::unordered_set<entt::entit
                          .position = world->position,
                          .rotation = world->rotation,
                          .motion = rigidBody.motion,
+                         .layer = layerOf(m_deps.layers, scene, entity, warnings),
                          .friction = surface->friction,
                          .restitution = surface->restitution,
                          .mass = rigidBody.mass,
@@ -903,6 +905,16 @@ HeightMap heightMapFromImage(const Assets::Image& image, std::uint32_t maxSample
         }
     }
     return map;
+}
+
+void PhysicsScene::teleport(entt::entity entity, const Math::WorldPosition& position, const Math::Quat& rotation)
+{
+    const auto* rigidBody = m_deps.scene.registry().try_get<RigidBody>(entity);
+    const std::optional<BodyId> body = bodyOf(entity);
+    if (body && rigidBody != nullptr && rigidBody->motion == MotionType::Dynamic)
+    {
+        m_deps.world.setTransform(*body, position, Math::normalize(rotation));
+    }
 }
 
 std::optional<BodyId> PhysicsScene::bodyOf(entt::entity entity) const

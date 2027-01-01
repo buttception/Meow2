@@ -138,6 +138,16 @@ void PhysicsWorld::addImpulse(BodyId /*body*/, Math::Vec3 /*impulse*/)
     unreachable();
 }
 
+void PhysicsWorld::addTorque(BodyId /*body*/, Math::Vec3 /*torque*/)
+{
+    unreachable();
+}
+
+void PhysicsWorld::addAngularImpulse(BodyId /*body*/, Math::Vec3 /*impulse*/)
+{
+    unreachable();
+}
+
 bool PhysicsWorld::isAwake(BodyId /*body*/) const
 {
     unreachable();

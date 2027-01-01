@@ -92,6 +92,50 @@ Result<std::vector<Input::InputAction>> readActions(const toml::table& table)
     return actions;
 }
 
+/// @brief Reads the [[collisionLayers]] tables.
+Result<std::vector<Physics::CollisionLayerDesc>> readLayers(const toml::table& table)
+{
+    std::vector<Physics::CollisionLayerDesc> layers;
+    const toml::array* const list = table["collisionLayers"].as_array();
+    if (list == nullptr)
+    {
+        return layers;
+    }
+    for (const toml::node& node : *list)
+    {
+        const toml::table* const entry = node.as_table();
+        if (entry == nullptr)
+        {
+            return fail(ErrorCode::ParseError, "a collision layer isn't a table");
+        }
+        Physics::CollisionLayerDesc layer{.name = std::string{(*entry)["name"].value_or(std::string_view{})}};
+        if (const toml::array* const ignores = (*entry)["ignores"].as_array())
+        {
+            for (const toml::node& ignored : *ignores)
+            {
+                layer.ignores.emplace_back(ignored.value_or(std::string_view{}));
+            }
+        }
+        layers.push_back(std::move(layer));
+    }
+    if (const Result<Physics::CollisionLayers> checked = Physics::CollisionLayers::create(layers); !checked)
+    {
+        return fail(ErrorCode::ParseError, std::format("the project's collision layers: {}", checked.error().message));
+    }
+    return layers;
+}
+
+/// @brief One collision layer as a table.
+std::string layerText(const Physics::CollisionLayerDesc& layer)
+{
+    std::string ignores;
+    for (const std::string& name : layer.ignores)
+    {
+        ignores += std::format("{}{}", ignores.empty() ? "" : ", ", tomlQuoted(name));
+    }
+    return std::format("\n[[collisionLayers]]\nname = {}\nignores = [{}]\n", tomlQuoted(layer.name), ignores);
+}
+
 /// @brief One action as a table.
 std::string actionText(const Input::InputAction& action)
 {
@@ -181,14 +225,20 @@ Result<ProjectFile> parseProjectFile(std::string_view text)
         return Unexpected<Error>{actions.error()};
     }
     project.actions = std::move(*actions);
+    Result<std::vector<Physics::CollisionLayerDesc>> layers = readLayers(table);
+    if (!layers)
+    {
+        return Unexpected<Error>{layers.error()};
+    }
+    project.collisionLayers = std::move(*layers);
     return project;
 }
 
 std::string writeProjectFile(const ProjectFile& project)
 {
     std::string text = "# Meow2 project: Assets/ holds what's imported, Scenes/ the scenes.\n";
-    text += std::format("format = \"meow2-project\"\nversion = {}\nname = {}\n", project.actions.empty() ? 1 : 2,
-                        tomlQuoted(project.name));
+    const int version = !project.collisionLayers.empty() ? 3 : !project.actions.empty() ? 2 : 1;
+    text += std::format("format = \"meow2-project\"\nversion = {}\nname = {}\n", version, tomlQuoted(project.name));
     if (project.scriptLanguage)
     {
         text += "# Every script of the project is in this language; it can't be changed.\n";
@@ -217,6 +267,14 @@ std::string writeProjectFile(const ProjectFile& project)
         for (const Input::InputAction& action : project.actions)
         {
             text += actionText(action);
+        }
+    }
+    if (!project.collisionLayers.empty())
+    {
+        text += "\n# What can collide with what: a layer passes through those it ignores (either one may say so).\n";
+        for (const Physics::CollisionLayerDesc& layer : project.collisionLayers)
+        {
+            text += layerText(layer);
         }
     }
     return text;

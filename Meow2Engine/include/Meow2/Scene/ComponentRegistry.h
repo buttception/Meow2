@@ -109,7 +109,7 @@ struct FieldDesc
     Result<void> (*set)(void* component, const FieldValue& value, const Scene& scene) = nullptr;
     /// @brief FieldType::Asset and AssetList: what kind of asset it names (`"mesh"`, `"material"`, `"texture"`,
     ///        `"sound"`, `"script"`, `"animation"`), so pickers list only those; empty when any asset will do
-    ///        (withAssetKind()).
+    ///        (withAssetKind()). A FieldType::String may be `"collisionLayer"`: one of the project's, by name.
     std::string assetKind{};
 };
 
@@ -570,8 +570,8 @@ template <class C, class Access>
 }
 
 /// @brief Says what kind of asset an asset field names (FieldDesc::assetKind), for pickers.
-/// @param desc The field (field<C>()), of type FieldType::Asset or AssetList.
-/// @param kind `"mesh"`, `"material"`, `"texture"`, `"sound"`, `"script"` or `"animation"`.
+/// @param desc The field (field<C>()), of type FieldType::Asset or AssetList (or String, for a collision layer).
+/// @param kind `"mesh"`, `"material"`, `"texture"`, `"sound"`, `"script"` or `"animation"`; `"collisionLayer"`.
 /// @return The field with its kind.
 [[nodiscard]] inline FieldDesc withAssetKind(FieldDesc desc, std::string kind)
 {

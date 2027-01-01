@@ -866,6 +866,18 @@ void PhysicsWorld::addImpulse(BodyId body, Math::Vec3 impulse)
     m_impl->system.GetBodyInterface().AddImpulse(toJolt(body), toJolt(impulse));
 }
 
+void PhysicsWorld::addTorque(BodyId body, Math::Vec3 torque)
+{
+    MEOW2_ASSERT(contains(body));
+    m_impl->system.GetBodyInterface().AddTorque(toJolt(body), toJolt(torque), JPH::EActivation::Activate);
+}
+
+void PhysicsWorld::addAngularImpulse(BodyId body, Math::Vec3 impulse)
+{
+    MEOW2_ASSERT(contains(body));
+    m_impl->system.GetBodyInterface().AddAngularImpulse(toJolt(body), toJolt(impulse));
+}
+
 bool PhysicsWorld::isAwake(BodyId body) const
 {
     MEOW2_ASSERT(contains(body));

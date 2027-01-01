@@ -1238,6 +1238,7 @@ void ViewportController::tick(float deltaSeconds)
             // On the layout the last frame drew, so what's clicked is what was seen.
             m_deps.world.interactUi(gameUiPointer(width, height), gameUiNavigation(), deltaSeconds);
         }
+        m_deps.world.setViewSize(width, height);
         std::vector<GameUi::UiQuad> quads =
             m_deps.world.buildUi(width, height, m_deps.world.playing() ? std::span<const EntityId>{} : selection);
         addOverlay(m_deps.gameViewport, quads);

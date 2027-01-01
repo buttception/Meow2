@@ -23,6 +23,7 @@ meow2_add_test_suite(
         ExportTests.cpp
         GizmoTests.cpp
         InputCommandsTests.cpp
+        LayerCommandsTests.cpp
         MainWindowTests.cpp
         McpTests.cpp
         NavigationCommandsTests.cpp

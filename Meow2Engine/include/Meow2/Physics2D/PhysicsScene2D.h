@@ -4,6 +4,7 @@
 /// @brief PhysicsScene2D: a Scene's RigidBody2D and Collider2D components as PhysicsWorld2D bodies.
 
 #include <Meow2/Core/Log/Logger.h>
+#include <Meow2/Physics/CollisionLayers.h>
 #include <Meow2/Physics2D/PhysicsComponents2D.h>
 #include <Meow2/Physics2D/PhysicsWorld2D.h>
 #include <Meow2/Scene/Scene.h>
@@ -49,6 +50,9 @@ struct PhysicsScene2DDeps
     PhysicsWorld2D& world;                 ///< Where the bodies go.
     Log::Logger& log;                      ///< Receives what couldn't be built.
     TilesOfEntity tilesOf{};               ///< `tilemap` Colliders' grids; unset: they're skipped.
+    /// @brief The project's layers, those `world` was made with (Physics::PhysicsLayer names them); null: only
+    ///        "Default".
+    const Physics::CollisionLayers* layers = nullptr;
 };
 
 /// @brief Turns a scene's 2D physics components into PhysicsWorld2D bodies, joints and characters, and keeps the two
@@ -113,6 +117,12 @@ public:
     /// @param entity The entity.
     /// @return Its body, or nothing (a child Collider2D is part of its RigidBody2D's body).
     [[nodiscard]] std::optional<BodyId> bodyOf(entt::entity entity) const;
+
+    /// @brief Puts an entity's dynamic body where its transform was just set to, as Physics::PhysicsScene::teleport().
+    /// @param entity   The entity.
+    /// @param position Its new position in the world.
+    /// @param angle    Its new turn about Z, radians.
+    void teleport(entt::entity entity, Math::Vec2 position, float angle);
 
     /// @brief How many bodies it made.
     /// @return The count.
