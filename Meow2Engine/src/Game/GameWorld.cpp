@@ -27,6 +27,7 @@ GameWorld::GameWorld(const GameWorldDeps& deps)
     , m_prefabs(std::make_unique<Assets::PrefabLibrary>(Assets::PrefabLibraryDeps{
           .assets = deps.assets, .components = deps.components, .ids = deps.ids, .jobs = deps.jobs, .log = deps.log}))
     , m_nebulas(&deps.jobs)
+    , m_compute([this](AssetId program) { return computeSource(program); })
 {
     adopt(makeScene());
 }
@@ -79,6 +80,7 @@ void GameWorld::adopt(Fresh fresh)
     m_animationLibrary.clear();
     m_effects.clear(); // its entities: the new scene's may have the same handles
     m_nebulas.clear();
+    m_compute.clear();
     m_cameraShake.clear();
     m_poser.reset();
     m_hierarchy = std::move(fresh.hierarchy);
@@ -657,6 +659,8 @@ void GameWorld::update(Renderer::GpuScene* gpu, std::span<const EntityId> select
         }
     }
     m_selectedSprites = selectedSpriteEntities(*m_scene, m_sprites, selected); // the same rule
+    gatherSwarms();
+    gpu->setSwarms(m_swarms);
     gpu->setInstances(m_instances); // only what moved (or changed selection) goes to the GPU
     Renderer::gatherLights(*m_scene, m_lights);
     for (const Effects::NebulaFlash& flash : m_nebulas.flashes())
@@ -708,6 +712,86 @@ void GameWorld::updateEffects(std::span<const EntityId> selected)
     m_effects.update(*m_scene, update);
     m_nebulas.update(*m_scene, update);
     m_nebulas.addStreaks(m_effects.frame());
+    m_compute.update(*m_scene, {.seconds = update.seconds, .playing = m_playing});
+}
+
+Effects::ComputeSource GameWorld::computeSource(AssetId program)
+{
+    const auto now = std::chrono::steady_clock::now();
+    const auto [found, added] = m_computePrograms.try_emplace(program);
+    ComputeEntry& entry = found->second;
+    if (!entry.loaded && (added || now - entry.tried > std::chrono::seconds{1}))
+    {
+        entry.tried = now;
+        Result<Assets::AssetHandle<Assets::ShaderAsset>> loaded = m_deps.assets.load<Assets::ShaderAsset>(program);
+        if (loaded)
+        {
+            entry.shader = std::move(*loaded);
+            entry.loaded = true;
+        }
+        else if (added)
+        {
+            const std::optional<Assets::AssetRecord> record = m_deps.assets.find(program);
+            MEOW2_LOG_ERROR(m_deps.log, "The compute shader {} can't be used: {}",
+                            record ? record->sourcePath : program.uuid().toString(), loaded.error());
+        }
+    }
+    if (!entry.loaded)
+    {
+        return {};
+    }
+    std::shared_ptr<const Assets::ShaderAsset> shader = entry.shader.get(); // the newest, after an edit
+    if (shader == nullptr || !shader->program())
+    {
+        return {};
+    }
+    // Both pointers keep the same asset alive.
+    return {.program = std::shared_ptr<const Assets::ComputeProgram>(shader, &*shader->program()), .shader = shader};
+}
+
+void GameWorld::gatherSwarms()
+{
+    m_swarms.clear();
+    m_swarmEntities.clear();
+    std::unordered_map<entt::entity, const Effects::ComputeRun*> drawing;
+    for (const Effects::ComputeRun& run : m_compute.runs())
+    {
+        if (run.source.program->draw)
+        {
+            drawing.emplace(run.entity, &run);
+        }
+    }
+    if (drawing.empty())
+    {
+        return;
+    }
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < m_instances.size(); ++i)
+    {
+        const auto found = drawing.find(m_instanceEntities[i]);
+        if (found == drawing.end())
+        {
+            m_instances[kept] = m_instances[i];
+            m_instanceEntities[kept] = m_instanceEntities[i];
+            ++kept;
+            continue;
+        }
+        if (m_instances[i].pose != 0)
+        {
+            continue; // bent for one entity, in a place of its own: nothing to draw many times
+        }
+        const Effects::ComputeRun& run = *found->second;
+        m_swarms.push_back({.key = run.key,
+                            .count = run.source.program->buffers[*run.source.program->draw].count,
+                            .mesh = m_instances[i].mesh,
+                            .material = m_instances[i].material,
+                            .local = m_instances[i].world,
+                            .bounds = {.center = run.origin, .radius = run.boundsRadius},
+                            .selected = m_instances[i].selected});
+        m_swarmEntities.push_back(run.entity);
+    }
+    m_instances.resize(kept);
+    m_instanceEntities.resize(kept);
 }
 
 Renderer::FontLibrary& GameWorld::fonts()
@@ -1181,7 +1265,12 @@ void GameWorld::interactUi(const GameUi::UiPointerInput& pointer, const GameUi::
 
 entt::entity GameWorld::instanceEntity(std::uint32_t slot) const
 {
-    return slot < m_instanceEntities.size() ? m_instanceEntities[slot] : entt::entity{entt::null};
+    if (slot < m_instanceEntities.size())
+    {
+        return m_instanceEntities[slot];
+    }
+    const std::optional<std::size_t> swarm = m_materialGpu != nullptr ? m_materialGpu->swarmAt(slot) : std::nullopt;
+    return swarm && *swarm < m_swarmEntities.size() ? m_swarmEntities[*swarm] : entt::entity{entt::null};
 }
 
 void GameWorld::newScene(const FreshGpu& freshGpu, Scene::SceneMode mode)
@@ -1477,6 +1566,7 @@ Result<void> GameWorld::restore(std::string_view text)
     }
     m_effects.clear();
     m_nebulas.clear();
+    m_compute.clear();
     m_animations = std::move(fresh.animations);
     m_hierarchy = std::move(fresh.hierarchy); // the old hierarchy goes before its scene
     m_scene = std::move(fresh.scene);

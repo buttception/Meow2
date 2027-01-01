@@ -4,12 +4,14 @@
 #include "Project/SceneDocument.h"
 
 #include "Commands/CommandSchema.h"
+#include "Project/ProjectShaders.h"
 
 #include <Meow2/Ai/BehaviorTree.h>
 #include <Meow2/Assets/Font/Font.h>
 #include <Meow2/Assets/Material/MaterialFile.h>
 #include <Meow2/Assets/PrefabLibrary.h>
 #include <Meow2/Assets/SceneFile.h>
+#include <Meow2/Assets/Shader/ComputeProgram.h>
 #include <Meow2/Assets/Sound/SoundSettings.h>
 #include <Meow2/Core/Assert.h>
 #include <Meow2/Core/Process.h>
@@ -252,6 +254,10 @@ Result<void> SceneDocument::mountProject(const std::filesystem::path& folder,
             MEOW2_LOG_WARN(m_deps.log, "Project {}: {}", normal.string(), saved.error());
         }
     }
+    if (m_deps.shaders != nullptr)
+    {
+        m_deps.shaders->openProject(m_projectFolder, m_mount);
+    }
     MEOW2_LOG_INFO(m_deps.log, "Project: {}", normal.string());
     return {};
 }
@@ -374,10 +380,15 @@ Result<std::string> SceneDocument::virtualPath(const QString& path, std::initial
 
 Packaging::GamePackageDesc SceneDocument::packageDesc() const
 {
+    if (m_deps.shaders != nullptr)
+    {
+        m_deps.shaders->compileNow(); // packing writes the same files as a compile in the background would
+    }
     return {.projectFolder = m_mount,
             .projectFile = m_projectFile,
             .cookedFolder = m_deps.files.isMounted(c_cookedMount) ? std::string{c_cookedMount} : std::string{},
-            .dotnet = m_deps.dotnet};
+            .dotnet = m_deps.dotnet,
+            .shaders = m_deps.shaders != nullptr ? m_deps.shaders->cooker() : nullptr};
 }
 
 bool SceneDocument::playing() const
@@ -922,8 +933,8 @@ void SceneDocument::registerCommands()
          .description =
              u"The project's scene files (.m2scene), prefabs (.m2prefab), models (.gltf, .glb), materials "
              u"(.m2material), textures "
-             u"(.png, .jpg), sounds (.wav, .mp3, .flac, .ogg), fonts (.ttf, .otf) and behaviour trees (.m2tree), "
-             u"relative to the project."_s,
+             u"(.png, .jpg), sounds (.wav, .mp3, .flac, .ogg), fonts (.ttf, .otf), behaviour trees (.m2tree) and "
+             u"compute shaders (.m2compute), relative to the project."_s,
          .kind = CommandKind::Query},
         [this](const QJsonObject&) -> Result<CommandOutcome>
         {
@@ -935,6 +946,7 @@ void SceneDocument::registerCommands()
             QStringList sounds;
             QStringList fonts;
             QStringList behaviorTrees;
+            QStringList computeShaders;
             std::error_code error;
             for (auto entry = std::filesystem::recursive_directory_iterator{m_projectFolder, error};
                  !error && entry != std::filesystem::recursive_directory_iterator{}; entry.increment(error))
@@ -976,6 +988,10 @@ void SceneDocument::registerCommands()
                 {
                     behaviorTrees.push_back(projectPath(entry->path()));
                 }
+                else if (extension == Assets::c_computeExtension)
+                {
+                    computeShaders.push_back(projectPath(entry->path()));
+                }
             }
             scenes.sort();
             prefabs.sort();
@@ -985,6 +1001,7 @@ void SceneDocument::registerCommands()
             sounds.sort();
             fonts.sort();
             behaviorTrees.sort();
+            computeShaders.sort();
             return CommandOutcome{.result =
                                       QJsonObject{{u"scenes"_s, QJsonArray::fromStringList(scenes)},
                                                   {u"prefabs"_s, QJsonArray::fromStringList(prefabs)},
@@ -993,7 +1010,8 @@ void SceneDocument::registerCommands()
                                                   {u"textures"_s, QJsonArray::fromStringList(textures)},
                                                   {u"sounds"_s, QJsonArray::fromStringList(sounds)},
                                                   {u"fonts"_s, QJsonArray::fromStringList(fonts)},
-                                                  {u"behaviorTrees"_s, QJsonArray::fromStringList(behaviorTrees)}}};
+                                                  {u"behaviorTrees"_s, QJsonArray::fromStringList(behaviorTrees)},
+                                                  {u"computeShaders"_s, QJsonArray::fromStringList(computeShaders)}}};
         });
 
     add({.name = u"asset.importModel"_s,

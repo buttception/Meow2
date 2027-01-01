@@ -1,6 +1,7 @@
 /// @file
 /// @brief ShaderCooker: the cache key, and compiling every combination as jobs.
 
+#include <Meow2/Assets/Shader/ComputeProgram.h>
 #include <Meow2/Assets/Shader/ShaderAsset.h>
 #include <Meow2/Assets/Shader/ShaderCooker.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <format>
 #include <optional>
 #include <string_view>
@@ -49,6 +51,31 @@ struct CookTask
     std::uint32_t entry = 0;
     Shader::ShaderTarget target = Shader::ShaderTarget::Spirv;
 };
+
+/// @brief Whether every step's thread groups can cover what it runs over.
+Result<void> checkSteps(const ComputeProgram& program, const ShaderMeta& meta, const CookedShader& cooked,
+                        std::string_view path)
+{
+    for (const ComputeStep& step : program.steps)
+    {
+        for (const CookedShaderBlob& blob : cooked.blobs)
+        {
+            if (blob.target != Shader::ShaderTarget::Spirv || meta.entries[blob.entry].name != step.entry)
+            {
+                continue;
+            }
+            const Result<std::array<std::uint32_t, 3>> groups =
+                computeGroupSize(blob.bytecode)
+                    .and_then([&](const std::array<std::uint32_t, 3>& size)
+                              { return computeGroups(program, step, size); });
+            if (!groups)
+            {
+                return fail(ErrorCode::ParseError, std::format("{}: error: {}", path, groups.error().message));
+            }
+        }
+    }
+    return {};
+}
 } // namespace
 
 std::span<const Shader::ShaderTarget> defaultShaderTargets()
@@ -83,7 +110,20 @@ Result<ShaderCookResult> ShaderCooker::cook(const AssetRecord& record, const Sha
     {
         return Unexpected<Error>{source.error()};
     }
-    Result<ShaderMeta> meta = parseShaderMeta(*metaText, record.metaPath);
+    std::optional<ComputeProgram> program;
+    if (record.sourcePath.ends_with(c_computeExtension))
+    {
+        Result<ComputeProgram> parsed = parseComputeProgram(*source, record.sourcePath);
+        if (!parsed)
+        {
+            return Unexpected<Error>{parsed.error()};
+        }
+        program = std::move(*parsed);
+    }
+    // A program's .meta only holds its ID; what a shader's .meta says comes from the program.
+    const std::string preludeText = program ? computePrelude(*program) : std::string{};
+    const std::string cookedText = program ? std::string{c_cookedComputeMark} + *source : *metaText;
+    Result<ShaderMeta> meta = parseShaderMeta(program ? computeMetaText(*program) : *metaText, record.metaPath);
     if (!meta)
     {
         return Unexpected<Error>{meta.error()};
@@ -100,8 +140,8 @@ Result<ShaderCookResult> ShaderCooker::cook(const AssetRecord& record, const Sha
         {
             hasher.add(std::to_string(static_cast<int>(target)));
         }
-        hasher.add(*metaText);
-        hasher.add(*source);
+        hasher.add(cookedText);
+        hasher.add(program ? preludeText : *source);
         for (const std::string& dependency : dependencies)
         {
             hasher.add(dependency);
@@ -111,7 +151,8 @@ Result<ShaderCookResult> ShaderCooker::cook(const AssetRecord& record, const Sha
         return hasher.value();
     };
 
-    const std::string outputPath = cookedShaderPath(record.id);
+    const std::string outputPath =
+        program && m_files.isMounted(c_projectCacheMount) ? projectShaderPath(record.id) : cookedShaderPath(record.id);
     if (!options.force && m_files.exists(outputPath))
     {
         // An unreadable or old-format file is simply not up to date.
@@ -163,12 +204,13 @@ Result<ShaderCookResult> ShaderCooker::cook(const AssetRecord& record, const Sha
                                                .target = task.target,
                                                .optimization = options.optimization,
                                                .defines = defines,
+                                               .source = program ? std::optional{preludeText} : std::nullopt,
                                            });
                                        }
                                    }));
 
     CookedShader cooked;
-    cooked.metaText = *metaText;
+    cooked.metaText = cookedText;
     cooked.blobs.reserve(tasks.size());
     for (std::size_t i = 0; i < tasks.size(); ++i)
     {
@@ -184,6 +226,13 @@ Result<ShaderCookResult> ShaderCooker::cook(const AssetRecord& record, const Sha
         cooked.dependencies.insert(cooked.dependencies.end(), result->includes.begin(), result->includes.end());
         cooked.blobs.push_back({tasks[i].variant, tasks[i].entry, tasks[i].target, std::move(result->bytecode)});
     }
+    if (program)
+    {
+        if (Result<void> fine = checkSteps(*program, *meta, cooked, record.sourcePath); !fine)
+        {
+            return Unexpected<Error>{fine.error()};
+        }
+    }
     std::sort(cooked.dependencies.begin(), cooked.dependencies.end());
     cooked.dependencies.erase(std::unique(cooked.dependencies.begin(), cooked.dependencies.end()),
                               cooked.dependencies.end());
@@ -195,5 +244,54 @@ Result<ShaderCookResult> ShaderCooker::cook(const AssetRecord& record, const Sha
         return Unexpected<Error>{written.error()};
     }
     return ShaderCookResult{false, static_cast<std::uint32_t>(tasks.size()), std::move(cooked.dependencies)};
+}
+
+std::vector<std::string> ShaderCooker::namedIncludes(const AssetRecord& record) const
+{
+    constexpr std::size_t c_mostFiles = 256; // enough for any shader, and an end for files that include each other
+    std::vector<std::string> found;
+    const auto add = [&found](const std::string& from, std::string_view name)
+    {
+        std::string path = (std::filesystem::path{from}.parent_path() / name).lexically_normal().generic_string();
+        if (found.size() < c_mostFiles && std::ranges::find(found, path) == found.end())
+        {
+            found.push_back(std::move(path));
+        }
+    };
+    const auto scan = [&](const std::string& path)
+    {
+        const Result<std::string> text = m_files.readText(path);
+        constexpr std::string_view c_include = "#include";
+        for (std::size_t at = text ? text->find(c_include) : std::string::npos; at != std::string::npos;
+             at = text->find(c_include, at + 1))
+        {
+            const std::string_view rest = std::string_view{*text}.substr(at, text->find('\n', at) - at);
+            const std::size_t open = rest.find('"');
+            const std::size_t close = open != std::string_view::npos ? rest.find('"', open + 1) : open;
+            if (close != std::string_view::npos)
+            {
+                add(path, rest.substr(open + 1, close - open - 1));
+            }
+        }
+    };
+    if (record.sourcePath.ends_with(c_computeExtension))
+    {
+        if (const Result<std::string> text = m_files.readText(record.sourcePath))
+        {
+            if (const Result<ComputeProgram> program = parseComputeProgram(*text, record.sourcePath))
+            {
+                add(record.sourcePath, program->shader);
+            }
+        }
+    }
+    else
+    {
+        scan(record.sourcePath);
+    }
+    for (std::size_t i = 0; i < found.size(); ++i) // grows while it runs
+    {
+        scan(std::string{found[i]});
+    }
+    return found;
 }
 } // namespace Meow2::Assets

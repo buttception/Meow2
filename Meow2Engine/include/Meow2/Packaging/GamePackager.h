@@ -30,6 +30,11 @@ namespace Meow2::Scripting
 class DotNetLibrary;
 } // namespace Meow2::Scripting
 
+namespace Meow2::Assets
+{
+class ShaderCooker;
+} // namespace Meow2::Assets
+
 namespace Meow2::Jobs
 {
 class JobSystem;
@@ -96,6 +101,9 @@ struct GamePackageDesc
     ///        don't use it.
     Scripting::DotNetLibrary* dotnet = nullptr;
     std::string gameName{}; ///< The game's name in the manifest (its window title); empty: the project's.
+    /// @brief Compiles the project's compute shaders (`.m2compute`), into Assets::c_projectCacheMount, which must be
+    ///        mounted and writable. Null: a project with any can't be packed; others don't use it.
+    Assets::ShaderCooker* shaders = nullptr;
 };
 
 /// @brief What a package holds. Plain data.
@@ -107,6 +115,7 @@ struct GamePackageReport
     std::uint64_t storedSize = 0;    ///< Their bytes in the package.
     std::uint64_t packageSize = 0;   ///< The package file's size.
     std::size_t compiledScripts = 0; ///< C# scripts compiled into assemblies (their sources left out).
+    std::size_t compiledShaders = 0; ///< Compute shaders compiled (their HLSL left out).
 };
 
 /// @brief Packs a project into one game package.
@@ -117,12 +126,15 @@ struct GamePackageReport
 /// - **C# scripts** are compiled here (`desc.dotnet`), each to its own assembly with its line numbers embedded, under
 ///   c_packageScriptsFolder with the generated API's assembly; their `.cs` sources stay out of the package (their
 ///   `.meta` files go in, so the game knows them). A game then runs them without compiling, and without Roslyn.
+/// - **Compute shaders** (`.m2compute`) are compiled here too (`desc.shaders`) and stored beside the engine's cooked
+///   shaders; the project's `.hlsl` and `.hlsli` files stay out of the package.
 /// - **Compression:** every file is compressed with zstd at `compressionLevel`, on the job system in parallel, except
 ///   formats that are compressed already (PNG, JPEG, OGG, MP3, FLAC), which are stored; a file that doesn't shrink is
 ///   stored too.
 /// - **Refused** (nothing written): a project file that can't be read, no script language, no start scene or one not
 ///   in the project's `Assets/` or `Scenes/`, scripts in the other language (all of them listed), C# scripts that
-///   don't compile (every error, as `path:line: error CSxxxx: message`), or a C# project with no `desc.dotnet`.
+///   don't compile (every error, as `path:line: error CSxxxx: message`), a C# project with no `desc.dotnet`, compute
+///   shaders that don't compile (every error, with file and line), or some with no `desc.shaders`.
 /// @param files Reads the project and the cooked shaders.
 /// @param desc  What to pack.
 /// @param jobs  Compresses files in parallel; null compresses on the calling thread.

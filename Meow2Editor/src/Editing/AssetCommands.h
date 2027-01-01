@@ -49,6 +49,7 @@ class DotNetLibrary;
 
 namespace Meow2::Editor
 {
+class ProjectShaders;
 class SceneDocument;
 struct BehaviorTreeFile;
 
@@ -65,6 +66,7 @@ struct AssetCommandsDeps
         nullptr;                         ///< Compiles C# scripts for script.describe; null: they report an error.
     Audio::AudioSystem* audio = nullptr; ///< Plays sound.preview; null: the sound commands that play refuse.
     Audio::SoundBank* sounds = nullptr;  ///< The sound assets, loaded once (shared with Play); null as with audio.
+    ProjectShaders* shaders = nullptr;   ///< Compiles compute shaders; null: the compute commands say there's none.
 };
 
 /// @brief Material, texture and sound commands (owner request 2026-11-28: Unreal-style materials and a texture
@@ -152,6 +154,12 @@ private:
     [[nodiscard]] Result<CommandOutcome>
     changeBehaviorTree(const QJsonObject& parameters, const QString& label,
                        const std::function<Result<QJsonObject>(Ai::BehaviorTree&)>& change);
+    /// @brief Registers `compute.create`, `.info` and `.compile` (ComputeCommands.cpp).
+    void registerComputeCommands();
+    /// @brief The compute shader `parameters.program` names (by ID or path).
+    [[nodiscard]] Result<AssetId> computeProgramOf(const QJsonObject& parameters);
+    /// @brief `compiled` and, when it isn't, `error`, for the results of the compute commands.
+    [[nodiscard]] QJsonObject computeStateJson(AssetId program) const;
     /// @brief Registers `font.info` (FontCommands.cpp).
     void registerFontCommands();
 

@@ -25,6 +25,11 @@ foreach(file IN ITEMS README.md LICENSE CHANGELOG.md)
     endif()
 endforeach()
 
+# Qt's deploy tool copies the Windows SDK's shader compiler, with this library, over our pinned one if it's let.
+if(EXISTS "${root}/dxil.dll")
+    message(FATAL_ERROR "dxil.dll is in the zip: Qt's deploy tool replaced the shader compiler with the Windows SDK's")
+endif()
+
 set(apps Meow2Player Meow2Renderer)
 if(EXISTS "${root}/Meow2Editor.exe" OR EXISTS "${root}/Meow2Editor")
     list(APPEND apps Meow2Editor)
@@ -51,6 +56,10 @@ foreach(app IN LISTS apps)
     message("${app}: ${output}")
     if(NOT result EQUAL 0 OR NOT output MATCHES "Ran 3 frames")
         message(FATAL_ERROR "${app} didn't run from the unpacked zip (exit '${result}')")
+    endif()
+    # The editor compiles a project's compute shaders, so the zip must hold the compiler.
+    if(output MATCHES "Compute shaders won't be compiled")
+        message(FATAL_ERROR "${app} can't load the shader compiler from the unpacked zip")
     endif()
 endforeach()
 message("Package OK: ${packageName} (${apps})")

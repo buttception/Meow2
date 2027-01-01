@@ -21,12 +21,13 @@ message(STATUS "Qt ${Qt6_VERSION}: ${Qt6_DIR}")
 # meow2_deploy_qt(<target>)
 #   Windows: after each build, windeployqt copies the Qt DLLs and plugins <target> needs next to it (bin/), so it
 #   runs from the build tree and from Visual Studio without PATH changes. qoffscreen is added for the tests and smoke
-#   runs (platform.videoDriver = "offscreen"). Linux finds Qt through the RPATH CMake sets; nothing to do.
+#   runs (platform.videoDriver = "offscreen"). Not the Windows SDK's shader compiler, which it would put in the place of
+#   our pinned one (cmake/Meow2Dxc.cmake). Linux finds Qt through the RPATH CMake sets; nothing to do.
 function(meow2_deploy_qt target)
     if(WIN32)
         add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND Qt6::windeployqt --verbose 0 --no-translations --no-system-d3d-compiler --no-opengl-sw
-                    --no-compiler-runtime --include-plugins qoffscreen "$<TARGET_FILE:${target}>"
+            COMMAND Qt6::windeployqt --verbose 0 --no-translations --no-system-d3d-compiler --no-system-dxc-compiler
+                    --no-opengl-sw --no-compiler-runtime --include-plugins qoffscreen "$<TARGET_FILE:${target}>"
             COMMENT "Deploying Qt next to ${target}"
             VERBATIM)
     endif()
@@ -61,6 +62,7 @@ add_library(Meow2EditorCore STATIC
     src/Editing/ColliderLines.h
     src/Editing/EntityIcons.cpp
     src/Editing/EntityIcons.h
+    src/Editing/ComputeCommands.cpp
     src/Editing/FontCommands.cpp
     src/Editing/Gizmo.cpp
     src/Editing/Gizmo.h
@@ -173,6 +175,8 @@ add_library(Meow2EditorCore STATIC
     src/Panels/WheelGuard.h
     src/Project/ExportCommands.cpp
     src/Project/ExportCommands.h
+    src/Project/ProjectShaders.cpp
+    src/Project/ProjectShaders.h
     src/Project/SceneDocument.cpp
     src/Project/SceneDocument.h
     src/ViewportWidget.cpp
@@ -239,6 +243,14 @@ if(MEOW2_RHI_D3D12)
     meow2_use_agility(Meow2Editor) # the D3D12 runtime in D3D12/ next to the exe
 endif()
 meow2_use_fsr(Meow2Editor) # AMD FSR in FSR/ next to the exe; does nothing without MEOW2_FSR
+if(MEOW2_SHADER_TOOLS)
+    # Compiles a project's compute shaders (docs/wiki/ComputeShaders.md): in the release zip too, with its licences.
+    meow2_copy_dxc_runtime(Meow2Editor)
+    install(FILES ${meow2DxcRuntime} DESTINATION ${MEOW2_INSTALL_DIR})
+    if(WIN32)
+        install(FILES "${meow2DxcDir}/LICENSE-LLVM.txt" "${meow2DxcDir}/LICENCE-MIT.txt" DESTINATION DXC)
+    endif()
+endif()
 meow2_gui_subsystem_in_release(Meow2Editor) # no console window in Release
 
 # Release zip (cmake/Meow2Packaging.cmake): the editor, then Qt's deploy script, which runs windeployqt on the
@@ -253,7 +265,7 @@ qt_generate_deploy_app_script(
     OUTPUT_SCRIPT meow2EditorDeployScript
     NO_TRANSLATIONS
     NO_UNSUPPORTED_PLATFORM_ERROR
-    DEPLOY_TOOL_OPTIONS --include-plugins qoffscreen --no-system-d3d-compiler --no-opengl-sw)
+    DEPLOY_TOOL_OPTIONS --include-plugins qoffscreen --no-system-d3d-compiler --no-system-dxc-compiler --no-opengl-sw)
 install(CODE "set(QT_DEPLOY_BIN_DIR \"${MEOW2_INSTALL_DIR}\")") # the script defaults to bin/
 install(SCRIPT "${meow2EditorDeployScript}")
 meow2_source_groups(Meow2Editor)

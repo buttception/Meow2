@@ -24,6 +24,7 @@ target_sources(Meow2Engine
         src/Assets/PrefabLibrary.cpp
         src/Assets/SceneFile.cpp
         src/Assets/Material/MaterialFile.cpp
+        src/Assets/Shader/ComputeProgram.cpp
         src/Assets/Shader/ShaderAsset.cpp
         src/Assets/Shader/ShaderMeta.cpp
         src/Assets/Texture/BlockCompression.h
@@ -64,6 +65,7 @@ target_sources(Meow2Engine
         src/Core/Time/GameLoop.cpp
         src/Core/Time/GameLoopConfig.cpp
         src/Core/Time/TimeScale.cpp
+        src/Effects/ComputeScene.cpp
         src/Effects/EffectComponents.cpp
         src/Effects/EffectScene.cpp
         src/Effects/Nebula.cpp
@@ -92,6 +94,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/AutoExposure.cpp
         src/Graphics/Renderer/Bloom.cpp
         src/Graphics/Renderer/CameraEffects.cpp
+        src/Graphics/Renderer/ComputePass.cpp
         src/Graphics/Renderer/Bounce2D.cpp
         src/Graphics/Renderer/FontLibrary.cpp
         src/Graphics/Renderer/FrameCapture.cpp
@@ -112,6 +115,7 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/GpuSceneGlass.cpp
         src/Graphics/Renderer/GpuSceneScreenSpace.cpp
         src/Graphics/Renderer/GpuSceneShadows.cpp
+        src/Graphics/Renderer/GpuSceneSwarms.cpp
         src/Graphics/Renderer/InfiniteGrid.cpp
         src/Graphics/Renderer/MaterialLibrary.cpp
         src/Graphics/Renderer/MeshProcessing.cpp
@@ -191,6 +195,7 @@ target_sources(Meow2Engine
             include/Meow2/Assets/Material/MaterialFile.h
             include/Meow2/Assets/PrefabLibrary.h
             include/Meow2/Assets/SceneFile.h
+            include/Meow2/Assets/Shader/ComputeProgram.h
             include/Meow2/Assets/Shader/ShaderAsset.h
             include/Meow2/Assets/Shader/ShaderCooker.h
             include/Meow2/Assets/Shader/ShaderHotReload.h
@@ -242,6 +247,7 @@ target_sources(Meow2Engine
             include/Meow2/Core/Time/GameLoop.h
             include/Meow2/Core/Time/GameLoopConfig.h
             include/Meow2/Core/Time/TimeScale.h
+            include/Meow2/Effects/ComputeScene.h
             include/Meow2/Effects/EffectComponents.h
             include/Meow2/Effects/EffectScene.h
             include/Meow2/Effects/Nebula.h
@@ -275,6 +281,7 @@ target_sources(Meow2Engine
             include/Meow2/Graphics/Renderer/AutoExposure.h
             include/Meow2/Graphics/Renderer/Bloom.h
             include/Meow2/Graphics/Renderer/CameraEffects.h
+            include/Meow2/Graphics/Renderer/ComputePass.h
             include/Meow2/Graphics/Renderer/Bounce2D.h
             include/Meow2/Graphics/Renderer/DepthPositionView.h
             include/Meow2/Graphics/Renderer/EffectPass.h
@@ -479,10 +486,12 @@ if(MEOW2_SHADER_TOOLS)
         src/Assets/Shader/ShaderCooker.cpp
         src/Assets/Shader/ShaderHotReload.cpp)
     target_link_libraries(Meow2Engine PRIVATE Dxc::Headers)
+    target_compile_definitions(Meow2Engine PUBLIC MEOW2_SHADER_TOOLS=1) # whether ShaderCooker and hot reload exist
     set_source_files_properties(src/Graphics/Shader/Dxc/ShaderCompilerDxc.cpp PROPERTIES
         COMPILE_DEFINITIONS "MEOW2_DXC_VERSION=\"${meow2DxcVersion}\"")
 else()
     target_sources(Meow2Engine PRIVATE src/Graphics/Shader/ShaderCompilerNone.cpp)
+    target_compile_definitions(Meow2Engine PUBLIC MEOW2_SHADER_TOOLS=0)
 endif()
 
 # Physics (techstack.md §14): the backend MEOW2_PHYSICS_BACKEND picks (cmake/Meow2External.cmake), behind

@@ -51,6 +51,7 @@ class TimeScale;
 
 namespace Meow2::Effects
 {
+class ComputeScene;
 class EffectScene;
 class NebulaScene;
 } // namespace Meow2::Effects
@@ -252,6 +253,7 @@ struct ApiContext
     ScriptAudio audio{};                               ///< What `audio.*` and the sound functions use.
     ScriptAnimation animation{};                       ///< What the animation functions use.
     Effects::EffectScene* effects = nullptr;           ///< What the effect functions use; null: they fail.
+    Effects::ComputeScene* compute = nullptr;          ///< What an entity's compute functions change; null: they fail.
     Effects::NebulaScene* nebulas = nullptr;           ///< What `nebula.*` asks; null: they fail.
     Time::TimeScale* time = nullptr;                   ///< What `time.slow` and its like change; null: they fail.
     Scene::CameraShake* cameraShake = nullptr;         ///< What `camera.shake` adds to; null: it fails.

@@ -3,6 +3,9 @@
 
 #include "Meow2/Packaging/GamePackager.h"
 
+#include "Meow2/Assets/Shader/ComputeProgram.h"
+#include "Meow2/Assets/Shader/ShaderAsset.h"
+#include "Meow2/Assets/Shader/ShaderCooker.h"
 #include "Meow2/Core/Jobs/JobSystem.h"
 #include "Meow2/Core/Log/Logger.h"
 #include "Meow2/Core/Version.h"
@@ -17,6 +20,7 @@
 #include <array>
 #include <cctype>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <system_error>
 #include <utility>
@@ -152,6 +156,71 @@ Result<std::vector<MadeFile>> compileCSharp(FileSystem::FileSystem& files, std::
         return fail(ErrorCode::InvalidArgument, std::format("C# scripts don't compile:\n{}", errors));
     }
     std::erase_if(sources, [](const SourceFile& source) { return lowerExtension(source.packagePath) == ".cs"; });
+    return made;
+}
+
+/// @brief Whether a file is shader source, or the `.meta` of some: of no use in a game, which has no compiler.
+bool isShaderSource(const SourceFile& source)
+{
+    std::string_view path = source.packagePath;
+    if (path.ends_with(".meta"))
+    {
+        path.remove_suffix(std::string_view{".meta"}.size());
+    }
+    const std::string extension = lowerExtension(path);
+    return path.starts_with(c_packageProjectFolder) && (extension == ".hlsl" || extension == ".hlsli");
+}
+
+/// @brief Compiles the project's compute shaders for the package and takes the HLSL out of `sources`.
+/// @return The compiled shaders to store, or every compile error.
+Result<std::vector<MadeFile>> compileComputeShaders(FileSystem::FileSystem& files, std::vector<SourceFile>& sources,
+                                                    [[maybe_unused]] Assets::ShaderCooker* cooker)
+{
+    std::vector<MadeFile> made;
+    std::string errors;
+    for (const SourceFile& source : sources)
+    {
+        if (lowerExtension(source.packagePath) != Assets::c_computeExtension)
+        {
+            continue;
+        }
+#if MEOW2_SHADER_TOOLS
+        if (cooker != nullptr)
+        {
+            const std::string metaPath = source.virtualPath + ".meta";
+            const Result<std::string> metaText = files.readText(metaPath);
+            const Result<AssetId> id =
+                metaText ? metaId(*metaText, metaPath)
+                         : Result<AssetId>{fail(
+                               ErrorCode::NotFound,
+                               std::format("{}: no .meta (open the project in the editor once)", source.virtualPath))};
+            const Result<Assets::ShaderCookResult> cooked =
+                id ? cooker->cook({.id = *id, .sourcePath = source.virtualPath, .metaPath = metaPath}, {})
+                   : Result<Assets::ShaderCookResult>{Unexpected<Error>{id.error()}};
+            Result<std::vector<std::byte>> bytes =
+                cooked ? files.readFile(Assets::projectShaderPath(*id))
+                       : Result<std::vector<std::byte>>{Unexpected<Error>{cooked.error()}};
+            if (!bytes)
+            {
+                errors += std::format("{}{}", errors.empty() ? "" : "\n", bytes.error().message);
+                continue;
+            }
+            // Where the game looks for every cooked shader, the engine's included.
+            made.push_back(
+                {joined(c_packageCookedFolder, std::format("shaders/{}.m2shader", id->uuid())), std::move(*bytes)});
+            continue;
+        }
+#else
+        static_cast<void>(files);
+#endif
+        return fail(ErrorCode::Unsupported, std::format("{}: packing compute shaders needs the shader compiler",
+                                                        source.packagePath.substr(c_packageProjectFolder.size() + 1)));
+    }
+    if (!errors.empty())
+    {
+        return fail(ErrorCode::InvalidArgument, std::format("compute shaders don't compile:\n{}", errors));
+    }
+    std::erase_if(sources, isShaderSource);
     return made;
 }
 
@@ -299,12 +368,20 @@ Result<PackagePlan> planGamePackage(FileSystem::FileSystem& files, const GamePac
         }
         made = std::move(*compiled);
     }
+    Result<std::vector<MadeFile>> shaders = compileComputeShaders(files, sources, desc.shaders);
+    if (!shaders)
+    {
+        return Unexpected<Error>{shaders.error()};
+    }
+    const std::size_t shaderCount = shaders->size();
+    std::ranges::move(*shaders, std::back_inserter(made));
 
     return PackagePlan{.desc = desc,
                        .project = std::move(*project),
                        .projectText = std::move(*projectText),
                        .sources = std::move(sources),
-                       .made = std::move(made)};
+                       .made = std::move(made),
+                       .shaders = shaderCount};
 }
 
 Result<GamePackageReport> writeGamePackage(FileSystem::FileSystem& files, const PackagePlan& plan,
@@ -322,6 +399,7 @@ Result<GamePackageReport> writeGamePackage(FileSystem::FileSystem& files, const 
     {
         return Unexpected<Error>{writer.error()};
     }
+    const std::size_t scripts = plan.made.size() - plan.shaders;
     const PackageManifest manifest{.name = desc.gameName.empty() ? plan.project.name : desc.gameName,
                                    .engineVersion = c_versionString,
                                    .scriptLanguage = *plan.project.scriptLanguage,
@@ -436,7 +514,9 @@ Result<GamePackageReport> writeGamePackage(FileSystem::FileSystem& files, const 
                                    .size = summary->size,
                                    .storedSize = summary->storedSize,
                                    .packageSize = summary->packageSize,
-                                   .compiledScripts = plan.made.empty() ? 0 : plan.made.size() - 1};
+                                   // Without the API's assembly, which every C# game has.
+                                   .compiledScripts = scripts == 0 ? 0 : scripts - 1,
+                                   .compiledShaders = plan.shaders};
     MEOW2_LOG_INFO(
         log, "Packed {} ({} files, {} compressed): {} bytes into {} ({:.0f} %)", manifest.name, report.files,
         report.compressedFiles, report.size, report.packageSize,

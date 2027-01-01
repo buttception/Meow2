@@ -157,6 +157,7 @@ struct ScriptScene::Impl
         context.animation = deps.animation;
         context.effects = deps.effects;
         context.nebulas = deps.nebulas;
+        context.compute = deps.compute;
         context.time = deps.time;
         context.cameraShake = deps.cameraShake;
         context.viewAspect = deps.viewAspect;

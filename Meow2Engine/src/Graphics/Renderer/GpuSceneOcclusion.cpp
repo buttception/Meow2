@@ -98,7 +98,7 @@ void GpuScene::beginOcclusion(View& view, RenderGraph& graph, std::uint32_t fram
     Rhi::IRhiDevice& device = m_device.device();
     Occlusion& occlusion = view.occlusion;
     occlusion.frame =
-        occlusion.mode != OcclusionCulling::Off && !m_instances.empty() && ensureOcclusion(device, occlusion, depth);
+        occlusion.mode != OcclusionCulling::Off && slotCount() > 0 && ensureOcclusion(device, occlusion, depth);
     occlusion.second = occlusion.frame && occlusion.mode == OcclusionCulling::On;
     occlusion.listsForAll = false;
 
@@ -192,19 +192,19 @@ void GpuScene::addCullPasses(View& view, RenderGraph& graph, std::uint32_t frame
     Shader::PushConstants push{};
     push.userData = m_device.device().bindlessIndex(view.cullBuffers[frameSlot]);
     push.instance = record;
-    const auto slotCount = static_cast<std::uint32_t>(m_instances.size());
+    const std::uint32_t slots = slotCount();
     graph.addPass({.name = std::string{"Cull instances"} + suffix,
                    .accesses = std::move(accesses),
                    .record =
-                       [this, push, slotCount](Rhi::IRhiCommandList& list)
+                       [this, push, slots](Rhi::IRhiCommandList& list)
                    {
-                       if (slotCount == 0)
+                       if (slots == 0)
                        {
                            return; // an empty scene, or one of UI and sprites only: D3D12 warns about no groups
                        }
                        list.setPipeline(m_pipelines.get(*m_cullPipeline));
                        list.setPushConstants(push);
-                       list.dispatch((slotCount + c_cullGroupSize - 1) / c_cullGroupSize);
+                       list.dispatch((slots + c_cullGroupSize - 1) / c_cullGroupSize);
                    },
                    .small = true,
                    .debug = debug});

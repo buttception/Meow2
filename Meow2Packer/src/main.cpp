@@ -13,6 +13,8 @@
 /// `cooked/` next to the exe. Exit code 0 when packed, 1 when refused (the reason on stderr: a missing start scene, C#
 /// that doesn't compile with `path:line`), 2 for bad arguments.
 
+#include <Meow2/Assets/Shader/ComputeProgram.h>
+#include <Meow2/Assets/Shader/ShaderCooker.h>
 #include <Meow2/Core/CpuFeatures.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
@@ -21,6 +23,7 @@
 #include <Meow2/Core/Memory/LeakCheck.h>
 #include <Meow2/Core/Process.h>
 #include <Meow2/Core/Version.h>
+#include <Meow2/Graphics/Shader/ShaderCompiler.h>
 #include <Meow2/Packaging/GameExporter.h>
 #include <Meow2/Packaging/GamePackager.h>
 #include <Meow2/Packaging/PlayerBuild.h>
@@ -43,6 +46,23 @@
 namespace
 {
 namespace fs = std::filesystem;
+
+#if MEOW2_SHADER_TOOLS
+/// @brief Whether a folder holds a compute shader, at any depth.
+bool hasComputeShaders(const fs::path& folder)
+{
+    std::error_code error;
+    for (auto entry = fs::recursive_directory_iterator{folder, error};
+         !error && entry != fs::recursive_directory_iterator{}; entry.increment(error))
+    {
+        if (entry->path().extension() == Meow2::Assets::c_computeExtension)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
 
 /// @brief The command line. Plain data.
 struct Options
@@ -264,12 +284,39 @@ int main(int argc, char** argv)
     // The .NET host compiles C# scripts; started only if the project has them (packGame asks it).
     Meow2::Scripting::DotNetLibrary dotnet{log, Meow2::Scripting::DotNetLibrary::defaultFolder()};
 
+    // Compiles the project's compute shaders, if it has any, into the folder the editor keeps them in.
+    std::optional<Meow2::Shader::ShaderCompiler> compiler;
+    std::unique_ptr<Meow2::Assets::ShaderCooker> cooker;
+#if MEOW2_SHADER_TOOLS
+    if (hasComputeShaders(options->project / "Assets"))
+    {
+        const fs::path cache = options->project / ".meow2";
+        std::error_code error;
+        fs::create_directories(cache, error);
+        if (const Meow2::Result<void> mounted = files.mountDirectory(Meow2::Assets::c_projectCacheMount, cache,
+                                                                     Meow2::FileSystem::MountAccess::ReadWrite);
+            !mounted)
+        {
+            return refuse(mounted.error());
+        }
+        Meow2::Result<Meow2::Shader::ShaderCompiler> made = Meow2::Shader::ShaderCompiler::create(files);
+        if (!made)
+        {
+            return refuse(made.error());
+        }
+        compiler.emplace(std::move(*made));
+        cooker = std::make_unique<Meow2::Assets::ShaderCooker>(files, *compiler, jobs, log);
+    }
+#endif
+
     Meow2::Packaging::GamePackageDesc desc{.projectFolder = "project",
                                            .projectFile = projectFile->filename().string(),
                                            .cookedFolder = haveCooked ? "cooked" : "",
                                            .output = {},
                                            .compressionLevel = options->level,
-                                           .dotnet = &dotnet};
+                                           .dotnet = &dotnet,
+                                           .gameName = {},
+                                           .shaders = cooker.get()};
     if (!options->exportFolder.empty())
     {
         return exportGame(files, std::move(desc), *options, projectFile->stem().string(), log);

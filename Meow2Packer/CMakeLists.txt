@@ -9,4 +9,7 @@ if(TARGET meow2_scripting_dotnet)
     add_dependencies(Meow2Packer meow2_scripting_dotnet) # compiles C# scripts with the managed host
 endif()
 add_dependencies(Meow2Packer Meow2Player) # --export ships the player next to it
+if(MEOW2_SHADER_TOOLS)
+    meow2_copy_dxc_runtime(Meow2Packer) # compiles a project's compute shaders
+endif()
 meow2_source_groups(Meow2Packer)

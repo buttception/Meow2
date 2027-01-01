@@ -6,6 +6,7 @@
 #include <Meow2/Assets/Texture/CookedTexture.h>
 #include <Meow2/Assets/Texture/Image.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Graphics/Renderer/ComputePass.h>
 #include <Meow2/Graphics/Renderer/LightGrid.h>
 #include <Meow2/Graphics/Renderer/NebulaPass.h>
 #include <Meow2/Graphics/Renderer/PipelineLibrary.h>
@@ -343,6 +344,21 @@ struct InstanceDesc
         false; ///< Selected in the editor: drawn into the selection outline's mask (MEOW2_INSTANCE_SELECTED).
     std::uint32_t pose = 0; ///< DeformedPose::version of a deformed mesh, so a new shape counts as a change; else 0.
 };
+
+/// @brief A mesh drawn once per element of a compute program's buffer. Plain data.
+struct SwarmDesc
+{
+    std::uint64_t key = 0;      ///< Effects::ComputeRun::key, for ComputePass::drawn().
+    std::uint32_t count = 0;    ///< The buffer's elements.
+    std::uint32_t mesh = 0;     ///< InstanceDesc::mesh.
+    std::uint32_t material = 0; ///< InstanceDesc::material. A see-through one isn't drawn.
+    Math::Mat4 local{};         ///< Turns and scales the mesh before its element does; its translation is ignored.
+    Math::Sphere bounds{};      ///< Holds everything drawn, in the world: shadows reach this far.
+    bool selected = false;      ///< InstanceDesc::selected.
+};
+
+/// @brief Most swarms in a scene: each part of a model drawn by a compute program is one.
+inline constexpr std::uint32_t c_maxSwarms = 64;
 
 /// @brief How to draw a deformed mesh as it was last posed, from GpuScene::setPose(). Plain data.
 struct DeformedPose
@@ -838,6 +854,25 @@ public:
     /// @brief Frees a slot: the instance isn't drawn from the next frame, and the slot can be reused.
     /// @param slot The slot; an unused one is ignored.
     void removeInstance(std::uint32_t slot);
+
+    /// @brief Sets what's drawn from compute programs' buffers. Their instances are placed on the GPU each frame, in
+    ///        slots after the others, and then culled, drawn, traced and given shadows like movable instances. The
+    ///        voxels of bounced light without ray tracing leave them out. Call every frame, before setView().
+    /// @param swarms Them. Those past c_maxSwarms or GpuSceneDesc::instanceCapacity are left out and logged once.
+    void setSwarms(std::span<const SwarmDesc> swarms);
+
+    /// @brief Where the swarms' buffers are.
+    /// @param source Its simulate() comes before this scene's passes in each graph. Null for none; must outlive the
+    ///               scene, or be unset first.
+    void setSwarmSource(const ComputePass* source)
+    {
+        m_swarmSource = source;
+    }
+
+    /// @brief Which swarm a slot belongs to, for picking.
+    /// @param slot A slot, e.g. from a pick.
+    /// @return Index into what setSwarms() was given; std::nullopt for an ordinary instance.
+    [[nodiscard]] std::optional<std::size_t> swarmAt(std::uint32_t slot) const;
 
     /// @brief How many instance records the last frame uploaded (changed slots plus the ones settling: a slot that
     ///        moved is sent once more the frame after, so its previous transform catches up). For statistics and tests.
@@ -1558,6 +1593,21 @@ private:
     ///        static fingerprint (a changed static caster marks every view's cached shadow maps stale) and the meshlet
     ///        path's needs.
     void refreshDerived();
+
+    /// Slots passes go through: the instances', then the swarms'.
+    [[nodiscard]] std::uint32_t slotCount() const
+    {
+        return std::max(static_cast<std::uint32_t>(m_instances.size()), m_swarmEnd);
+    }
+
+    /// Whether there's anything to draw.
+    [[nodiscard]] bool hasInstances() const
+    {
+        return m_liveInstances > 0 || m_swarmEnd > 0;
+    }
+
+    void addSwarmPass(RenderGraph& graph, std::uint32_t frameSlot);
+    void addDerivedSwarms(std::optional<Math::Aabb>& bounds, std::uint64_t& taskItems);
     /// @brief Notes an opaque instance as a caster for the point and spot lights' shadow maps.
     void addShadowCaster(std::uint32_t slot, const InstanceDesc& instance);
     /// @brief Adds the passes every view shares, once per frame: new textures copied, changed instances uploaded and
@@ -1724,6 +1774,23 @@ private:
     Rhi::ResourceState m_infoState = Rhi::ResourceState::Undefined;
     GraphResource m_transformResource; ///< This frame's, imported by the first addPasses().
     GraphResource m_infoResource;
+    /// @brief A swarm and its slots. Plain data.
+    struct Swarm
+    {
+        SwarmDesc desc;          ///< As given.
+        std::uint32_t first = 0; ///< Its first slot.
+        std::size_t index = 0;   ///< In setSwarms()'s span.
+    };
+    std::vector<Swarm> m_swarms;                ///< setSwarms().
+    std::uint32_t m_swarmBase = 0;              ///< First slot of the first one; above m_instances with room to grow.
+    std::uint32_t m_swarmEnd = 0;               ///< One past the last one's last slot; 0 without swarms.
+    std::uint64_t m_swarmFrame = 0;             ///< Counts setSwarms() calls with any: their shadows change each time.
+    bool m_swarmsMoved = true;                  ///< The slots held something else last frame.
+    bool m_swarmWarned = false;                 ///< One was left out; logged once.
+    const ComputePass* m_swarmSource = nullptr; ///< setSwarmSource().
+    std::optional<PipelineId> m_swarmPipeline;  ///< csPlaceSwarm.
+    std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_swarmBuffers{}; ///< SwarmPlacements, per frame slot.
+
     bool m_sharedPassesAdded = false; ///< addSharedPasses() ran for the frame being built.
     std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> m_updateBuffers{}; ///< InstanceUpdates, per frame slot.
     std::array<std::uint32_t, Rhi::c_maxFramesInFlight> m_updateCapacity{};    ///< Records each has room for.

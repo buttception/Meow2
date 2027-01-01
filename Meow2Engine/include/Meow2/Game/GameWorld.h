@@ -14,6 +14,7 @@
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/Logger.h>
 #include <Meow2/Core/Result.h>
+#include <Meow2/Effects/ComputeScene.h>
 #include <Meow2/Effects/EffectScene.h>
 #include <Meow2/Effects/NebulaScene.h>
 #include <Meow2/Game/AnimationAudience.h>
@@ -643,6 +644,14 @@ public:
         return m_effects;
     }
 
+    /// @brief The compute shaders of the project that the scene's entities run, as of the last update(): what the
+    ///        renderer runs (GameRenderer::setCompute()) and scripts talk to.
+    /// @return Them.
+    [[nodiscard]] Effects::ComputeScene& compute()
+    {
+        return m_compute;
+    }
+
     /// @brief The scene's nebulas and their lightning as of the last update().
     /// @return Them.
     [[nodiscard]] Effects::NebulaScene& nebulas()
@@ -696,6 +705,13 @@ private:
     /// @brief Advances the effects by the time that passed.
     /// @param selected While editing: the selection, whose explosions show again and again.
     void updateEffects(std::span<const EntityId> selected);
+
+    /// @brief Finds a compute program for m_compute; one that can't be loaded is tried again every second, so it
+    ///        starts once it compiles.
+    [[nodiscard]] Effects::ComputeSource computeSource(AssetId program);
+
+    /// @brief Takes the meshes of entities whose compute program draws out of m_instances and into m_swarms.
+    void gatherSwarms();
 
     /// @brief The fonts, made the first time.
     /// @pre There's a GPU scene to put them in.
@@ -773,13 +789,24 @@ private:
     std::optional<std::vector<Viewer>> m_viewers;             ///< setViewers().
     Effects::EffectScene m_effects;                           ///< effects().
     Effects::NebulaScene m_nebulas;                           ///< nebulas().
-    float m_effectSeconds = 0.0F;                             ///< advanceEffects() since the last update().
-    Scene::CameraShake m_cameraShake;                         ///< cameraShake().
-    float m_viewAspect = 16.0F / 9.0F;                        ///< viewAspect().
-    float m_animationSeconds = 0.0F;                          ///< Of the last updateAnimations().
-    std::unique_ptr<MeshPoser> m_poser;                       ///< Bends meshes in m_materialGpu.
-    Renderer::RenderMeshes m_meshes;                          ///< Mesh AssetId → GPU mesh and material.
-    std::unordered_map<AssetId, std::string> m_meshNames;     ///< meshName().
+    Effects::ComputeScene m_compute;                          ///< compute().
+    /// @brief A compute program as it was last asked for. Plain data.
+    struct ComputeEntry
+    {
+        Assets::AssetHandle<Assets::ShaderAsset> shader{}; ///< It; empty when it couldn't be loaded.
+        std::chrono::steady_clock::time_point tried{};     ///< When that was.
+        bool loaded = false;                               ///< Whether `shader` holds it.
+    };
+    std::unordered_map<AssetId, ComputeEntry> m_computePrograms; ///< computeSource().
+    std::vector<Renderer::SwarmDesc> m_swarms;                   ///< What compute programs draw, reused each update.
+    std::vector<entt::entity> m_swarmEntities;                   ///< The entity of each of m_swarms.
+    float m_effectSeconds = 0.0F;                                ///< advanceEffects() since the last update().
+    Scene::CameraShake m_cameraShake;                            ///< cameraShake().
+    float m_viewAspect = 16.0F / 9.0F;                           ///< viewAspect().
+    float m_animationSeconds = 0.0F;                             ///< Of the last updateAnimations().
+    std::unique_ptr<MeshPoser> m_poser;                          ///< Bends meshes in m_materialGpu.
+    Renderer::RenderMeshes m_meshes;                             ///< Mesh AssetId → GPU mesh and material.
+    std::unordered_map<AssetId, std::string> m_meshNames;        ///< meshName().
     std::unordered_map<AssetId, std::vector<MaterialSlot>> m_materialSlots; ///< materialSlots().
     Physics::CollisionMeshes m_collisionMeshes;                             ///< collisionMeshes().
     std::unique_ptr<Renderer::MaterialLibrary>

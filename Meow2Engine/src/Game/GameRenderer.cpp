@@ -295,6 +295,16 @@ void GameRenderer::setEffects(const Effects::EffectFrame& effects)
     m_effectFrame = effects;
 }
 
+void GameRenderer::setCompute(std::span<const Effects::ComputeRun> runs)
+{
+    m_computeRuns.assign(runs.begin(), runs.end());
+}
+
+std::vector<Effects::ComputeResult> GameRenderer::takeComputeResults()
+{
+    return m_computePass ? m_computePass->takeResults() : std::vector<Effects::ComputeResult>{};
+}
+
 void GameRenderer::setNebulas(std::span<const Effects::NebulaVolume> volumes, const Effects::NebulaNoise* noise)
 {
     if (!m_nebulaPass)
@@ -957,6 +967,17 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         m_effectPass->beginFrame(slot);
         m_effectPass->simulate(graph, slot, m_effectFrame);
     }
+    if (!m_computePass && !m_computeRuns.empty())
+    {
+        m_computePass = std::make_unique<Renderer::ComputePass>(*m_device, m_deps.log);
+    }
+    if (m_computePass)
+    {
+        // Before the scene, which draws from its buffers; with nothing left too, which frees them.
+        m_computePass->beginFrame(slot);
+        m_computePass->simulate(graph, slot, m_computeRuns);
+    }
+    m_scene->setSwarmSource(m_computePass.get());
     m_scene->setNebulas(m_nebulaPass.get());
     bool skyAdded = false;
     // Resources whose states carry over to the next frame, read back after compile().
@@ -1603,6 +1624,10 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
     }
     Result<std::vector<Rhi::IRhiCommandList*>> lists = graph.execute(device, m_deps.jobs);
     m_scene->endFrame(graph);
+    if (m_computePass)
+    {
+        m_computePass->endFrame(graph);
+    }
     m_capture->endFrame(graph);
     for (Viewport& viewport : m_viewports)
     {

@@ -235,6 +235,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
     warnings.insert(warnings.end(), aiWarnings.begin(), aiWarnings.end());
     world.effects().clear(); // what the editor previewed starts from the beginning
     world.nebulas().clear();
+    world.compute().clear();
     // Scripts last, so their onStart sees the bodies; a script that can't load is a warning, not a refusal to play.
     parts.scripts = std::make_unique<Scripting::ScriptScene>(Scripting::ScriptSceneDeps{
         .scene = world.scene(),
@@ -280,6 +281,7 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
         .audio = Scripting::ScriptAudio{.scene = parts.audioScene.get(), .system = deps.audio},
         .animation = Scripting::ScriptAnimation{.system = &world.animations(), .library = &world.animationLibrary()},
         .effects = &world.effects(),
+        .compute = &world.compute(),
         .nebulas = &world.nebulas(),
         .time = &session->m_time,
         .cameraShake = &world.cameraShake(),

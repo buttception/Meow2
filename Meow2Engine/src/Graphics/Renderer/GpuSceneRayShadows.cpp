@@ -98,7 +98,7 @@ std::uint32_t GpuScene::rayShadowLights(ViewId viewId) const
 bool GpuScene::raysWanted() const
 {
     return m_rayShadowsWanted && m_deferred && !m_override && m_gBufferPipelines && m_lightingPipeline &&
-           m_liveInstances > 0 && rayShadowsSupported();
+           hasInstances() && rayShadowsSupported();
 }
 
 bool GpuScene::rayStructuresWanted() const
@@ -216,7 +216,7 @@ std::function<void(Rhi::IRhiCommandList&)> GpuScene::makeDeformedRayMesh(Rhi::IR
 
 bool GpuScene::ensureRayScene(Rhi::IRhiDevice& device)
 {
-    const auto needed = static_cast<std::uint32_t>(m_instances.size());
+    const std::uint32_t needed = slotCount();
     if (needed <= m_rayCapacity)
     {
         return true;
@@ -280,7 +280,7 @@ void GpuScene::addRayScenePasses(RenderGraph& graph, std::uint32_t frameSlot, bo
     }
     std::vector<std::function<void(Rhi::IRhiCommandList&)>> builds = makeRayMeshes(device);
     const bool build = m_raySceneStale;
-    const auto count = static_cast<std::uint32_t>(m_instances.size());
+    const std::uint32_t count = slotCount();
     if (build)
     {
         // Into this frame slot's own buffers: an earlier frame may still be reading the other's.

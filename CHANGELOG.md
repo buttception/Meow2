@@ -51,8 +51,12 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Target markers: brackets that follow an entity on the screen, sized to it, with a pointer at the screen's edge while it's out of view. (#365)
 - Arcs and rings for round gauges, and brackets, as game UI elements. (#365)
 - UI effects for any canvas, on the screen or in the world: chromatic aberration, a bulge or pinch, waves and glitches (`UiEffects`). Buttons are clicked where they show. (#365)
+- Compute shaders in a game's own project: write a `.hlsl` and a small `.m2compute` file, give an entity the `ComputeEffect` component, and the graphics card runs it every frame and draws the entity's mesh at each element, for flocks and swarms of tens of thousands. Right-click in the Assets window → Create compute shader for one that works. Edits are compiled while you work, in Play too. (#367)
+- Scripts set a compute shader's values and read small results back (`setComputeValue`, `readCompute`, `restartCompute`). (#367)
+- The release zip contains the shader compiler, so the released editor compiles a project's compute shaders. Exported games hold them compiled, without the compiler. (#367)
 
 ### Fixed
+- Shader hot reload no longer misses an edit to a file the shader had only just begun to include. (#367)
 - The editor's and Meow2Renderer's grid no longer breaks up when the camera is far from the origin. (#354)
 - The sky no longer breaks into stripes and doubled stars kilometres from the middle of the world. (#354)
 - Entities a script destroys no longer leave an invisible collider behind, and what rested on them falls even if it was asleep. (#344)

@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -79,6 +80,8 @@ struct ShaderCompileDesc
     ShaderTarget target = ShaderTarget::Spirv;                     ///< What to compile to.
     ShaderOptimization optimization = ShaderOptimization::Release; ///< Debuggability against speed.
     std::span<const ShaderDefine> defines{};                       ///< Macros; they must outlive the compile() call.
+    std::optional<std::string> source{}; ///< The text to compile instead of the file's; `path` then only names it in
+                                         ///< errors and is what its includes are relative to.
 };
 
 /// @brief The result of a successful compilation. Plain data.

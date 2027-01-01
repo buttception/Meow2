@@ -240,7 +240,7 @@ void GpuScene::writeLightShadows(View& view, std::uint32_t frameSlot, Shader::Fr
 {
     LightShadows& shadows = view.lightShadows;
     shadows.draws.clear();
-    if (!m_lightShadowsWanted || !m_lightsCast || !m_shadowPipelines || !m_copyDepthPipeline || m_liveInstances == 0)
+    if (!m_lightShadowsWanted || !m_lightsCast || !m_shadowPipelines || !m_copyDepthPipeline || !hasInstances())
     {
         return;
     }
@@ -417,7 +417,7 @@ void GpuScene::recordLightShadow(const View& view, Rhi::IRhiCommandList& list, c
     list.barrier(view.shadowCountBuffer, ResourceState::CopyTarget, ResourceState::ShaderWrite);
     list.setPipeline(m_pipelines.get(*m_cullPipeline));
     list.setPushConstants(cullPush);
-    list.dispatch((static_cast<std::uint32_t>(m_instances.size()) + 63) / 64); // [numthreads(64, 1, 1)] in csCull
+    list.dispatch((slotCount() + 63) / 64); // [numthreads(64, 1, 1)] in csCull
     list.barrier(view.shadowCountBuffer, ResourceState::ShaderWrite, ResourceState::IndirectArgs);
     list.barrier(view.shadowDrawBuffer, ResourceState::ShaderWrite, ResourceState::IndirectArgs);
 

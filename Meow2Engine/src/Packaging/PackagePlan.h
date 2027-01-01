@@ -36,7 +36,8 @@ struct PackagePlan
     ProjectFile project{};             ///< What the project file says.
     std::string projectText{};         ///< The project file, packed as it is.
     std::vector<SourceFile> sources{}; ///< Files read while writing.
-    std::vector<MadeFile> made{};      ///< Compiled scripts (the API's assembly first); empty for Lua.
+    std::vector<MadeFile> made{};      ///< Compiled scripts (the API's assembly first), then compute shaders.
+    std::size_t shaders = 0;           ///< How many of `made`, at its end, are compute shaders.
 };
 
 /// @brief Counters shared with whoever watches the writing. Not copyable: both sides point at it.

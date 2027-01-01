@@ -113,13 +113,14 @@ The package goes to `Builds/<name>.m2pak` in the project unless `--output` says 
 | `project/<name>.m2project` | the project file |
 | `project/Assets/**`, `project/Scenes/**` | everything in the project's `Assets/` and `Scenes/` folders, `.meta` files included |
 | `cooked/**` | the engine's cooked shaders (the `cooked` mount next to the editor) |
+| `cooked/shaders/<AssetId>.m2shader` | the project's [compute shaders](ComputeShaders.md), compiled when packing |
 | `cooked/scripts/<AssetId>.dll`, `cooked/scripts/Meow2.Api.dll` | a C# project's scripts, compiled one assembly per script, and the API they were compiled against |
 
-Left out: a C# project's `.cs` sources (their `.meta` files stay, so the scripts are still assets), `Previews/`, `Builds/` (so a package never contains the last one) and anything else beside the two folders, files whose names start with `.` (`.DS_Store`) and leftovers of interrupted saves (`*.tmp`).
+Left out: a C# project's `.cs` sources (their `.meta` files stay, so the scripts are still assets), shader sources (`.hlsl`, `.hlsli`), `Previews/`, `Builds/` (so a package never contains the last one) and anything else beside the two folders, files whose names start with `.` (`.DS_Store`) and leftovers of interrupted saves (`*.tmp`).
 
 ### What's refused
 
-Nothing is written when the project has no script language, no start scene, a start scene that isn't in `Assets/` or `Scenes/`, **scripts in the other language** (listed in the error, so they can be rewritten or removed), or **C# that doesn't compile** (every error, with `path:line`). A C# project needs .NET to pack (`GamePackageDesc::dotnet`).
+Nothing is written when the project has no script language, no start scene, a start scene that isn't in `Assets/` or `Scenes/`, **scripts in the other language** (listed in the error, so they can be rewritten or removed), or **C# or compute shaders that don't compile** (every error, with `path:line`). A C# project needs .NET to pack (`GamePackageDesc::dotnet`), one with compute shaders the shader compiler (`GamePackageDesc::shaders`).
 
 ### C# scripts are compiled when packing
 

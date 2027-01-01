@@ -11,6 +11,7 @@ meow2_add_test_suite(
         NebulaCommandsTests.cpp
         StarCommandsTests.cpp
         CaptureToolsTests.cpp
+        ComputeCommandsTests.cpp
         ClickSelectionTests.cpp
         ConsoleDockTests.cpp
         DebugToolsTests.cpp
@@ -66,4 +67,8 @@ if(MEOW2_GPU_TESTS AND MEOW2_SHADER_TOOLS)
     # It uses no Qt itself (windeployqt refuses such an exe); Qt's DLLs, if any part needs them, are already in bin/
     # from the editor's deploy.
     add_dependencies(Meow2EditorGpuTests Meow2Editor Meow2Shaders)
+    target_include_directories(Meow2EditorGpuTests PRIVATE "${PROJECT_SOURCE_DIR}/Meow2Engine/tests") # ComputeTestProgram.h
+    if(MEOW2_SHADER_TOOLS)
+        meow2_copy_dxc_runtime(Meow2EditorGpuTests) # one test compiles a project's compute shader
+    endif()
 endif()

@@ -24,6 +24,10 @@
 #include <Meow2/Scene/ComponentRegistry.h>
 #include <Meow2/Scene/Environment.h>
 
+#if MEOW2_SHADER_TOOLS
+#include "Graphics/Renderer/ComputeTestProgram.h"
+#endif
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -462,6 +466,70 @@ TEST_F(EditorRendererTest, PicksWhatIsUnderTheCursor)
     ASSERT_TRUE(sky);
     EXPECT_TRUE(sky->hits.empty());
 }
+
+#if MEOW2_SHADER_TOOLS
+// #366: clicking a mesh that a compute shader placed picks the entity that runs it.
+TEST_F(EditorRendererTest, PicksWhatAComputeShaderDraws)
+{
+    Meow2::Renderer::ComputeTestProject project{m_files, m_assets, m_jobs, m_log};
+    static_cast<void>(project.compile("Lone", R"(
+[[buffer]]
+name = "cubes"
+stride = 32
+count = 3
+[[step]]
+entry = "csPlace"
+over = "cubes"
+[draw]
+buffer = "cubes"
+)",
+                                      R"(
+[numthreads(1, 1, 1)]
+void csPlace(uint3 id : SV_DispatchThreadID)
+{
+    Instance cube;
+    cube.position = inputs().origin + float3(id.x * 20.0, 30.0, 0.0);
+    cube.scale = 1.0;
+    cube.rotation = float4(0, 0, 0, 1);
+    cubes.write(id.x, cube);
+}
+)"));
+    const std::optional<Meow2::AssetId> program = m_assets.findBySource("game/Lone.m2compute");
+    ASSERT_TRUE(program);
+    auto& registry = m_world.scene().registry();
+    entt::entity cube = entt::null;
+    for (const auto [entity, name] : registry.view<Meow2::Scene::NameComponent>().each())
+    {
+        cube = name.name == "Cube" ? entity : cube;
+    }
+    ASSERT_TRUE(registry.valid(cube));
+    registry.get<Meow2::Scene::NameComponent>(cube).name = "Flock";
+    registry.emplace<Meow2::Effects::ComputeEffect>(cube, Meow2::Effects::ComputeEffect{.program = *program});
+    m_world.setPlaying(true);
+
+    // Right in front of the second one, high above the rest of the scene.
+    Math::Vec3 at = registry.get<Meow2::Scene::LocalTransform>(cube).value.position;
+    at.x += 20.0F;
+    at.y += 30.0F;
+    ViewportCamera camera{};
+    camera.transform.position = {at.x, at.y, at.z - 4.0F};
+    std::optional<Meow2::Editor::PickResult> result;
+    for (int frame = 0; frame < 8 && !result; ++frame)
+    {
+        if (frame == 3)
+        {
+            m_renderer->requestPick(m_editor, c_size / 2, c_size / 2);
+        }
+        m_world.advanceEffects(0.01F);
+        runFrame(camera);
+        m_renderer->setCompute(m_world.compute().runs());
+        result = m_renderer->takePickResult();
+    }
+    ASSERT_TRUE(result);
+    ASSERT_FALSE(result->hits.empty());
+    EXPECT_EQ(nameOf(m_world, result->hits[0].instance), "Flock");
+}
+#endif
 
 // #226: a selected instance gets an outline in a viewport with the outline on (the editor's), and nowhere else.
 TEST_F(EditorRendererTest, OutlinesTheSelection)

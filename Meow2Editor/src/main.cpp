@@ -19,6 +19,7 @@
 #include "Mcp/McpHttpServer.h"
 #include "Mcp/McpProtocol.h"
 #include "Project/ExportCommands.h"
+#include "Project/ProjectShaders.h"
 #include "Project/SceneDocument.h"
 #include "Viewports/GameTypes.h"
 #include "Viewports/ViewportController.h"
@@ -346,6 +347,9 @@ int main(int argc, char** argv)
         }
     }
     // The project folder (editor.project) and its scene: the most recent one, or a new one.
+    // Compiles the open project's own compute shaders; the document tells it which project that is.
+    Meow2::Editor::ProjectShaders projectShaders{
+        {.files = files, .assets = assets, .jobs = jobs, .events = events, .log = engineLog}};
     Meow2::Editor::SceneDocument document{{.commands = commands,
                                            .history = history,
                                            .config = config,
@@ -354,7 +358,8 @@ int main(int argc, char** argv)
                                            .files = files,
                                            .assets = assets,
                                            .log = appLog,
-                                           .dotnet = &dotnet}};
+                                           .dotnet = &dotnet,
+                                           .shaders = &projectShaders}};
 
     // project.export and the Export window: after the document, so a running export is cancelled before it goes.
     Meow2::Editor::ExportCommands exportCommands{{.commands = commands,
@@ -391,7 +396,8 @@ int main(int argc, char** argv)
                                                 .log = appLog,
                                                 .dotnet = &dotnet,
                                                 .audio = audio.get(),
-                                                .sounds = sounds.get()}};
+                                                .sounds = sounds.get(),
+                                                .shaders = &projectShaders}};
 
     Meow2::Editor::EditorMainWindow window{{.commands = commands,
                                             .settings = settings,
@@ -485,8 +491,9 @@ int main(int argc, char** argv)
                                 .fixedUpdate = [&window](double seconds)
                                 { window.playMode().fixedUpdate(static_cast<float>(seconds)); }, // Play's physics
                                 .update =
-                                    [&window, &audio](double seconds)
+                                    [&window, &audio, &projectShaders](double seconds)
                                 {
+                                    projectShaders.poll();
                                     window.playMode().update(static_cast<float>(seconds)); // Play's scripts
                                     if (audio)
                                     {

@@ -245,6 +245,7 @@ AssetCommands::AssetCommands(const AssetCommandsDeps& deps)
     registerAnimationCommands();
     registerFontCommands();
     registerBehaviorCommands();
+    registerComputeCommands();
 }
 
 AssetCommands::~AssetCommands()
