@@ -3,7 +3,7 @@
 A scene's saved entities and components, as a text file that merges in git, carries versions, and survives being opened by an app that doesn't know every component in it.
 
 - Code: `Meow2/Assets/SceneFile.h` (reading and writing), `Meow2/Scene/ComponentRegistry.h` (what components look like), `Meow2/Scene/Environment.h`.
-- Status: 🟨 M7 PR 3, engine half (#218). Meow2Renderer opens and saves them; so does the editor (#222).
+- Status: ✅ M7 (#218, #222). The editor and Meow2Renderer open and save them.
 
 ## What a file looks like
 
