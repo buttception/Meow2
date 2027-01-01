@@ -1183,6 +1183,7 @@ private:
     {
         std::array<PipelineId, MEOW2_DRAW_LIST_COUNT> forward{}; ///< Colour only.
         std::array<PipelineId, MEOW2_DRAW_LIST_COUNT> motion{};  ///< Over deferred lighting: motion vectors too.
+        PipelineId blendMotion{}; ///< Every other blended surface over deferred lighting: motion vectors too.
     };
 
     /// @brief One view's light probes. Made when bounced light is first on, released when it's off.

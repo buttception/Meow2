@@ -2368,9 +2368,8 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                  [this, begin, push, color, depth, motionTarget = motion ? view.gBuffer[4] : Rhi::TextureHandle{},
                   draws = std::move(draws)](Rhi::IRhiCommandList& list)
              {
-                 // After everything opaque, so they mix with it; vsBlend reads the instance from g_push. Glass over
-                 // deferred lighting has a second target, for its motion, so it can't share a render pass with the
-                 // rest.
+                 // After everything opaque, so they mix with it; vsBlend reads the instance from g_push. Over
+                 // deferred lighting there's a second target, for their motion, which the debug views don't draw.
                  std::optional<bool> open;
                  for (const BlendDraw& draw : draws)
                  {

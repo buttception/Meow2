@@ -551,14 +551,14 @@ VertexOutput vsBlend(uint vertexId : SV_VertexID)
     return shadeVertex(g_push.instance, vertexId, 0);
 }
 
-/// A vertex of glass drawn over deferred lighting: vsBlend's, and where it was last frame.
+/// A vertex of a see-through surface drawn over deferred lighting: vsBlend's, and where it was last frame.
 struct GlassVertex
 {
     VertexOutput vertex;
     float3 before : GLASSBEFORE0; ///< clipBefore().
 };
 
-/// Glass instances: one direct draw each, like vsBlend.
+/// Glass and blended instances over deferred lighting: one direct draw each, like vsBlend.
 GlassVertex vsGlass(uint vertexId : SV_VertexID)
 {
     const FrameConstants frame = frameConstants();
@@ -1316,6 +1316,12 @@ float4 psGlassMotion(GlassVertex input) : SV_Target
     discard;
     return float4(input.vertex.color.rgb * 0.0, 0.0);
 }
+
+float4 psBlendMotion(GlassVertex input) : SV_Target
+{
+    discard;
+    return float4(input.vertex.color.rgb * 0.0, 0.0);
+}
 #else
 /// Glass and liquids: lit like everything else, plus what's seen through them.
 float4 psGlass(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
@@ -1323,6 +1329,10 @@ float4 psGlass(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
     g_glass = true;
     return psMain(input, frontFace);
 }
+
+/// How much of a blended surface must be seen for its pixel to move with it. Little: a glowing line far away covers a
+/// hundredth of its pixel and still shows.
+#define MEOW2_BLEND_MOTION_ALPHA 0.01
 
 /// psGlassMotion's targets.
 struct GlassOutput
@@ -1338,6 +1348,27 @@ GlassOutput psGlassMotion(GlassVertex input, bool frontFace : SV_IsFrontFace)
     GlassOutput output;
     output.color = psMain(input.vertex, frontFace);
     output.motion = motionSince(frameConstants(), input.vertex.position.xy, input.before);
+    return output;
+}
+
+/// psBlendMotion's targets. Both are blended by their own alpha.
+struct BlendOutput
+{
+    float4 color : SV_Target0;  ///< As psMain's.
+    float4 motion : SV_Target1; ///< xy: as the G-buffer's; w: 1 to replace what's there, 0 to keep it.
+};
+
+/// A blended surface over deferred lighting, with its motion where it can be seen: without it, temporal anti-aliasing
+/// looks for it where the surface behind was, and thin glowing lines fade away as the camera flies (#374). A pixel has
+/// one motion, so a surface seen only faintly leaves the one of what shines through.
+BlendOutput psBlendMotion(GlassVertex input, bool frontFace : SV_IsFrontFace)
+{
+    BlendOutput output;
+    output.color = psMain(input.vertex, frontFace);
+    float2 motion = motionSince(frameConstants(), input.vertex.position.xy, input.before);
+    // Zero means nothing was drawn here (csMotion in TemporalAA.hlsl), and over the sky there's no depth to tell.
+    motion.x = all(motion == 0.0) ? 1e-6 : motion.x;
+    output.motion = float4(motion, 0.0, output.color.a > MEOW2_BLEND_MOTION_ALPHA ? 1.0 : 0.0);
     return output;
 }
 #endif

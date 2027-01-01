@@ -166,6 +166,7 @@ set(meow2RhiGpuTestSources
     Graphics/Renderer/SpritePassTests.cpp Graphics/Renderer/ToneMapPassTests.cpp Graphics/Renderer/UiPassTests.cpp
     Graphics/Renderer/WorldUiPassTests.cpp
     Graphics/Renderer/UpscalingGpuTests.cpp
+    Game/AntiAliasingGpuTests.cpp
     Graphics/Rhi/RhiDrawTests.cpp Graphics/Rhi/RhiGpuTests.cpp)
 if(MEOW2_RHI_VULKAN AND MEOW2_GPU_TESTS AND MEOW2_SHADER_TOOLS)
     meow2_add_test_suite(

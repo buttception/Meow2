@@ -20,9 +20,11 @@ void csMotion(uint3 id : SV_DispatchThreadID)
     const Texture2D<float> depthTexture = ResourceDescriptorHeap[constants.depth];
     const Texture2D<float2> drawn = ResourceDescriptorHeap[constants.drawnMotion];
     RWTexture2D<float2> output = ResourceDescriptorHeap[constants.motionStorage];
-    if (depthTexture.Load(int3(id.xy, 0)) > 0.0)
+    // Blended surfaces write no depth, but over the sky their motion isn't zero (psBlendMotion).
+    const float2 moved = drawn.Load(int3(id.xy, 0));
+    if (depthTexture.Load(int3(id.xy, 0)) > 0.0 || any(moved != 0.0))
     {
-        output[id.xy] = drawn.Load(int3(id.xy, 0));
+        output[id.xy] = moved;
         return;
     }
     // Infinitely far away: only the camera's turning moves it.
@@ -113,7 +115,9 @@ void csResolve(uint3 id : SV_DispatchThreadID)
     float3 mean = 0.0;
     float3 squares = 0.0;
     float nearestDepth = -1.0;
+    float farthestDepth = 2.0;
     int2 nearest = middle;
+    float2 longest = 0.0;
     int i = 0;
     for (int y = -1; y <= 1; ++y)
     {
@@ -131,13 +135,19 @@ void csResolve(uint3 id : SV_DispatchThreadID)
                 nearestDepth = depth;
                 nearest = at;
             }
+            farthestDepth = min(farthestDepth, depth);
+            const float2 moved = motionTexture.Load(int3(at, 0));
+            longest = dot(moved, moved) > dot(longest, longest) ? moved : longest;
             ++i;
         }
     }
     mean /= 9.0;
     const float3 deviation = sqrt(max(squares / 9.0 - mean * mean, 0.0));
 
-    const float2 motion = motionTexture.Load(int3(nearest, 0));
+    // Without an edge in depth, the longest motion: a thin see-through line, which isn't in the depth, moves more than
+    // the ground or the sky behind it, and the pixels next to it show it in the next frame.
+    const bool flat = farthestDepth >= nearestDepth * 0.9;
+    const float2 motion = flat ? longest : motionTexture.Load(int3(nearest, 0));
     const float2 before = uv - motion * float2(0.5, -0.5);
     float4 history = 0.0; // rgb: squeezed colour; a: how many good samples it's made of
     if (constants.firstFrame == 0 && all(before >= 0.0) && all(before <= 1.0))
