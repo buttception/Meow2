@@ -60,7 +60,9 @@ void GpuScene::destroySamples(Rhi::IRhiDevice& device, Multisampled& samples)
 {
     device.destroy(samples.color); // deferred until the GPU is done with them
     device.destroy(samples.depth);
-    samples = {.wanted = samples.wanted};
+    const std::uint32_t wanted = samples.wanted;
+    samples = {};
+    samples.wanted = wanted;
 }
 
 void GpuScene::beginSamples(Rhi::IRhiDevice& device, View& view, Rhi::TextureHandle color, bool possible)
@@ -121,7 +123,10 @@ void GpuScene::addColorResolvePass(View& view, RenderGraph& graph, Rhi::TextureH
                                    GraphResource colorResource)
 {
     using Rhi::ResourceState;
-    const Shader::PushConstants push{.userData = m_device.device().bindlessIndex(view.multisampled.color)};
+    const Shader::PushConstants push{.frameBuffer = 0,
+                                     .instanceBuffer = 0,
+                                     .instance = 0,
+                                     .userData = m_device.device().bindlessIndex(view.multisampled.color)};
     graph.addPass({.name = "Resolve colour",
                    .accesses = {{view.multisampled.colorResource, ResourceState::ShaderRead},
                                 {colorResource, ResourceState::ColorTarget}},
@@ -140,7 +145,10 @@ void GpuScene::addColorResolvePass(View& view, RenderGraph& graph, Rhi::TextureH
 void GpuScene::addDepthResolvePass(View& view, RenderGraph& graph, Rhi::TextureHandle depth)
 {
     using Rhi::ResourceState;
-    const Shader::PushConstants push{.userData = m_device.device().bindlessIndex(view.multisampled.depth)};
+    const Shader::PushConstants push{.frameBuffer = 0,
+                                     .instanceBuffer = 0,
+                                     .instance = 0,
+                                     .userData = m_device.device().bindlessIndex(view.multisampled.depth)};
     graph.addPass({.name = "Resolve depth",
                    .accesses = {{view.multisampled.depthResource, ResourceState::ShaderRead},
                                 {view.depthResource, ResourceState::DepthTarget}},

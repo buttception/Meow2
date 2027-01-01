@@ -139,7 +139,9 @@ std::optional<Fxaa::Picture> Fxaa::addPass(RenderGraph& graph, GraphResource pic
         return std::nullopt;
     }
     const GraphResource output = graph.import(m_output, ResourceState::Undefined, "Smoothed picture");
-    const Shader::PushConstants push{.instanceBuffer = device.bindlessStorageIndex(m_output),
+    const Shader::PushConstants push{.frameBuffer = 0,
+                                     .instanceBuffer = device.bindlessStorageIndex(m_output),
+                                     .instance = 0,
                                      .userData = device.bindlessIndex(texture)};
     graph.addPass({.name = "FXAA",
                    .accesses = {{picture, ResourceState::ShaderRead}, {output, ResourceState::ShaderWrite}},

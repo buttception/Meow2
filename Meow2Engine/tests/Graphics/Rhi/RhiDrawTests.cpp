@@ -1154,7 +1154,8 @@ TEST_F(RhiStatesTest, MultisampledEdgeIsAveraged)
     {
         readback = makeBuffer(4 * c_targetSize * c_targetSize, RhiMemory::Readback);
     }
-    const Shader::PushConstants push{.userData = m_device->bindlessIndex(*multisampled)};
+    const Shader::PushConstants push{
+        .frameBuffer = 0, .instanceBuffer = 0, .instance = 0, .userData = m_device->bindlessIndex(*multisampled)};
     runFrame(
         [&](IRhiCommandList& list)
         {

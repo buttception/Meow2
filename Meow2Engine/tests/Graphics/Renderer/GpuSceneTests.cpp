@@ -573,9 +573,9 @@ TEST_F(GpuSceneTest, PartWithoutMaterialCanBeOverridden)
         overrides.resize(named + 1);
         overrides.back() = other;
         std::vector<InstanceDesc> instances;
-        static_cast<void>(gatherInstances(world, meshes, instances, nullptr,
-                                          [other](AssetId id) -> std::optional<std::uint32_t>
-                                          { return id == other ? std::optional{c_other} : std::nullopt; }));
+        static_cast<void>(gatherInstances(
+            world, meshes, instances, nullptr, [other](AssetId id) -> std::optional<std::uint32_t>
+            { return id == other ? std::optional<std::uint32_t>{std::uint32_t{c_other}} : std::nullopt; }));
         ASSERT_EQ(instances.size(), named + 1U);
         EXPECT_EQ(std::ranges::count(instances, c_other, &InstanceDesc::material), 1);
         EXPECT_EQ(instances.back().material, c_other) << "the part without a material";
