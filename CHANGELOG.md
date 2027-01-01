@@ -9,11 +9,11 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 ## [Unreleased]
 
 ### Added
-- Anti-aliasing for smooth edges: MSAA (2, 4 or 8 samples), which keeps thin glowing lines whole even in fast motion, and FXAA, which is cheap and works in 2D too. Choose it in the Game window, for the editor's view in the settings, with `player.antiAliasing` in games, or with `viewport.setAntiAliasing`. (#PRNUM)
+- Anti-aliasing for smooth edges: MSAA (2, 4 or 8 samples), which keeps thin glowing lines whole even in fast motion, and FXAA, which is cheap and works in 2D too. Choose it in the Game window, for the editor's view in the settings, with `player.antiAliasing` in games, or with `viewport.setAntiAliasing`. (#377)
 
 ### Fixed
-- Thin see-through lines, such as a glowing grid, no longer fade out with TAA or FSR while the camera flies. (#PRNUM)
-- Parts of a model that have no material can be given one: they have a slot after the model's own. (#PRNUM)
+- Thin see-through lines, such as a glowing grid, no longer fade out with TAA or FSR while the camera flies. (#377)
+- Parts of a model that have no material can be given one: they have a slot after the model's own. (#377)
 
 ## [1.0.0] — 2027-01-01
 
