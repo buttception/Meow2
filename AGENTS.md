@@ -17,7 +17,7 @@ When this file changes, the agent that changed it must tell the owner what chang
 
 ## 2. Work unit: 1 group of related features = 1 issue = 1 branch = 1 PR
 
-CI runs in full on every PR, on the owner's PC too, so **fewer, larger PRs** are the default. Group related features, e.g. several rows of one milestone that build on each other. A PR should still be reviewable in one sitting and have one theme; a milestone is usually a few PRs, not one per row.
+CI runs on every PR, on the owner's PC too, so **fewer, larger PRs** are the default. Group related features, e.g. several rows of one milestone that build on each other. A PR should still be reviewable in one sitting and have one theme; a milestone is usually a few PRs, not one per row.
 
 ### 2.1 Issue (before writing code)
 Every PR starts as a GitHub issue using this template; one issue can list several features, with test cases for each:
@@ -135,7 +135,7 @@ Fix NEEDS CHANGES items before handing to the owner. The owner then approves and
 ### 2.7 Versioning (techstack.md §21)
 - **Feature and fix PRs never change `project(Meow2 VERSION …)`.** Only a **release PR** does, when the owner asks for a release: a `chore/` PR that sets the version and closes `CHANGELOG.md`'s `[Unreleased]` section. Until 1.0 that was the PR closing a milestone (`0.<milestone+1>.0`).
 - **Which number** (from 1.0): read `[Unreleased]`. Only fixes → PATCH; anything new → MINOR; anything that breaks what 1.x promises (techstack.md §21) → MAJOR, which only the owner decides.
-- After that PR is merged, an annotated tag `vX.Y.Z` goes on its merge commit on `main`. Agents create or push tags only with the owner's go-ahead; tags are never moved or deleted.
+- After that PR is merged, an annotated tag `vX.Y.Z` goes on its merge commit on `main`. It must have passed CI on `main`. Agents create or push tags only with the owner's go-ahead; tags are never moved or deleted.
 - Releases are made from `main`. A `release/X.Y` branch is for one case only: a fix is needed at once and `main` holds something that can't be released yet.
 - The release PR turns `[Unreleased]` into `[X.Y.Z] — <date>` and starts a new empty `[Unreleased]`.
 - Every version tag gets a **GitHub Release** with the `Meow2-<version>-windows-x64.zip` (executables, PDBs, runtime DLLs; runs out of the box). **Its description is that version's section of `CHANGELOG.md`.** From v0.2.0 the `release.yml` workflow builds the zip and the notes on the tag. Check that the zip runs on a clean folder before announcing the release.
@@ -190,7 +190,7 @@ Games made with Meow2 live in their own repositories and report engine bugs here
 - **Visual Studio environment:** MSVC builds need `vcvars64.bat`. The owner's PowerShell execution policy is `AllSigned`, so don't write unsigned `.ps1` helpers; run builds through `cmd` (`call vcvars64.bat && cmake --workflow --preset …`).
 - **CPU pinning:** on the owner's PC (Ryzen 9 9950X3D), agent builds and tests run only on CCD1, logical processors 16–31: `start "" /b /wait /belownormal /affinity FFFF0000 …` with 16 jobs (`CMAKE_BUILD_PARALLEL_LEVEL`, `CTEST_PARALLEL_LEVEL`). Never use CCD0 (0–15): it's the owner's. See `docs/wiki/AgentWorkflow.md`.
 - **Not available locally:** the Linux presets (Clang/GCC) and sanitizers. The hosted Linux CI job covers them; report its result from the PR checks. GPU and visual tests (later milestones) can run locally once they exist; say in the PR whether they ran.
-- **CI:** Linux on GitHub-hosted runners, Windows on the owner's self-hosted runner (see `docs/wiki/CI.md`). Agents read the PR's checks with `gh pr checks` and report them; if the runner is offline, say the Windows checks are pending.
+- **CI:** Linux on GitHub-hosted runners, Windows on the owner's self-hosted runner (see `docs/wiki/CI.md`). Agents read the PR's checks with `gh pr checks` and report them; if the runner is offline, say the Windows checks are pending. PRs run five of the seven builds; **Linux GCC and Windows Release run on `main` after the merge**, so look at that run before starting the next branch, and fix what it finds first. A change to the workflow or compiler settings gets a manual run of all seven (`gh workflow run ci.yml --ref <branch>`).
 - **CI safety (public repo + runner on the owner's PC):** never let a self-hosted job run code from forks, never use `pull_request_target`, never add secrets to self-hosted jobs, never interpolate untrusted `${{ github.event.* }}` text into `run:` scripts, and pin every third-party action to a full commit SHA. Any change under `.github/` must call this out in the PR.
 
 ## 6. Checklist per feature (in order)
@@ -232,3 +232,4 @@ Games made with Meow2 live in their own repositories and report engine bugs here
 - 2026-11-14 — §5: agent builds pinned to CCD1 of the owner's 9950X3D (affinity `FFFF0000`, 16 jobs, below-normal priority); CCD0 is the owner's (owner request).
 - 2026-11-14 — §4/§2.5: from M7 on, progress lives in GitHub issues; milestones.md keeps only the map and is updated when a planned PR completes or the plan changes (owner decision 2026-11-09, M7 PR 1).
 - 2026-12-28 — §2.7: releases when the owner asks, from `main`, numbered by what `[Unreleased]` holds; §2.8: bugs reported by games (owner request).
+- 2027-01-01 — §5/§2.7: CI builds split between PRs (five) and merges to `main` (GCC, Release); agents check `main`'s run after a merge, and a tag needs it green (owner decision).
