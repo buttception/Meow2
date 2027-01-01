@@ -23,6 +23,7 @@
 #include <Meow2/GameUi/UiDraw.h>
 #include <Meow2/GameUi/UiLayout.h>
 #include <Meow2/GameUi/UiWidgets.h>
+#include <Meow2/GameUi/UiWorld.h>
 #include <Meow2/Graphics/Renderer/FontLibrary.h>
 #include <Meow2/Graphics/Renderer/GpuScene.h>
 #include <Meow2/Graphics/Renderer/MaterialLibrary.h>
@@ -315,6 +316,31 @@ public:
     [[nodiscard]] std::vector<GameUi::UiQuad> buildUi(std::uint32_t width, std::uint32_t height,
                                                       std::span<const EntityId> selected = {});
 
+    /// @brief The canvases in the world, laid out on their own pages, for GameRenderer::setWorldUi(), after update().
+    ///        Call once a frame, whatever viewports are drawn; the pointer works on what the last call laid out.
+    /// @param selected The selection; elements among them, and selected panels, are framed.
+    /// @return The panels with their quads; without quads before an update() with a GPU scene.
+    [[nodiscard]] std::vector<GameUi::UiPanelPicture> buildWorldUi(std::span<const EntityId> selected = {});
+
+    /// @brief The UI laid out flat on a page, for editing it (the editor's UI view): a canvas in the world alone, or
+    ///        every canvas over the screen, its followers where their UiRect puts them.
+    /// @param canvas        The canvas in the world; null: those over the screen.
+    /// @param width         The page's width in pixels (a panel's: panelPage()).
+    /// @param height        Its height.
+    /// @param selected      The selection; elements among them are framed.
+    /// @param[out] elements What was laid out.
+    /// @return The quads, in drawing order.
+    [[nodiscard]] std::vector<GameUi::UiQuad> buildUiPage(entt::entity canvas, float width, float height,
+                                                          std::span<const EntityId> selected,
+                                                          std::vector<GameUi::UiElement>& elements);
+
+    /// @brief A sphere around the meshes of entities and of everything under them, which keeps its size and place as
+    ///        they turn (UiFollow::fit). One pass over the scene for all of them.
+    /// @param targets The entities.
+    /// @return By entity; those with nothing drawn are left out.
+    [[nodiscard]] std::unordered_map<entt::entity, Math::Sphere>
+    turningBounds(std::span<const entt::entity> targets) const;
+
     /// @brief The game UI's default font on this GPU, for text the app itself draws with UiPass (the performance
     ///        overlay).
     /// @return The font, for this frame; empty before an update() with a GPU scene, or without a font.
@@ -544,6 +570,8 @@ public:
         m_playing = playing;
         m_cameraShake.clear();
         m_uiInteraction.reset(); // hover, press and focus belong to one run
+        m_uiHeld.reset();
+        m_uiSeconds = 0.0F;
         m_uiEvents.clear();
     }
 
@@ -552,14 +580,11 @@ public:
     /// @param pointer    The pointer in the game viewport's pixels.
     /// @param navigation Keys and gamepad.
     /// @param deltaSeconds The frame's length, in seconds (a click's pressed flash and the caret's blink run on it).
+    ///
+    /// The pointer also works on canvases in the world, through the game's camera: a widget on the screen comes first,
+    /// then the nearest panel. While the button is held, the panel it was pressed on keeps the pointer.
     void interactUi(const GameUi::UiPointerInput& pointer, const GameUi::UiNavigationInput& navigation,
-                    float deltaSeconds = 0.0F)
-    {
-        // The fonts place an input field's caret where it's clicked; before the first buildUi() there are none.
-        const GameUi::UiFontLookup fonts = m_fonts != nullptr ? m_fonts->lookup() : GameUi::UiFontLookup{};
-        m_uiInteraction.update(*m_scene, m_uiElements, pointer, navigation, m_uiEvents, deltaSeconds,
-                               m_fonts != nullptr ? &fonts : nullptr);
-    }
+                    float deltaSeconds = 0.0F);
 
     /// @brief Activates a widget as a submit would (an agent's `ui.press`): a button clicks, a toggle flips.
     /// @param widget The widget.
@@ -653,6 +678,16 @@ public:
     }
 
 private:
+    /// @brief A UI texture on the GPU, loaded the first time; nothing when it can't be (logged once).
+    [[nodiscard]] std::optional<GameUi::UiTexture> uiTexture(AssetId texture);
+
+    /// @brief The quads of laid-out elements, and frames around the selected ones.
+    [[nodiscard]] std::vector<GameUi::UiQuad> uiQuads(std::span<const GameUi::UiElement> elements, float width,
+                                                      float height, std::span<const EntityId> selected);
+
+    /// @brief Where the followers on the screen go this frame.
+    [[nodiscard]] GameUi::UiPlacements placeFollowers(float width, float height);
+
     /// @brief Where the light with shadows comes from for the first camera drawn, stars included.
     /// @param environment The scene's.
     /// @return Towards it.
@@ -752,9 +787,23 @@ private:
     Renderer::GpuScene* m_materialGpu = nullptr;    ///< The GPU scene m_materialLibrary fills.
     std::unique_ptr<Renderer::FontLibrary> m_fonts; ///< The UI's fonts in m_materialGpu; made with the library.
     std::vector<GameUi::UiElement> m_uiElements;    ///< The last UI layout, reused.
-    bool m_playing = false;                         ///< playing().
-    GameUi::UiInteraction m_uiInteraction;          ///< The game UI's hover, press and focus while playing.
-    std::vector<GameUi::UiEvent> m_uiEvents;        ///< What its widgets did, until takeUiEvents().
+    /// @brief A canvas in the world as buildWorldUi() laid it out. Plain data.
+    struct WorldCanvas
+    {
+        GameUi::UiPanel panel{};                   ///< The panel.
+        std::vector<GameUi::UiElement> elements{}; ///< Its elements, in page units.
+        float left = 0.0F;                         ///< Where its page is beside the screen, for interactUi().
+    };
+    std::vector<WorldCanvas> m_worldCanvases;  ///< Of the last buildWorldUi().
+    std::vector<GameUi::UiElement> m_uiSpaces; ///< interactUi(): the screen's elements and the panels' beside them.
+    Math::Vec2 m_uiScreen{};                   ///< The size of the last buildUi().
+    std::optional<entt::entity> m_uiHeld;      ///< The panel or bulging canvas the button went down on, null for
+                                               ///< the rest of the screen.
+    Math::Vec2 m_uiHeldAt{};                   ///< Where the pointer last was on it, as interactUi() places it.
+    float m_uiSeconds = 0.0F;                  ///< How long interactUi() has run: what UiEffects move by.
+    bool m_playing = false;                    ///< playing().
+    GameUi::UiInteraction m_uiInteraction;     ///< The game UI's hover, press and focus while playing.
+    std::vector<GameUi::UiEvent> m_uiEvents;   ///< What its widgets did, until takeUiEvents().
     /// @brief A loaded model reloadChangedModels() watches. Plain data.
     struct WatchedModel
     {

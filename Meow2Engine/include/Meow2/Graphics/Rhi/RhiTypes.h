@@ -279,6 +279,13 @@ enum class BlendMode : std::uint8_t
     Additive ///< `src + dst`, alpha too: counting (overdraw views), light accumulation.
 };
 
+/// @brief Bits for GraphicsPipelineDesc::colorWrite: which of a target's channels drawing changes.
+inline constexpr std::uint8_t c_writeRed = 1;
+inline constexpr std::uint8_t c_writeGreen = 2; ///< @copybrief c_writeRed
+inline constexpr std::uint8_t c_writeBlue = 4;  ///< @copybrief c_writeRed
+inline constexpr std::uint8_t c_writeAlpha = 8; ///< @copybrief c_writeRed
+inline constexpr std::uint8_t c_writeAll = 15;  ///< All four.
+
 /// @brief How triangles are filled.
 enum class FillMode : std::uint8_t
 {
@@ -328,11 +335,12 @@ struct GraphicsPipelineDesc
     ///        list. Every target gets the same blending.
     std::array<RhiFormat, c_maxColorTargets - 1> extraColorFormats{};
     RhiFormat depthFormat = RhiFormat::Unknown; ///< Format of the depth target; Unknown for none.
-    bool depthTest = true;             ///< Whether depth is tested; false passes every pixel (depth stays bound).
-    bool depthWrite = true;            ///< Whether drawing updates depth.
-    CullMode cull = CullMode::None;    ///< Which triangles to skip.
-    BlendMode blend = BlendMode::None; ///< How output combines with the target.
-    FillMode fill = FillMode::Solid;   ///< Filled triangles, or only their edges.
+    bool depthTest = true;                ///< Whether depth is tested; false passes every pixel (depth stays bound).
+    bool depthWrite = true;               ///< Whether drawing updates depth.
+    CullMode cull = CullMode::None;       ///< Which triangles to skip.
+    BlendMode blend = BlendMode::None;    ///< How output combines with the target.
+    std::uint8_t colorWrite = c_writeAll; ///< Which channels drawing changes (c_writeRed and so on), in every target.
+    FillMode fill = FillMode::Solid;      ///< Filled triangles, or only their edges.
     PrimitiveTopology topology = PrimitiveTopology::Triangles; ///< Triangles or lines; vertex pipelines only.
     std::string name = "Pipeline";                             ///< Shown in debugging tools.
 };

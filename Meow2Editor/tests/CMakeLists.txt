@@ -27,6 +27,7 @@ meow2_add_test_suite(
         MainWindowTests.cpp
         McpTests.cpp
         NavigationCommandsTests.cpp
+        PanelPicksTests.cpp
         PlayModeTests.cpp
         PrefabCommandsTests.cpp
         QtInputSourceTests.cpp

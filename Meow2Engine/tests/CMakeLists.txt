@@ -160,6 +160,7 @@ set(meow2RhiGpuTestSources
     Graphics/Renderer/FrameResourcesTests.cpp Graphics/Renderer/GpuSceneTests.cpp
     Graphics/Renderer/RenderDeviceTests.cpp Graphics/Renderer/SkyAtmosphereTests.cpp
     Graphics/Renderer/SpritePassTests.cpp Graphics/Renderer/ToneMapPassTests.cpp Graphics/Renderer/UiPassTests.cpp
+    Graphics/Renderer/WorldUiPassTests.cpp
     Graphics/Renderer/UpscalingGpuTests.cpp
     Graphics/Rhi/RhiDrawTests.cpp Graphics/Rhi/RhiGpuTests.cpp)
 if(MEOW2_RHI_VULKAN AND MEOW2_GPU_TESTS AND MEOW2_SHADER_TOOLS)
@@ -246,13 +247,16 @@ meow2_add_test_suite(
     SOURCES
         GameUi/UiComponentsTests.cpp
         GameUi/UiDrawTests.cpp
+        GameUi/UiEffectsTests.cpp
+        GameUi/UiFollowTests.cpp
         GameUi/UiInputTests.cpp
         GameUi/UiLayoutTests.cpp
         GameUi/UiRectEditTests.cpp
         GameUi/UiTestScene.h
         GameUi/UiRichTextTests.cpp
         GameUi/UiTextTests.cpp
-        GameUi/UiWidgetsTests.cpp)
+        GameUi/UiWidgetsTests.cpp
+        GameUi/UiWorldTests.cpp)
 target_include_directories(Meow2EngineGameUiTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Animation: clips bound to entities, sampled, and joints turned into matrices.
@@ -347,7 +351,8 @@ meow2_add_test_suite(
 meow2_add_test_suite(
     TARGET    Meow2EngineGameTests
     MODULE    Game
-    SOURCES   Game/GameRunTests.cpp Game/GameSessionTests.cpp Game/LightOccluders2DTests.cpp)
+    SOURCES   Game/GameRunTests.cpp Game/GameSessionTests.cpp Game/LightOccluders2DTests.cpp
+              Game/WorldUiTests.cpp)
 target_include_directories(Meow2EngineGameTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 if(MEOW2_SCRIPTING_DOTNET)
     add_dependencies(Meow2EngineGameTests meow2_scripting_dotnet) # the C# host next to the test executable

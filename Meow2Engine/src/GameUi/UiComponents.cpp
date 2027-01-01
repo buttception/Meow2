@@ -175,5 +175,52 @@ void registerUiComponents(Scene::ComponentRegistry& registry)
                                field<D>("list", [](D& c) -> auto& { return c.list; }),
                                field<D>("itemTemplate", [](D& c) -> auto& { return c.itemTemplate; }),
                                field<D>("interactable", [](D& c) -> auto& { return c.interactable; })}));
+
+    using W = UiWorldCanvas;
+    registry.add(component<W>("UiWorldCanvas", 1,
+                              {field<W>("width", [](W& c) -> auto& { return c.width; }),
+                               field<W>("height", [](W& c) -> auto& { return c.height; }),
+                               field<W>("unitsPerMeter", [](W& c) -> auto& { return c.unitsPerMeter; }),
+                               field<W>("curve", [](W& c) -> auto& { return c.curve; }),
+                               field<W>("facing", [](W& c) -> auto& { return c.facing; }),
+                               field<W>("onTop", [](W& c) -> auto& { return c.onTop; }),
+                               field<W>("brightness", [](W& c) -> auto& { return c.brightness; })}));
+
+    using X = UiEffects;
+    registry.add(component<X>("UiEffects", 1,
+                              {field<X>("colorFringe", [](X& c) -> auto& { return c.colorFringe; }),
+                               field<X>("colorSplit", [](X& c) -> auto& { return c.colorSplit; }),
+                               field<X>("lens", [](X& c) -> auto& { return c.lens; }),
+                               field<X>("waveSize", [](X& c) -> auto& { return c.waveSize; }),
+                               field<X>("waveLength", [](X& c) -> auto& { return c.waveLength; }),
+                               field<X>("waveSpeed", [](X& c) -> auto& { return c.waveSpeed; }),
+                               field<X>("glitch", [](X& c) -> auto& { return c.glitch; })}));
+
+    using A = UiArc;
+    registry.add(component<A>("UiArc", 1,
+                              {field<A>("color", [](A& c) -> auto& { return c.color; }),
+                               field<A>("startAngle", [](A& c) -> auto& { return c.startAngle; }),
+                               field<A>("sweep", [](A& c) -> auto& { return c.sweep; }),
+                               field<A>("thickness", [](A& c) -> auto& { return c.thickness; }),
+                               field<A>("fill", [](A& c) -> auto& { return c.fill; })}));
+
+    using K = UiBrackets;
+    registry.add(component<K>("UiBrackets", 1,
+                              {field<K>("color", [](K& c) -> auto& { return c.color; }),
+                               field<K>("length", [](K& c) -> auto& { return c.length; }),
+                               field<K>("thickness", [](K& c) -> auto& { return c.thickness; })}));
+
+    using Q = UiFollow;
+    registry.add(component<Q>("UiFollow", 1,
+                              {field<Q>("target", [](Q& c) -> auto& { return c.target; }),
+                               field<Q>("offset", [](Q& c) -> auto& { return c.offset; }),
+                               field<Q>("fit", [](Q& c) -> auto& { return c.fit; }),
+                               field<Q>("padding", [](Q& c) -> auto& { return c.padding; }),
+                               field<Q>("minSize", [](Q& c) -> auto& { return c.minSize; }),
+                               field<Q>("maxDistance", [](Q& c) -> auto& { return c.maxDistance; }),
+                               field<Q>("stayOnScreen", [](Q& c) -> auto& { return c.stayOnScreen; }),
+                               field<Q>("edgeMargin", [](Q& c) -> auto& { return c.edgeMargin; }),
+                               field<Q>("frame", [](Q& c) -> auto& { return c.frame; }),
+                               field<Q>("pointer", [](Q& c) -> auto& { return c.pointer; })}));
 }
 } // namespace Meow2::GameUi

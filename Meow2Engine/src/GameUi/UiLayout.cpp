@@ -73,7 +73,8 @@ class Walker
 public:
     /// @brief Walks with these inputs; all must outlive the walker.
     Walker(const Scene::Scene& scene, const ChildMap& children, const std::unordered_set<entt::entity>& popups,
-           float screenHeight, float scale, entt::entity canvas, std::vector<UiElement>& out)
+           float screenHeight, float scale, entt::entity canvas, std::vector<UiElement>& out,
+           const UiPlacements* placements)
         : m_registry(scene.registry())
         , m_children(children)
         , m_popups(popups)
@@ -81,6 +82,7 @@ public:
         , m_scale(scale)
         , m_canvas(canvas)
         , m_out(out)
+        , m_placements(placements)
     {
     }
 
@@ -118,7 +120,8 @@ public:
                          .clip = clip,
                          .scale = m_scale,
                          .depth = depth,
-                         .popup = popupNow});
+                         .popup = popupNow,
+                         .turn = placementOf(entity) != nullptr ? placementOf(entity)->turn : 0.0F});
         const auto found = m_children.find(entity);
         if (found == m_children.end())
         {
@@ -127,7 +130,8 @@ public:
         std::vector<entt::entity> shown;
         for (const entt::entity child : found->second)
         {
-            if (m_registry.get<UiRect>(child).visible)
+            const UiPlacement* placement = placementOf(child);
+            if (m_registry.get<UiRect>(child).visible && (placement == nullptr || !placement->hidden))
             {
                 shown.push_back(child);
             }
@@ -155,6 +159,14 @@ public:
             for (std::size_t i = 0; i < indices.size(); ++i)
             {
                 placed[indices[i]] = arranged[i];
+            }
+        }
+        // Last, so that even a layout group's child goes where it's put.
+        for (std::size_t i = 0; i < shown.size(); ++i)
+        {
+            if (const UiPlacement* placement = placementOf(shown[i]); placement != nullptr && placement->moved)
+            {
+                placed[i] = fromPlacement(*placement, m_registry.get<UiRect>(shown[i]), placed[i]);
             }
         }
         // A mask clips everything under it to its own rectangle, inside whatever clipped it already.
@@ -185,6 +197,29 @@ private:
                 .height = rect.height * m_scale};
     }
 
+    /// @brief What else places an element, or null.
+    [[nodiscard]] const UiPlacement* placementOf(entt::entity entity) const
+    {
+        if (m_placements == nullptr)
+        {
+            return nullptr;
+        }
+        const auto found = m_placements->find(entity);
+        return found != m_placements->end() ? &found->second : nullptr;
+    }
+
+    /// @brief A placement (pixels, y down) as a rectangle in canvas units around the element's pivot.
+    [[nodiscard]] UiUnitRect fromPlacement(const UiPlacement& placement, const UiRect& rect,
+                                           const UiUnitRect& own) const
+    {
+        const float width = placement.width > 0.0F ? placement.width / m_scale : own.width;
+        const float height = placement.height > 0.0F ? placement.height / m_scale : own.height;
+        return {.x = placement.x / m_scale - rect.pivotX * width,
+                .y = (m_screenHeight - placement.y) / m_scale - rect.pivotY * height,
+                .width = width,
+                .height = height};
+    }
+
     /// @brief A pop-up set aside until the canvas's tree is done.
     struct Deferred
     {
@@ -201,7 +236,22 @@ private:
     float m_scale;
     entt::entity m_canvas;
     std::vector<UiElement>& m_out;
+    const UiPlacements* m_placements; ///< Elements placed by something else, or null.
 };
+
+/// @brief The lists of every drop-down (drawn only while open, so only open ones matter).
+std::unordered_set<entt::entity> dropdownLists(const Scene::Scene::Registry& registry)
+{
+    std::unordered_set<entt::entity> popups;
+    for (const auto [entity, dropdown] : registry.view<const UiDropdown>().each())
+    {
+        if (dropdown.list != entt::null)
+        {
+            popups.insert(dropdown.list);
+        }
+    }
+    return popups;
+}
 } // namespace
 
 float canvasScale(const UiCanvas& canvas, float screenWidth, float screenHeight) noexcept
@@ -343,7 +393,8 @@ std::vector<UiUnitRect> arrangeGroup(const UiLayoutGroup& group, const UiUnitRec
     return out;
 }
 
-void layoutUi(const Scene::Scene& scene, float screenWidth, float screenHeight, std::vector<UiElement>& out)
+void layoutUi(const Scene::Scene& scene, float screenWidth, float screenHeight, std::vector<UiElement>& out,
+              const UiPlacements* placements)
 {
     out.clear();
     const Scene::Scene::Registry& registry = scene.registry();
@@ -351,7 +402,8 @@ void layoutUi(const Scene::Scene& scene, float screenWidth, float screenHeight, 
     for (const entt::entity entity : registry.view<const UiCanvas>())
     {
         const UiRect* rect = registry.try_get<UiRect>(entity);
-        if ((rect == nullptr || rect->visible) && !insideCanvas(registry, entity))
+        if ((rect == nullptr || rect->visible) && !registry.all_of<UiWorldCanvas>(entity) &&
+            !insideCanvas(registry, entity))
         {
             canvases.push_back(entity);
         }
@@ -368,20 +420,49 @@ void layoutUi(const Scene::Scene& scene, float screenWidth, float screenHeight, 
                           return orderA != orderB ? orderA < orderB : scene.idOf(a) < scene.idOf(b);
                       });
     const ChildMap children = childrenOf(scene);
-    std::unordered_set<entt::entity> popups; // drop-down lists (drawn only while open, so only open ones matter)
-    for (const auto [entity, dropdown] : registry.view<const UiDropdown>().each())
-    {
-        if (dropdown.list != entt::null)
-        {
-            popups.insert(dropdown.list);
-        }
-    }
+    const std::unordered_set<entt::entity> popups = dropdownLists(registry);
     const UiBox screen{.x = 0.0F, .y = 0.0F, .width = screenWidth, .height = screenHeight};
     for (const entt::entity canvas : canvases)
     {
         const float scale = canvasScale(registry.get<UiCanvas>(canvas), screenWidth, screenHeight);
-        Walker walker{scene, children, popups, screenHeight, scale, canvas, out};
+        Walker walker{scene, children, popups, screenHeight, scale, canvas, out, placements};
         walker.walkCanvas({.x = 0.0F, .y = 0.0F, .width = screenWidth / scale, .height = screenHeight / scale}, screen);
     }
+}
+
+void layoutCanvas(const Scene::Scene& scene, entt::entity canvas, float width, float height, float scale,
+                  std::vector<UiElement>& out)
+{
+    out.clear();
+    const Scene::Scene::Registry& registry = scene.registry();
+    if (!registry.valid(canvas) || !registry.all_of<UiCanvas>(canvas) || scale <= 0.0F)
+    {
+        return;
+    }
+    if (const UiRect* rect = registry.try_get<UiRect>(canvas); rect != nullptr && !rect->visible)
+    {
+        return;
+    }
+    const ChildMap children = childrenOf(scene);
+    const std::unordered_set<entt::entity> popups = dropdownLists(registry);
+    Walker walker{scene, children, popups, height, scale, canvas, out, nullptr};
+    walker.walkCanvas({.x = 0.0F, .y = 0.0F, .width = width / scale, .height = height / scale},
+                      {.x = 0.0F, .y = 0.0F, .width = width, .height = height});
+}
+
+entt::entity canvasOf(const Scene::Scene& scene, entt::entity entity)
+{
+    const Scene::Scene::Registry& registry = scene.registry();
+    entt::entity canvas = entt::null;
+    while (entity != entt::null && registry.valid(entity))
+    {
+        if (registry.all_of<UiCanvas>(entity))
+        {
+            canvas = entity;
+        }
+        const Scene::Parent* parent = registry.try_get<Scene::Parent>(entity);
+        entity = parent != nullptr ? parent->entity : entt::entity{entt::null};
+    }
+    return canvas;
 }
 } // namespace Meow2::GameUi

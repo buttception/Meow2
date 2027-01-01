@@ -42,6 +42,11 @@ Press **Play**, click the button in the game view (or tab to it with the arrows 
 | `UiToggle` | On or off (`isOn`); a click flips it and calls `onValueChanged(1 or 0)`. Its `checkmark` element is shown while it's on. |
 | `UiSlider` | A value in `minValue..maxValue` (optionally `wholeNumbers`) set by dragging along it or by left/right (up/down) while focused; `onValueChanged(value)`. Its `fill` is stretched from the minimum end to the value and its `handle` anchored at the value, along `direction`. |
 | `UiProgressBar` | Shows a value 0..1 with its `fill` (health, loading); not interactive. |
+| `UiArc` | A ring, part of one or a pie in its rectangle: `startAngle` (degrees clockwise from the top), `sweep` (negative: anticlockwise), `thickness` (0: a pie) and `fill`, the share of it that's drawn. As the `fill` of a progress bar or slider it follows the value: a round gauge. |
+| `UiBrackets` | The four corners of its rectangle: how long and how thick. |
+| `UiFollow` | Keeps an element of a screen's canvas on an entity: see [Markers that follow entities](#markers-that-follow-entities). |
+| `UiWorldCanvas` | Beside a `UiCanvas`: the canvas stands in the world as a panel. See [UI in the world](#ui-in-the-world). |
+| `UiEffects` | Beside a `UiCanvas`, on the screen or in the world: colour fringes, a bulge, waves, glitches. See [Effects](#effects-chromatic-aberration-and-distortion). |
 | `UiColorTint` | Multiplies an image's colour (its `target`'s, or the widget's own) by the widget's state: normal, highlighted (pointer over it), pressed, selected (focused), disabled. A click (pointer, Enter, gamepad, `ui.press`) shows `pressed` for `fadeDuration` seconds (0.1), so even a quick click is seen. Give the image a white colour and let the tint's colours be the look, as Unity does: a tint on a dark image barely changes it. |
 
 An element is an entity with a `UiRect` under a canvas (directly or through other elements). Hierarchy order is drawing order: a parent draws under its children, a later sibling over an earlier one.
@@ -93,6 +98,72 @@ Widget values set from code (`setUiValue`) don't call `onValueChanged`: a script
 - **`UiDropdown`** shows its chosen option in its `caption` and, when clicked, fills its hidden `list` with copies of `itemTemplate`, one per option (runtime-only entities, never saved), and shows it. Arrow keys move along the items, Enter or a click picks one (`ValueChanged` with its index, so scripts hear `onValueChanged(index)`), Escape or a click outside closes it. Options may use rich text. The open list is drawn after everything else in its canvas and isn't clipped by masks above the drop-down (uGUI gives it a canvas of its own for the same reason), so labels and scroll views after the drop-down never cover it or take its clicks.
 - **`UiNavigation`** sets explicit `up`, `down`, `left` and `right` neighbours; a direction it leaves empty falls back to the nearest widget that way. Sliders also take the mouse wheel.
 
+## UI in the world
+
+**Edit → Create UI → Canvas in the world** makes a canvas that stands in the scene like any other object: a cockpit's panel, a sign, a health bar over a character. Move, turn and scale it with the gizmo, parent it to a ship, and put any element on it: with an element of it selected, or as `parent` in `ui.create`.
+
+| Field of `UiWorldCanvas` | What it does |
+|---|---|
+| `width`, `height` | Its size in metres. |
+| `unitsPerMeter` | Canvas units in a metre (1000: a 1.6 × 0.9 m panel is a page of 1600 × 900). The `UiCanvas`'s own scaling isn't used. |
+| `curve` | Degrees it's bent around its upright axis: positive brings its sides towards the reader, like a curved screen; negative away, like a sign around a pillar. Its width along the bend stays the same. |
+| `facing` | `fixed`: as its entity is turned. `camera`: always flat to the camera. `cameraUpright`: turned to it, but standing upright. |
+| `onTop` | Drawn over the scene, also behind walls. |
+| `brightness` | Multiplies its colours. Above 1 it glows, when the scene has bloom. |
+
+- **Reading side:** a panel is read from its −Z side, so one without rotation is read by a camera looking along +Z. From behind it's seen mirrored.
+- **The mouse** works on panels in games and in Play, through the game's camera: buttons, sliders, scroll views and the rest. A widget on the screen comes first; images and text there let the pointer through. Of several panels, the nearest one takes it. While the button is held, the panel it was pressed on keeps the pointer. With the mouse locked, panels aren't pointed at. Meshes in front of a panel don't block the pointer.
+- **Keys and gamepad** move the focus within one panel, or within the screen's UI.
+- **In the editor**, a click on a panel selects it, and a second click the element there. **F** on the panel frames it in the scene; on one of its elements it opens the UI view with the panel's own page, where the Rect tool and the anchor presets work as on the screen.
+
+How it's drawn: each panel is laid out on its page and turned into the same quads as the screen's UI (`GameWorld::buildWorldUi`), and `Renderer::WorldUiPass` places them in the world. That happens in the HDR picture after the upscaler and the camera's blurs, so text stays sharp, and before bloom and grading. The scene's depth is compared in the shader, because it can be smaller than the picture. Bends are facets of at most 4°, every quad cut at the same lines, so nothing gapes. Panels write no depth: glass and particles in front of one are drawn behind it. They light nothing, cast no shadows and aren't in reflections.
+
+## Markers that follow entities
+
+**Edit → Create UI → Target marker** makes brackets that sit on an entity, and an arc that points to it while it's out of view. Set `UiFollow.target`, in the Inspector or from a script:
+
+```lua
+marker:set("UiFollow", "target", enemy)
+```
+
+| Field of `UiFollow` | What it does |
+|---|---|
+| `target`, `offset` | The entity, and metres added to its place (a name above a head). |
+| `fit`, `padding`, `minSize` | Sized to the target's meshes as seen, with room around them, and never smaller than `minSize`. |
+| `maxDistance` | Hidden when it's further from the camera (metres; 0: never). |
+| `stayOnScreen`, `edgeMargin` | Out of view it waits this far inside the screen's edge, on the side to turn to, instead of being hidden. |
+| `frame`, `pointer` | Elements under it shown only while the target is in view, and only while it isn't; the pointer's `UiArc` is turned towards the target. |
+
+Where a marker goes is worked out each frame and never written to its `UiRect`, so nothing is saved by accident and undo isn't filled. It doesn't follow the camera's shake, so it stays readable. In the editor the game view shows it in place, and the UI view shows it where its `UiRect` is. Without a target it's hidden while the game runs.
+
+## Effects: chromatic aberration and distortion
+
+Add a `UiEffects` component to a canvas, one on the screen or one in the world. Everything on that canvas is distorted together; other canvases aren't touched.
+
+| Field | What it does |
+|---|---|
+| `colorFringe` | Chromatic aberration as through a lens: how far red and blue come apart at the corners, in canvas units; none in the middle |
+| `colorSplit` | The same everywhere, sideways only |
+| `lens` | Above 0 the picture bulges like an old screen, below 0 it's pinched; −0.3 to 1. Nothing is pushed out of the page |
+| `waveSize`, `waveLength`, `waveSpeed` | Rows sway sideways by that many units, with that far between waves, and that many waves a second |
+| `glitch` | How far random strips jump sideways, twelve times a second |
+
+Scripts change the fields like any other component's, for example to let a cockpit flicker when it's hit:
+
+```lua
+function Cockpit:onUpdate(dt)
+    self.shock = math.max(self.shock - dt * 2, 0) -- set to 1 by the hit
+    self.entity:set("UiEffects", "colorSplit", 14 * self.shock)
+    self.entity:set("UiEffects", "glitch", 60 * self.shock)
+end
+```
+
+- Waves and glitches move only while the game runs. In the editor they stand still, and the UI view shows the canvas without effects, so it can be laid out.
+- The pointer goes through the bulge or pinch: a button is clicked where it shows. Colours, waves and glitches don't move it.
+- Markers that follow entities stay on their target on a bulging canvas.
+
+How it works: nothing is drawn into a texture first, so text stays sharp. Each quad is drawn over the area it can end up in (`effectBounds`), and each pixel looks up the place of the page it shows (`effectSource` in `shaders/UiShapes.hlsli`). When the colours come apart, the canvas is drawn three times, each time changing only red, green or blue of what's there. So a canvas with fringes costs three times its usual drawing; the bulge and waves alone cost next to nothing extra.
+
 ## Rich text
 
 A `UiText` with `richText` on (the default) reads TextMeshPro-style tags:
@@ -125,7 +196,7 @@ Text is drawn from a **signed distance field** (SDF) atlas: each texel stores ho
 
 ## Editor and MCP
 
-- **Edit → Create UI → Canvas / Image / Text / Rect / Button / Toggle / Slider / Progress bar / Input field / Scroll view / Drop-down** runs `ui.create`; widgets come with their parts (a button with a label; a toggle with a box, checkmark and label; a slider with a background, fill and handle; a progress bar with a background and fill; an input field with a text and a placeholder; a scroll view with a mask, a content column and a scrollbar; a drop-down with a caption, an arrow and a hidden list holding its item template), already wired and tinted. One undo step removes what it made (a canvas made along with it too).
+- **Edit → Create UI → Canvas / Image / Text / Rect / Button / Toggle / Slider / Progress bar / Input field / Scroll view / Drop-down / Arc / Brackets / Target marker / Canvas in the world** runs `ui.create`; widgets come with their parts (a button with a label; a toggle with a box, checkmark and label; a slider with a background, fill and handle; a progress bar with a background and fill; an input field with a text and a placeholder; a scroll view with a mask, a content column and a scrollbar; a drop-down with a caption, an arrow and a hidden list holding its item template), already wired and tinted. One undo step removes what it made (a canvas made along with it too).
 - **In Play**, the game viewport's UI takes the mouse, the wheel, typed text, the editing keys and the clipboard while it has focus, and the widgets' events reach the scripts before their `onUpdate`. Paused, clicks are dropped.
 
 ### Editing the canvas (UI view)
@@ -141,12 +212,12 @@ Unity's way of laying out a UI, in the editor viewport:
 
 | Command | What it does |
 |---|---|
-| `ui.create {kind, name?, parent?, text?}` | Makes a `canvas`, `image`, `text`, `rect` (an empty rectangle, for layout groups), `button`, `toggle`, `slider`, `progressBar`, `inputField`, `scrollView` or `dropdown` under `parent` or the scene's first canvas, making a canvas when there's none. Returns `{id, canvas}`. |
+| `ui.create {kind, name?, parent?, text?}` | Makes a `canvas`, `image`, `text`, `rect` (an empty rectangle, for layout groups), `button`, `toggle`, `slider`, `progressBar`, `inputField`, `scrollView`, `dropdown`, `arc`, `brackets`, `targetMarker` or `worldCanvas` under `parent` or the scene's first canvas, making a canvas when there's none. Returns `{id, canvas}`. |
 | `ui.setRect {id, rect, preview?, from?}` | Sets some of an element's `UiRect` fields (`anchorMinX` … `height`, `order`) in one undo step; `preview` changes them without recording, and `from` gives the values undo goes back to (a drag). |
 | `ui.anchorPreset {id, x, y, pivot?, position?}` | Unity's anchor grid: `x` left, center, right or stretch; `y` top, middle, bottom or stretch. Keeps the element where it is unless `position`; `pivot` moves the pivot too. |
 | `ui.press {id}` | While playing: presses a button or toggle as a click would; its scripts hear it next frame. |
 | `viewport.setUiView {enabled}` | The editor viewport's UI view on or off; `viewport.info` says `uiView` and the page's size and zoom. |
-| `ui.layout {width?, height?}` | The UI laid out for a screen (1920 × 1080 by default): each visible element's id, name, canvas, `x`, `y`, `width`, `height` in pixels (y down), the canvas's scale and its depth, in drawing order. |
+| `ui.layout {width?, height?, canvas?}` | The UI laid out for a screen (1920 × 1080 by default), or with `canvas` a canvas in the world on its own page: each visible element's id, name, canvas, `x`, `y`, `width`, `height` in pixels (y down), the canvas's scale and its depth, in drawing order. |
 | `regex.test {pattern, text, flags?, replacement?}` | Tries a [regex](Regex.md) before putting it in a field: `matchesWhole`, `found`, the first match's `groups` (null for a group that didn't take part), `all` matches, and `replaced` when a replacement is given. |
 | `font.info {font}` | A font by ID or project path: family, `sdfSize`, `spread`, atlas size, glyph and kerning-pair counts, line height. |
 
@@ -174,7 +245,10 @@ On an entity without the component they need these are errors that stop that scr
 
 - No drag-and-drop; no undo inside an input field; no input method editor (IME) composition window for typing Chinese, Japanese or Korean: composed text arrives when it's committed.
 - Scroll views stop at their ends, without elastic overscroll or inertia.
-- Elements can't be rotated or scaled.
+- Elements can't be rotated or scaled; a canvas in the world can.
+- Markers that follow entities only go on canvases over the screen.
+- On a panel, two plain coloured boxes that exactly touch can show a faint line between them, because their edges are smoothed one by one. Let one overlap the other.
+- Meow2Renderer doesn't show canvases in the world or place markers; the editor and games do.
 - The game viewport draws nothing without a main camera, so the UI needs one too.
 - Text is left to right, one font per text (rich text changes colour, style and size, not the font).
 
@@ -206,6 +280,16 @@ On an entity without the component they need these are errors that stop that scr
 | `Scripting.LuaUi.RegexApi`, `Scripting.CSharpUi.RegexApi` | The regex module and the input-field and drop-down functions and callbacks in both languages |
 | `Editor.UiCommands.CreateInputScrollDropdown` | The new `ui.create` kinds and `regex.test` |
 | `Editor.PlayModeTest.InputFieldReachesScripts` | Typing and submitting in Play reach the script; copying fills the clipboard |
+| `GameUi.UiWorld.*` | A panel's page, its bend, and the ray back from the world to the page |
+| `GameUi.UiArc.RadiiAndFill`, `GameUi.UiBrackets.EightSolidQuads` | The quads of arcs and brackets |
+| `GameUi.UiFollowTest.*` | Markers in view, fitted, at the edge, too far away and without a target |
+| `RhiGpu.WorldUiPassTest.*` (gpu) | Panels drawn in place, hidden by the scene or on top of it, bent without gaps, arcs |
+| `GameUi.UiEffects.*` | The bulge, the area a distorted quad needs, limits, and that only its own canvas is distorted |
+| `RhiGpu.UiPassTest.EffectsPerCanvas`, `RhiGpu.WorldUiPassTest.ColorsComeApartAndBulge` (gpu) | Red, green and blue beside each other, the bulge and waves, on the screen and on panels |
+| `Game.WorldUi.BulgingButtonsAreClickedWhereTheyShow` | The pointer through a bulge, on the screen and on a panel |
+| `Editor.PanelPicks.PanelsSortedAmongMeshes` | Clicking panels among meshes in the editor |
+| `Game.WorldUi.*` | Clicks and drags on flat and bent panels through the game's camera |
+| `Editor.UiCommands.CreateWorldCanvasArcAndMarker` | The new `ui.create` kinds, a panel's page and undo |
 
 ## Further reading
 

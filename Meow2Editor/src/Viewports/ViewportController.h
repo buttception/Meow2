@@ -219,6 +219,11 @@ private:
     /// @brief Applies a pick's result to the selection through `selection.set`.
     /// @param result What the pick found.
     void applyPick(const PickResult& result);
+
+    /// @brief The canvas the UI view shows: the selection's when that's in the world, and the last one shown while
+    ///        nothing of any UI is selected.
+    /// @return The canvas in the world; null: the game's screen.
+    [[nodiscard]] entt::entity pageCanvas();
     /// @brief Selects an entity clicked in the viewport (a camera icon), as a pick does: alone, or toggled with Ctrl.
     /// @param entity The entity.
     /// @param toggle Ctrl was held: add or remove it instead.
@@ -356,6 +361,7 @@ private:
     float m_workMilliseconds = 0.0F;               ///< setWorkMilliseconds().
     bool m_frameUi = false;                        ///< Frame the page at the next tick (entered, or its size changed).
     UiPageView m_page;                             ///< How the UI view shows the page.
+    EntityId m_pageCanvas{};                       ///< The canvas in the world on the page; none: the game's screen.
     std::vector<GameUi::UiElement> m_pageElements; ///< The UI laid out on the page this frame.
     RectTool m_rectTool;                           ///< The UI view's Rect tool.
     RectHandle m_rectHover = RectHandle::None;     ///< Its handle under the cursor.

@@ -471,6 +471,7 @@ int main(int argc, char** argv)
              world.setViewSize(width, height);
              world.update(renderer ? &renderer->scene() : nullptr);
              std::vector<Meow2::GameUi::UiQuad> ui = world.buildUi(width, height);
+             std::vector<Meow2::GameUi::UiPanelPicture> worldUi = world.buildWorldUi();
              if (renderer && viewport)
              {
                  renderer->setEnvironment(world.environment().value_or(Meow2::Scene::Environment{}));
@@ -488,6 +489,7 @@ int main(int argc, char** argv)
                                    ui);
                  }
                  renderer->setUi(*viewport, std::move(ui));
+                 renderer->setWorldUi(std::move(worldUi));
                  std::array<std::optional<Meow2::Game::ViewportCamera>, 1> cameras{};
                  cameras.at(*viewport) = world.gameCamera();
                  if (const Meow2::Result<void> drawn = renderer->renderFrame(cameras); !drawn)

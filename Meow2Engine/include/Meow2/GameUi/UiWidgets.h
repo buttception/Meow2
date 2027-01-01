@@ -109,6 +109,12 @@ struct UiEvent
 /// @return True for an interactable widget.
 [[nodiscard]] bool isInteractable(const Scene::Scene& scene, entt::entity entity);
 
+/// @brief Whether the pointer does something on an element: it's on a widget, or in a scroll rect.
+/// @param scene  The scene.
+/// @param entity The element under the pointer (elementAt()); null: no.
+/// @return True if so. A plain image, a crosshair or brackets let the pointer through to panels in the world.
+[[nodiscard]] bool takesPointer(const Scene::Scene& scene, entt::entity entity);
+
 /// @brief A widget's value: a slider's value, a toggle's 1 or 0, a progress bar's 0..1, a drop-down's index.
 /// @param scene  The scene.
 /// @param entity The entity.

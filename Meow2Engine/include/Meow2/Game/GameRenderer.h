@@ -31,6 +31,7 @@
 #include <Meow2/Graphics/Renderer/ToneMapPass.h>
 #include <Meow2/Graphics/Renderer/UiPass.h>
 #include <Meow2/Graphics/Renderer/Upscaling.h>
+#include <Meow2/Graphics/Renderer/WorldUiPass.h>
 #include <Meow2/Math/Camera.h>
 #include <Meow2/Math/Transform.h>
 #include <Meow2/Platform/Window/Window.h>
@@ -304,6 +305,11 @@ public:
     /// @param quads    The quads; empty draws none.
     void setUi(ViewportId viewport, std::vector<GameUi::UiQuad> quads);
 
+    /// @brief The canvases in the world to draw in every viewport until changed (GameWorld::buildWorldUi()): after the
+    ///        effects and the camera's blurs, before the bloom; not in a debug view.
+    /// @param panels The panels; empty draws none.
+    void setWorldUi(std::vector<GameUi::UiPanelPicture> panels);
+
     /// @brief Tells the renderer whether any instance is marked selected, so the outline passes can be skipped.
     /// @param any True if some InstanceDesc has `selected`.
     void setHasSelection(bool any);
@@ -556,6 +562,8 @@ private:
     Effects::EffectFrame m_effectFrame;                          ///< setEffects().
     std::vector<Renderer::StarDesc> m_stars;                     ///< setStars().
     std::unique_ptr<Renderer::UiPass> m_uiPass;                  ///< Draws the game UI; made on first use.
+    std::unique_ptr<Renderer::WorldUiPass> m_worldUiPass;        ///< Draws canvases in the world; made on first use.
+    std::vector<GameUi::UiPanelPicture> m_worldUi;               ///< setWorldUi().
     Renderer::SpriteList m_sprites;                              ///< setSprites().
     Renderer::SpriteLighting m_spriteLighting;                   ///< setSpriteLighting().
     std::vector<std::uint32_t> m_selectedSprites;                ///< setSelectedSprites(), sorted.

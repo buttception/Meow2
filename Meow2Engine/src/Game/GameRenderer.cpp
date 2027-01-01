@@ -391,6 +391,11 @@ void GameRenderer::setOverlay(ViewportId viewport, ViewportOverlay overlay)
     m_viewports.at(viewport).overlay = std::move(overlay);
 }
 
+void GameRenderer::setWorldUi(std::vector<GameUi::UiPanelPicture> panels)
+{
+    m_worldUi = std::move(panels);
+}
+
 Renderer::UiPass& GameRenderer::uiPass(std::uint32_t slot)
 {
     if (!m_uiPass)
@@ -927,6 +932,15 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
     {
         m_spritePass->beginFrame(slot); // and its sprite buffers are free
     }
+    if (!m_worldUi.empty() && !m_worldUiPass)
+    {
+        m_worldUiPass = std::make_unique<Renderer::WorldUiPass>(
+            *m_device, *m_pipelines, shaderId("01a24c62-5a11-8000-80a8-ab5e98d7d173"), m_deps.log);
+    }
+    if (m_worldUiPass)
+    {
+        m_worldUiPass->beginFrame(slot);
+    }
     if (m_uiPass)
     {
         m_uiPass->beginFrame(slot); // and its UI buffers
@@ -1288,6 +1302,26 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             applyEffects([&](const Renderer::CameraPicture& before)
                          { return viewport.effects->addCamera(graph, slot, before, look, shown); });
         };
+        // Canvases in the world: at the picture's full size, so their text is sharp, and after the camera's blurs,
+        // which have no depth of theirs to go by; before the glow, so bright ones glow.
+        const auto drawWorldUi = [&]
+        {
+            if (!m_worldUiPass || m_worldUi.empty() || (debugging && m_debug->active()))
+            {
+                return;
+            }
+            m_worldUiPass->addPass(graph,
+                                   {.frameSlot = slot,
+                                    .camera = camera.transform,
+                                    .projection = matrices.projection,
+                                    .width = pictureWidth,
+                                    .height = pictureHeight,
+                                    .color = picture,
+                                    .colorTexture = pictureTexture,
+                                    .depth = m_scene->depthResource(viewport.view),
+                                    .depthTexture = viewport.depth},
+                                   m_worldUi);
+        };
         // The glow of the scene and its sprites alone: what's drawn over them later (the grid, gizmos, outlines)
         // doesn't glow. Not with a debug view, whose colours aren't brightness.
         std::optional<Renderer::BloomInput> bloom;
@@ -1320,6 +1354,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             drawEffects();
             upscale();
             addCameraEffects();
+            drawWorldUi();
             addBloom();
             addLook();
         }
@@ -1346,6 +1381,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             drawSprites();
             drawEffects();
             addCameraEffects();
+            drawWorldUi();
             addBloom();
             addLook();
             m_debug->addOverlays(graph, *m_scene, picture, pictureTexture, viewport.depth, slot, viewport.view);

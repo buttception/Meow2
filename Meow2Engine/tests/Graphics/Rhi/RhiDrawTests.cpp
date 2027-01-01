@@ -910,7 +910,7 @@ std::uint32_t packColor(std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uin
 class RhiStatesTest : public RhiDrawTest
 {
 protected:
-    PipelineHandle makePipeline(BlendMode blend, CullMode cull = CullMode::None)
+    PipelineHandle makePipeline(BlendMode blend, CullMode cull = CullMode::None, std::uint8_t colorWrite = c_writeAll)
     {
         const std::vector<std::byte> vertex = bytecode(c_statesShader, "vsMain");
         const std::vector<std::byte> pixel = bytecode(c_statesShader, "psMain");
@@ -919,6 +919,7 @@ protected:
                                                                             .colorFormat = RhiFormat::Rgba8Unorm,
                                                                             .cull = cull,
                                                                             .blend = blend,
+                                                                            .colorWrite = colorWrite,
                                                                             .name = "States"});
         EXPECT_TRUE(pipeline) << pipeline.error().message;
         return *pipeline;
@@ -947,6 +948,22 @@ protected:
     }
 };
 } // namespace
+
+// #364 T11: a pipeline that writes one channel leaves the others, also when one with the same shaders that writes them
+// all is already in the cache.
+TEST_F(RhiStatesTest, ColorWriteLeavesOtherChannels)
+{
+    const PipelineHandle all = makePipeline(BlendMode::None);
+    const PipelineHandle green = makePipeline(BlendMode::None, CullMode::None, c_writeGreen);
+    const BufferHandle readback = drawStates(green, packColor(200, 100, 50, 255), std::nullopt);
+    EXPECT_EQ(pixelAt(readback, 4, 4).r, 0);
+    EXPECT_EQ(pixelAt(readback, 4, 4).g, 100);
+    EXPECT_EQ(pixelAt(readback, 4, 4).b, 0);
+    m_device->destroy(readback);
+    m_device->destroy(green);
+    m_device->destroy(all);
+    EXPECT_EQ(m_device->validationErrorCount(), 0U);
+}
 
 TEST_F(RhiStatesTest, ScissorClipsDrawing)
 {

@@ -11,6 +11,8 @@
 #include <Meow2/Scene/Scene.h>
 
 #include <cstdint>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Meow2::GameUi
@@ -51,7 +53,23 @@ struct UiElement
     /// @brief Whether it's a pop-up's root (an open drop-down's list), drawn after the rest of its canvas: the elements
     ///        before it aren't its parents, whatever their depth.
     bool popup = false;
+    float turn = 0.0F; ///< Degrees clockwise its UiArc is turned (UiPlacement).
 };
+
+/// @brief Where something other than its UiRect puts an element this frame (UiFollow). Plain data.
+struct UiPlacement
+{
+    bool hidden = false; ///< Neither drawn nor laid out, nor anything under it.
+    bool moved = false;  ///< Its pivot goes to (x, y); otherwise it stays where its UiRect puts it.
+    float x = 0.0F;      ///< Moved: pixels from the screen's left.
+    float y = 0.0F;      ///< Moved: pixels from its top.
+    float width = 0.0F;  ///< Moved: pixels across; 0: its own size.
+    float height = 0.0F; ///< Moved: pixels down; 0: its own size.
+    float turn = 0.0F;   ///< Degrees clockwise its UiArc is turned.
+};
+
+/// @brief Placements by element.
+using UiPlacements = std::unordered_map<entt::entity, UiPlacement>;
 
 /// @brief A canvas's pixels per unit on a screen of this size.
 /// @param canvas The canvas.
@@ -89,5 +107,25 @@ arrangeGroup(const UiLayoutGroup& group, const UiUnitRect& parent,
 /// @param screenWidth  Pixels.
 /// @param screenHeight Pixels.
 /// @param[out] out     Cleared, then filled.
-void layoutUi(const Scene::Scene& scene, float screenWidth, float screenHeight, std::vector<UiElement>& out);
+/// @param placements   Elements placed by something else; null: none. Canvases in the world (UiWorldCanvas) are left
+///                     out: see layoutCanvas().
+void layoutUi(const Scene::Scene& scene, float screenWidth, float screenHeight, std::vector<UiElement>& out,
+              const UiPlacements* placements = nullptr);
+
+/// @brief Lays out one canvas alone, by the same rules as layoutUi(): a canvas in the world on its own page, or one
+///        over the screen.
+/// @param scene  The scene.
+/// @param canvas The canvas; hidden, or not a canvas: nothing.
+/// @param width  The page's width in pixels (UiWorld.h's page size, or the screen's).
+/// @param height Its height.
+/// @param scale  Pixels per canvas unit (1 for a canvas in the world, canvasScale() for another).
+/// @param[out] out Cleared, then filled.
+void layoutCanvas(const Scene::Scene& scene, entt::entity canvas, float width, float height, float scale,
+                  std::vector<UiElement>& out);
+
+/// @brief The canvas an entity is on: itself, or the topmost canvas above it.
+/// @param scene  The scene.
+/// @param entity A canvas, an element, or anything.
+/// @return The canvas, or null when it's on none.
+[[nodiscard]] entt::entity canvasOf(const Scene::Scene& scene, entt::entity entity);
 } // namespace Meow2::GameUi

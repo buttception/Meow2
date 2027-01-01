@@ -26,6 +26,8 @@
 #include <Meow2/Math/Transform.h>
 #include <Meow2/Math/Types.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 
@@ -146,5 +148,70 @@ struct CameraMatrices
                    1.0F - (screen.y - viewport.y) / viewport.height * 2.0F,
                    (screen.z - viewport.minDepth) / (viewport.maxDepth - viewport.minDepth)};
     return storeVec3(DirectX::XMVector3TransformCoord(load(ndc), load(matrices.inverseViewProjection)));
+}
+
+/// @brief Where a point is on a camera's picture, and where a marker for it goes. Plain data.
+struct ScreenPlace
+{
+    float x = 0.0F;              ///< Across the picture: 0 its left edge, 1 its right; past them out of view.
+    float y = 0.0F;              ///< Up it: 0 the bottom, 1 the top.
+    bool visible = false;        ///< Whether the point is on the picture.
+    bool behind = false;         ///< Whether it's behind the camera.
+    float distance = 0.0F;       ///< From the camera, metres.
+    float edgeX = 0.0F;          ///< Where a marker goes: the point, or on the edge less the margin.
+    float edgeY = 0.0F;          ///< Up the picture.
+    bool atEdge = false;         ///< Whether the marker had to go to the edge.
+    float angle = 0.0F;          ///< From the picture's middle to the marker, radians anticlockwise from the right.
+    float heightPerMeter = 0.0F; ///< How much of the picture's height a metre covers at the point's depth.
+};
+
+/// @brief Finds a point on a camera's picture (target markers, arrows at the screen's edge).
+/// @param camera  The camera's place; its scale is ignored.
+/// @param lens    Its lens.
+/// @param aspect  The picture's width / height.
+/// @param point   The point in the world.
+/// @param marginX How far inside the left and right edges a marker stays, as a part of the width, 0..0.5.
+/// @param marginY The same for the top and bottom, of the height.
+/// @return Where it is. Behind the camera, x and y keep their sides instead of being mirrored.
+[[nodiscard]] inline ScreenPlace placeOnScreen(const Transform& camera, const CameraLens& lens, float aspect,
+                                               const Vec3& point, float marginX = 0.0F, float marginY = 0.0F) noexcept
+{
+    const Vec3 to{point.x - camera.position.x, point.y - camera.position.y, point.z - camera.position.z};
+    const Vec3 view = rotate(inverse(camera.rotation), to); // right, up and ahead of the camera
+    const bool perspective = lens.type == ProjectionType::Perspective;
+    ScreenPlace place;
+    place.behind = view.z <= (perspective ? 1e-4F : 0.0F);
+    place.distance = std::hypot(to.x, to.y, to.z);
+    // Half the picture's height, in metres at the point's depth. Behind a perspective camera the depth's size is used,
+    // so x and y keep their sides instead of being mirrored.
+    const float halfHeight = perspective ? std::max(std::abs(view.z), 1e-4F) * std::tan(lens.verticalFov * 0.5F)
+                                         : lens.orthographicHeight * 0.5F;
+    place.heightPerMeter = 0.5F / halfHeight;
+    const float x = view.x / (halfHeight * aspect); // −1 (left edge) to 1 (right edge)
+    const float y = view.y / halfHeight;
+    place.x = x * 0.5F + 0.5F;
+    place.y = y * 0.5F + 0.5F;
+    place.visible = !place.behind && std::abs(x) <= 1.0F && std::abs(y) <= 1.0F;
+    // The marker's place: along the line from the middle to the point, where that line meets the edge less the margin.
+    const float limitX = std::max(1.0F - 2.0F * marginX, 1e-3F);
+    const float limitY = std::max(1.0F - 2.0F * marginY, 1e-3F);
+    float markerX = x;
+    float markerY = y;
+    if (place.behind && std::max(std::abs(x), std::abs(y)) < 1e-4F)
+    {
+        markerY = -1.0F; // straight behind: any side will do, and the bottom reads as "behind you"
+    }
+    const float reach = std::max(std::abs(markerX) / limitX, std::abs(markerY) / limitY);
+    place.atEdge = place.behind || reach > 1.0F;
+    if (place.atEdge)
+    {
+        markerX /= reach;
+        markerY /= reach;
+    }
+    place.edgeX = markerX * 0.5F + 0.5F;
+    place.edgeY = markerY * 0.5F + 0.5F;
+    // Square pixels, or an arrow on a wide screen would point past its target.
+    place.angle = std::atan2(markerY, markerX * aspect);
+    return place;
 }
 } // namespace Meow2::Math
