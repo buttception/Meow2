@@ -43,8 +43,8 @@ constexpr float c_step = 1.0F / 60.0F;
 /// @brief A scene with a FlightScene, and physics when a test asks for it.
 struct World
 {
-    explicit World(bool physics = false)
-        : withPhysics(physics)
+    explicit World(bool usePhysics = false)
+        : withPhysics(usePhysics)
     {
         Scene::registerSceneComponents(components);
         Physics::registerPhysicsComponents(components);
@@ -585,12 +585,14 @@ TEST(FlightSceneTest, DISABLED_Cost)
             for (int i = 0; i < count; ++i)
             {
                 const Vec3 at = random.pointInSphere();
-                ships.push_back(
-                    w.agent({at.x * room, at.y * room, at.z * room},
-                            {.speed = 30.0F,
-                             .order = FlightOrder::Chase,
-                             .target = ships.empty() ? entt::entity{entt::null}
-                                                     : ships[random.range(0, static_cast<int>(ships.size()) - 1)]}));
+                ships.push_back(w.agent(
+                    {at.x * room, at.y * room, at.z * room},
+                    {.speed = 30.0F,
+                     .order = FlightOrder::Chase,
+                     .target =
+                         ships.empty()
+                             ? entt::entity{entt::null}
+                             : ships[static_cast<std::size_t>(random.range(0, static_cast<int>(ships.size()) - 1))]}));
             }
             w.start();
             w.run(1.0F);

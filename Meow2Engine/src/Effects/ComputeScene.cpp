@@ -247,7 +247,7 @@ Result<void> ComputeScene::write(const Scene::Scene& scene, entt::entity entity,
                     std::format("an element of \"{}\" has {} numbers; {} from number {} don't fit", name, size,
                                 numbers.size(), first));
     }
-    ComputeWrite write{.buffer = *index, .word = static_cast<std::uint32_t>(element * size + first)};
+    ComputeWrite write{.buffer = *index, .word = static_cast<std::uint32_t>(element * size + first), .words = {}};
     for (const double number : numbers)
     {
         // Checked, because casting a number the type can't hold is undefined.

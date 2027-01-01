@@ -180,8 +180,8 @@ TEST_F(ComputeSceneTest, WritesWaitUntilTheyAreIn)
     step(0.1F);
     EXPECT_EQ(m_compute.runs()[0].writes.size(), 2U) << "nothing was drawn, so nothing is lost";
     const ComputeRun& run = m_compute.runs()[0];
-    m_compute.setResults(
-        std::array{ComputeResult{.key = run.key, .starts = run.starts, .buffer = {}, .written = mark.number}});
+    m_compute.setResults(std::array{
+        ComputeResult{.key = run.key, .starts = run.starts, .buffer = {}, .words = {}, .written = mark.number}});
     step(0.1F);
     ASSERT_EQ(m_compute.runs()[0].writes.size(), 1U);
     EXPECT_EQ(m_compute.runs()[0].writes[0].number, point.number);
