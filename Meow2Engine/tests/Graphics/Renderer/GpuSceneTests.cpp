@@ -5918,6 +5918,60 @@ TEST_F(NebulaTest, DimsSeeThroughSurfaces)
     EXPECT_LT(green(180.0F, clouds), bare / 6) << "behind it";
 }
 
+// #372: the editor's two viewports are views of one frame. When both are the first to see a nebula, the noise texture's
+// copy, recorded by the first view's pass, must still have its buffer after the second view added its own.
+TEST_F(NebulaTest, TwoViewsSeeTheFirstNebula)
+{
+    m_clear = {1.0F, 1.0F, 1.0F, 1.0F};
+    const Result<ViewId> second = m_scene->addView();
+    ASSERT_TRUE(second) << second.error().message;
+    Rhi::IRhiDevice& device = m_render->device();
+    Result<std::unique_ptr<OffscreenTarget>> target = OffscreenTarget::create(device, c_size, c_size);
+    ASSERT_TRUE(target) << target.error().message;
+    Result<Rhi::TextureHandle> depth = device.createTexture(
+        {.width = c_size, .height = c_size, .format = Rhi::RhiFormat::D32Float, .renderTarget = true, .name = "Depth"});
+    ASSERT_TRUE(depth) << depth.error().message;
+
+    m_pass->setVolumes(std::vector{at(dark(100.0F, 20.0F), {0.0F, 0.0F, 100.0F})}, s_noise.get());
+    ASSERT_TRUE(device.beginFrame());
+    const std::uint32_t slot = device.frameSlot();
+    const Math::CameraMatrices matrices = Math::cameraMatrices(Math::Transform{}, m_lens, 1.0F);
+    Shader::FrameConstants frame{};
+    frame.view = matrices.view;
+    frame.projection = matrices.projection;
+    frame.viewProjection = matrices.viewProjection;
+    for (const ViewId view : {c_mainView, *second})
+    {
+        m_scene->setView(slot, frame, Math::frustumFromCamera(matrices), view);
+    }
+    RenderGraph graph;
+    static_cast<void>(m_scene->addPasses(graph, slot, nullptr, m_target->texture(), m_depth, m_clear));
+    static_cast<void>(m_scene->addPasses(graph, slot, nullptr, (*target)->texture(), *depth, m_clear, *second));
+    graph.compile();
+    Result<std::vector<Rhi::IRhiCommandList*>> lists = graph.execute(device, m_jobs);
+    ASSERT_TRUE(lists) << lists.error().message;
+    m_scene->endFrame(graph);
+    Result<Rhi::IRhiCommandList*> last = device.commandList(0);
+    ASSERT_TRUE(last);
+    lists->push_back(*last);
+    for (OffscreenTarget* picture : {m_target.get(), target->get()})
+    {
+        (*last)->barrier(picture->texture(), Rhi::ResourceState::ColorTarget, Rhi::ResourceState::CopySource);
+        picture->copyToCpu(**last);
+    }
+    ASSERT_TRUE(device.endFrame(*lists));
+    device.waitIdle();
+
+    for (const OffscreenTarget* picture : {m_target.get(), target->get()})
+    {
+        std::vector<std::uint8_t> pixels(picture->pixels().size());
+        std::memcpy(pixels.data(), picture->pixels().data(), pixels.size());
+        EXPECT_LT(mean(pixels, 1), 240.0F) << "the cloud darkens the white background in both views";
+    }
+    m_scene->removeView(*second);
+    device.destroy(*depth);
+}
+
 // A device made anew draws the same cloud.
 TEST_F(NebulaTest, SurvivesASwitchOfDevices)
 {
