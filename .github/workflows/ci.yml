@@ -8,6 +8,13 @@
 #     never paste untrusted `${{ github.event.* }}` text (titles, branch names)
 #     into `run:` scripts.
 #   - Third-party actions are pinned to a full commit SHA, not a movable tag.
+#
+# Which builds run when (docs/wiki/CI.md): a merge mostly holds what its PR just tested, so
+# the seven builds are split instead of all running twice.
+#   - pull request: Linux Clang Debug, ASan+UBSan and TSan; Windows Debug and RelWithDebInfo
+#   - push to main: Linux GCC Debug; Windows Release
+#   - manual run (workflow_dispatch): all of them
+# A build that runs only on main must not be a required check of the ruleset: PRs would wait for it forever.
 name: CI
 
 on:
@@ -35,25 +42,20 @@ jobs:
       matrix:
         # Linux checks portability (Clang: also the Android compiler; GCC: its own warnings and
         # stricter front end). Optimised builds are covered by the MSVC RelWithDebInfo/Release jobs.
-        include:
-          - name: Clang Debug
-            preset: linux-clang-debug
-            qt: true
-            dotnet: true
-          - name: GCC Debug
-            preset: ""
-            qt: true
-            dotnet: true
-          # Sanitizers (techstack.md §19): every test under ASan+UBSan and under TSan. Engine, Player and Renderer
-          # only: the editor (and so Qt) is off in these presets, and memory tracking and profiling too.
-          - name: Clang ASan+UBSan
-            preset: linux-clang-asan
-            qt: false
-            dotnet: false # the .NET runtime doesn't run under ASan or TSan; MEOW2_SCRIPTING_DOTNET is off there
-          - name: Clang TSan
-            preset: linux-clang-tsan
-            qt: false
-            dotnet: false
+        name: >-
+          ${{ fromJSON(
+            github.event_name == 'pull_request' && '["Clang Debug", "Clang ASan+UBSan", "Clang TSan"]'
+            || github.event_name == 'push' && '["GCC Debug"]'
+            || '["Clang Debug", "GCC Debug", "Clang ASan+UBSan", "Clang TSan"]') }}
+    env:
+      # The CMake preset of each name above; GCC has none and gets its own step.
+      PRESET: >-
+        ${{ fromJSON('{"Clang Debug": "linux-clang-debug", "Clang ASan+UBSan": "linux-clang-asan",
+        "Clang TSan": "linux-clang-tsan", "GCC Debug": ""}')[matrix.name] }}
+      # Sanitizers (techstack.md §19): every test under ASan+UBSan and under TSan. Engine, Player and Renderer only:
+      # the editor (and so Qt) is off in these presets, memory tracking and profiling too, and C# scripts
+      # (MEOW2_SCRIPTING_DOTNET), because the .NET runtime doesn't run under ASan or TSan.
+      SANITIZER: ${{ contains(matrix.name, 'San') }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -94,7 +96,7 @@ jobs:
       # (docs/wiki/CI.md, Step 2), and a third-party one stops the whole workflow from starting. aqtinstall (pinned)
       # downloads Qt from Qt's servers; the install folder is cached, so most runs only restore it.
       - name: Cache Qt
-        if: matrix.qt
+        if: env.SANITIZER == 'false'
         id: qt-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -102,7 +104,7 @@ jobs:
           key: qt-6.12.0-linux_gcc_64-aqt-3.3.0
 
       - name: Install Qt
-        if: matrix.qt && steps.qt-cache.outputs.cache-hit != 'true'
+        if: env.SANITIZER == 'false' && steps.qt-cache.outputs.cache-hit != 'true'
         run: |
           # A virtual environment: Ubuntu 24.04's system Python refuses `pip install` (PEP 668).
           python3 -m venv ~/aqt-venv
@@ -110,25 +112,29 @@ jobs:
           ~/aqt-venv/bin/aqt install-qt linux desktop 6.12.0 linux_gcc_64 --outputdir ~/Qt
 
       - name: Point CMake at Qt
-        if: matrix.qt
+        if: env.SANITIZER == 'false'
         run: echo "CMAKE_PREFIX_PATH=$HOME/Qt/6.12.0/gcc_64" >> "$GITHUB_ENV"
 
       # The .NET 10 SDK for C# scripts (MEOW2_SCRIPTING_DOTNET; techstack.md §4): it builds the managed host and
       # brings the runtime the tests start. GitHub's own action, pinned like the others.
       - name: Install .NET
-        if: matrix.dotnet
+        if: env.SANITIZER == 'false'
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
 
+      # ctest runs one test at a time unless told otherwise (Ninja uses every core by itself).
+      - name: Run tests on every core
+        run: echo "CTEST_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
+
       - name: Build and test (preset)
-        if: matrix.preset != ''
+        if: env.PRESET != ''
         run: |
           set -o pipefail
-          cmake --workflow --preset ${{ matrix.preset }} 2>&1 | tee ci.log
+          cmake --workflow --preset "$PRESET" 2>&1 | tee ci.log
 
       - name: Build and test (GCC)
-        if: matrix.preset == ''
+        if: env.PRESET == ''
         run: |
           set -o pipefail
           {
@@ -154,7 +160,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        config: [debug, relwithdebinfo, release]
+        config: >-
+          ${{ fromJSON(
+            github.event_name == 'pull_request' && '["debug", "relwithdebinfo"]'
+            || github.event_name == 'push' && '["release"]'
+            || '["debug", "relwithdebinfo", "release"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0

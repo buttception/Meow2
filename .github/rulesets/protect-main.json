@@ -40,9 +40,6 @@
             "context": "Linux (Clang Debug)"
           },
           {
-            "context": "Linux (GCC Debug)"
-          },
-          {
             "context": "Linux (Clang ASan+UBSan)"
           },
           {
@@ -53,9 +50,6 @@
           },
           {
             "context": "Windows (MSVC relwithdebinfo)"
-          },
-          {
-            "context": "Windows (MSVC release)"
           }
         ]
       }
