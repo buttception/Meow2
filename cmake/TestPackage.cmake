@@ -25,6 +25,11 @@ foreach(file IN ITEMS README.md LICENSE CHANGELOG.md)
     endif()
 endforeach()
 
+# Qt's deploy tool copies the Windows SDK's shader compiler, with this library, over our pinned one if it's let.
+if(EXISTS "${root}/dxil.dll")
+    message(FATAL_ERROR "dxil.dll is in the zip: Qt's deploy tool replaced the shader compiler with the Windows SDK's")
+endif()
+
 set(apps Meow2Player Meow2Renderer)
 if(EXISTS "${root}/Meow2Editor.exe" OR EXISTS "${root}/Meow2Editor")
     list(APPEND apps Meow2Editor)

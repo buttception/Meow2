@@ -21,12 +21,13 @@ message(STATUS "Qt ${Qt6_VERSION}: ${Qt6_DIR}")
 # meow2_deploy_qt(<target>)
 #   Windows: after each build, windeployqt copies the Qt DLLs and plugins <target> needs next to it (bin/), so it
 #   runs from the build tree and from Visual Studio without PATH changes. qoffscreen is added for the tests and smoke
-#   runs (platform.videoDriver = "offscreen"). Linux finds Qt through the RPATH CMake sets; nothing to do.
+#   runs (platform.videoDriver = "offscreen"). Not the Windows SDK's shader compiler, which it would put in the place of
+#   our pinned one (cmake/Meow2Dxc.cmake). Linux finds Qt through the RPATH CMake sets; nothing to do.
 function(meow2_deploy_qt target)
     if(WIN32)
         add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND Qt6::windeployqt --verbose 0 --no-translations --no-system-d3d-compiler --no-opengl-sw
-                    --no-compiler-runtime --include-plugins qoffscreen "$<TARGET_FILE:${target}>"
+            COMMAND Qt6::windeployqt --verbose 0 --no-translations --no-system-d3d-compiler --no-system-dxc-compiler
+                    --no-opengl-sw --no-compiler-runtime --include-plugins qoffscreen "$<TARGET_FILE:${target}>"
             COMMENT "Deploying Qt next to ${target}"
             VERBATIM)
     endif()
@@ -264,7 +265,7 @@ qt_generate_deploy_app_script(
     OUTPUT_SCRIPT meow2EditorDeployScript
     NO_TRANSLATIONS
     NO_UNSUPPORTED_PLATFORM_ERROR
-    DEPLOY_TOOL_OPTIONS --include-plugins qoffscreen --no-system-d3d-compiler --no-opengl-sw)
+    DEPLOY_TOOL_OPTIONS --include-plugins qoffscreen --no-system-d3d-compiler --no-system-dxc-compiler --no-opengl-sw)
 install(CODE "set(QT_DEPLOY_BIN_DIR \"${MEOW2_INSTALL_DIR}\")") # the script defaults to bin/
 install(SCRIPT "${meow2EditorDeployScript}")
 meow2_source_groups(Meow2Editor)
