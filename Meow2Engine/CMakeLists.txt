@@ -333,6 +333,7 @@ target_sources(Meow2Engine
             include/Meow2/Math/Spline.h
             include/Meow2/Math/Transform.h
             include/Meow2/Math/Types.h
+            include/Meow2/Navigation/FlightScene.h
             include/Meow2/Navigation/NavCrowd.h
             include/Meow2/Navigation/NavGeometry.h
             include/Meow2/Navigation/NavMesh.h
@@ -517,6 +518,8 @@ endif()
 # Navigation (techstack.md §3): the backend is chosen at build time, MEOW2_NAVIGATION_BACKEND
 # (cmake/Meow2External.cmake), behind Meow2/Navigation.
 target_sources(Meow2Engine PRIVATE
+    src/Navigation/FlightScene.cpp
+    src/Navigation/MoveEntity.h
     src/Navigation/NavGeometry.cpp
     src/Navigation/NavigationComponents.cpp
     src/Navigation/NavigationScene.cpp)

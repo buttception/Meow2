@@ -17,10 +17,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -52,26 +55,38 @@ struct ComputeSource
 /// @brief Finds a program; returns an empty source when there's none.
 using ComputeLookup = std::function<ComputeSource(AssetId)>;
 
+/// @brief Numbers a script puts into a program's buffer. Plain data.
+struct ComputeWrite
+{
+    std::uint64_t number = 0;         ///< Counts up, per entity: later ones win, and each is used once.
+    std::uint32_t buffer = 0;         ///< Which, in ComputeProgram::buffers.
+    std::uint32_t word = 0;           ///< Where, in 32-bit words from the buffer's start.
+    std::vector<std::uint32_t> words; ///< What, as the shader has it.
+};
+
 /// @brief One entity's program in a frame. Plain data.
 struct ComputeRun
 {
-    std::uint64_t key = 0;           ///< The entity's, never used for another one.
-    std::uint32_t starts = 0;        ///< Another number when it starts from the beginning.
-    entt::entity entity{entt::null}; ///< Whose it is.
-    ComputeSource source;            ///< What to run.
-    double time = 0.0;               ///< Seconds it has run.
-    Math::Vec3 origin{};             ///< Where the entity is.
-    float boundsRadius = 0.0F;       ///< ComputeEffect::boundsRadius.
-    std::vector<std::byte> values;   ///< The values as the shader has them, after the inputs every program has.
+    std::uint64_t key = 0;            ///< The entity's, never used for another one.
+    std::uint32_t starts = 0;         ///< Another number when it starts from the beginning.
+    entt::entity entity{entt::null};  ///< Whose it is.
+    ComputeSource source;             ///< What to run.
+    double time = 0.0;                ///< Seconds it has run.
+    Math::Vec3 origin{};              ///< Where the entity is.
+    float boundsRadius = 0.0F;        ///< ComputeEffect::boundsRadius.
+    std::vector<std::byte> values;    ///< The values as the shader has them, after the inputs every program has.
+    std::vector<ComputeWrite> writes; ///< What scripts wrote that no ComputeResult has confirmed yet, by number.
 };
 
-/// @brief What a buffer scripts may read held a few frames ago. Plain data.
+/// @brief What a buffer scripts may read held a few frames ago, or which of their writes are in. Plain data.
 struct ComputeResult
 {
     std::uint64_t key = 0;            ///< ComputeRun::key.
     std::uint32_t starts = 0;         ///< ComputeRun::starts when it was written.
-    std::string buffer;               ///< The buffer's name.
+    double time = 0.0;                ///< ComputeRun::time when it was written.
+    std::string buffer;               ///< The buffer's name; empty when this is only about writes.
     std::vector<std::uint32_t> words; ///< Its contents.
+    std::uint64_t written = 0;        ///< Writes up to this number are in their buffers; 0: says nothing.
 };
 
 /// @brief What ComputeScene::update() needs to know. Plain data.
@@ -125,7 +140,28 @@ public:
     [[nodiscard]] Result<std::vector<double>> read(const Scene::Scene& scene, entt::entity entity,
                                                    std::string_view name) const;
 
-    /// @brief Starts an entity's program from the beginning, its buffers empty. Values set by scripts stay.
+    /// @brief How old what read() returns is: how long the program has run since.
+    /// @param scene  The scene.
+    /// @param entity The entity.
+    /// @param name   The buffer's name; its `read` must be set.
+    /// @return Seconds, nothing until the first numbers have arrived; or what's wrong.
+    [[nodiscard]] Result<std::optional<double>> age(const Scene::Scene& scene, entt::entity entity,
+                                                    std::string_view name) const;
+
+    /// @brief Puts numbers into an element of a buffer, before the next frame's steps (after its `once` steps). Kept
+    ///        until the renderer has done it, so none is lost when a frame isn't drawn.
+    /// @param scene   The scene.
+    /// @param entity  The entity.
+    /// @param name    The buffer's name; its `write` must be set.
+    /// @param element Which element, from 0 as in the shader.
+    /// @param numbers One or more, inside the element; the element's others stay as they are.
+    /// @param first   Where in the element they start, in numbers from 0.
+    /// @return Nothing, or what's wrong: no such buffer, or numbers that don't fit, or too many waiting.
+    [[nodiscard]] Result<void> write(const Scene::Scene& scene, entt::entity entity, std::string_view name,
+                                     std::int64_t element, std::span<const double> numbers, std::int64_t first = 0);
+
+    /// @brief Starts an entity's program from the beginning, its buffers empty. Values set by scripts stay; what they
+    ///        wrote and isn't in yet doesn't.
     /// @param scene  The scene.
     /// @param entity The entity.
     /// @return Whether it has one.
@@ -135,19 +171,32 @@ public:
     void clear();
 
 private:
+    /// @brief What came back from a buffer. Plain data.
+    struct Read
+    {
+        double time = 0.0;                ///< ComputeResult::time.
+        std::vector<std::uint32_t> words; ///< ComputeResult::words.
+    };
+    /// @brief Buffer, first word and count: a write to the same place replaces the one waiting.
+    using WritePlace = std::tuple<std::uint32_t, std::uint32_t, std::size_t>;
+
     /// @brief An entity's progress. Plain data.
     struct State
     {
-        std::uint64_t key = 0;                                               ///< ComputeRun::key.
-        std::uint32_t starts = 0;                                            ///< ComputeRun::starts.
-        AssetId program{};                                                   ///< The program it runs.
-        double time = 0.0;                                                   ///< ComputeRun::time.
-        std::unordered_map<std::string, std::vector<double>> values;         ///< setValue().
-        std::unordered_map<std::string, std::vector<std::uint32_t>> results; ///< setResults().
-        bool seen = false;                                                   ///< Its entity still has the component.
+        std::uint64_t key = 0;                                       ///< ComputeRun::key.
+        std::uint32_t starts = 0;                                    ///< ComputeRun::starts.
+        AssetId program{};                                           ///< The program it runs.
+        double time = 0.0;                                           ///< ComputeRun::time.
+        std::unordered_map<std::string, std::vector<double>> values; ///< setValue().
+        std::unordered_map<std::string, Read> results;               ///< setResults().
+        std::map<WritePlace, ComputeWrite> writes;                   ///< write(), until they're in.
+        std::size_t waiting = 0;                                     ///< Numbers in `writes`.
+        std::uint64_t nextWrite = 1;                                 ///< ComputeWrite::number.
+        bool seen = false;                                           ///< Its entity still has the component.
     };
 
     [[nodiscard]] State& stateOf(entt::entity entity, AssetId program);
+    [[nodiscard]] static Result<std::uint32_t> bufferOf(const ComputeSource& source, std::string_view name);
     [[nodiscard]] Result<ComputeSource> sourceOf(const Scene::Scene& scene, entt::entity entity) const;
 
     ComputeLookup m_lookup;

@@ -94,6 +94,7 @@ private:
         GraphResource resource{};                                           ///< In this frame's graph.
         std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> readback{}; ///< Copies for scripts, if they read it.
         std::array<std::optional<std::uint32_t>, Rhi::c_maxFramesInFlight> pending{}; ///< `starts` of the copy there.
+        std::array<double, Rhi::c_maxFramesInFlight> times{}; ///< ComputeRun::time of the copy there.
     };
     /// @brief One step, ready to dispatch. Plain data.
     struct Step
@@ -109,13 +110,15 @@ private:
         std::vector<Step> steps;                                             ///< As in ComputeProgram::steps.
         std::vector<Rhi::PipelineHandle> pipelines;                          ///< Every one of `steps`, once.
         std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> constants{}; ///< Heap indices, inputs and values.
-        std::uint32_t starts = 0;                                            ///< ComputeRun::starts.
-        std::uint32_t frame = 0;                                             ///< Frames since it started.
-        double time = 0.0;     ///< ComputeRun::time of the last frame that ran.
-        bool fresh = true;     ///< It starts from the beginning in the next frame.
-        bool failed = false;   ///< It can't run.
-        bool seen = false;     ///< Still in the frame.
-        bool imported = false; ///< Its buffers are in the graph being built.
+        std::array<Rhi::BufferHandle, Rhi::c_maxFramesInFlight> uploads{};   ///< Scripts' writes, if they can.
+        std::uint64_t written = 0; ///< ComputeWrite::number of the last one used.
+        std::uint32_t starts = 0;  ///< ComputeRun::starts.
+        std::uint32_t frame = 0;   ///< Frames since it started.
+        double time = 0.0;         ///< ComputeRun::time of the last frame that ran.
+        bool fresh = true;         ///< It starts from the beginning in the next frame.
+        bool failed = false;       ///< It can't run.
+        bool seen = false;         ///< Still in the frame.
+        bool imported = false;     ///< Its buffers are in the graph being built.
     };
 
     void release(Rhi::IRhiDevice& device);
@@ -124,6 +127,7 @@ private:
     [[nodiscard]] static Result<void> makePipelines(Rhi::IRhiDevice& device, Program& program);
     [[nodiscard]] static Result<void> makeBuffers(Rhi::IRhiDevice& device, Program& program);
     void prepare(Rhi::IRhiDevice& device, Program& program, const Effects::ComputeRun& run);
+    void addWrites(RenderGraph& graph, std::uint32_t frameSlot, Program& program, const Effects::ComputeRun& run);
     void addSteps(RenderGraph& graph, std::uint32_t frameSlot, Program& program, const Effects::ComputeRun& run);
 
     RenderDevice& m_device;

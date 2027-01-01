@@ -163,6 +163,7 @@ struct ScriptScene::Impl
         context.viewAspect = deps.viewAspect;
         context.ai = deps.ai;
         context.navigation = deps.navigation;
+        context.flight = deps.flight;
         context.prefabs = deps.prefabs;
         context.game = deps.game;
     }

@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <memory_resource>
@@ -24,10 +25,15 @@ shader = "Swarm.hlsl"
 name = "points"
 stride = 32
 count = 100
+write = "float"
 [[buffer]]
 name = "hits"
 count = 2
 read = "float"
+[[buffer]]
+name = "marks"
+count = 4
+write = "int"
 [[value]]
 name = "speed"
 default = 2
@@ -153,5 +159,59 @@ TEST_F(ComputeSceneTest, GoneEntitiesAreForgotten)
     ASSERT_EQ(m_compute.runs().size(), 1U);
     EXPECT_NE(m_compute.runs()[0].key, key) << "another one: the renderer must not go on with the old buffers";
     EXPECT_DOUBLE_EQ(m_compute.runs()[0].time, 1.0);
+}
+// #370 T10: what a script writes waits until the renderer says it's in, the last one to a place wins, and what doesn't
+// fit is refused.
+TEST_F(ComputeSceneTest, WritesWaitUntilTheyAreIn)
+{
+    step(0.1F);
+    EXPECT_TRUE(m_compute.write(m_scene, m_entity, "points", 3, std::array{1.5, 2.0}, 4));
+    EXPECT_TRUE(m_compute.write(m_scene, m_entity, "marks", 1, std::array{-7.0}));
+    EXPECT_TRUE(m_compute.write(m_scene, m_entity, "points", 3, std::array{2.5, 2.0}, 4)) << "instead of the first";
+    step(0.1F);
+    ASSERT_EQ(m_compute.runs()[0].writes.size(), 2U);
+    const ComputeWrite mark = m_compute.runs()[0].writes[0];
+    const ComputeWrite point = m_compute.runs()[0].writes[1];
+    EXPECT_EQ(mark.buffer, 2U);
+    EXPECT_EQ(mark.word, 1U);
+    EXPECT_EQ(mark.words, std::vector{static_cast<std::uint32_t>(-7)});
+    EXPECT_EQ(point.word, 3U * 8 + 4);
+    EXPECT_EQ(point.words, (std::vector<std::uint32_t>{0x40200000U, 0x40000000U}));
+    step(0.1F);
+    EXPECT_EQ(m_compute.runs()[0].writes.size(), 2U) << "nothing was drawn, so nothing is lost";
+    const ComputeRun& run = m_compute.runs()[0];
+    m_compute.setResults(std::array{
+        ComputeResult{.key = run.key, .starts = run.starts, .buffer = {}, .words = {}, .written = mark.number}});
+    step(0.1F);
+    ASSERT_EQ(m_compute.runs()[0].writes.size(), 1U);
+    EXPECT_EQ(m_compute.runs()[0].writes[0].number, point.number);
+
+    EXPECT_FALSE(m_compute.write(m_scene, m_entity, "hits", 0, std::array{1.0})) << "not marked to be written";
+    EXPECT_FALSE(m_compute.write(m_scene, m_entity, "nothing", 0, std::array{1.0}));
+    EXPECT_FALSE(m_compute.write(m_scene, m_entity, "points", 100, std::array{1.0}));
+    EXPECT_FALSE(m_compute.write(m_scene, m_entity, "points", -1, std::array{1.0}));
+    EXPECT_FALSE(m_compute.write(m_scene, m_entity, "points", 0, std::array{1.0, 2.0}, 7));
+    EXPECT_FALSE(m_compute.write(m_scene, m_entity, "points", 0, std::span<const double>{}));
+    EXPECT_FALSE(m_compute.write(m_scene, m_entity, "points", 0, std::array{std::nan("")}));
+    EXPECT_FALSE(m_compute.write(m_scene, m_entity, "marks", 0, std::array{3e9}));
+    EXPECT_FALSE(m_compute.write(m_scene, m_scene.create("Other"), "points", 0, std::array{1.0}));
+
+    EXPECT_TRUE(m_compute.restart(m_scene, m_entity));
+    step(0.1F);
+    EXPECT_TRUE(m_compute.runs()[0].writes.empty()) << "a restart forgets them";
+}
+
+// #370 T10: how long ago a result was written.
+TEST_F(ComputeSceneTest, ResultsHaveAnAge)
+{
+    step(1.0F);
+    EXPECT_FALSE(m_compute.age(m_scene, m_entity, "hits")->has_value());
+    const ComputeRun& run = m_compute.runs()[0];
+    m_compute.setResults(std::array{
+        ComputeResult{.key = run.key, .starts = run.starts, .time = 1.0, .buffer = "hits", .words = {0, 0}}});
+    step(0.25F);
+    step(0.25F);
+    EXPECT_DOUBLE_EQ(m_compute.age(m_scene, m_entity, "hits")->value_or(-1.0), 0.5);
+    EXPECT_FALSE(m_compute.age(m_scene, m_entity, "points")) << "not marked to be read";
 }
 } // namespace Meow2::Effects

@@ -50,7 +50,8 @@ struct PhysicsWorldDeps
 /// - **Determinism:** the same bodies, created in the same order, stepped with the same times give the same results,
 ///   whatever the number of threads.
 /// @par Thread safety
-/// Not thread-safe: one thread at a time (the main thread, in fixedUpdate). step() itself runs jobs on the
+/// Not thread-safe: one thread at a time (the main thread, in fixedUpdate). Only castRay(), castShape() and overlap()
+/// may be called from several at once, while nothing changes the world. step() itself runs jobs on the
 /// JobSystem and returns when they're done.
 /// @par Lifetime
 /// Everything in PhysicsWorldDeps must outlive it.

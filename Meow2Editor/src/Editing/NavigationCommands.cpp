@@ -8,6 +8,7 @@
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Game/GameWorld.h>
 #include <Meow2/Game/SceneShapes.h>
+#include <Meow2/Navigation/FlightScene.h>
 #include <Meow2/Navigation/NavigationComponents.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 #include <Meow2/Scene/Environment.h>
@@ -19,6 +20,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace Meow2::Editor
@@ -128,7 +130,9 @@ NavigationCommands::NavigationCommands(const NavigationCommandsDeps& deps)
     add({.name = u"navigation.status"_s,
          .description =
              u"The scene's navigation mesh: polygons, tiles, links that work and that don't, `baked` (none, current, "
-             u"outdated or unusable) and its file, the agents with how they stand while playing, and `errors`."_s,
+             u"outdated or unusable) and its file, the agents with how they stand while playing, the `flightAgents` "
+             u"that fly through "
+             u"open space with their orders, and `errors`."_s,
          .kind = CommandKind::Query},
         [this](const QJsonObject&) -> Result<CommandOutcome> { return CommandOutcome{.result = statusJson()}; });
     add({.name = u"navigation.findPath"_s,
@@ -172,8 +176,9 @@ NavigationCommands::~NavigationCommands()
     }
 }
 
-void NavigationCommands::setSession(const Navigation::NavigationScene* session)
+void NavigationCommands::setSession(const Navigation::NavigationScene* session, const Navigation::FlightScene* flight)
 {
+    m_flight = flight;
     m_session = session;
     m_scene.reset(); // the scene it follows is about to be played, or put back
     m_shapeOf = nullptr;
@@ -392,6 +397,24 @@ QJsonObject NavigationCommands::statusJson()
         }
         agents.append(agent);
     }
+    QJsonArray fliers;
+    for (const auto [entity, agent] : scene.registry().view<const Navigation::FlightAgent>().each())
+    {
+        const Navigation::FlightStatus flight =
+            m_flight != nullptr ? m_flight->status(entity) : Navigation::FlightStatus::Idle;
+        const std::string_view orderName =
+            Scene::EnumNames<Navigation::FlightOrder>::c_names[static_cast<std::size_t>(agent.order)];
+        QJsonObject flier{{u"entity"_s, QString::fromStdString(scene.idOf(entity).uuid().toString())},
+                          {u"order"_s, QString::fromUtf8(orderName.data(), static_cast<qsizetype>(orderName.size()))},
+                          {u"status"_s, flight == Navigation::FlightStatus::Flying    ? u"flying"_s
+                                        : flight == Navigation::FlightStatus::Arrived ? u"arrived"_s
+                                                                                      : u"idle"_s}};
+        if (m_flight != nullptr)
+        {
+            flier.insert(u"velocity", toJson(m_flight->velocity(entity)));
+        }
+        fliers.append(flier);
+    }
     QJsonArray errors;
     for (const std::string& error : navigation.errors())
     {
@@ -407,6 +430,7 @@ QJsonObject NavigationCommands::statusJson()
                        {u"brokenLinks"_s, broken},
                        {u"baked"_s, bakeStateName(navigation.bakeState())},
                        {u"agents"_s, agents},
+                       {u"flightAgents"_s, fliers},
                        {u"errors"_s, errors}};
     if (const std::optional<Assets::AssetRecord> record =
             m_deps.assets.find(Navigation::navigationSettings(scene).baked))

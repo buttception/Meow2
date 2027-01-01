@@ -1,6 +1,7 @@
 /// @file
 /// @brief The navigation components' and setting's registration (NavigationComponents.h).
 
+#include <Meow2/Navigation/FlightScene.h>
 #include <Meow2/Navigation/NavigationComponents.h>
 #include <Meow2/Scene/ComponentRegistry.h>
 
@@ -41,6 +42,24 @@ void registerNavigationComponents(Scene::ComponentRegistry& registry)
                                field<L>("enabled", [](L& c) -> auto& { return c.enabled; })}));
     using O = NavObstacle;
     registry.add(component<O>("NavObstacle", 1, {field<O>("enabled", [](O& c) -> auto& { return c.enabled; })}));
+
+    using F = FlightAgent;
+    registry.add(component<F>("FlightAgent", 1,
+                              {field<F>("speed", [](F& c) -> auto& { return c.speed; }),
+                               field<F>("acceleration", [](F& c) -> auto& { return c.acceleration; }),
+                               field<F>("turnSpeed", [](F& c) -> auto& { return c.turnSpeed; }),
+                               field<F>("alongNose", [](F& c) -> auto& { return c.alongNose; }),
+                               field<F>("bank", [](F& c) -> auto& { return c.bank; }),
+                               field<F>("radius", [](F& c) -> auto& { return c.radius; }),
+                               field<F>("avoidAgents", [](F& c) -> auto& { return c.avoidAgents; }),
+                               field<F>("avoidColliders", [](F& c) -> auto& { return c.avoidColliders; }),
+                               field<F>("lookAhead", [](F& c) -> auto& { return c.lookAhead; }),
+                               field<F>("order", [](F& c) -> auto& { return c.order; }),
+                               field<F>("target", [](F& c) -> auto& { return c.target; }),
+                               field<F>("destination", [](F& c) -> auto& { return c.destination; }),
+                               field<F>("stoppingDistance", [](F& c) -> auto& { return c.stoppingDistance; }),
+                               field<F>("distance", [](F& c) -> auto& { return c.distance; }),
+                               field<F>("offset", [](F& c) -> auto& { return c.offset; })}));
 
     using N = NavigationSettings;
     Scene::ComponentDesc setting =

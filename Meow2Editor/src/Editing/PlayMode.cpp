@@ -115,7 +115,8 @@ Result<void> PlayMode::start()
          {
              if (m_deps.navigation != nullptr)
              {
-                 m_deps.navigation->setSession(playingScene != nullptr ? &playingScene->navigation() : nullptr);
+                 m_deps.navigation->setSession(playingScene != nullptr ? &playingScene->navigation() : nullptr,
+                                               playingScene != nullptr ? &playingScene->flight() : nullptr);
              }
              if (playingScene != nullptr)
              {

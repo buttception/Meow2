@@ -448,7 +448,7 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - ✅ **PR 9 Script helpers** — #362 / PR #363: turning and aiming, torque and spin; spheres and boxes swept through space; the project's named collision layers, in the editor and in script queries; world-to-screen positions
 - ✅ **PR 10 UI in the world** — #364 / PR #365: canvases that stand in the scene as panels, flat or curved, and take the mouse; arcs for round gauges; markers that follow entities, with a pointer at the screen's edge; chromatic aberration and distortion for canvases on the screen and in the world (owner request 2027-01-01)
 - ✅ **PR 11 Compute shaders in a game's project** — #366 / PR #367 (owner decision 2026-12-28: GPU boids must not be built into the engine, since most games don't need them): a `.hlsl` file and a `.m2compute` file naming its buffers, values and steps; a component runs it every frame and draws its buffer as instances of a mesh; scripts set values and read small results back; cooked when the game is packed. The shader compiler ships with the editor. Boids are a sample project
-- **Large battles**: steering and avoidance in open 3D space for full entities (navigation meshes cover only surfaces), and swapping between them and a swarm run by the game's own compute shader near the player
+- ✅ **PR 12 Large battles** — #370 / PR #371: a `FlightAgent` that flies entities through open 3D space (to a place, chasing, fleeing, circling, in formation) around each other and colliders; scripts write into the buffers of a compute shader, so a game swaps elements of its swarm for full entities near the player
 - **Release 1.0** closes M17 (owner decision 2026-12-28; what 1.x keeps working: techstack.md §21). Bugs the owner's game finds are then fixed here and released (AGENTS.md §2.8)
 - Later, not needed for 1.0: timed sequences (cutscenes, scripted events), localisation, streaming large levels, a script debugger
 
@@ -562,3 +562,4 @@ Owner decisions 2026-12-13: **one package file** with a table of offsets, files 
 - 2027-01-01 — M17 PR 9: script helpers (#362 / PR #363); UI in the world is next.
 - 2027-01-01 — M17 PR 10: UI in the world (#364 / PR #365); compute shaders in a game's project are next.
 - 2027-01-01 — M17 PR 11: compute shaders in a game's project (#366 / PR #367); large battles are next.
+- 2027-01-01 — M17 PR 12: large battles (#370 / PR #371); everything planned for M17 is done, release 1.0 is next.

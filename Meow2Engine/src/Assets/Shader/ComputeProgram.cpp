@@ -208,9 +208,28 @@ std::optional<ComputeValueType> valueTypeOf(std::string_view name)
     return std::nullopt;
 }
 
+/// @brief What a buffer's numbers are for scripts, by a key of its.
+ComputeRead readNumbers(Reader& read, const toml::table& table, std::string_view key)
+{
+    const std::string as = read.text(table, key, "a buffer", false);
+    if (as.empty())
+    {
+        return ComputeRead::None;
+    }
+    const ComputeRead numbers = as == "float"  ? ComputeRead::Float
+                                : as == "int"  ? ComputeRead::Int
+                                : as == "uint" ? ComputeRead::UInt
+                                               : ComputeRead::None;
+    if (numbers == ComputeRead::None)
+    {
+        read.problem(table.get(key), std::format(R"({} must be "float", "int" or "uint")", key));
+    }
+    return numbers;
+}
+
 ComputeBuffer readBuffer(Reader& read, const toml::table& table)
 {
-    read.known(table, "a buffer", {"name", "stride", "count", "keep", "read"});
+    read.known(table, "a buffer", {"name", "stride", "count", "keep", "read", "write"});
     ComputeBuffer buffer;
     buffer.name = read.name(table, "a buffer");
     buffer.stride = read.whole(table, "stride", 4, c_maxComputeStride);
@@ -226,22 +245,14 @@ ComputeBuffer readBuffer(Reader& read, const toml::table& table)
                                          std::uint64_t{buffer.stride} * buffer.count / (1024 * 1024),
                                          c_maxComputeBytes / (1024 * 1024)));
     }
-    if (const std::string as = read.text(table, "read", "a buffer", false); !as.empty())
+    buffer.write = readNumbers(read, table, "write");
+    buffer.read = readNumbers(read, table, "read");
+    if (buffer.read != ComputeRead::None &&
+        std::uint64_t{buffer.stride} * buffer.count > std::uint64_t{c_maxComputeReadNumbers} * 4)
     {
-        buffer.read = as == "float"  ? ComputeRead::Float
-                      : as == "int"  ? ComputeRead::Int
-                      : as == "uint" ? ComputeRead::UInt
-                                     : ComputeRead::None;
-        if (buffer.read == ComputeRead::None)
-        {
-            read.problem(table.get("read"), R"(read must be "float", "int" or "uint")");
-        }
-        else if (std::uint64_t{buffer.stride} * buffer.count > std::uint64_t{c_maxComputeReadNumbers} * 4)
-        {
-            read.problem(table.get("read"), std::format("a buffer scripts read can hold {} numbers: count what they "
-                                                        "need into a small one",
-                                                        c_maxComputeReadNumbers));
-        }
+        read.problem(table.get("read"), std::format("a buffer scripts read can hold {} numbers: count what they "
+                                                    "need into a small one",
+                                                    c_maxComputeReadNumbers));
     }
     return buffer;
 }

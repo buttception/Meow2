@@ -18,6 +18,7 @@
 #include <Meow2/Game/GameSession.h>
 #include <Meow2/Game/GameWorld.h>
 #include <Meow2/Math/Quaternion.h>
+#include <Meow2/Navigation/FlightScene.h>
 #include <Meow2/Navigation/NavigationComponents.h>
 #include <Meow2/Navigation/NavigationScene.h>
 #include <Meow2/Navigation/NavMesh.h>
@@ -727,6 +728,141 @@ function = "arrive"
         EXPECT_EQ((*session)->navigation().status(guard), Meow2::Navigation::NavMoveStatus::Idle);
     }
 };
+
+/// @brief A game with ships in open space, in either language.
+class GameFlightTest : public GameSessionTest
+{
+protected:
+    /// @brief Plays a scene whose wing's script must call itself "done", with both ships where they belong.
+    void check(Meow2::Scripting::ScriptLanguage language, const std::string& code)
+    {
+        if (!Meow2::Scripting::scriptLanguageAvailable(language))
+        {
+            GTEST_SKIP() << "built without the language";
+        }
+        const bool lua = language == Meow2::Scripting::ScriptLanguage::Lua;
+        const std::string file = lua ? "Wing.lua" : "Wing.cs";
+        const AssetId script = m_ids.next<Meow2::IdKind::Asset>();
+        write(m_root / "Assets/Scripts" / file, code);
+        write(m_root / "Assets/Scripts" / (file + ".meta"), std::format("id = \"{}\"\n", script.uuid()));
+        ASSERT_TRUE(m_assets.scan("game").has_value());
+        std::unique_ptr<Meow2::Scripting::DotNetLibrary> dotnet;
+        if (!lua)
+        {
+            dotnet = std::make_unique<Meow2::Scripting::DotNetLibrary>(
+                m_log, Meow2::Scripting::DotNetLibrary::defaultFolder());
+        }
+        Meow2::Game::GameWorld world{
+            {.ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = m_assets, .log = m_log, .uiFont = {}}};
+        world.newScene();
+        auto& registry = world.scene().registry();
+        const auto ship = [&](const char* name, Meow2::Math::Vec3 at)
+        {
+            const entt::entity entity = world.scene().create(name);
+            world.hierarchy().add(entity, {.position = at, .rotation = {}});
+            registry.emplace<Meow2::Navigation::FlightAgent>(entity);
+            return entity;
+        };
+        const entt::entity leader = ship("Leader", {0, 0, 0});
+        const entt::entity wing = ship("Wing", {20, 5, -30});
+        world.hierarchy().add(world.scene().create("Rock"), {.position = {0, 50, 0}, .rotation = {}});
+        registry.emplace<Meow2::Scripting::Script>(wing, Meow2::Scripting::Script{.scripts = {script}});
+        auto session = Meow2::Game::GameSession::start({.world = world,
+                                                        .jobs = m_jobs,
+                                                        .log = m_log,
+                                                        .physics = &m_physics,
+                                                        .physics2D = &m_physics2D,
+                                                        .dotnet = dotnet.get(),
+                                                        .projectLanguage = language,
+                                                        .reloadScripts = false});
+        ASSERT_TRUE(session.has_value()) << session.error().message;
+        const auto said = [&]
+        {
+            return registry.get<Meow2::Scene::NameComponent>(wing).name;
+        };
+        for (int i = 0; i < 60 * 40 && said() != "done" && (*session)->scriptErrors().empty(); ++i)
+        {
+            (*session)->fixedUpdate(1.0F / 60.0F);
+        }
+        const std::vector<std::string> errors = (*session)->scriptErrors();
+        ASSERT_TRUE(errors.empty()) << errors.front();
+        const Meow2::Math::Vec3& wingAt = registry.get<Meow2::Scene::LocalTransform>(wing).value.position;
+        EXPECT_EQ(said(), "done") << std::format(
+            "at {}, {}, {}; order {}, status {}; the leader's {}", wingAt.x, wingAt.y, wingAt.z,
+            static_cast<int>(registry.get<Meow2::Navigation::FlightAgent>(wing).order),
+            static_cast<int>((*session)->flight().status(wing)), static_cast<int>((*session)->flight().status(leader)));
+        EXPECT_EQ((*session)->flight().agentCount(), 2U);
+        const Meow2::Math::Vec3& at = registry.get<Meow2::Scene::LocalTransform>(leader).value.position;
+        EXPECT_NEAR(at.z, 100.0F, 2.0F);
+    }
+};
+
+// #370 T12, T13: orders from scripts, and what they answer.
+TEST_F(GameFlightTest, ShipsFollowOrdersLua)
+{
+    check(Meow2::Scripting::ScriptLanguage::Lua, R"(
+local Wing = {}
+function Wing:onStart()
+    local e, rock = self.entity, scene.find("Rock")
+    self.leader = scene.find("Leader")
+    assert(not pcall(rock.flyTo, rock, 1, 2, 3), "no FlightAgent")
+    assert(not pcall(e.chase, e, e), "itself")
+    assert(not pcall(e.chase, e, self.leader, -1), "distance")
+    assert(not pcall(e.follow, e, self.leader, { 1, 2 }), "offset")
+    assert(not e:isFlying(), "no order yet")
+    e:setFlightVelocity({ 0, 0, 12 })
+    assert(math.abs(e:flightVelocity()[3] - 12) < 0.001, "velocity")
+    assert(self.leader:flyTo(0, 0, 100) == "running", "flyTo")
+    assert(e:flee(rock, 10) == "running" and e:orbit(rock, 10) == "running" and e:isFlying(), "orders")
+    assert(e:chase(self.leader, 5) == "running", "chase")
+end
+function Wing:onFixedUpdate()
+    local e = self.entity
+    if not self.caught then
+        self.caught = e:chase(self.leader, 5) == "success"
+    elseif e:follow(self.leader, { 6, 0, -6 }) == "success" and self.leader:flyTo(0, 0, 100) == "success" then
+        local at, place, side = e:position(), self.leader:position(), self.leader:worldDirection(6, 0, -6)
+        for i = 1, 3 do assert(math.abs(at[i] - place[i] - side[i]) < 2.5, "in formation") end
+        e:stopFlying()
+        assert(not e:isFlying(), "stopped")
+        e:setName("done")
+    end
+end
+return Wing
+)");
+}
+
+TEST_F(GameFlightTest, ShipsFollowOrdersCSharp)
+{
+    check(Meow2::Scripting::ScriptLanguage::CSharp, R"(
+public class Wing : Script
+{
+    Entity leader;
+    bool caught;
+    static void Check(bool right, string what) { if (!right) throw new Exception(what); }
+    public void OnStart()
+    {
+        leader = Scene.Find("Leader");
+        Entity.SetFlightVelocity(new double[] { 0, 0, 12 });
+        Check(Math.Abs(Entity.FlightVelocity()[2] - 12) < 0.001, "velocity");
+        Check(leader.FlyTo(0, 0, 100) == "running", "FlyTo");
+        Check(Entity.Orbit(Scene.Find("Rock"), 10) == "running" && Entity.IsFlying(), "Orbit");
+        Check(Entity.Flee(Scene.Find("Rock"), 10) == "running", "Flee");
+    }
+    public void OnFixedUpdate(float dt)
+    {
+        if (!caught) { caught = Entity.Chase(leader, 5) == "success"; }
+        else if (Entity.Follow(leader, new double[] { 6, 0, -6 }) == "success"
+            && leader.FlyTo(0, 0, 100) == "success")
+        {
+            Entity.StopFlying();
+            Check(!Entity.IsFlying(), "stopped");
+            Entity.SetName("done");
+        }
+    }
+}
+)");
+}
 
 // #329 T13, T14: a tree's action walks its character around a wall with moveTo(), and scripts ask the mesh questions.
 TEST_F(GameNavigationTest, GuardWalksAroundAWallLua)

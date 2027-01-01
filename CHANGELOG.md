@@ -54,6 +54,8 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 - Compute shaders in a game's own project: write a `.hlsl` and a small `.m2compute` file, give an entity the `ComputeEffect` component, and the graphics card runs it every frame and draws the entity's mesh at each element, for flocks and swarms of tens of thousands. Right-click in the Assets window → Create compute shader for one that works. Edits are compiled while you work, in Play too. (#367)
 - Scripts set a compute shader's values and read small results back (`setComputeValue`, `readCompute`, `restartCompute`). (#367)
 - The release zip contains the shader compiler, so the released editor compiles a project's compute shaders. Exported games hold them compiled, without the compiler. (#367)
+- Ships that fly by themselves: give an entity a **FlightAgent** and tell it to fly somewhere, chase, flee, circle or keep formation (`entity:chase(target, 30)`). They steer around each other and around rocks and stations, in every direction. (#371)
+- Large battles: scripts can write into a compute shader's buffers (`entity:writeCompute`) and see how old what they read is (`entity:computeAge`), so a ship of a GPU swarm becomes a full entity near the player and goes back when it's far away. (#371)
 
 ### Fixed
 - Shader hot reload no longer misses an edit to a file the shader had only just begun to include. (#367)

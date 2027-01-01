@@ -5,7 +5,7 @@ things there are too many of for entities and scripts: a flock, a swarm, falling
 engine runs them every frame, can draw a mesh for each element of their buffers, and lets scripts set their values and
 read small results back. A project without any pays nothing for it.
 
-- Status: ✅ M17 (#366). In the editor's Play and in exported games, on Vulkan and Direct3D 12.
+- Status: ✅ M17 (#366; writing from scripts #370). In the editor's Play and in exported games, on Vulkan and Direct3D 12.
 - Asset: `.m2compute`, beside the `.hlsl` file it names
 - Component: `ComputeEffect`
 - Headers: `Meow2/Assets/Shader/ComputeProgram.h`, `Meow2/Effects/ComputeScene.h`, `Meow2/Graphics/Renderer/ComputePass.h`
@@ -31,6 +31,7 @@ shader = "Boids.hlsl"       # relative to this file
 name = "boids"
 stride = 48                 # bytes per element: the size of the struct in the shader, a multiple of 4
 count = 20000
+write = "float"             # scripts may change elements, with these numbers
 
 [[buffer]]
 name = "result"
@@ -69,7 +70,7 @@ A buffer that only holds what one frame needs, such as a grid built anew each ti
 before the first step of every frame.
 
 Limits: 8 buffers of up to 256 MiB, elements of up to 1024 bytes, 16 steps, 1024 numbers in all values together, and
-1024 numbers in a buffer scripts read. A file that breaks a rule says which.
+1024 numbers in a buffer scripts read; scripts can write 65536 numbers a frame. A file that breaks a rule says which.
 
 ## The shader
 
@@ -134,14 +135,56 @@ leave these instances out.
 self.entity:setComputeValue("target", {x, y, z})      -- a number, or a list for float3 and for lists of values
 local result = self.entity:readCompute("result")      -- what the buffer held 2-3 frames ago; nil at first
 if result and result[1] > 0 then … end
+local age = self.entity:computeAge("result")           -- how many seconds ago that was
+self.entity:writeCompute("boids", 12, {x, y, z})      -- numbers into element 12 (from 0), before the next steps
+self.entity:writeCompute("boids", 12, {vx, vy, vz}, 8) -- the same, from the element's number 8 on
 self.entity:restartCompute()                          -- empty buffers, and the `once` steps run again
 ```
 
 In C#: `Entity.SetComputeValue("target", new double[] { x, y, z })`, `Entity.ReadCompute("result")`,
-`Entity.RestartCompute()`. `ReadCompute` returns an empty array where Lua gets nil.
+`Entity.ComputeAge("result")`,
+`Entity.WriteCompute("boids", 12, new double[] { x, y, z })`, `Entity.RestartCompute()`. `ReadCompute` returns an empty array where Lua gets nil.
 
 Results come late because the GPU works a few frames behind: waiting for it would stall the game. Keep what scripts read
 small: count hits or find the nearest one in the shader, and read only that.
+
+`writeCompute` changes single elements of a buffer whose file says `write`. The index counts from 0, as in the shader,
+and the numbers are 4 bytes each, in the order of the struct's fields; what isn't named stays. Writes arrive before the
+next frame's steps (after the `once` steps when it has just started), none is lost when a frame isn't drawn, and a
+restart forgets those still waiting. They also show while `playing` is off.
+
+## Swapping an element for an entity
+
+Twenty thousand ships on the GPU look right from far away, but the few around the player need colliders, scripts and
+aim. So a game can swap them: near the player an element becomes an entity, and goes back when it's far again. The
+engine gives the pieces; the game decides who is swapped and when.
+
+1. **The shader lists who is near.** A step writes the index, position and velocity of elements close to the player into
+   a small buffer with `read`, and skips those already taken.
+2. **The script makes the entity where the element is now.** What it reads is 2-3 frames old, so it adds the velocity
+   times `computeAge`, spawns a [prefab](Prefabs.md) there and gives it the velocity (`setFlightVelocity`, see
+   [Flight](Flight.md)).
+3. **The element is marked as taken** with `writeCompute`: a scale of 0 isn't drawn, and the shader leaves it alone. The
+   script remembers the index, because lists from before the mark still arrive for a few frames.
+4. **Going back,** the script writes the entity's position, scale and velocity into the element, clears the mark and
+   destroys the entity. One that was shot down just stays taken.
+
+Let them go back a little farther away than where they're taken, or ships at the edge swap back and forth. And limit how
+many are swapped in a frame: spawning fifty ships at once is a hitch.
+
+```lua
+local near, count, age = swarm:readCompute("near"), swarm:readCompute("nearCount"), swarm:computeAge("near")
+for i = 0, count and math.min(count[1], 127) or -1 do
+    local index, x, y, z, vx, vy, vz = table.unpack(near, i * 8 + 1, i * 8 + 7)
+    if not self.taken[index] and self.full < 300 then
+        local ship = scene.spawn(self.ship, { position = { x + vx * age, y + vy * age, z + vz * age } })
+        ship:setFlightVelocity({ vx, vy, vz })
+        swarm:writeCompute("ships", index, { 0 }, 3)     -- the scale: not drawn
+        swarm:writeCompute("ships", index, { 1 }, 11)    -- the mark the shader looks at
+        self.taken[index] = ship
+    end
+end
+```
 
 ## Games
 
@@ -178,6 +221,9 @@ buffer ──GpuScene csPlaceSwarm──► instance slots ──► culling, dr
   sources, so nothing unchanged is compiled twice. `.meow2/` is a cache: it can be deleted, and ignores itself in git.
 - **`ComputeScene`** decides what runs and with which values, on the CPU, and knows no renderer. **`ComputePass`** owns
   the buffers and pipelines. One that fails is logged once and left out; the rest of the frame goes on.
+- **Writes are kept until the renderer confirms them:** each has a number; `ComputePass` copies those it hasn't used from
+  an upload buffer and answers with the last number. Only one value per place is copied, the newest, since copies in one
+  pass may run in any order.
 - **Drawn as ordinary instances:** a small compute pass turns each element into a slot of the
   [instance buffer](Renderer.md), so every later pass treats it like any moving mesh, with motion vectors and without a
   path of its own. Slots are reserved from the buffer's `count`, so nothing is read back to draw.

@@ -41,6 +41,7 @@ class BehaviorRunner;
 
 namespace Meow2::Navigation
 {
+class FlightScene;
 class NavigationScene;
 } // namespace Meow2::Navigation
 
@@ -113,8 +114,8 @@ struct GameSessionDeps
 ///   then the scripts (each `onStart`, after the bodies exist). What can't be built is a warning (warnings()), not a
 ///   refusal: a game with a broken script still runs.
 /// - **fixedUpdate():** player input to `playerInput` characters, the scripts' `onFixedUpdate`, the behaviour trees,
-///   the characters finding their way (NavigationScene), the physics steps, then the steps' contact and sensor events
-///   to the scripts.
+///   the characters finding their way (NavigationScene, FlightScene), the physics steps, then the steps' contact and
+///   sensor events to the scripts.
 /// - **update():** the game UI's events (clicks, value changes) to the scripts, `onUpdate`, the sound sources and
 ///   listener moved where the frame left them, and (with `reloadScripts`) changed scripts reloaded.
 /// - **Slow motion** (Time::TimeScale, set by scripts through `time`): both are given real seconds and pass on fewer.
@@ -234,6 +235,10 @@ public:
     /// @brief The scene's navigation at work: its mesh, and where its agents are going.
     /// @return It, while the session lives; without a mesh when nothing has needed one.
     [[nodiscard]] const Navigation::NavigationScene& navigation() const;
+
+    /// @brief What flies through the scene, and where to.
+    /// @return It, while the session lives.
+    [[nodiscard]] const Navigation::FlightScene& flight() const;
 
 private:
     /// @brief Only start() can make one: the constructor needs a value of this private type.

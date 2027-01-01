@@ -217,6 +217,37 @@ TEST_F(NavigationCommandsTest, ShowsThePlayingGame)
     EXPECT_NEAR(crossing(), 8.0, 0.1) << "the scene that came back has its mesh";
 }
 
+// #370 T14: a ship is set up with commands, flies while playing, and the status says how it goes.
+TEST_F(NavigationCommandsTest, ShipsFlyWhilePlaying)
+{
+    if (!Meow2::Physics::physicsAvailable())
+    {
+        GTEST_SKIP() << "Play needs physics";
+    }
+    Meow2::Physics::PhysicsLibrary physics{m_log};
+    const QString ship = ok(m_commands, u"entity.create", {{u"name"_s, u"Ship"_s}}).value(u"id").toString();
+    ok(m_commands, u"component.add", {{u"id"_s, ship}, {u"component"_s, u"FlightAgent"_s}});
+    set(ship, u"FlightAgent"_s, u"order"_s, u"goTo"_s);
+    set(ship, u"FlightAgent"_s, u"destination"_s, QJsonArray{0.0, 30.0, 300.0});
+    EXPECT_EQ(status().value(u"flightAgents").toArray().at(0)[u"status"].toString(), u"idle"_s) << "not playing";
+
+    Meow2::Editor::EditorMainWindowDeps deps = windowDeps();
+    deps.physics = &physics;
+    Meow2::Editor::EditorMainWindow window{deps};
+    ok(m_commands, u"play.start");
+    for (int i = 0; i < 60; ++i)
+    {
+        window.playMode().fixedUpdate(1.0F / 60.0F);
+    }
+    const QJsonObject flying = status().value(u"flightAgents").toArray().at(0).toObject();
+    EXPECT_EQ(flying.value(u"entity").toString(), ship);
+    EXPECT_EQ(flying.value(u"order").toString(), u"goTo"_s);
+    EXPECT_EQ(flying.value(u"status").toString(), u"flying"_s);
+    EXPECT_GT(flying.value(u"velocity").toArray().at(2).toDouble(), 5.0);
+    ok(m_commands, u"play.stop");
+    EXPECT_EQ(status().value(u"flightAgents").toArray().at(0)[u"status"].toString(), u"idle"_s);
+}
+
 // #329 T16: triangles, edges, links with their arrows, and ways; the nearest part of what's too much.
 TEST(NavigationLinesTest, DrawsMeshAndLinks)
 {

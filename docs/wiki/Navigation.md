@@ -10,8 +10,8 @@ scene's colliders, paths are looked up on it, and agents follow them around wall
   `Meow2Editor/src/Editing/NavigationCommands.cpp`
 - Library: [Recast Navigation](https://github.com/recastnavigation/recastnavigation) v1.6.0, chosen with
   `MEOW2_NAVIGATION_BACKEND` (`Recast` or `None`)
-- Not here: jumping through platformer levels, several agent sizes in one scene, areas that cost more to cross, flying
-  and swimming
+- Not here: jumping through platformer levels, several agent sizes in one scene, areas that cost more to cross;
+  flying and swimming are [Flight](Flight.md)
 
 ## Using it
 
