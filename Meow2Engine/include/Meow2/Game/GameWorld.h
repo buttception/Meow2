@@ -480,12 +480,12 @@ public:
     struct MaterialSlot
     {
         std::uint32_t slot = 0; ///< The index MeshRenderer::materials overrides (GpuSubmesh::slot).
-        std::string name;       ///< The model's material name, or "Material <slot>" when it has none.
+        std::string name; ///< The model's material name, "Material <slot>" when it has none, or "Default material".
     };
 
     /// @brief A mesh's material slots, sorted by slot (the Inspector's material overrides).
     /// @param mesh The mesh's AssetId.
-    /// @return Them; empty for a mesh without materials or one this scene hasn't loaded.
+    /// @return Them; empty for a mesh this scene hasn't loaded.
     [[nodiscard]] std::vector<MaterialSlot> materialSlots(AssetId mesh) const;
 
     /// @brief Its transform hierarchy.

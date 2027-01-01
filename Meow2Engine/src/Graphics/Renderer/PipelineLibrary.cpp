@@ -5,6 +5,7 @@
 
 #include "Meow2/Core/Assert.h"
 
+#include <algorithm>
 #include <format>
 #include <memory>
 #include <span>
@@ -126,25 +127,27 @@ Result<Rhi::PipelineHandle> PipelineLibrary::build(const Entry& entry)
             return Unexpected<Error>{stage->error()};
         }
     }
-    return m_deps.device.device().createGraphicsPipeline({.vertexCode = *vertex,
-                                                          .vertexEntry = request.vertexEntry,
-                                                          .taskCode = *task,
-                                                          .taskEntry = request.taskEntry,
-                                                          .meshCode = *meshCode,
-                                                          .meshEntry = request.meshEntry,
-                                                          .pixelCode = *pixel,
-                                                          .pixelEntry = request.pixelEntry,
-                                                          .colorFormat = request.colorFormat,
-                                                          .extraColorFormats = request.extraColorFormats,
-                                                          .depthFormat = request.depthFormat,
-                                                          .depthTest = request.depthTest,
-                                                          .depthWrite = request.depthWrite,
-                                                          .cull = request.cull,
-                                                          .blend = request.blend,
-                                                          .colorWrite = request.colorWrite,
-                                                          .fill = request.fill,
-                                                          .topology = request.topology,
-                                                          .name = request.name});
+    return m_deps.device.device().createGraphicsPipeline(
+        {.vertexCode = *vertex,
+         .vertexEntry = request.vertexEntry,
+         .taskCode = *task,
+         .taskEntry = request.taskEntry,
+         .meshCode = *meshCode,
+         .meshEntry = request.meshEntry,
+         .pixelCode = *pixel,
+         .pixelEntry = request.pixelEntry,
+         .colorFormat = request.colorFormat,
+         .extraColorFormats = request.extraColorFormats,
+         .depthFormat = request.depthFormat,
+         .depthTest = request.depthTest,
+         .depthWrite = request.depthWrite,
+         .cull = request.cull,
+         .blend = request.blend,
+         .colorWrite = request.colorWrite,
+         .fill = request.fill,
+         .topology = request.topology,
+         .samples = std::min(request.samples, m_deps.device.device().adapter().maxSamples),
+         .name = request.name});
 }
 
 Result<PipelineId> PipelineLibrary::add(GraphicsPipelineRequest request)
@@ -166,7 +169,69 @@ Result<PipelineId> PipelineLibrary::add(GraphicsPipelineRequest request)
     }
     entry.handle = *pipeline;
     m_entries.push_back(std::move(entry));
-    return PipelineId{.index = static_cast<std::uint32_t>(m_entries.size() - 1)};
+    const PipelineId id{.index = static_cast<std::uint32_t>(m_entries.size() - 1)};
+    if (m_entries[id.index].graphics.multisampled)
+    {
+        for (const std::uint32_t samples : m_sampleCounts)
+        {
+            if (Result<void> made = addVariant(id, samples); !made)
+            {
+                return Unexpected<Error>{made.error()};
+            }
+        }
+    }
+    return id;
+}
+
+Result<void> PipelineLibrary::addVariant(PipelineId id, std::uint32_t samples)
+{
+    if (m_variants.contains({id.index, samples}))
+    {
+        return {};
+    }
+    GraphicsPipelineRequest request = m_entries[id.index].graphics;
+    request.multisampled = false; // a variant has none of its own
+    request.samples = samples;
+    request.name += std::format(" ({} samples)", samples);
+    Result<PipelineId> made = add(std::move(request));
+    if (!made)
+    {
+        return Unexpected<Error>{made.error()};
+    }
+    m_variants.emplace(std::pair{id.index, samples}, *made);
+    return {};
+}
+
+Result<void> PipelineLibrary::enableSamples(std::uint32_t samples)
+{
+    if (samples <= 1 || std::ranges::find(m_sampleCounts, samples) != m_sampleCounts.end())
+    {
+        return {};
+    }
+    for (std::uint32_t i = 0; i < m_entries.size(); ++i) // variants are added at the end, and have none themselves
+    {
+        if (m_entries[i].compute || !m_entries[i].graphics.multisampled)
+        {
+            continue;
+        }
+        if (Result<void> made = addVariant({.index = i}, samples); !made)
+        {
+            return made;
+        }
+    }
+    m_sampleCounts.push_back(samples);
+    return {};
+}
+
+PipelineId PipelineLibrary::variant(PipelineId id, std::uint32_t samples) const
+{
+    if (samples <= 1)
+    {
+        return id;
+    }
+    const auto found = m_variants.find({id.index, samples});
+    MEOW2_ASSERT(found != m_variants.end(), "No variant of this pipeline for that many samples");
+    return found != m_variants.end() ? found->second : id;
 }
 
 Result<PipelineId> PipelineLibrary::add(ComputePipelineRequest request)

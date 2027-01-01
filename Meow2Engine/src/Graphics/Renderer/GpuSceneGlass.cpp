@@ -42,6 +42,7 @@ Result<void> GpuScene::createGlassPipelines()
                                             .colorFormat = m_desc.colorFormat,
                                             .depthFormat = Rhi::RhiFormat::D32Float,
                                             .cull = c_culled[list],
+                                            .multisampled = !motion, // the motion target is deferred shading's
                                             .name = motion ? "Draw glass (with motion)" : "Draw glass"};
             if (motion)
             {
@@ -55,6 +56,23 @@ Result<void> GpuScene::createGlassPipelines()
             (motion ? made.motion : made.forward)[list] = *pipeline;
         }
     }
+    // Every other blended surface over deferred lighting: as m_blendPipeline, with its motion where it can be seen.
+    GraphicsPipelineRequest blend{.shader = m_desc.shader,
+                                  .vertexEntry = "vsGlass",
+                                  .pixelEntry = "psBlendMotion",
+                                  .colorFormat = m_desc.colorFormat,
+                                  .depthFormat = Rhi::RhiFormat::D32Float,
+                                  .depthWrite = false,
+                                  .cull = Rhi::CullMode::None,
+                                  .blend = Rhi::BlendMode::Alpha,
+                                  .name = "Draw blended instances (with motion)"};
+    blend.extraColorFormats[0] = Rhi::RhiFormat::Rg16Float;
+    Result<PipelineId> pipeline = m_pipelines.add(blend);
+    if (!pipeline)
+    {
+        return Unexpected<Error>{pipeline.error()};
+    }
+    made.blendMotion = *pipeline;
     m_glassPipelines = made;
     return {};
 }
@@ -82,13 +100,15 @@ std::vector<GpuScene::BlendDraw> GpuScene::blendDraws(const View& view) const
         }
         BlendDraw draw{.slot = slot,
                        .indexCount = static_cast<std::uint32_t>(drawnMesh(record.desc.mesh).indices.size()),
-                       .pipeline = *m_blendPipeline};
+                       .pipeline = view.frameDeferred ? m_glassPipelines->blendMotion : *m_blendPipeline,
+                       .motion = view.frameDeferred};
         const MaterialDesc& material = m_materials[record.desc.material];
         // The pipeline is chosen now, not when the pass records: another view of this scene may be added with a
         // different override (or none) before the graph runs (the editor's debug views are for one viewport).
         if (m_override)
         {
             draw.pipeline = m_override->blend; // debug views show glass as any other blended surface
+            draw.motion = false;
         }
         else if (material.transmission > 0.0F)
         {
@@ -96,9 +116,9 @@ std::vector<GpuScene::BlendDraw> GpuScene::blendDraws(const View& view) const
                                        : (record.flags & MEOW2_INSTANCE_MIRRORED) != 0 ? MEOW2_DRAW_LIST_MIRRORED
                                                                                        : MEOW2_DRAW_LIST_BACK;
             draw.glass = true;
-            draw.motion = view.frameDeferred;
             draw.pipeline = (draw.motion ? m_glassPipelines->motion : m_glassPipelines->forward)[list];
         }
+        draw.pipeline = m_pipelines.variant(draw.pipeline, view.multisampled.frame);
         draws.push_back(draw);
     }
     return draws;

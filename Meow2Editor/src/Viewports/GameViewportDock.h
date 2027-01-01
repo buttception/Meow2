@@ -60,6 +60,17 @@ public:
     /// @param percent 25 to 100; a value the list doesn't offer is added.
     void showRenderScale(int percent);
 
+    /// @brief The anti-aliasing drop-down (each item's data is its name in commands).
+    /// @return The combo box, owned by the dock.
+    [[nodiscard]] QComboBox& antiAliasingBox()
+    {
+        return *m_antiAliasing;
+    }
+
+    /// @brief Shows the anti-aliasing without emitting a change.
+    /// @param name `off`, `fxaa`, `msaa2`, `msaa4` or `msaa8`.
+    void showAntiAliasing(const QString& name);
+
     /// @brief The upscaling method's drop-down (each item's data is its name in commands).
     /// @return The combo box, owned by the dock.
     [[nodiscard]] QComboBox& upscalingBox()
@@ -75,7 +86,7 @@ public:
     }
 
     /// @brief Shows the upscaling without emitting a change. While it's on, it decides the scene's size, so the render
-    ///        scale is greyed out; while it's off, its quality is.
+    ///        scale and the anti-aliasing are greyed out; while it's off, its quality is.
     /// @param method  `off`, `taa` or `fsr`.
     /// @param quality `native`, `quality`, `balanced`, `performance` or `ultraPerformance`.
     void showUpscaling(const QString& method, const QString& quality);
@@ -85,6 +96,7 @@ private:
     AspectFrame* m_frame;       ///< Around the viewport; owned by Qt.
     QComboBox* m_aspect;        ///< Owned by Qt.
     QComboBox* m_scale;         ///< Owned by Qt.
+    QComboBox* m_antiAliasing;  ///< Owned by Qt.
     QComboBox* m_upscaling;     ///< Owned by Qt.
     QComboBox* m_quality;       ///< Owned by Qt.
 };

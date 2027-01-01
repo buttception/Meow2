@@ -276,6 +276,15 @@ int main(int argc, char** argv)
             renderer = std::move(*made);
             viewport = *added;
             renderer->setParallax(*viewport, true); // the game's view moves parallax layers with its camera
+            const std::string smoothing = config.getString("player.antiAliasing", "off");
+            const std::optional<Meow2::Renderer::AntiAliasing> antiAliasing =
+                Meow2::Renderer::parseAntiAliasing(smoothing);
+            if (!antiAliasing)
+            {
+                MEOW2_LOG_WARN(appLog, "player.antiAliasing = \"{}\" isn't off, fxaa, msaa2, msaa4 or msaa8; using off",
+                               smoothing);
+            }
+            renderer->setAntiAliasing(*viewport, antiAliasing.value_or(Meow2::Renderer::AntiAliasing::Off));
             renderer->setUpscaling(
                 *viewport,
                 {.method = Meow2::Renderer::parseUpscalingMethod(config.getString("player.upscaling", "off"))

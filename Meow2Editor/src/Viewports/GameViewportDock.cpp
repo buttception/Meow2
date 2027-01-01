@@ -59,6 +59,19 @@ GameViewportDock::GameViewportDock(QWidget* parent)
     }
     toolbar->addWidget(m_scale);
     toolbar->addSpacing(12);
+    toolbar->addWidget(toolbarLabel(u"Anti-aliasing"_s, content));
+    m_antiAliasing = new QComboBox(content);
+    m_antiAliasing->setObjectName(u"AntiAliasing"_s);
+    m_antiAliasing->setToolTip(u"Smooth edges within each frame. FXAA is cheap and works in 2D; MSAA takes several "
+                               u"samples per pixel, so thin lines stay whole, but leaves out ambient occlusion, screen "
+                               u"reflections and ray-traced shadows. Upscaling smooths edges itself."_s);
+    m_antiAliasing->addItem(u"Off"_s, u"off"_s);
+    m_antiAliasing->addItem(u"FXAA"_s, u"fxaa"_s);
+    m_antiAliasing->addItem(u"MSAA 2x"_s, u"msaa2"_s);
+    m_antiAliasing->addItem(u"MSAA 4x"_s, u"msaa4"_s);
+    m_antiAliasing->addItem(u"MSAA 8x"_s, u"msaa8"_s);
+    toolbar->addWidget(m_antiAliasing);
+    toolbar->addSpacing(12);
     toolbar->addWidget(toolbarLabel(u"Upscaling"_s, content));
     m_upscaling = new QComboBox(content);
     m_upscaling->setObjectName(u"Upscaling"_s);
@@ -106,6 +119,12 @@ void GameViewportDock::showRenderScale(int percent)
     m_scale->setCurrentIndex(index);
 }
 
+void GameViewportDock::showAntiAliasing(const QString& name)
+{
+    const QSignalBlocker block{m_antiAliasing};
+    m_antiAliasing->setCurrentIndex(m_antiAliasing->findData(name));
+}
+
 void GameViewportDock::showUpscaling(const QString& method, const QString& quality)
 {
     const QSignalBlocker blockMethod{m_upscaling};
@@ -115,5 +134,6 @@ void GameViewportDock::showUpscaling(const QString& method, const QString& quali
     const bool on = method != u"off";
     m_quality->setEnabled(on);
     m_scale->setEnabled(!on);
+    m_antiAliasing->setEnabled(!on);
 }
 } // namespace Meow2::Editor

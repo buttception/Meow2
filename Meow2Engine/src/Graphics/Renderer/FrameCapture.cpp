@@ -207,7 +207,8 @@ void FrameCapture::capture(RenderGraph& graph)
         for (const FlowAccess& access : m_flow->passes[pass].accesses)
         {
             const FlowResource& resource = m_flow->resources[access.resource];
-            if (!access.writes || !resource.texture)
+            // Copies are read as plain textures; of a multi-sampled one, the pass that averages it has the picture.
+            if (!access.writes || !resource.texture || resource.info.samples > 1)
             {
                 continue;
             }

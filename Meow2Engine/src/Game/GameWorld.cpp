@@ -1498,20 +1498,21 @@ void GameWorld::nameMeshes(std::string_view source, const Assets::ImportedModel&
         const std::string& mesh = model.meshes[i].name;
         const std::string part = mesh.empty() ? std::format("mesh {}", i + 1) : mesh;
         m_meshNames[meshIds[i]] = stem.empty() ? part : stem + ": " + part;
-        // Its material slots: each primitive's material, once, by index.
+        // Its material slots, each once: the materials of its primitives, and the default one of those without (#375).
         std::vector<MaterialSlot> slots;
         for (const Assets::ImportedPrimitive& primitive : model.meshes[i].primitives)
         {
-            if (primitive.material < 0)
-            {
-                continue; // no material: drawn with the default one, nothing to override
-            }
-            const auto slot = static_cast<std::uint32_t>(primitive.material);
+            const std::uint32_t slot = Renderer::materialSlotOf(primitive.material, model.materials.size());
             if (std::ranges::find(slots, slot, &MaterialSlot::slot) != slots.end())
             {
                 continue; // another part of the mesh has this slot already
             }
-            const std::string& name = slot < model.materials.size() ? model.materials[slot].name : std::string{};
+            if (slot >= model.materials.size())
+            {
+                slots.push_back({.slot = slot, .name = "Default material"});
+                continue;
+            }
+            const std::string& name = model.materials[slot].name;
             slots.push_back({.slot = slot, .name = name.empty() ? std::format("Material {}", slot) : name});
         }
         std::ranges::sort(slots, {}, &MaterialSlot::slot);

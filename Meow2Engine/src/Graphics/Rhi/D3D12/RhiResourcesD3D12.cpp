@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstring>
 #include <format>
@@ -463,6 +464,9 @@ Result<TextureHandle> RhiDeviceD3D12::createTexture(const TextureDesc& desc)
 {
     MEOW2_ASSERT(desc.width > 0 && desc.height > 0 && desc.mipLevels > 0, "A texture needs a size");
     MEOW2_ASSERT(desc.mipLevels <= c_maxMipLevels, "More mip levels than c_maxMipLevels");
+    MEOW2_ASSERT(desc.samples == 1 || (std::has_single_bit(desc.samples) && desc.samples <= m_adapter.maxSamples &&
+                                       desc.renderTarget && !desc.storage && desc.mipLevels == 1 && desc.slices == 1),
+                 "A multi-sampled texture is a plain render target, with as many samples as the GPU has");
     MEOW2_ASSERT(desc.slices > 0 && (desc.slices == 1 || (!desc.renderTarget && !isBlockCompressed(desc.format))),
                  "A 3D texture is neither a render target nor block-compressed");
     const bool volume = desc.slices > 1;
@@ -485,7 +489,7 @@ Result<TextureHandle> RhiDeviceD3D12::createTexture(const TextureDesc& desc)
                                             .DepthOrArraySize = static_cast<UINT16>(desc.slices),
                                             .MipLevels = static_cast<UINT16>(desc.mipLevels),
                                             .Format = d3d12Format(desc.format),
-                                            .SampleDesc = {.Count = 1, .Quality = 0},
+                                            .SampleDesc = {.Count = desc.samples, .Quality = 0},
                                             .Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN,
                                             .Flags = flags};
     // Depth is always cleared to 0 (reversed Z), so the driver can make that clear free.
@@ -499,6 +503,7 @@ Result<TextureHandle> RhiDeviceD3D12::createTexture(const TextureDesc& desc)
     record.height = desc.height;
     record.slices = desc.slices;
     record.mipLevels = desc.mipLevels;
+    record.samples = desc.samples;
     record.depth = depth;
     record.renderTarget = desc.renderTarget;
     if (const HRESULT result = m_allocator->CreateResource3(&allocation, &resourceDesc, D3D12_BARRIER_LAYOUT_UNDEFINED,
@@ -559,6 +564,10 @@ Result<TextureHandle> RhiDeviceD3D12::createTexture(const TextureDesc& desc)
         srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
         srv.Texture3D = {.MostDetailedMip = 0, .MipLevels = desc.mipLevels, .ResourceMinLODClamp = 0.0F};
     }
+    else if (desc.samples > 1)
+    {
+        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS; // its view has no values to set
+    }
     m_device->CreateShaderResourceView(record.resource, &srv, m_resourceHeap.cpu(record.heapIndex));
     for (std::uint32_t level = 0; level < storageLevels; ++level)
     {
@@ -576,7 +585,8 @@ Result<TextureHandle> RhiDeviceD3D12::createTexture(const TextureDesc& desc)
     if (desc.renderTarget && depth)
     {
         const D3D12_DEPTH_STENCIL_VIEW_DESC dsv{.Format = DXGI_FORMAT_D32_FLOAT,
-                                                .ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D,
+                                                .ViewDimension = desc.samples > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS
+                                                                                  : D3D12_DSV_DIMENSION_TEXTURE2D,
                                                 .Flags = D3D12_DSV_FLAG_NONE,
                                                 .Texture2D = {.MipSlice = 0}};
         m_device->CreateDepthStencilView(record.resource, &dsv, m_dsvHeap.cpu(record.targetIndex));
@@ -584,7 +594,8 @@ Result<TextureHandle> RhiDeviceD3D12::createTexture(const TextureDesc& desc)
     else if (desc.renderTarget)
     {
         const D3D12_RENDER_TARGET_VIEW_DESC rtv{.Format = d3d12Format(desc.format),
-                                                .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D,
+                                                .ViewDimension = desc.samples > 1 ? D3D12_RTV_DIMENSION_TEXTURE2DMS
+                                                                                  : D3D12_RTV_DIMENSION_TEXTURE2D,
                                                 .Texture2D = {.MipSlice = 0, .PlaneSlice = 0}};
         m_device->CreateRenderTargetView(record.resource, &rtv, m_rtvHeap.cpu(record.targetIndex));
     }
@@ -648,6 +659,7 @@ TextureInfo RhiDeviceD3D12::textureInfo(TextureHandle texture)
             .height = record.height,
             .slices = record.slices,
             .mipLevels = record.mipLevels,
+            .samples = record.samples,
             .format = record.format};
 }
 
@@ -805,7 +817,7 @@ Result<PipelineHandle> RhiDeviceD3D12::createGraphicsPipeline(const GraphicsPipe
         pipelineDesc.RTVFormats[pipelineDesc.NumRenderTargets++] = d3d12Format(extra);
     }
     pipelineDesc.DSVFormat = hasDepth ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN;
-    pipelineDesc.SampleDesc = {.Count = 1, .Quality = 0};
+    pipelineDesc.SampleDesc = {.Count = desc.samples, .Quality = 0};
 
     const bool meshPipeline = !desc.meshCode.empty();
     if (meshPipeline && !m_adapter.meshShaders)
@@ -837,6 +849,7 @@ Result<PipelineHandle> RhiDeviceD3D12::createGraphicsPipeline(const GraphicsPipe
     key.addValue(pipelineDesc.BlendState.RenderTarget[0].DestBlend);
     key.addValue(pipelineDesc.BlendState.RenderTarget[0].DestBlendAlpha);
     key.addValue(pipelineDesc.BlendState.RenderTarget[0].RenderTargetWriteMask);
+    key.addValue(pipelineDesc.SampleDesc.Count);
     const std::wstring name = key.name(meshPipeline ? L"m" : L"g");
     Result<ID3D12PipelineState*> state = Unexpected<Error>{Error{}};
     if (meshPipeline)

@@ -53,6 +53,11 @@ stage = "pixel"
 name = "psGlassMotion"
 stage = "pixel"
 
+# Other see-through surfaces over deferred lighting, with vsGlass: their motion, where they can be seen.
+[[entry]]
+name = "psBlendMotion"
+stage = "pixel"
+
 # The meshlet path, on GPUs with mesh shaders: clusters culled by the task shader, drawn by the mesh shader.
 [[entry]]
 name = "asMain"

@@ -56,6 +56,18 @@ std::vector<SettingInfo> editorSettingList()
                         u"bars around it."_s,
          .type = SettingType::Choice,
          .choices = {std::begin(c_gameAspectRatios), std::end(c_gameAspectRatios)}},
+        {.key = QString::fromLatin1(c_gameAntiAliasingKey),
+         .label = u"Game view anti-aliasing"_s,
+         .description = u"Smooths edges within each frame: off, fxaa (cheap, 2D too) or msaa2, msaa4, msaa8 (samples "
+                        u"per pixel, drawn forward). Upscaling replaces it."_s,
+         .type = SettingType::Choice,
+         .choices = {u"off"_s, u"fxaa"_s, u"msaa2"_s, u"msaa4"_s, u"msaa8"_s}},
+        {.key = QString::fromLatin1(c_viewAntiAliasingKey),
+         .label = u"Editor view anti-aliasing"_s,
+         .description = u"The same for the editor viewport. With msaa it's drawn forward, so it shows no ambient "
+                        u"occlusion, screen reflections or ray-traced shadows."_s,
+         .type = SettingType::Choice,
+         .choices = {u"off"_s, u"fxaa"_s, u"msaa2"_s, u"msaa4"_s, u"msaa8"_s}},
         {.key = QString::fromLatin1(c_gameUpscalingKey),
          .label = u"Game view upscaling"_s,
          .description = u"Smooths edges and rebuilds the game view from several frames: off, taa (the engine's own) or "

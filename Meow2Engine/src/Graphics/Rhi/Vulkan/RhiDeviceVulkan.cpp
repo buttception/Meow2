@@ -397,6 +397,20 @@ Result<void> RhiDeviceVulkan::createDevice(const RhiDeviceDesc& desc)
     vkGetPhysicalDeviceFeatures(m_physicalDevice, &supported);
     features.core.features.shaderStorageImageReadWithoutFormat = supported.shaderStorageImageReadWithoutFormat;
     m_adapter.storageReads = supported.shaderStorageImageReadWithoutFormat != VK_FALSE;
+    // Multi-sampled targets, also read sample by sample (SV_SampleIndex).
+    features.core.features.sampleRateShading = supported.sampleRateShading;
+    if (supported.sampleRateShading != VK_FALSE)
+    {
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(m_physicalDevice, &properties);
+        const VkSampleCountFlags counts =
+            properties.limits.framebufferColorSampleCounts & properties.limits.framebufferDepthSampleCounts &
+            properties.limits.sampledImageColorSampleCounts & properties.limits.sampledImageDepthSampleCounts;
+        for (std::uint32_t samples = 2; samples <= 8 && (counts & samples) != 0; samples *= 2)
+        {
+            m_adapter.maxSamples = samples; // the flags are the counts
+        }
+    }
     // AMD's FSR picks its shaders by what the GPU can do, not by what's switched on, so what they use is switched on
     // wherever it exists; the engine's own shaders don't need it.
     features.core.features.shaderInt16 = supported.shaderInt16;

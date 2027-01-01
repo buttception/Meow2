@@ -1,0 +1,13 @@
+id = "01a1b5e2-3c2e-8000-80a4-7b19d2e6c06f"
+
+[[entry]]
+name = "vsFullscreen"
+stage = "vertex"
+
+[[entry]]
+name = "psResolveColor"
+stage = "pixel"
+
+[[entry]]
+name = "psResolveDepth"
+stage = "pixel"

@@ -548,6 +548,7 @@ Result<std::unique_ptr<Renderer::GpuScene>> GameRenderer::makeScene() const
                                     .occlusionShader = shaderId("01a1b5e2-3c27-8000-80a4-7b19d2e6c068"),
                                     .screenSpaceShader = shaderId("01a1b5e2-3c29-8000-80a4-7b19d2e6c06a"),
                                     .fogShader = shaderId("01a1b5e2-3c2a-8000-80a4-7b19d2e6c06b"),
+                                    .resolveShader = shaderId("01a1b5e2-3c2e-8000-80a4-7b19d2e6c06f"),
                                     .instanceCapacity = m_desc.instanceCapacity,
                                     .colorFormat = c_sceneFormat});
     if (!scene)
@@ -783,6 +784,16 @@ const Renderer::UpscalingSettings& GameRenderer::upscaling(ViewportId viewport) 
     return m_viewports.at(viewport).upscaling;
 }
 
+void GameRenderer::setAntiAliasing(ViewportId viewport, Renderer::AntiAliasing antiAliasing)
+{
+    m_viewports.at(viewport).antiAliasing = antiAliasing;
+}
+
+Renderer::AntiAliasing GameRenderer::antiAliasing(ViewportId viewport) const
+{
+    return m_viewports.at(viewport).antiAliasing;
+}
+
 std::string GameRenderer::upscalerRunning(ViewportId viewport) const
 {
     const Viewport& found = m_viewports.at(viewport);
@@ -1001,6 +1012,9 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         }
         const bool upscaling = upscales(id);
         viewport.upscaled = false;
+        // An upscaler smooths edges itself. A 2D scene has no surfaces to take samples of.
+        const Renderer::AntiAliasing smoothing = upscaling ? Renderer::AntiAliasing::Off : viewport.antiAliasing;
+        m_scene->setSamples(m_twoD ? 1U : Renderer::antiAliasingSamples(smoothing), viewport.view);
         if (!ensureSceneTextures(viewport, upscaling))
         {
             continue;
@@ -1117,6 +1131,14 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         }
         const Renderer::GraphResource hdr =
             m_scene->addPasses(graph, slot, nullptr, viewport.color, viewport.depth, clear, viewport.view);
+        if (m_scene->samplesError().empty())
+        {
+            m_warnedSamples = false;
+        }
+        else if (!std::exchange(m_warnedSamples, true))
+        {
+            MEOW2_LOG_WARN(m_deps.log, "No MSAA, the scene is drawn without: {}", m_scene->samplesError());
+        }
         if (viewport.autoExposure && m_autoExposure && !(debugging && m_debug->active()))
         {
             // The scene alone: the grid, sprites and gizmos aren't lit by it. A debug view's colours aren't
@@ -1280,6 +1302,24 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
                 pictureHeight = viewport.height;
             }
         };
+        // Where the upscaler would be: everything after it works on smooth edges, and the UI's text stays sharp.
+        const auto smoothEdges = [&]
+        {
+            if (smoothing != Renderer::AntiAliasing::Fxaa || (debugging && m_debug->active()))
+            {
+                return;
+            }
+            if (!viewport.fxaa)
+            {
+                viewport.fxaa = std::make_unique<Renderer::Fxaa>(
+                    *m_device, *m_pipelines, shaderId("01a1b5e2-3c2f-8000-80a4-7b19d2e6c070"), m_deps.log);
+            }
+            if (const auto smooth = viewport.fxaa->addPass(graph, picture, pictureTexture, pictureWidth, pictureHeight))
+            {
+                picture = smooth->resource;
+                pictureTexture = smooth->texture;
+            }
+        };
         // The scene's look: depth of field and motion blur before the glow, so blurred lights glow too, and the grading
         // after it. Not with a debug view, whose colours mean something.
         Renderer::CameraEffectsSettings look = m_effects;
@@ -1374,6 +1414,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             drawSprites();
             drawEffects();
             upscale();
+            smoothEdges();
             addCameraEffects();
             drawWorldUi();
             addBloom();
@@ -1401,6 +1442,7 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
             }
             drawSprites();
             drawEffects();
+            smoothEdges();
             addCameraEffects();
             drawWorldUi();
             addBloom();

@@ -167,8 +167,9 @@ public:
     /// @param frameSlot      IRhiDevice::frameSlot().
     /// @param frameConstants Heap index of the frame's Shader::FrameConstants (for the exposure).
     /// @param camera         Where the camera is, to draw the stars farthest first.
+    /// @param samples        Samples per pixel of the target (PipelineLibrary::enableSamples()).
     void drawSky(Rhi::IRhiCommandList& list, std::uint32_t frameSlot, std::uint32_t frameConstants,
-                 const Math::Vec3& camera) const;
+                 const Math::Vec3& camera, std::uint32_t samples = 1) const;
 
     /// @brief The heap indices the scene's shading reads.
     /// @return The indices on the current device.

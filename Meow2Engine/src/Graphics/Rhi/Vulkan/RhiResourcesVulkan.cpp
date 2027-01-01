@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <format>
 #include <iterator>
@@ -427,6 +428,9 @@ Result<TextureHandle> RhiDeviceVulkan::createTexture(const TextureDesc& desc)
 {
     MEOW2_ASSERT(desc.width > 0 && desc.height > 0 && desc.mipLevels > 0, "A texture needs a size");
     MEOW2_ASSERT(desc.mipLevels <= c_maxMipLevels, "More mip levels than c_maxMipLevels");
+    MEOW2_ASSERT(desc.samples == 1 || (std::has_single_bit(desc.samples) && desc.samples <= m_adapter.maxSamples &&
+                                       desc.renderTarget && !desc.storage && desc.mipLevels == 1 && desc.slices == 1),
+                 "A multi-sampled texture is a plain render target, with as many samples as the GPU has");
     MEOW2_ASSERT(desc.slices > 0 && (desc.slices == 1 || (!desc.renderTarget && !isBlockCompressed(desc.format))),
                  "A 3D texture is neither a render target nor block-compressed");
     const bool volume = desc.slices > 1;
@@ -438,6 +442,7 @@ Result<TextureHandle> RhiDeviceVulkan::createTexture(const TextureDesc& desc)
     record.extent = {desc.width, desc.height};
     record.slices = desc.slices;
     record.mipLevels = desc.mipLevels;
+    record.samples = desc.samples;
     record.depth = depth;
 
     VkImageUsageFlags usage =
@@ -456,7 +461,7 @@ Result<TextureHandle> RhiDeviceVulkan::createTexture(const TextureDesc& desc)
                                  .extent = {desc.width, desc.height, desc.slices},
                                  .mipLevels = desc.mipLevels,
                                  .arrayLayers = 1,
-                                 .samples = VK_SAMPLE_COUNT_1_BIT,
+                                 .samples = static_cast<VkSampleCountFlagBits>(desc.samples), // the bits are the counts
                                  .tiling = VK_IMAGE_TILING_OPTIMAL,
                                  .usage = usage,
                                  .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
@@ -606,6 +611,7 @@ TextureInfo RhiDeviceVulkan::textureInfo(TextureHandle texture)
             .height = record.extent.height,
             .slices = record.slices,
             .mipLevels = record.mipLevels,
+            .samples = record.samples,
             .format = record.rhiFormat};
 }
 
@@ -795,9 +801,9 @@ Result<PipelineHandle> RhiDeviceVulkan::createGraphicsPipeline(const GraphicsPip
                                                                                 : VK_CULL_MODE_NONE),
         .frontFace = VK_FRONT_FACE_CLOCKWISE,
         .lineWidth = 1.0F};
-    const VkPipelineMultisampleStateCreateInfo multisample{.sType =
-                                                               VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-                                                           .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+    const VkPipelineMultisampleStateCreateInfo multisample{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = static_cast<VkSampleCountFlagBits>(desc.samples)};
     const bool hasDepth = desc.depthFormat != RhiFormat::Unknown;
     const VkPipelineDepthStencilStateCreateInfo depth{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,

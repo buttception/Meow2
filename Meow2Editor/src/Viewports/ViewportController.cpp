@@ -100,13 +100,33 @@ ViewportController::ViewportController(const ViewportControllerDeps& deps)
 
 ViewportController::~ViewportController()
 {
-    for (const auto* name : {u"viewport.focus", u"viewport.follow", u"viewport.setCameraMode",
-                             u"viewport.setRenderScale", u"viewport.info", u"viewport.setGizmo", u"viewport.viewFrom",
-                             u"viewport.screenshot", u"viewport.screenshotResult", u"viewport.set2DView",
-                             u"viewport.setUiView", u"viewport.setUpscaling", u"viewport.setAspectRatio"})
+    for (const auto* name :
+         {u"viewport.focus", u"viewport.follow", u"viewport.setCameraMode", u"viewport.setRenderScale",
+          u"viewport.info", u"viewport.setGizmo", u"viewport.viewFrom", u"viewport.screenshot",
+          u"viewport.screenshotResult", u"viewport.set2DView", u"viewport.setUiView", u"viewport.setUpscaling",
+          u"viewport.setAspectRatio", u"viewport.setAntiAliasing"})
     {
         m_deps.commands.remove(QStringView{name});
     }
+}
+
+QJsonObject ViewportController::describeAntiAliasing() const
+{
+    const auto text = [this](bool game)
+    {
+        const std::string_view name = Renderer::antiAliasingName(antiAliasing(game));
+        return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
+    };
+    return {{u"game"_s, text(true)},
+            {u"editor"_s, text(false)},
+            {u"replacedByUpscaling"_s, upscaling().method != Renderer::UpscalingMethod::Off}}; // the game view's
+}
+
+Renderer::AntiAliasing ViewportController::antiAliasing(bool game) const
+{
+    const char* const key = game ? c_gameAntiAliasingKey : c_viewAntiAliasingKey;
+    return Renderer::parseAntiAliasing(m_deps.settings.value(QString::fromLatin1(key)).toString().toStdString())
+        .value_or(Renderer::AntiAliasing::Off);
 }
 
 QJsonObject ViewportController::describeUpscaling() const
@@ -1261,10 +1281,12 @@ void ViewportController::tick(float deltaSeconds)
         std::vector<GameUi::UiQuad> quads = m_uiView ? uiViewQuads(width, height) : std::vector<GameUi::UiQuad>{};
         addOverlay(m_deps.editorViewport, quads);
         renderer->setUi(*m_editorViewport, std::move(quads));
+        renderer->setAntiAliasing(*m_editorViewport, antiAliasing(false));
     }
     if (prepare(m_gameViewport, m_deps.gameViewport))
     {
         renderer->setRenderScale(*m_gameViewport, static_cast<float>(renderScalePercent()) / 100.0F);
+        renderer->setAntiAliasing(*m_gameViewport, antiAliasing(true));
         renderer->setUpscaling(*m_gameViewport, upscaling());
         cameras.at(*m_gameViewport) = m_deps.world.gameCamera();
         // The game UI in the game viewport's pixels; the selected elements framed while editing (not in Play).
@@ -1477,6 +1499,33 @@ void ViewportController::registerCommands()
             return CommandOutcome{.result = describeUpscaling()};
         });
 
+    QJsonObject smoothing = propertySchema(
+        u"string"_s, u"fxaa: softens edges in the finished picture, cheap, 2D too; msaa2, msaa4, msaa8: that many "
+                     u"samples per pixel, so thin lines stay whole, 3D only."_s);
+    smoothing.insert(u"enum", QJsonArray{u"off"_s, u"fxaa"_s, u"msaa2"_s, u"msaa4"_s, u"msaa8"_s});
+    QJsonObject smoothed = propertySchema(u"string"_s, u"Which view; the game's by default."_s);
+    smoothed.insert(u"enum", QJsonArray{u"game"_s, u"editor"_s});
+    [[maybe_unused]] const Result<void> setAntiAliasing = commands.add(
+        {.name = u"viewport.setAntiAliasing"_s,
+         .description =
+             u"Smooths a viewport's edges within each frame, so nothing trails behind what moves. MSAA draws "
+             u"the view forward: no ambient occlusion, screen reflections or ray-traced shadows. Ignored "
+             u"while the game view is upscaled, which smooths edges too."_s,
+         .parameters = objectSchema({{.name = u"mode"_s, .schema = smoothing, .required = true},
+                                     {.name = u"viewport"_s, .schema = smoothed}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            const bool editor = parameters.value(u"viewport").toString() == u"editor";
+            if (Result<void> stored =
+                    m_deps.settings.set(QString::fromLatin1(editor ? c_viewAntiAliasingKey : c_gameAntiAliasingKey),
+                                        parameters.value(u"mode"));
+                !stored)
+            {
+                return Unexpected<Error>{stored.error()};
+            }
+            return CommandOutcome{.result = describeAntiAliasing()};
+        });
+
     QJsonObject gizmoMode = propertySchema(u"string"_s, u"translate: arrows; rotate: rings; scale: boxes."_s);
     gizmoMode.insert(u"enum", QJsonArray{u"translate"_s, u"rotate"_s, u"scale"_s});
     QJsonObject gizmoSpace = propertySchema(u"string"_s, u"world: the world's axes; local: the entity's own."_s);
@@ -1586,6 +1635,7 @@ void ViewportController::registerCommands()
                      m_followed ? QString::fromStdString(m_followed->entity.uuid().toString()) : QString{}},
                     {u"aspectRatio"_s, aspectRatio()},
                     {u"renderScale"_s, renderScalePercent()},
+                    {u"antiAliasing"_s, describeAntiAliasing()},
                     {u"upscaling"_s, describeUpscaling()},
                     {u"view2D"_s, m_camera.is2D()},
                     {u"uiView"_s, m_uiView},

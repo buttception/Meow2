@@ -232,14 +232,25 @@ FullscreenOutput vsFullscreen(uint vertexId : SV_VertexID)
 }
 
 /// Puts the fog in front of the picture; blended over it, so alpha is what the fog hides.
+#if MULTISAMPLED
+float4 psFog(FullscreenOutput input, uint sampleIndex : SV_SampleIndex) : SV_Target
+#else
 float4 psFog(FullscreenOutput input) : SV_Target
+#endif
 {
     const FogConstants fog = loadElement<FogConstants>(g_push.userData, 0);
     const FrameConstants frame = frameConstants();
+    float2 size; // not the frame's viewport, which not every caller fills in
+#if MULTISAMPLED
+    const Texture2DMS<float> depthTexture = ResourceDescriptorHeap[g_push.instanceBuffer];
+    float samples;
+    depthTexture.GetDimensions(size.x, size.y, samples);
+    const float stored = depthTexture.Load(int2(input.position.xy), sampleIndex);
+#else
     const Texture2D<float> depthTexture = ResourceDescriptorHeap[g_push.instanceBuffer];
-    float2 size;
-    depthTexture.GetDimensions(size.x, size.y); // not the frame's viewport, which not every caller fills in
+    depthTexture.GetDimensions(size.x, size.y);
     const float stored = depthTexture.Load(int3(input.position.xy, 0));
+#endif
     const float2 ndc = float2(input.position.x / size.x * 2.0 - 1.0, 1.0 - input.position.y / size.y * 2.0);
     float share = 1.0;
     float depth = c_fogSkyDepth;

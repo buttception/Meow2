@@ -19,3 +19,7 @@ stage = "vertex"
 [[entry]]
 name = "psNebula"
 stage = "pixel"
+
+# 1: into a multi-sampled picture, sample by sample.
+[options]
+MULTISAMPLED = [0, 1]

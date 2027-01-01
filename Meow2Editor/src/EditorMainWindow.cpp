@@ -359,6 +359,12 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
     connect(
         &m_gameDock->renderScaleBox(), &QComboBox::activated, this, [this](int index)
         { run(u"viewport.setRenderScale"_s, {{u"percent"_s, m_gameDock->renderScaleBox().itemData(index).toInt()}}); });
+    connect(&m_gameDock->antiAliasingBox(), &QComboBox::activated, this,
+            [this](int index)
+            {
+                run(u"viewport.setAntiAliasing"_s,
+                    {{u"mode"_s, m_gameDock->antiAliasingBox().itemData(index).toString()}});
+            });
     connect(
         &m_gameDock->upscalingBox(), &QComboBox::activated, this, [this](int index)
         { run(u"viewport.setUpscaling"_s, {{u"method"_s, m_gameDock->upscalingBox().itemData(index).toString()}}); });
@@ -682,6 +688,8 @@ void EditorMainWindow::refreshActions()
     }
     m_gameDock->showAspectRatio(m_viewports->aspectRatio());
     m_gameDock->showRenderScale(m_viewports->renderScalePercent());
+    const std::string_view smoothing = Renderer::antiAliasingName(m_viewports->antiAliasing(true));
+    m_gameDock->showAntiAliasing(QString::fromUtf8(smoothing.data(), static_cast<qsizetype>(smoothing.size())));
     const Renderer::UpscalingSettings upscaling = m_viewports->upscaling();
     const std::string_view method = Renderer::upscalingMethodName(upscaling.method);
     const std::string_view quality = Renderer::upscalingQualityName(upscaling.quality);

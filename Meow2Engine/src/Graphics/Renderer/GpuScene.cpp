@@ -313,6 +313,7 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
                                                   .colorFormat = desc.colorFormat,
                                                   .depthFormat = Rhi::RhiFormat::D32Float,
                                                   .cull = c_lists[list].first,
+                                                  .multisampled = true,
                                                   .name = std::format("Draw {}", c_lists[list].second)});
         if (!draw)
         {
@@ -339,6 +340,7 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
                                                       .colorFormat = desc.colorFormat,
                                                       .depthFormat = Rhi::RhiFormat::D32Float,
                                                       .cull = c_lists[list].first,
+                                                      .multisampled = true,
                                                       .name = std::format("Draw {} (meshlets)", c_lists[list].second)});
             if (!draw)
             {
@@ -356,6 +358,7 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
                                                                      .depthWrite = false,
                                                                      .cull = Rhi::CullMode::None,
                                                                      .blend = Rhi::BlendMode::Alpha,
+                                                                     .multisampled = true,
                                                                      .name = "Draw blended instances"});
     if (!blend)
     {
@@ -438,6 +441,10 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
         return Unexpected<Error>{made.error()};
     }
 
+    if (Result<void> made = scene->createResolvePipelines(); !made)
+    {
+        return Unexpected<Error>{made.error()};
+    }
     if (Result<void> made = scene->createFogPipelines(); !made)
     {
         return Unexpected<Error>{made.error()};
@@ -651,6 +658,7 @@ void GpuScene::destroyViewBuffers(Rhi::IRhiDevice& device, View& view)
     destroyLightShadows(device, view.lightShadows); // made again when a light needs them
     destroyRayShadows(device, view.rays);           // likewise
     destroyScreenSpace(device, view.screen);        // likewise
+    destroySamples(device, view.multisampled);      // likewise
     destroyGlass(device, view.glass);               // likewise
     destroyFog(device, view.fog);                   // likewise
     destroyProbes(device, view.probes);             // made again, and filled again, when bounced light is on
@@ -740,6 +748,7 @@ bool GpuScene::ensureTaskBuffer(Rhi::IRhiDevice& device, View& view)
 
 void GpuScene::destroyBuffers(Rhi::IRhiDevice& device)
 {
+    m_samplesError.clear(); // another device may manage
     // Unset handles are ignored, so this also cleans up after a creation that stopped halfway.
     for (Rhi::BufferHandle* buffer : {&m_transformBuffer, &m_infoBuffer, &m_meshBuffer, &m_materialBuffer})
     {
@@ -1980,7 +1989,11 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
     view.frameUsesMeshlets = meshlets;
     view.slotReadsBack[frameSlot] = meshlets;
     view.cull.meshlets = meshlets ? 1U : 0U;
-    view.frameDeferred = drawsDeferred() && swapchain == nullptr && ensureGBuffer(m_device.device(), view, color);
+    beginSamples(m_device.device(), view, color, swapchain == nullptr);
+    Multisampled& samples = view.multisampled;
+    const bool multisampled = samples.frame > 1;
+    view.frameDeferred =
+        drawsDeferred() && swapchain == nullptr && !multisampled && ensureGBuffer(m_device.device(), view, color);
     // Deferred lighting knows nothing of coatings (the G-buffer has no room for them), so a pass of its own shades
     // those surfaces again; culling then sorts them into lists of their own. Forward shading does them where they're
     // drawn.
@@ -2009,6 +2022,20 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
     {
         colorResource = graph.import(color, ResourceState::Undefined, "Scene colour");
     }
+    // What surfaces draw into: the view's own targets, or ones with several samples per pixel, averaged at the end.
+    Rhi::TextureHandle drawnColor = color;
+    Rhi::TextureHandle drawnDepth = depth;
+    GraphResource drawnColorResource = colorResource;
+    GraphResource drawnDepthResource = view.depthResource;
+    if (multisampled)
+    {
+        samples.colorResource = graph.import(samples.color, ResourceState::Undefined, "Scene colour (samples)");
+        samples.depthResource = graph.import(samples.depth, ResourceState::Undefined, "Depth (samples)");
+        drawnColor = samples.color;
+        drawnDepth = samples.depth;
+        drawnColorResource = samples.colorResource;
+        drawnDepthResource = samples.depthResource;
+    }
     // What lighting anything needs: shadow maps, the lights of each tile, the probes.
     const auto shadingReads = [&]
     {
@@ -2034,7 +2061,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
     const auto targets = [&](bool lists, bool withColor = true)
     {
         std::vector<GraphAccess> accesses = instanceReads();
-        accesses.push_back({view.depthResource, ResourceState::DepthTarget});
+        accesses.push_back({drawnDepthResource, ResourceState::DepthTarget});
         if (lists && meshlets)
         {
             accesses.push_back({view.taskArgsResource, ResourceState::IndirectArgs});
@@ -2053,7 +2080,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         }
         if (swapchain == nullptr && withColor)
         {
-            accesses.push_back({colorResource, ResourceState::ColorTarget});
+            accesses.push_back({drawnColorResource, ResourceState::ColorTarget});
         }
         // Everything that shades reads the shadow maps (harmless for the G-buffer pass, which doesn't).
         const std::vector<GraphAccess> reads = shadingReads();
@@ -2061,8 +2088,9 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         return accesses;
     };
     // Starts drawing into the targets: cleared for the first pass, kept for the others.
-    const auto begin = [swapchain, color, depth](Rhi::IRhiCommandList& list, std::optional<Math::Color> clearColor,
-                                                 std::optional<float> clearDepth)
+    const auto begin = [swapchain, color = drawnColor, depth = drawnDepth](Rhi::IRhiCommandList& list,
+                                                                           std::optional<Math::Color> clearColor,
+                                                                           std::optional<float> clearDepth)
     {
         if (swapchain != nullptr)
         {
@@ -2114,6 +2142,17 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
         }
     }
     current.hasMeshLists = meshlets;
+    if (multisampled)
+    {
+        for (std::uint32_t drawList = 0; drawList < MEOW2_DRAW_LIST_COUNT; ++drawList)
+        {
+            current.lists[drawList] = m_pipelines.variant(current.lists[drawList], samples.frame);
+            if (meshlets)
+            {
+                current.meshLists[drawList] = m_pipelines.variant(current.meshLists[drawList], samples.frame);
+            }
+        }
+    }
     if (view.frameDeferred)
     {
         // Deferred: the draw lists write each surface's properties into the G-buffer (and depth), then one full-screen
@@ -2254,6 +2293,10 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                            recordLists(*v, list, current, push, v->drawBuffer, v->countBuffer, v->frameLists);
                            list.endRendering();
                        }});
+        if (multisampled)
+        {
+            addDepthResolvePass(view, graph, depth);
+        }
         if (view.occlusion.second)
         {
             addPyramidPass(view, graph, depth);
@@ -2267,6 +2310,10 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                                            MEOW2_CULL_RECORD_SECOND);
                                list.endRendering();
                            }});
+            if (multisampled)
+            {
+                addDepthResolvePass(view, graph, depth);
+            }
         }
     }
     if (meshlets || occluding)
@@ -2292,12 +2339,12 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
             {.name = "Sky",
              .accesses = targets(false),
              .record =
-                 [begin, frameSlot, push, sky = m_sky,
+                 [begin, frameSlot, push, sky = m_sky, count = samples.frame,
                   camera = Math::Vec3{view.camera.x, view.camera.y, view.camera.z}](Rhi::IRhiCommandList& list)
              {
                  // Behind everything opaque: it only fills pixels whose depth is still far.
                  begin(list, std::nullopt, std::nullopt);
-                 sky->drawSky(list, frameSlot, push.frameBuffer, camera);
+                 sky->drawSky(list, frameSlot, push.frameBuffer, camera, count);
                  list.endRendering();
              },
              .small = true});
@@ -2321,10 +2368,13 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
                     .previousCamera = {view.previousCamera.x, view.previousCamera.y, view.previousCamera.z},
                     .lights = lightsOf(view),
                     .sun = view.suns.main,
-                    .color = colorResource,
-                    .colorTexture = color,
+                    .color = drawnColorResource,
+                    .colorTexture = drawnColor,
                     .depth = view.depthResource,
-                    .depthTexture = depth});
+                    .depthTexture = depth,
+                    .samples = samples.frame,
+                    .sampleDepth = samples.depthResource,
+                    .sampleDepthTexture = samples.depth});
         // Tells the blended surfaces where to find them.
         std::memcpy(device.mappedMemory(view.frameBuffers[frameSlot]).data() +
                         offsetof(Shader::FrameConstants, nebulas),
@@ -2334,7 +2384,7 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
     // Over the picture and its reflections' copy, under what's blended: that fogs itself, being nearer.
     if (swapchain == nullptr)
     {
-        addFogPasses(view, graph, frameSlot, color, colorResource, depth, push, shadingReads());
+        addFogPasses(view, graph, frameSlot, drawnColor, drawnColorResource, depth, push, shadingReads());
     }
 
     // Blended draws are recorded directly, one per instance, in this frame's order.
@@ -2365,12 +2415,12 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
             {.name = name,
              .accesses = std::move(accesses),
              .record =
-                 [this, begin, push, color, depth, motionTarget = motion ? view.gBuffer[4] : Rhi::TextureHandle{},
+                 [this, begin, push, color = drawnColor, depth = drawnDepth,
+                  motionTarget = motion ? view.gBuffer[4] : Rhi::TextureHandle{},
                   draws = std::move(draws)](Rhi::IRhiCommandList& list)
              {
-                 // After everything opaque, so they mix with it; vsBlend reads the instance from g_push. Glass over
-                 // deferred lighting has a second target, for its motion, so it can't share a render pass with the
-                 // rest.
+                 // After everything opaque, so they mix with it; vsBlend reads the instance from g_push. Over
+                 // deferred lighting there's a second target, for their motion, which the debug views don't draw.
                  std::optional<bool> open;
                  for (const BlendDraw& draw : draws)
                  {
@@ -2414,6 +2464,10 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
             addBlendedPass("Blended behind glass", {blended.begin(), firstGlass});
             blended.erase(blended.begin(), firstGlass);
         }
+        if (multisampled)
+        {
+            addColorResolvePass(view, graph, color, colorResource); // what the glass shows; averaged again at the end
+        }
         addPictureBehindPass(view, graph, frameSlot, color, colorResource, depth);
     }
     if (!m_hasGlass)
@@ -2423,6 +2477,14 @@ GraphResource GpuScene::addPasses(RenderGraph& graph, std::uint32_t frameSlot, R
     if (!blended.empty())
     {
         addBlendedPass("Blended", std::move(blended));
+    }
+    if (multisampled)
+    {
+        addColorResolvePass(view, graph, color, colorResource);
+        if (view.glass.visible)
+        {
+            addDepthResolvePass(view, graph, depth); // glass writes depth
+        }
     }
     if (view.showProbes && view.probes.frame)
     {

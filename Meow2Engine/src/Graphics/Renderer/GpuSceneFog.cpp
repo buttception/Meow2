@@ -123,6 +123,21 @@ Result<void> GpuScene::createFogPipelines()
         return Unexpected<Error>{apply.error()};
     }
     made.apply = *apply;
+    Result<PipelineId> perSample = m_pipelines.add(GraphicsPipelineRequest{.shader = m_desc.fogShader,
+                                                                           .options = {{"MULTISAMPLED", "1"}},
+                                                                           .vertexEntry = "vsFullscreen",
+                                                                           .pixelEntry = "psFog",
+                                                                           .colorFormat = m_desc.colorFormat,
+                                                                           .depthFormat = Rhi::RhiFormat::Unknown,
+                                                                           .depthWrite = false,
+                                                                           .blend = Rhi::BlendMode::Alpha,
+                                                                           .multisampled = true,
+                                                                           .name = "Fog (per sample)"});
+    if (!perSample)
+    {
+        return Unexpected<Error>{perSample.error()};
+    }
+    made.applyPerSample = *perSample;
     m_fogPipelines = made;
     return {};
 }
@@ -294,17 +309,23 @@ void GpuScene::addFogPasses(View& view, RenderGraph& graph, std::uint32_t frameS
         addPass("Sum up the fog", m_fogPipelines->integrate, fog.integrated, fog.width, fog.height,
                 {{now.resource, ResourceState::ShaderRead}, {fog.integrated.resource, ResourceState::ShaderWrite}});
     }
-    own.instanceBuffer = device.bindlessIndex(depth);
-    std::vector<GraphAccess> accesses{{colorResource, ResourceState::ColorTarget},
-                                      {view.depthResource, ResourceState::ShaderRead}};
+    // With several samples each gets the fog in front of its own surface, or edges would have a seam.
+    const Multisampled& samples = view.multisampled;
+    const bool perSample = samples.frame > 1;
+    own.instanceBuffer = device.bindlessIndex(perSample ? samples.depth : depth);
+    std::vector<GraphAccess> accesses{
+        {colorResource, ResourceState::ColorTarget},
+        {perSample ? samples.depthResource : view.depthResource, ResourceState::ShaderRead}};
+    const PipelineId pipeline =
+        perSample ? m_pipelines.variant(m_fogPipelines->applyPerSample, samples.frame) : m_fogPipelines->apply;
     addFogReads(view, accesses);
     graph.addPass({.name = "Fog",
                    .accesses = std::move(accesses),
                    .record =
-                       [this, own, color](Rhi::IRhiCommandList& list)
+                       [this, own, color, pipeline](Rhi::IRhiCommandList& list)
                    {
                        list.beginRendering(Rhi::RenderTargets{.color = color});
-                       list.setPipeline(m_pipelines.get(m_fogPipelines->apply));
+                       list.setPipeline(m_pipelines.get(pipeline));
                        list.setPushConstants(own);
                        list.draw(3);
                        list.endRendering();

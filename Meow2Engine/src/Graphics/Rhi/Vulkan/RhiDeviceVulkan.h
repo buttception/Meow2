@@ -63,6 +63,7 @@ struct TextureVulkan
     VkExtent2D extent{};                                        ///< Size in pixels.
     std::uint32_t slices = 1;                                   ///< Depth of a 3D texture; 1 for a 2D one.
     std::uint32_t mipLevels = 1;                                ///< Mip levels.
+    std::uint32_t samples = 1;                                  ///< Samples per pixel.
     bool depth = false;                                         ///< A depth format.
     std::uint32_t heapIndex = 0;                                ///< Sampled slot in the resource heap.
     std::array<std::uint32_t, c_maxMipLevels> storageIndices{}; ///< Writable slot of each mip level; 0 if none.

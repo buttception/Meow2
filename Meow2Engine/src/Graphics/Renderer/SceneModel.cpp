@@ -440,7 +440,7 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
                 primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < materialOf.size();
             parts.push_back({.mesh = *uploaded,
                              .material = named ? materialOf[static_cast<std::size_t>(primitive.material)] : *fallback,
-                             .slot = named ? static_cast<std::uint32_t>(primitive.material) : c_noMaterialSlot,
+                             .slot = materialSlotOf(primitive.material, materialOf.size()),
                              .bounds = primitive.bounds});
         }
         const AssetId id = givenIds.empty() ? ids.next<AssetId::c_kind>() : givenIds[meshIds.size()];

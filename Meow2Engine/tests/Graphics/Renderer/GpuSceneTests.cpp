@@ -136,6 +136,7 @@ protected:
                               .occlusionShader = optional(true, "01a1b5e2-3c27-8000-80a4-7b19d2e6c068"),
                               .screenSpaceShader = optional(true, "01a1b5e2-3c29-8000-80a4-7b19d2e6c06a"),
                               .fogShader = optional(true, "01a1b5e2-3c2a-8000-80a4-7b19d2e6c06b"),
+                              .resolveShader = optional(true, "01a1b5e2-3c2e-8000-80a4-7b19d2e6c06f"),
                               .instanceCapacity = capacity,
                               .colorFormat = OffscreenTarget::format()});
         ASSERT_TRUE(scene) << scene.error().message;
@@ -525,6 +526,60 @@ TEST_F(GpuSceneTest, ModelDrawsWithItsTexture)
     const auto quarter = static_cast<int>(c_size * c_size / 16) / 4;
     EXPECT_GT(pink, quarter) << "about half the squares";
     EXPECT_GT(black, quarter) << "and the other half";
+}
+
+// #375: a part whose primitive names no material had no slot, so MeshRenderer::materials was ignored on it.
+TEST_F(GpuSceneTest, PartWithoutMaterialCanBeOverridden)
+{
+    makeScene(4);
+    Assets::ImportedPrimitive triangle;
+    triangle.positions = {{-1.0F, -1.0F, 0.0F}, {-1.0F, 1.0F, 0.0F}, {1.0F, 1.0F, 0.0F}};
+    triangle.normals.assign(3, Math::Vec3{0.0F, 0.0F, -1.0F});
+    triangle.uvs.assign(3, Math::Vec2{0.0F, 0.0F});
+    triangle.indices = {0, 1, 2};
+    triangle.bounds = {.center = {0.0F, 0.0F, 0.0F}, .extents = {1.0F, 1.0F, 0.0F}};
+    ASSERT_LT(triangle.material, 0) << "no material unless one is named";
+    Assets::ImportedNode node;
+    node.mesh = 0;
+
+    // Without any material in the file the part is slot 0; beside named ones it comes after them, which keep theirs.
+    for (const std::uint32_t named : {0U, 2U})
+    {
+        SCOPED_TRACE(named);
+        Assets::ImportedModel model;
+        model.materials.resize(named);
+        Assets::ImportedMesh mesh{.name = "Part", .primitives = {}};
+        for (std::uint32_t i = 0; i < named; ++i)
+        {
+            mesh.primitives.push_back(triangle);
+            mesh.primitives.back().material = static_cast<std::int32_t>(i);
+        }
+        mesh.primitives.push_back(triangle);
+        model.meshes.push_back(mesh);
+        model.nodes.push_back(node);
+
+        RenderMeshes meshes;
+        const Result<std::vector<AssetId>> meshIds = uploadModel(*m_scene, model, m_ids, meshes, m_log);
+        ASSERT_TRUE(meshIds) << meshIds.error().message;
+        Scene::Scene world{m_ids, Memory::globalTracker()};
+        Scene::TransformHierarchy hierarchy{world, m_jobs};
+        const std::vector<entt::entity> entities = instantiateModel(world, hierarchy, model, *meshIds);
+        ASSERT_EQ(entities.size(), 1U);
+        hierarchy.update();
+
+        const AssetId other = m_ids.next<AssetId::c_kind>();
+        constexpr std::uint32_t c_other = 77;
+        std::vector<AssetId>& overrides = world.registry().get<MeshRenderer>(entities.front()).materials;
+        overrides.resize(named + 1);
+        overrides.back() = other;
+        std::vector<InstanceDesc> instances;
+        static_cast<void>(gatherInstances(
+            world, meshes, instances, nullptr, [other](AssetId id) -> std::optional<std::uint32_t>
+            { return id == other ? std::optional<std::uint32_t>{std::uint32_t{c_other}} : std::nullopt; }));
+        ASSERT_EQ(instances.size(), named + 1U);
+        EXPECT_EQ(std::ranges::count(instances, c_other, &InstanceDesc::material), 1);
+        EXPECT_EQ(instances.back().material, c_other) << "the part without a material";
+    }
 }
 namespace
 {
@@ -5986,6 +6041,29 @@ TEST_F(NebulaTest, SurvivesASwitchOfDevices)
     makeTarget();
     const std::vector<std::uint8_t> after = draw(clouds);
     EXPECT_NEAR(mean(before, 1), mean(after, 1), 1.0F);
+}
+
+// Drawn into several samples per pixel (#376) the cloud is the same, and a device made anew builds everything again.
+TEST_F(NebulaTest, DrawsIntoSeveralSamples)
+{
+    if (m_render->device().adapter().maxSamples < 4)
+    {
+        GTEST_SKIP() << "This GPU has no targets with 4 samples";
+    }
+    m_clear = {1.0F, 1.0F, 1.0F, 1.0F};
+    const std::vector clouds{at(dark(100.0F, 20.0F), {0.0F, 0.0F, 100.0F})};
+    const float plain = mean(draw(clouds), 1);
+    ASSERT_LT(plain, 240.0F);
+    m_scene->setSamples(4);
+    EXPECT_NEAR(mean(draw(clouds), 1), plain, 1.5F);
+    EXPECT_EQ(m_scene->drawnSamples(), 4U) << m_scene->samplesError();
+    m_render->device().waitIdle();
+    m_render->device().destroy(m_depth);
+    m_target.reset();
+    ASSERT_TRUE(m_render->swapTo(Rhi::c_testBackend));
+    makeTarget();
+    EXPECT_NEAR(mean(draw(clouds), 1), plain, 1.5F);
+    EXPECT_EQ(m_scene->drawnSamples(), 4U) << m_scene->samplesError();
 }
 
 // ---- swarms (#366): meshes placed by a project's compute shader -----------------------------------------------------
