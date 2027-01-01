@@ -193,6 +193,6 @@ buffer ──GpuScene csPlaceSwarm──► instance slots ──► culling, dr
 ## Tests
 
 `ShaderAssets.ComputeProgramTest.*` (the file), `Shader.ComputeCookTest.*` (compiling), `Effects.ComputeSceneTest.*`
-(values, time, results), `Gpu.ComputePass*`, `GpuD3D12.ComputePass*` and the swarm tests beside the GpuScene's (on both
+(values, time, results), `RhiGpu.ComputePassTest.*`, `RhiGpuD3D12.ComputePassTest.*` and `SwarmTest` beside the GpuScene's (on both
 backends), `Scripting.*.ComputeFunctions`, `Packaging.GamePackagerTest.ComputeShadersAreCooked`,
 `Editor.ComputeCommandsTest.*`.

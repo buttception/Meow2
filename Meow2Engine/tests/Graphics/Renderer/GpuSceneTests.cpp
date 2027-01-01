@@ -5982,7 +5982,10 @@ void csPlace(uint3 id : SV_DispatchThreadID)
         m_project = std::make_unique<ComputeTestProject>(m_files, m_assets, m_jobs, m_log);
         m_compute = std::make_unique<ComputePass>(*m_render, m_log);
         m_scene->setSwarmSource(m_compute.get());
-        m_runs = {{.key = 1, .source = m_project->compile("Cubes", c_program, c_shader), .origin = origin}};
+        m_runs = {{.key = 1,
+                   .source = m_project->compile("Cubes", c_program, c_shader),
+                   .origin = origin,
+                   .values = {}}};
         ASSERT_NE(m_runs[0].source.program, nullptr);
         Math::Transform half;
         half.scale = {0.5F, 0.5F, 0.5F}; // the mesh's own size comes before each element's
