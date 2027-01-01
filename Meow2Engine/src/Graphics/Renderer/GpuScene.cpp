@@ -281,6 +281,13 @@ Result<std::unique_ptr<GpuScene>> GpuScene::create(RenderDevice& device, Pipelin
         return Unexpected<Error>{scatter.error()};
     }
     scene->m_scatterPipeline = *scatter;
+    Result<PipelineId> swarm =
+        pipelines.add(ComputePipelineRequest{.shader = desc.shader, .entry = "csPlaceSwarm", .name = "Place swarms"});
+    if (!swarm)
+    {
+        return Unexpected<Error>{swarm.error()};
+    }
+    scene->m_swarmPipeline = *swarm;
     Result<PipelineId> cullLights =
         pipelines.add(ComputePipelineRequest{.shader = desc.shader, .entry = "csCullLights", .name = "Cull lights"});
     if (!cullLights)
@@ -748,6 +755,8 @@ void GpuScene::destroyBuffers(Rhi::IRhiDevice& device)
     m_probeSampler = {};
     for (std::uint32_t slot = 0; slot < Rhi::c_maxFramesInFlight; ++slot)
     {
+        device.destroy(m_swarmBuffers[slot]);
+        m_swarmBuffers[slot] = {};
         device.destroy(m_updateBuffers[slot]);
         m_updateBuffers[slot] = {};
         m_updateCapacity[slot] = 0;
@@ -796,6 +805,7 @@ void GpuScene::destroyBuffers(Rhi::IRhiDevice& device)
     }
     m_transformState = Rhi::ResourceState::Undefined;
     m_infoState = Rhi::ResourceState::Undefined;
+    m_swarmsMoved = true; // the next device's buffers hold nothing yet
 }
 
 Result<void> GpuScene::restoreBuffers(Rhi::IRhiDevice& device)
@@ -1451,6 +1461,7 @@ void GpuScene::refreshDerived()
             m_meshletTotals.triangles += static_cast<std::uint32_t>(mesh.indices.size() / 3);
         }
     }
+    addDerivedSwarms(bounds, items);
     m_taskItemsNeeded = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(items, 1, c_maxTaskItems));
     if (bounds)
     {
@@ -1469,6 +1480,36 @@ void GpuScene::refreshDerived()
                 view->staticShadowDirty = ~0U;
             }
         }
+    }
+}
+
+void GpuScene::addDerivedSwarms(std::optional<Math::Aabb>& bounds, std::uint64_t& taskItems)
+{
+    for (const Swarm& swarm : m_swarms)
+    {
+        if (swarm.desc.material < m_materials.size() && drawsBlended(m_materials[swarm.desc.material]))
+        {
+            continue; // culling leaves see-through materials to the CPU's sorted draws, which don't know where these
+                      // are
+        }
+        m_hasMovable = true;
+        m_hasCoated =
+            m_hasCoated || (swarm.desc.material < m_materials.size() && isCoated(m_materials[swarm.desc.material]));
+        const float radius = swarm.desc.bounds.radius;
+        const Math::Aabb box{.center = swarm.desc.bounds.center, .extents = {radius, radius, radius}};
+        bounds = bounds ? mergeBoxes(*bounds, box) : box;
+        // Nobody on the CPU knows whether they moved, so their shadows are always drawn again.
+        const std::uint64_t hash = (m_swarmFrame ^ swarm.first) * 1099511628211ULL;
+        m_movableHash = (m_movableHash ^ hash) * 1099511628211ULL;
+        if (m_lightsCast)
+        {
+            m_movableCasters.push_back({.bounds = swarm.desc.bounds, .hash = hash});
+        }
+        const MeshData& mesh = drawnMesh(swarm.desc.mesh);
+        const std::uint64_t meshlets = fullMeshlets(mesh);
+        taskItems += (meshlets + MEOW2_TASK_MESHLETS - 1) / MEOW2_TASK_MESHLETS * swarm.desc.count;
+        m_meshletTotals.meshlets += static_cast<std::uint32_t>(meshlets * swarm.desc.count);
+        m_meshletTotals.triangles += static_cast<std::uint32_t>(mesh.indices.size() / 3 * swarm.desc.count);
     }
 }
 
@@ -1654,7 +1695,7 @@ void GpuScene::setView(std::uint32_t frameSlot, const Shader::FrameConstants& fr
     cull.meshBuffer = device.bindlessIndex(m_meshBuffer);
     cull.drawBuffer = device.bindlessStorageIndex(view.drawBuffer);
     cull.countBuffer = device.bindlessStorageIndex(view.countBuffer);
-    cull.instanceCount = static_cast<std::uint32_t>(m_instances.size());
+    cull.instanceCount = slotCount();
     cull.materialBuffer = constants.materialBuffer;
     cull.materialCount = constants.materialCount;
     cull.drawCapacity = m_desc.instanceCapacity;
@@ -1910,6 +1951,7 @@ void GpuScene::addSharedPasses(RenderGraph& graph, std::uint32_t frameSlot)
     }
     m_lastUploads = uploads;
     addDeformPass(graph, frameSlot);
+    addSwarmPass(graph, frameSlot);
     addRayScenePasses(graph, frameSlot, uploads > 0);
 }
 

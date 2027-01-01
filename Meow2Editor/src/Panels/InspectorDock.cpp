@@ -13,9 +13,11 @@
 #include <Meow2/Assets/Font/Font.h>
 #include <Meow2/Assets/Material/MaterialFile.h>
 #include <Meow2/Assets/PrefabLibrary.h>
+#include <Meow2/Assets/Shader/ComputeProgram.h>
 #include <Meow2/Assets/Sound/SoundGroup.h>
 #include <Meow2/Assets/Sound/SoundSettings.h>
 #include <Meow2/Core/Id/Uuid.h>
+#include <Meow2/Effects/ComputeScene.h>
 #include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Math/Scalar.h>
@@ -134,6 +136,10 @@ QString assetKindOf(const std::string& path)
     if (extension == ".lua" || extension == ".cs")
     {
         return u"script"_s;
+    }
+    if (extension == Assets::c_computeExtension)
+    {
+        return u"compute"_s;
     }
     if (extension == Ai::c_behaviorTreeExtension)
     {
@@ -628,6 +634,19 @@ QStringList InspectorDock::sourcesOf(const QString& component, const QJsonObject
             {
                 sources << QString::number(slot.slot) << QString::fromStdString(slot.name);
             }
+        }
+    }
+    if (component == u"ComputeEffect"_s && description.value(u"name").toString() == u"values"_s && entity)
+    {
+        // Its rows are the program's values, and what's wrong with it.
+        if (const auto* effect = m_world.scene().registry().try_get<Effects::ComputeEffect>(*entity);
+            effect != nullptr && effect->program.isValid())
+        {
+            const QString id = QString::fromStdString(effect->program.uuid().toString());
+            const Result<QJsonValue> info = m_commands.execute(u"compute.info", {{u"program"_s, id}});
+            sources << id
+                    << (info ? QString::fromUtf8(QJsonDocument{info->toObject()}.toJson())
+                             : QString::fromStdString(info.error().message));
         }
     }
     if (component == u"Script"_s && description.value(u"name").toString() == u"properties"_s && entity)
@@ -1272,6 +1291,10 @@ QWidget* InspectorDock::fieldEditor(const QString& component, const QJsonObject&
         {
             return scriptProperties(value.toArray(), objectName, parent);
         }
+        if (component == u"ComputeEffect"_s && fieldName == u"values"_s)
+        {
+            return computeValues(value.toArray(), objectName, parent);
+        }
         auto* label = new QLabel(u"%1 entries"_s.arg(value.toArray().size()), parent);
         label->setObjectName(objectName);
         return label;
@@ -1379,6 +1402,176 @@ QWidget* InspectorDock::assetList(const QString& component, const QJsonObject& f
         rows->addWidget(box);
     }
     return list;
+}
+
+QWidget* InspectorDock::computeValues(const QJsonArray& entries, const QString& objectName, QWidget* parent)
+{
+    auto* box = new QWidget(parent);
+    box->setObjectName(objectName);
+    auto* rows = new QFormLayout(box);
+    rows->setContentsMargins(0, 0, 0, 0);
+    const auto nameOf = [](const QJsonValue& entry)
+    {
+        return entry.toString().section(u'=', 0, 0).trimmed();
+    };
+    const auto note = [box, rows](const QString& text, const char* color)
+    {
+        auto* label = new QLabel(text, box);
+        label->setWordWrap(true);
+        label->setStyleSheet(u"color: %1;"_s.arg(QString::fromLatin1(color)));
+        rows->addRow(label);
+    };
+    // Writes one value (nothing: back to the default), keeping the other entries and their order.
+    const auto write = [this, entries, nameOf](const QString& name, const std::optional<QString>& value,
+                                               const QJsonValue& from = QJsonValue{QJsonValue::Undefined},
+                                               bool preview = false)
+    {
+        QJsonArray next;
+        bool placed = !value;
+        for (const QJsonValue& entry : entries)
+        {
+            if (nameOf(entry) != name)
+            {
+                next.append(entry);
+            }
+            else if (!placed)
+            {
+                next.append(name + u'=' + *value);
+                placed = true;
+            }
+        }
+        if (!placed)
+        {
+            next.append(name + u'=' + *value);
+        }
+        setField(u"ComputeEffect"_s, u"values"_s, next, from, preview);
+    };
+    const auto addReset = [this, &objectName, write](QWidget* row, const QString& name, const QString& tip)
+    {
+        auto* reset = new QToolButton(row);
+        reset->setObjectName(objectName + u'.' + name + u".Reset"_s);
+        reset->setText(u"↺"_s);
+        reset->setAutoRaise(true);
+        reset->setProperty("slim", true);
+        reset->setToolTip(tip);
+        connect(reset, &QToolButton::clicked, this, [write, name] { write(name, std::nullopt); });
+        row->layout()->addWidget(reset);
+    };
+
+    AssetId program;
+    if (const std::optional<entt::entity> entity = m_shown ? m_world.scene().find(*m_shown) : std::nullopt)
+    {
+        if (const auto* effect = m_world.scene().registry().try_get<Effects::ComputeEffect>(*entity))
+        {
+            program = effect->program;
+        }
+    }
+    if (!program.isValid())
+    {
+        note(u"No program"_s, "#9A9AA2");
+        return box;
+    }
+    const Result<QJsonValue> described =
+        m_commands.execute(u"compute.info", {{u"program"_s, QString::fromStdString(program.uuid().toString())}});
+    const QJsonObject info = described ? described->toObject() : QJsonObject{};
+    if (const QString error =
+            described ? info.value(u"error").toString() : QString::fromStdString(described.error().message);
+        !error.isEmpty())
+    {
+        note(error, "#E05050"); // its values are still listed when only the HLSL is wrong
+    }
+    std::map<QString, QString> overrides;
+    for (const QJsonValue& entry : entries)
+    {
+        overrides[nameOf(entry)] = entry.toString().section(u'=', 1).trimmed();
+    }
+    const QJsonArray values = info.value(u"values").toArray();
+    for (const QJsonValue& item : values)
+    {
+        const QJsonObject value = item.toObject();
+        const QString name = value.value(u"name").toString();
+        const QString type = value.value(u"type").toString();
+        const QString fallback = value.value(u"default").toString();
+        const auto found = overrides.find(name);
+        const bool overridden = found != overrides.end();
+        const QString shown = overridden ? found->second : fallback;
+        auto* row = new QWidget(box);
+        auto* layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(2);
+        auto* label = new QLabel(name, box);
+        auto* edit = new QLineEdit(shown, row);
+        edit->setObjectName(objectName + u'.' + name);
+        edit->setToolTip(u"%1, default %2"_s.arg(type, fallback));
+        layout->addWidget(edit, 1);
+        auto before = std::make_shared<QString>(shown); // what was last sent, shared with the drag
+        connect(edit, &QLineEdit::editingFinished, this,
+                [write, edit, name, before]
+                {
+                    if (edit->text() != *before)
+                    {
+                        *before = edit->text();
+                        write(name, edit->text());
+                    }
+                });
+        bool isNumber = false; // one number: a list of them isn't dragged
+        static_cast<void>(shown.toDouble(&isNumber));
+        if (isNumber)
+        {
+            const bool whole = type == u"int"_s;
+            auto* scrub = new NumberScrub( // owned by the text field
+                *edit, whole ? c_intScrubStep : c_numberScrubStep, whole ? 0 : 3,
+                {.value = [edit] { return edit->text().trimmed().toDouble(); },
+                 .set = [edit](double number)
+                 { edit->setText(QString::number(number, 'f', QLocale::FloatingPointShortest)); },
+                 .begin = {},
+                 .preview = [write, edit, name] { write(name, edit->text(), QJsonValue{QJsonValue::Undefined}, true); },
+                 .commit =
+                     [this, write, edit, name, before, entries]
+                 {
+                     m_scrubbing = false;
+                     *before = edit->text();
+                     write(name, edit->text(), entries);
+                 },
+                 .cancel =
+                     [this, entries]
+                 {
+                     m_scrubbing = false;
+                     setField(u"ComputeEffect"_s, u"values"_s, entries, QJsonValue{QJsonValue::Undefined}, true);
+                 },
+                 .press =
+                     [this]
+                 {
+                     m_scrubbing = true;
+                 }});
+            scrub->addHandle(*label);
+        }
+        if (overridden)
+        {
+            label->setStyleSheet(u"font-weight: 600;"_s);
+            addReset(row, name, u"Back to the program's default (%1)"_s.arg(fallback));
+            overrides.erase(found);
+        }
+        rows->addRow(label, row);
+    }
+    // What's left the program doesn't have (a renamed value): shown, so it can be removed. Not while its file can't be
+    // read, when every value would look like that.
+    for (const auto& [name, text] : info.contains(u"values") ? overrides : std::map<QString, QString>{})
+    {
+        auto* row = new QWidget(box);
+        auto* layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* label = new QLabel(u"%1 (the program has no such value)"_s.arg(text), row);
+        label->setStyleSheet(u"color: #9A9AA2;"_s);
+        layout->addWidget(label, 1);
+        addReset(row, name, u"Remove"_s);
+        rows->addRow(name, row);
+    }
+    if (rows->rowCount() == 0)
+    {
+        note(u"The program has no values"_s, "#9A9AA2");
+    }
+    return box;
 }
 
 QWidget* InspectorDock::scriptProperties(const QJsonArray& entries, const QString& objectName, QWidget* parent)

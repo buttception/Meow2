@@ -48,7 +48,7 @@ void GpuScene::setShadows(const SunShadowSettings& settings)
 
 bool GpuScene::shadowsReady() const
 {
-    return m_shadowSettings.enabled && m_shadowPipelines && m_copyDepthPipeline && m_liveInstances > 0;
+    return m_shadowSettings.enabled && m_shadowPipelines && m_copyDepthPipeline && hasInstances();
 }
 
 bool GpuScene::ensureShadowMaps(Rhi::IRhiDevice& device, View& view)
@@ -195,7 +195,7 @@ Shader::CullConstants GpuScene::casterCull(const View& view, const Shader::Frame
     cull.meshBuffer = device.bindlessIndex(m_meshBuffer);
     cull.drawBuffer = device.bindlessStorageIndex(view.shadowDrawBuffer);
     cull.countBuffer = device.bindlessStorageIndex(view.shadowCountBuffer);
-    cull.instanceCount = static_cast<std::uint32_t>(m_instances.size());
+    cull.instanceCount = slotCount();
     cull.materialBuffer = constants.materialBuffer;
     cull.materialCount = constants.materialCount;
     cull.drawCapacity = m_desc.instanceCapacity;
@@ -232,7 +232,7 @@ void GpuScene::addShadowPasses(View& view, RenderGraph& graph, std::uint32_t fra
     DrawPipelines casters = *m_shadowPipelines;
     casters.hasMeshLists = false;
     View* const v = &view; // for the passes' lambdas: views live behind unique_ptrs, so the address is stable
-    const auto slotCount = static_cast<std::uint32_t>(m_instances.size());
+    const std::uint32_t slots = slotCount();
 
     // One set of casters into a map: clear the counts, cull against the cascade's box, draw depth only. `skipped`
     // keeps the passes in the graph without running them, so the graph has the same shape every frame.
@@ -254,14 +254,14 @@ void GpuScene::addShadowPasses(View& view, RenderGraph& graph, std::uint32_t fra
         graph.addPass({.name = std::format("Cull {}", name),
                        .accesses = std::move(cullAccesses),
                        .record =
-                           [this, cullIndex, record, slotCount](Rhi::IRhiCommandList& list)
+                           [this, cullIndex, record, slots](Rhi::IRhiCommandList& list)
                        {
                            Shader::PushConstants cullPush{};
                            cullPush.userData = cullIndex;
                            cullPush.instance = record; // which cascade and caster set
                            list.setPipeline(m_pipelines.get(*m_cullPipeline));
                            list.setPushConstants(cullPush);
-                           list.dispatch((slotCount + 63) / 64); // [numthreads(64, 1, 1)] in csCull
+                           list.dispatch((slots + 63) / 64); // [numthreads(64, 1, 1)] in csCull
                        },
                        .small = true,
                        .skipped = skipped});

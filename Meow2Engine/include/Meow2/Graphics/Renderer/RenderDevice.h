@@ -130,6 +130,13 @@ public:
         return m_device != nullptr;
     }
 
+    /// @brief The logger it was made with, for what draws through it.
+    /// @return It.
+    [[nodiscard]] Log::Logger& log() const
+    {
+        return m_log;
+    }
+
     /// @brief The backend running now.
     /// @return The backend; after a failed switch, the one that came back.
     [[nodiscard]] Rhi::RhiBackend backend() const

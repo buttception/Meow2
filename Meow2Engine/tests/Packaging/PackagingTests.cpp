@@ -2,11 +2,14 @@
 /// @brief Tests for the Packaging module: the project file, the package manifest, and packing a project into a game
 ///        package.
 
+#include <Meow2/Assets/Shader/ComputeProgram.h>
+#include <Meow2/Assets/Shader/ShaderCooker.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Platform.h>
 #include <Meow2/Core/Version.h>
+#include <Meow2/Graphics/Shader/ShaderCompiler.h>
 #include <Meow2/Packaging/GamePackage.h>
 #include <Meow2/Packaging/GamePackager.h>
 #include <Meow2/Packaging/ProjectFile.h>
@@ -325,6 +328,65 @@ TEST_F(GamePackagerTest, CompilesCSharp)
     EXPECT_NE(broken.error().message.find("game/Assets/Scripts/Broken.cs:3"), std::string::npos)
         << broken.error().message;
     EXPECT_FALSE(fs::exists(packDesc.output));
+}
+
+namespace
+{
+/// @brief Whether a package holds a file.
+bool holds(const fs::path& package, const std::string& path)
+{
+    const auto opened = Package::open(package);
+    return opened.has_value() && (*opened)->find(path) != nullptr;
+}
+} // namespace
+
+// #366 T13: a project's compute shaders are compiled into the package, under the name the game looks for them by, and
+//           their HLSL stays out; one that doesn't compile, or no compiler, refuses the pack and writes nothing.
+TEST_F(GamePackagerTest, ComputeShadersAreCooked)
+{
+#if MEOW2_SHADER_TOOLS
+    const Meow2::AssetId id = Meow2::UuidGenerator{}.next<Meow2::IdKind::Asset>();
+    writeNative(m_root / "proj/Assets/Swarm.m2compute",
+                "version = 1\nshader = \"Swarm.hlsl\"\n[[buffer]]\nname = \"items\"\nstride = 4\ncount = 64\n"
+                "[[step]]\nentry = \"csMain\"\nover = \"items\"\n");
+    writeNative(m_root / "proj/Assets/Swarm.m2compute.meta", std::format("id = \"{}\"\n", id.uuid()));
+    writeNative(m_root / "proj/Assets/Shared.hlsli", "static const uint c_step = 3;\n");
+    const std::string good = "#include \"Shared.hlsli\"\n[numthreads(64, 1, 1)]\n"
+                             "void csMain(uint3 thread : SV_DispatchThreadID)\n{\n"
+                             "    items.write(thread.x, thread.x * c_step);\n}\n";
+    writeNative(m_root / "proj/Assets/Swarm.hlsl", good);
+    writeProject({.name = "Cat Game", .scriptLanguage = ScriptLanguage::Lua, .startScene = "Scenes/Main.m2scene"});
+
+    GamePackageDesc packDesc = desc();
+    EXPECT_EQ(Meow2::Packaging::packGame(m_files, packDesc, &m_jobs, m_log).error().code, ErrorCode::Unsupported);
+
+    fs::create_directories(m_root / "cache");
+    ASSERT_TRUE(m_files.mountDirectory(Meow2::Assets::c_projectCacheMount, m_root / "cache",
+                                       Meow2::FileSystem::MountAccess::ReadWrite));
+    const Meow2::Result<Meow2::Shader::ShaderCompiler> compiler = Meow2::Shader::ShaderCompiler::create(m_files);
+    ASSERT_TRUE(compiler) << compiler.error().message;
+    Meow2::Assets::ShaderCooker cooker{m_files, *compiler, m_jobs, m_log};
+    packDesc.shaders = &cooker;
+
+    writeNative(m_root / "proj/Assets/Swarm.hlsl", good + "nonsense\n");
+    const auto broken = Meow2::Packaging::packGame(m_files, packDesc, &m_jobs, m_log);
+    ASSERT_FALSE(broken.has_value());
+    EXPECT_NE(broken.error().message.find("Swarm.hlsl"), std::string::npos) << broken.error().message;
+    EXPECT_FALSE(fs::exists(packDesc.output));
+
+    writeNative(m_root / "proj/Assets/Swarm.hlsl", good);
+    const auto report = Meow2::Packaging::packGame(m_files, packDesc, &m_jobs, m_log);
+    ASSERT_TRUE(report) << report.error().message;
+    EXPECT_EQ(report->compiledShaders, 1U);
+    EXPECT_EQ(report->compiledScripts, 0U);
+    EXPECT_TRUE(holds(packDesc.output, std::format("cooked/shaders/{}.m2shader", id.uuid())));
+    EXPECT_TRUE(holds(packDesc.output, "project/Assets/Swarm.m2compute"));
+    EXPECT_TRUE(holds(packDesc.output, "project/Assets/Swarm.m2compute.meta"));
+    EXPECT_FALSE(holds(packDesc.output, "project/Assets/Swarm.hlsl"));
+    EXPECT_FALSE(holds(packDesc.output, "project/Assets/Shared.hlsli"));
+#else
+    GTEST_SKIP() << "this build has no shader compiler (MEOW2_SHADER_TOOLS)";
+#endif
 }
 
 namespace

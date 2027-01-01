@@ -4,6 +4,7 @@
 
 #include "Assets/SkinnedBar.h"
 #include "Assets/TestFiles.h"
+#include "Graphics/Renderer/ComputeTestProgram.h"
 #include "Graphics/Rhi/RhiTestBackend.h"
 
 #include <Meow2/Animation/AnimationLibrary.h>
@@ -98,6 +99,7 @@ protected:
 
     void TearDown() override
     {
+        m_compute.reset();
         m_scene.reset();
         m_sky.reset(); // after the scene, which refers to it
         m_library.reset();
@@ -232,6 +234,11 @@ protected:
         {
             m_sky->addPasses(sceneGraph, m_render->device().frameSlot());
         }
+        if (m_compute)
+        {
+            m_compute->beginFrame(m_render->device().frameSlot());
+            m_compute->simulate(sceneGraph, m_render->device().frameSlot(), m_runs);
+        }
         const GraphResource colour = m_scene->addPasses(sceneGraph, m_render->device().frameSlot(), nullptr,
                                                         m_target->texture(), m_depth, m_clear);
         if (m_overlay)
@@ -248,6 +255,10 @@ protected:
         Result<std::vector<Rhi::IRhiCommandList*>> lists = sceneGraph.execute(m_render->device(), m_jobs);
         EXPECT_TRUE(lists) << lists.error().message;
         m_scene->endFrame(sceneGraph);
+        if (m_compute)
+        {
+            m_compute->endFrame(sceneGraph);
+        }
         if (m_sky)
         {
             m_sky->endFrame();
@@ -372,6 +383,8 @@ protected:
     std::unique_ptr<GpuScene> m_scene;
     std::unique_ptr<OffscreenTarget> m_target;
     Rhi::TextureHandle m_depth;
+    std::unique_ptr<ComputePass> m_compute; ///< Optional: runs m_runs before the scene.
+    std::vector<Effects::ComputeRun> m_runs;
     std::array<std::uint32_t, MEOW2_DRAW_LIST_SLOTS> m_lastCounts{}; ///< Per list, from the last runFrame().
     /// @brief The last runFrame()'s passes: name, and whether it was skipped.
     std::vector<std::pair<std::string, bool>> m_lastPasses;
@@ -5919,5 +5932,192 @@ TEST_F(NebulaTest, SurvivesASwitchOfDevices)
     makeTarget();
     const std::vector<std::uint8_t> after = draw(clouds);
     EXPECT_NEAR(mean(before, 1), mean(after, 1), 1.0F);
+}
+
+// ---- swarms (#366): meshes placed by a project's compute shader -----------------------------------------------------
+
+namespace
+{
+/// @brief A scene with a compute program that puts four cubes at x = -3, -1, 1 and 3, `row` high and 8 m away, and
+///        leaves the fourth out when `three` is set.
+class SwarmTest : public RayShadowTest
+{
+protected:
+    static constexpr std::string_view c_program = R"(
+[[buffer]]
+name = "cubes"
+stride = 32
+count = 4
+[[value]]
+name = "row"
+[[value]]
+name = "three"
+type = "int"
+[[step]]
+entry = "csPlace"
+over = "cubes"
+[draw]
+buffer = "cubes"
+)";
+    static constexpr std::string_view c_shader = R"(
+[numthreads(4, 1, 1)]
+void csPlace(uint3 id : SV_DispatchThreadID)
+{
+    Instance cube;
+    cube.position = inputs().origin + float3(id.x * 2.0 - 3.0, inputs().row, 0.0);
+    cube.scale = id.x == 3 && inputs().three != 0 ? 0.0 : 1.0;
+    cube.rotation = float4(0, 0, 0, 1);
+    cubes.write(id.x, cube);
+}
+)";
+
+    void makeSwarm(std::uint32_t capacity, const Math::Vec3& origin = {0.0F, 0.0F, 8.0F})
+    {
+        makeScene(capacity);
+        addSwarm(origin);
+    }
+
+    void addSwarm(const Math::Vec3& origin)
+    {
+        m_project = std::make_unique<ComputeTestProject>(m_files, m_assets, m_jobs, m_log);
+        m_compute = std::make_unique<ComputePass>(*m_render, m_log);
+        m_scene->setSwarmSource(m_compute.get());
+        m_runs = {{.key = 1, .source = m_project->compile("Cubes", c_program, c_shader), .origin = origin}};
+        ASSERT_NE(m_runs[0].source.program, nullptr);
+        Math::Transform half;
+        half.scale = {0.5F, 0.5F, 0.5F}; // the mesh's own size comes before each element's
+        m_swarm = {.key = 1,
+                   .count = 4,
+                   .material = 1,
+                   .local = Math::toMat4(half),
+                   .bounds = {.center = origin, .radius = 4.0F}};
+        set(0.0F);
+    }
+
+    void set(float row, int three = 0)
+    {
+        m_runs[0].values =
+            Effects::packComputeValues(*m_runs[0].source.program, {},
+                                       {{"row", {static_cast<double>(row)}}, {"three", {static_cast<double>(three)}}});
+    }
+
+    /// @brief A frame with the swarm, a little later.
+    std::uint32_t swarmFrame(std::size_t swarms = 1)
+    {
+        m_runs[0].time += 0.01;
+        m_scene->setSwarms(std::span{&m_swarm, swarms});
+        Math::Frustum frustum{};
+        return runFrame(frustum);
+    }
+
+    /// @brief Whether there's a cube at a place of the picture.
+    [[nodiscard]] bool cubeAt(const Math::Vec3& world) const
+    {
+        const auto at = pixelOf(world, m_size, false);
+        const auto pixel = pixelAt(at[0], at[1]);
+        return pixel[0] + pixel[1] + pixel[2] > 0;
+    }
+
+    std::unique_ptr<ComputeTestProject> m_project;
+    SwarmDesc m_swarm;
+};
+} // namespace
+
+// T10: cubes show where the buffer says, in both draw paths, and nowhere else.
+TEST_F(SwarmTest, SwarmIsDrawnWhereTheBufferSays)
+{
+    makeSwarm(1024);
+    m_scene->setInstances({});
+    m_scene->setMeshlets(false);
+    EXPECT_EQ(swarmFrame(), 4U);
+    for (const float x : {-3.0F, -1.0F, 1.0F, 3.0F})
+    {
+        EXPECT_TRUE(cubeAt({x, 0.0F, 7.75F})) << x;
+        EXPECT_FALSE(cubeAt({x + 0.6F, 0.0F, 7.75F})) << "half a metre wide, at " << x;
+    }
+    const std::vector<std::uint8_t> placed = image();
+    set(2.0F, 1);
+    EXPECT_EQ(swarmFrame(), 3U) << "one has no size";
+    EXPECT_TRUE(cubeAt({-3.0F, 2.0F, 7.75F}));
+    EXPECT_FALSE(cubeAt({-3.0F, 0.0F, 7.75F}));
+    EXPECT_FALSE(cubeAt({3.0F, 2.0F, 7.75F}));
+
+    if (m_scene->meshletsAvailable())
+    {
+        m_scene->setMeshlets(true);
+        set(0.0F);
+        EXPECT_GT(swarmFrame(), 0U);
+        EXPECT_EQ(differentPixels(placed, image()), 0U) << "the same picture through mesh shaders";
+        m_scene->setMeshlets(false);
+    }
+    // The program is gone, and then the swarm: nothing is left behind.
+    m_runs.clear();
+    m_scene->setSwarms(std::span{&m_swarm, 1});
+    Math::Frustum frustum{};
+    EXPECT_EQ(runFrame(frustum), 0U);
+    m_scene->setSwarms({});
+    EXPECT_EQ(runFrame(frustum), 0U);
+}
+
+// T11: instances that come and go below a swarm neither show in it nor disturb it, and a full scene leaves it out.
+TEST_F(SwarmTest, SwarmStaysAsInstancesComeAndGo)
+{
+    makeSwarm(700);
+    std::vector<InstanceDesc> instances(10, instanceAt({0.0F, 3.0F, 8.0F}));
+    m_scene->setInstances(instances);
+    EXPECT_EQ(swarmFrame(), 14U);
+    std::optional<std::uint32_t> first;
+    for (std::uint32_t slot = 0; slot < 700 && !first; ++slot)
+    {
+        if (m_scene->swarmAt(slot))
+        {
+            first = slot;
+        }
+    }
+    ASSERT_TRUE(first);
+    EXPECT_GE(*first, 10U);
+    EXPECT_EQ(m_scene->swarmAt(*first + 3), 0U);
+    EXPECT_FALSE(m_scene->swarmAt(*first + 4));
+    instances.resize(3);
+    m_scene->setInstances(instances);
+    EXPECT_EQ(swarmFrame(), 7U) << "the seven that went aren't drawn from their old slots";
+    instances.resize(100, instanceAt({0.0F, 3.0F, 8.0F}));
+    m_scene->setInstances(instances);
+    EXPECT_EQ(swarmFrame(), 104U);
+    EXPECT_EQ(m_scene->swarmAt(*first), 0U) << "in the same slots";
+    instances.resize(690, instanceAt({0.0F, 3.0F, 8.0F}));
+    m_scene->setInstances(instances);
+    EXPECT_EQ(swarmFrame(), 694U) << "moved up against them";
+    instances.resize(699, instanceAt({0.0F, 3.0F, 8.0F}));
+    m_scene->setInstances(instances);
+    EXPECT_EQ(swarmFrame(), 699U) << "no room";
+    instances.resize(2);
+    m_scene->setInstances(instances);
+    EXPECT_EQ(swarmFrame(), 6U) << "and back";
+}
+
+// Swarms cast shadows that follow them, through the sun's maps and through rays.
+TEST_F(SwarmTest, SwarmCastsShadows)
+{
+    makeRayScene(1024);
+    if (IsSkipped() || HasFatalFailure())
+    {
+        return;
+    }
+    addSwarm({0.0F, 0.0F, 6.0F});
+    m_scene->setInstances(std::vector{ground()});
+    for (const bool rays : {false, true})
+    {
+        m_scene->setRayShadows(rays);
+        set(0.0F);
+        for (int i = 0; i < 12; ++i)
+        {
+            static_cast<void>(swarmFrame());
+        }
+        // The sun is a little in front of overhead, so the shadow falls just behind each cube.
+        const int shadow = brightnessAt({-1.0F, -1.4F, 5.8F});
+        const int lit = brightnessAt({0.0F, -1.4F, 5.8F});
+        EXPECT_LT(shadow * 2, lit) << (rays ? "rays" : "maps");
+    }
 }
 } // namespace Meow2::Renderer

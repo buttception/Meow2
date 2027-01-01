@@ -55,7 +55,7 @@ QString assetIconName(const QFileInfo& file)
     {
         return u"Script"_s;
     }
-    if (suffix == u"hlsl"_s || suffix == u"m2shader"_s)
+    if (suffix == u"hlsl"_s || suffix == u"hlsli"_s || suffix == u"m2compute"_s || suffix == u"m2shader"_s)
     {
         return u"Shader"_s;
     }
@@ -215,9 +215,10 @@ AssetsDock::AssetsDock(QWidget* parent)
     m_icons = std::make_unique<AssetIconProvider>();
     m_model->setIconProvider(m_icons.get());
     // Every file of the project, known or not, so nothing on disk goes missing here. Only the .meta sidecars stay out:
-    // the editor writes one beside each asset, and they'd double the list.
+    // the editor writes one beside each asset, and they'd double the list. And the folder of compiled shaders
+    // (ProjectShaders), which holds nothing of the project's own.
     m_shown->setFilterRegularExpression(
-        QRegularExpression(u"^(?!.*\\.meta$)"_s, QRegularExpression::CaseInsensitiveOption));
+        QRegularExpression(u"^(?!.*\\.meta$|\\.meow2$)"_s, QRegularExpression::CaseInsensitiveOption));
     m_tree->setModel(m_shown);
     m_tree->setObjectName(u"AssetsTree"_s);
     m_tree->setHeaderHidden(true);

@@ -15,7 +15,7 @@ The compiler is a pinned Microsoft release, **v1.9.2609**, not a submodule, and 
 
 To change the version, update `meow2DxcVersion`, the two archive names and the two hashes in `cmake/Meow2Dxc.cmake`, in its own PR.
 
-**DXC isn't in the release zip.** It's for development. `Meow2Player` will only ever load cooked shaders. Shipping it next to Renderer and Editor for hot reload waits on a licence question: the release's `LICENSE-MS.txt` allows distributing the files in a "distributables file list", and the release doesn't contain one.
+**The editor ships with DXC**, to compile a project's [compute shaders](ComputeShaders.md): `dxcompiler.dll` is in the release zip, with its LLVM and MIT licences in `DXC/`. `Meow2Player` and exported games never have it; they only load cooked shaders. DXC's second library, `dxil.dll`, isn't used or shipped: it's under a Microsoft licence of its own, and since DXC 1.8.2505 `dxcompiler` validates and signs DXIL by itself (the output is the same, byte for byte).
 
 **DXC doesn't optimise for a GPU.** DXIL and SPIR-V are portable; the GPU driver compiles them to machine code for the exact GPU when a pipeline is created, on the player's machine.
 

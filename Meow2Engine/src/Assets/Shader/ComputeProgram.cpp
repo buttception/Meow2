@@ -482,6 +482,12 @@ std::string_view computeValueTypeName(ComputeValueType type)
 
 Result<void> checkComputeNumbers(const ComputeValue& value, std::span<const double> numbers)
 {
+    const std::size_t wanted = std::size_t{componentsOf(value.type)} * value.count;
+    if (numbers.size() != wanted)
+    {
+        return fail(ErrorCode::InvalidArgument,
+                    std::format("{} needs {} numbers, not {}", value.name, wanted, numbers.size()));
+    }
     for (const double number : numbers)
     {
         if (!std::isfinite(number) || std::abs(number) > static_cast<double>(std::numeric_limits<float>::max()))
@@ -500,7 +506,6 @@ Result<void> checkComputeNumbers(const ComputeValue& value, std::span<const doub
 Result<std::vector<double>> parseComputeNumbers(const ComputeValue& value, std::string_view text)
 {
     std::vector<double> numbers;
-    const std::size_t wanted = std::size_t{componentsOf(value.type)} * value.count;
     const auto skipSpaces = [&text]
     {
         text.remove_prefix(std::min(text.find_first_not_of(" \t\r\n"), text.size()));
@@ -526,11 +531,6 @@ Result<std::vector<double>> parseComputeNumbers(const ComputeValue& value, std::
             return fail(ErrorCode::InvalidArgument, std::format("{}: separate its numbers with commas", value.name));
         }
         text.remove_prefix(1);
-    }
-    if (numbers.size() != wanted)
-    {
-        return fail(ErrorCode::InvalidArgument,
-                    std::format("{} needs {} numbers, not {}", value.name, wanted, numbers.size()));
     }
     if (Result<void> fine = checkComputeNumbers(value, numbers); !fine)
     {

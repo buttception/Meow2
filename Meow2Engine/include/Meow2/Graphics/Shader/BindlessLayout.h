@@ -69,6 +69,7 @@ static_assert(sizeof(InstanceData) == 80);
 static_assert(sizeof(InstanceTransform) == 96);
 static_assert(sizeof(InstanceInfo) == 16);
 static_assert(sizeof(InstanceUpdate) == 112);
+static_assert(sizeof(SwarmPlacement) == 80);
 static_assert(offsetof(InstanceUpdate, world0) == 16, "csScatter copies the transform from here");
 static_assert(offsetof(FrameConstants, viewProjectionRelative) == 416);
 static_assert(sizeof(IndirectDraw) == 32);

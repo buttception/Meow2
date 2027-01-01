@@ -1670,6 +1670,7 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
     QAction* createCSharpScript = menu.addAction(u"Create C# script"_s);
     QAction* createSoundGroup = menu.addAction(u"Create sound group"_s);
     QAction* createTree = menu.addAction(u"Create behaviour tree"_s);
+    QAction* createCompute = menu.addAction(u"Create compute shader"_s);
     QAction* createInstance = nullptr;
     if (path.endsWith(u".m2material"_s, Qt::CaseInsensitive))
     {
@@ -1709,6 +1710,20 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
             return;
         }
         activateAsset(QString::fromStdWString((m_document.projectFolder() / script.toStdWString()).wstring()));
+        return;
+    }
+    if (chosen == createCompute)
+    {
+        const QString program = freeName(u"NewCompute"_s, u".m2compute"_s);
+        const Result<QJsonValue> made = m_commands.execute(u"compute.create", {{u"path"_s, program}});
+        if (!made)
+        {
+            MEOW2_LOG_WARN(m_log, "Create compute shader: {}", made.error());
+            return;
+        }
+        // The code opens in the user's editor; the Console says what doesn't compile.
+        const QString shader = made->toObject().value(u"shader").toString();
+        activateAsset(QString::fromStdWString((m_document.projectFolder() / shader.toStdWString()).wstring()));
         return;
     }
     if (chosen == createTree)

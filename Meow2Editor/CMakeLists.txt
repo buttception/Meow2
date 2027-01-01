@@ -61,6 +61,7 @@ add_library(Meow2EditorCore STATIC
     src/Editing/ColliderLines.h
     src/Editing/EntityIcons.cpp
     src/Editing/EntityIcons.h
+    src/Editing/ComputeCommands.cpp
     src/Editing/FontCommands.cpp
     src/Editing/Gizmo.cpp
     src/Editing/Gizmo.h
@@ -173,6 +174,8 @@ add_library(Meow2EditorCore STATIC
     src/Panels/WheelGuard.h
     src/Project/ExportCommands.cpp
     src/Project/ExportCommands.h
+    src/Project/ProjectShaders.cpp
+    src/Project/ProjectShaders.h
     src/Project/SceneDocument.cpp
     src/Project/SceneDocument.h
     src/ViewportWidget.cpp
@@ -239,6 +242,14 @@ if(MEOW2_RHI_D3D12)
     meow2_use_agility(Meow2Editor) # the D3D12 runtime in D3D12/ next to the exe
 endif()
 meow2_use_fsr(Meow2Editor) # AMD FSR in FSR/ next to the exe; does nothing without MEOW2_FSR
+if(MEOW2_SHADER_TOOLS)
+    # Compiles a project's compute shaders (docs/wiki/ComputeShaders.md): in the release zip too, with its licences.
+    meow2_copy_dxc_runtime(Meow2Editor)
+    install(FILES ${meow2DxcRuntime} DESTINATION ${MEOW2_INSTALL_DIR})
+    if(WIN32)
+        install(FILES "${meow2DxcDir}/LICENSE-LLVM.txt" "${meow2DxcDir}/LICENCE-MIT.txt" DESTINATION DXC)
+    endif()
+endif()
 meow2_gui_subsystem_in_release(Meow2Editor) # no console window in Release
 
 # Release zip (cmake/Meow2Packaging.cmake): the editor, then Qt's deploy script, which runs windeployqt on the

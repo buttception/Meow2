@@ -16,6 +16,7 @@
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
 #include <Meow2/Core/Time/TimeScale.h>
+#include <Meow2/Effects/ComputeScene.h>
 #include <Meow2/Effects/EffectScene.h>
 #include <Meow2/Effects/NebulaScene.h>
 #include <Meow2/GameUi/UiComponents.h>
@@ -148,6 +149,7 @@ protected:
                             .audio = m_scriptAudio,
                             .animation = m_scriptAnimation,
                             .effects = m_scriptEffects,
+                            .compute = m_scriptCompute,
                             .nebulas = m_scriptNebulas,
                             .time = m_scriptTime,
                             .cameraShake = m_scriptShake,
@@ -281,18 +283,19 @@ protected:
     Input::InputActions m_actions{std::vector<Input::InputAction>{
         {.name = "Fire", .controls = {Input::controlOf(Input::Key::F), *Input::parseControl("PadRightTrigger")}}}};
     std::map<AssetId, ScriptSource> m_sources;
-    std::map<std::string, std::string> m_files;      ///< What `require` reads, by path.
-    ScriptPhysics m_physics{};                       ///< The physics scripts see (set by the physics tests).
-    ScriptAudio m_scriptAudio{};                     ///< The sound scripts hear (set by the audio tests).
-    ScriptAnimation m_scriptAnimation{};             ///< What plays animations (set by the animation tests).
-    Time::TimeScale* m_scriptTime = nullptr;         ///< Slow motion (set by the feel tests).
-    Scene::CameraShake* m_scriptShake = nullptr;     ///< The camera's shake (likewise).
-    Effects::EffectScene* m_scriptEffects = nullptr; ///< The effects (set by the effect tests).
-    Effects::NebulaScene* m_scriptNebulas = nullptr; ///< The nebulas (set by the nebula tests).
-    std::function<float()> m_viewAspect;             ///< The picture's shape (set by the worldToScreen tests).
-    ScriptPrefabs m_prefabs{};                       ///< What makes copies of prefabs (set by the spawn tests).
-    std::unique_ptr<DotNetLibrary> m_dotnet;         ///< C# fixtures' runtime (started by the first C# script).
-    std::optional<ScriptLanguage> m_projectLanguage; ///< The project's one language; unset: every language runs.
+    std::map<std::string, std::string> m_files;       ///< What `require` reads, by path.
+    ScriptPhysics m_physics{};                        ///< The physics scripts see (set by the physics tests).
+    ScriptAudio m_scriptAudio{};                      ///< The sound scripts hear (set by the audio tests).
+    ScriptAnimation m_scriptAnimation{};              ///< What plays animations (set by the animation tests).
+    Time::TimeScale* m_scriptTime = nullptr;          ///< Slow motion (set by the feel tests).
+    Scene::CameraShake* m_scriptShake = nullptr;      ///< The camera's shake (likewise).
+    Effects::EffectScene* m_scriptEffects = nullptr;  ///< The effects (set by the effect tests).
+    Effects::ComputeScene* m_scriptCompute = nullptr; ///< The compute shaders (set by their tests).
+    Effects::NebulaScene* m_scriptNebulas = nullptr;  ///< The nebulas (set by the nebula tests).
+    std::function<float()> m_viewAspect;              ///< The picture's shape (set by the worldToScreen tests).
+    ScriptPrefabs m_prefabs{};                        ///< What makes copies of prefabs (set by the spawn tests).
+    std::unique_ptr<DotNetLibrary> m_dotnet;          ///< C# fixtures' runtime (started by the first C# script).
+    std::optional<ScriptLanguage> m_projectLanguage;  ///< The project's one language; unset: every language runs.
 };
 
 /// @brief The contract in Lua: skipped in a build without it.
@@ -3918,6 +3921,167 @@ public class WorldToScreen : Script
         if (Show(new double[] { 0, 0, 0 }) == "nil") { Entity.SetName("nil"); return; }
         Entity.SetName(string.Join(" | ", Show(new double[] { 10, 5, 0 }), Show(new double[] { 40, 0, 0 }, 0.1),
             Show(new double[] { 0, 5, -20 }, 0.1), Show(new double[] { 0, 0, -20 }, 0.1)));
+    }
+}
+)"));
+}
+
+// ---- compute shaders (#366) -----------------------------------------------------------------------------------------
+
+namespace
+{
+/// @brief Scripts with a ComputeScene whose one program has a number, a vector and a buffer to read.
+class ComputeScriptTest : public ScriptTest
+{
+protected:
+    void registerMore() override
+    {
+        Effects::registerEffectComponents(m_components);
+        m_scriptCompute = &m_compute;
+    }
+
+    /// @brief What both languages' scripts must do; the script says in its entity's name what it was refused and read.
+    void check(AssetId script)
+    {
+        const Result<Assets::ComputeProgram> program = Assets::parseComputeProgram(R"(version = 1
+shader = "Swarm.hlsl"
+[[buffer]]
+name = "hits"
+count = 2
+read = "uint"
+[[buffer]]
+name = "hidden"
+[[value]]
+name = "speed"
+[[value]]
+name = "target"
+type = "float3"
+[[step]]
+entry = "csMove"
+groups = 1
+)",
+                                                                                   "Swarm.m2compute");
+        ASSERT_TRUE(program) << program.error().message;
+        m_program = std::make_shared<const Assets::ComputeProgram>(program.value());
+        const entt::entity entity = make("Swarm", {script});
+        make("Plain", {});
+        m_scene.registry().emplace_or_replace<Scene::WorldTransform>(entity);
+        m_scene.registry().emplace<Effects::ComputeEffect>(
+            entity, Effects::ComputeEffect{.program = m_ids.next<IdKind::Asset>()});
+        m_compute.update(m_scene, {.seconds = 0.1F, .playing = true});
+        std::unique_ptr<ScriptScene> scene = scripts();
+        const std::vector<std::string> report = scene->build();
+        ASSERT_TRUE(report.empty()) << report.front();
+        std::vector<float> values(4);
+        const std::uint32_t starts = m_compute.runs()[0].starts;
+        for (int i = 0; i < 3; ++i)
+        {
+            scene->update(0.1F);
+            m_compute.update(m_scene, {.seconds = 0.1F, .playing = true});
+            const Effects::ComputeRun& run = m_compute.runs()[0];
+            if (i == 0)
+            {
+                ASSERT_EQ(run.values.size(), values.size() * sizeof(float));
+                std::memcpy(values.data(), run.values.data(), run.values.size());
+                m_compute.setResults(std::array{
+                    Effects::ComputeResult{.key = run.key, .starts = run.starts, .buffer = "hits", .words = {3, 4}}});
+            }
+        }
+        EXPECT_TRUE(scene->errors().empty());
+        EXPECT_EQ(values, (std::vector{2.5F, 1.0F, 2.0F, 3.0F}));
+        EXPECT_NE(m_compute.runs()[0].starts, starts) << "restarted";
+        EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name,
+                  "refused:true none:true read:3,4 gone:true");
+    }
+
+    std::shared_ptr<const Assets::ComputeProgram> m_program;
+    Effects::ComputeScene m_compute{[this](AssetId)
+                                    {
+                                        return Effects::ComputeSource{m_program, nullptr};
+                                    }};
+};
+
+/// @brief The compute contract in Lua.
+class LuaComputeTest : public ComputeScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::Lua;
+    }
+};
+
+/// @brief The compute contract in C#.
+class CSharpComputeTest : public ComputeScriptTest
+{
+protected:
+    [[nodiscard]] std::optional<ScriptLanguage> language() const override
+    {
+        return ScriptLanguage::CSharp;
+    }
+};
+} // namespace
+
+// #366 T12: a script sets values, reads what the shader wrote once it has come, restarts it, and is told what's wrong.
+TEST_F(LuaComputeTest, ComputeFunctions)
+{
+    check(addScript("Scripts/Swarm.lua", R"(
+local Swarm = {}
+function Swarm:onUpdate()
+    local e = self.entity
+    self.frame = (self.frame or 0) + 1
+    if self.frame == 1 then
+        local plain = scene.find("Plain")
+        local refused = not pcall(plain.restartCompute, plain) and not pcall(e.setComputeValue, e, "sped", 1)
+            and not pcall(e.setComputeValue, e, "target", 1) and not pcall(e.setComputeValue, e, "speed", "fast")
+            and not pcall(e.readCompute, e, "hidden")
+        e:setComputeValue("speed", 2.5)
+        e:setComputeValue("target", { 1, 2, 3 })
+        self.seen = "refused:" .. tostring(refused) .. " none:" .. tostring(e:readCompute("hits") == nil)
+    elseif self.frame == 2 then
+        local hits = e:readCompute("hits")
+        self.seen = self.seen .. string.format(" read:%d,%d", hits[1], hits[2])
+        e:restartCompute()
+    else
+        e:setName(self.seen .. " gone:" .. tostring(e:readCompute("hits") == nil))
+    end
+end
+return Swarm
+)"));
+}
+
+TEST_F(CSharpComputeTest, ComputeFunctions)
+{
+    check(addScript("Scripts/Swarm.cs", R"(
+public class Swarm : Script
+{
+    string seen = "";
+    int frame;
+    static bool Fails(Action action)
+    {
+        try { action(); return false; } catch (Exception) { return true; }
+    }
+    static string Say(bool value) => value ? "true" : "false";
+    public void OnUpdate()
+    {
+        ++frame;
+        if (frame == 1)
+        {
+            var plain = Scene.Find("Plain");
+            bool refused = Fails(() => plain.RestartCompute()) && Fails(() => Entity.SetComputeValue("sped", 1))
+                && Fails(() => Entity.SetComputeValue("target", 1))
+                && Fails(() => Entity.SetComputeValue("speed", "fast")) && Fails(() => Entity.ReadCompute("hidden"));
+            Entity.SetComputeValue("speed", 2.5);
+            Entity.SetComputeValue("target", new double[] { 1, 2, 3 });
+            seen = $"refused:{Say(refused)} none:{Say(Entity.ReadCompute("hits").Length == 0)}";
+        }
+        else if (frame == 2)
+        {
+            var hits = Entity.ReadCompute("hits");
+            seen += $" read:{hits[0]},{hits[1]}";
+            Entity.RestartCompute();
+        }
+        else { Entity.SetName(seen + " gone:" + Say(Entity.ReadCompute("hits").Length == 0)); }
     }
 }
 )"));

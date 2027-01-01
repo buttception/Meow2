@@ -8,6 +8,7 @@
 #include <Meow2/Audio/AudioSystem.h>
 #include <Meow2/Core/Text/Regex.h>
 #include <Meow2/Core/Time/TimeScale.h>
+#include <Meow2/Effects/ComputeScene.h>
 #include <Meow2/Effects/EffectScene.h>
 #include <Meow2/Effects/NebulaScene.h>
 #include <Meow2/GameUi/UiComponents.h>
@@ -2926,6 +2927,82 @@ Result<ScriptValue> entitySetAnimationBlend(ApiContext& context, Arguments argum
     return ScriptValue{};
 }
 
+// ---- compute shaders (#366) ---------------------------------------------------------------------------------------
+
+/// @brief Whether an entity's compute functions can work here.
+Result<void> needCompute(const ApiContext& context)
+{
+    return context.compute != nullptr ? Result<void>{}
+                                      : fail(ErrorCode::Unsupported, "compute shaders need a running game");
+}
+
+Result<ScriptValue> entitySetComputeValue(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needCompute(context); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    std::vector<double> numbers;
+    if (const auto* list = std::get_if<std::vector<double>>(&arguments[2]))
+    {
+        numbers = *list;
+    }
+    else if (const auto* number = std::get_if<double>(&arguments[2]))
+    {
+        numbers = {*number};
+    }
+    else if (const auto* whole = std::get_if<std::int64_t>(&arguments[2]))
+    {
+        numbers = {static_cast<double>(*whole)};
+    }
+    else if (const auto* flag = std::get_if<bool>(&arguments[2]))
+    {
+        numbers = {*flag ? 1.0 : 0.0};
+    }
+    else
+    {
+        return fail(ErrorCode::InvalidArgument, "value must be a number or a list of numbers");
+    }
+    if (Result<void> set =
+            context.compute->setValue(context.scene, entity, std::get<std::string>(arguments[1]), numbers);
+        !set)
+    {
+        return Unexpected<Error>{set.error()};
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> entityReadCompute(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needCompute(context); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    Result<std::vector<double>> numbers =
+        context.compute->read(context.scene, entity, std::get<std::string>(arguments[1]));
+    if (!numbers)
+    {
+        return Unexpected<Error>{numbers.error()};
+    }
+    return numbers->empty() ? ScriptValue{} : ScriptValue{std::move(*numbers)};
+}
+
+Result<ScriptValue> entityRestartCompute(ApiContext& context, Arguments arguments)
+{
+    MEOW2_ENTITY_OR_FAIL(entity, arguments[0]);
+    if (Result<void> able = needCompute(context); !able)
+    {
+        return Unexpected<Error>{able.error()};
+    }
+    if (!context.compute->restart(context.scene, entity))
+    {
+        return fail(ErrorCode::NotFound, "it has no ComputeEffect with a program");
+    }
+    return ScriptValue{};
+}
+
 // ---- nebulas (#360) -----------------------------------------------------------------------------------------------
 
 /// @brief Refuses nebula functions outside a running game.
@@ -3805,6 +3882,27 @@ std::span<const ApiFunction> scriptApi()
          {c_self, {"count", Number}},
          Nil,
          entityEmitParticles},
+        {"entity",
+         "setComputeValue",
+         "Sets a value of its ComputeEffect's compute shader until the game stops: a number, or a list of as many "
+         "numbers as the value has. An error names what's wrong.",
+         {c_self, {"name", String}, {"value", Any}},
+         Nil,
+         entitySetComputeValue},
+        {"entity",
+         "readCompute",
+         "What a buffer of its ComputeEffect's compute shader held two or three frames ago, as a list of numbers; nil "
+         "until the first has arrived. The .m2compute file must give the buffer a `read`.",
+         {c_self, {"buffer", String}},
+         Numbers,
+         entityReadCompute},
+        {"entity",
+         "restartCompute",
+         "Starts its ComputeEffect's compute shader from the beginning: its buffers are emptied and its `once` steps "
+         "run again. Values set by scripts stay.",
+         {c_self},
+         Nil,
+         entityRestartCompute},
         {"entity",
          "text",
          "Its UiInputField's typed text, or its UiText's text (an error without either).",

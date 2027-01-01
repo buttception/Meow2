@@ -1202,6 +1202,8 @@ void ViewportController::tick(float deltaSeconds)
         renderer->setSprites(m_deps.world.sprites());
         renderer->setSpriteLighting(m_deps.world.spriteLighting());
         renderer->setEffects(m_deps.world.effects().frame());
+        m_deps.world.compute().setResults(renderer->takeComputeResults());
+        renderer->setCompute(m_deps.world.compute().runs());
         renderer->setStars(m_deps.world.stars());
         renderer->setNebulas(m_deps.world.nebulas().volumes(), m_deps.world.nebulas().noise());
         renderer->setSelectedSprites(m_deps.world.selectedSprites()); // outlined like selected meshes

@@ -110,6 +110,67 @@ void csScatter(uint3 id : SV_DispatchThreadID)
     infos.Store<InstanceInfo>(update.slot * sizeof(InstanceInfo), info);
 }
 
+/// Makes instances of the elements of a compute shader's buffer, in slots kept for them, before anything reads them.
+/// g_push.userData holds SwarmPlacements and g_push.instance picks one; the other two are as in csScatter. An element
+/// without a size above zero, or that isn't a number, leaves its slot free: the shader's way to draw fewer.
+[numthreads(64, 1, 1)]
+void csPlaceSwarm(uint3 id : SV_DispatchThreadID)
+{
+    const SwarmPlacement swarm = loadElement<SwarmPlacement>(g_push.userData, g_push.instance);
+    if (id.x >= swarm.count)
+    {
+        return;
+    }
+    RWByteAddressBuffer transforms = ResourceDescriptorHeap[g_push.instanceBuffer];
+    RWByteAddressBuffer infos = ResourceDescriptorHeap[g_push.frameBuffer];
+    const uint slot = swarm.first + id.x;
+    InstanceInfo info;
+    info.material = swarm.material;
+    info.mesh = swarm.mesh;
+    info.flags = MEOW2_INSTANCE_FREE;
+    info.padding0 = 0;
+    float4 place = 0.0;
+    float4 turn = 0.0;
+    if (swarm.source != 0)
+    {
+        ByteAddressBuffer elements = ResourceDescriptorHeap[swarm.source];
+        place = asfloat(elements.Load4(id.x * swarm.stride));
+        turn = asfloat(elements.Load4(id.x * swarm.stride + 16));
+    }
+    // Compared this way round, NaN fails too.
+    const bool shown = place.w > 0.0 && dot(abs(place), 1.0) < 1e30 && dot(abs(turn), 1.0) < 1e30;
+    if (!shown)
+    {
+        infos.Store<InstanceInfo>(slot * sizeof(InstanceInfo), info);
+        return;
+    }
+    const float size = length(turn);
+    turn = size > 1e-6 ? turn / size : float4(0.0, 0.0, 0.0, 1.0);
+    float3 axes[3] = {swarm.local0.xyz, swarm.local1.xyz, swarm.local2.xyz};
+    for (uint i = 0; i < 3; ++i)
+    {
+        axes[i] = (axes[i] + 2.0 * cross(turn.xyz, cross(turn.xyz, axes[i]) + turn.w * axes[i])) * place.w;
+    }
+    InstanceTransform transform;
+    transform.world0 = float4(axes[0].x, axes[1].x, axes[2].x, place.x);
+    transform.world1 = float4(axes[0].y, axes[1].y, axes[2].y, place.y);
+    transform.world2 = float4(axes[0].z, axes[1].z, axes[2].z, place.z);
+    transform.previous0 = transform.world0;
+    transform.previous1 = transform.world1;
+    transform.previous2 = transform.world2;
+    const InstanceInfo old = infos.Load<InstanceInfo>(slot * sizeof(InstanceInfo));
+    if (swarm.reset == 0 && (old.flags & MEOW2_INSTANCE_FREE) == 0)
+    {
+        const InstanceTransform before = transforms.Load<InstanceTransform>(slot * sizeof(InstanceTransform));
+        transform.previous0 = before.world0;
+        transform.previous1 = before.world1;
+        transform.previous2 = before.world2;
+    }
+    info.flags = swarm.flags;
+    transforms.Store<InstanceTransform>(slot * sizeof(InstanceTransform), transform);
+    infos.Store<InstanceInfo>(slot * sizeof(InstanceInfo), info);
+}
+
 /// Marks the point and spot lights that touch each screen tile: one thread per tile tests every light's sphere against
 /// the tile's four side planes and writes a bit per light. Depth isn't tested here: each pixel also looks up its depth
 /// bin (Lighting.hlsli), which is finer than a tile's depth range and works for blended surfaces too.

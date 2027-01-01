@@ -24,6 +24,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Meow2::Events
@@ -123,14 +124,21 @@ private:
         std::vector<std::filesystem::file_time_type> times;
     };
 
+    /// @brief Files and when they last changed.
+    using FileTimes = std::vector<std::pair<std::string, std::filesystem::file_time_type>>;
+
     [[nodiscard]] std::filesystem::file_time_type fileTime(const std::string& path) const;
-    void setFiles(WatchedShader& shader, const std::vector<std::string>& includes) const;
+    /// @brief The files a shader names and their times: taken before a cook, so an edit during it isn't missed.
+    [[nodiscard]] FileTimes namedTimes(const AssetRecord& record) const;
+    /// @brief The files a cook read, with the times from before it where they were known.
+    [[nodiscard]] FileTimes timesOf(const std::vector<std::string>& includes, const FileTimes& before) const;
+    static void setFiles(WatchedShader& shader, const FileTimes& includes);
     void reload(const std::vector<AssetRecord>& changed);
 
     ShaderHotReloadDeps m_deps;
     std::unordered_map<AssetId, WatchedShader> m_shaders;
-    mutable std::mutex m_mutex;                                          ///< Guards m_newIncludes.
-    std::unordered_map<AssetId, std::vector<std::string>> m_newIncludes; ///< From the job, applied by the next poll().
-    Jobs::Job m_job; ///< Last, so it finishes before the members it uses go away.
+    mutable std::mutex m_mutex;                           ///< Guards m_newIncludes.
+    std::unordered_map<AssetId, FileTimes> m_newIncludes; ///< From the job, applied by the next poll().
+    Jobs::Job m_job;                                      ///< Last, so it finishes before the members it uses go away.
 };
 } // namespace Meow2::Assets

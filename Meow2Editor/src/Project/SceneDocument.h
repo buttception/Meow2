@@ -33,6 +33,8 @@ class DotNetLibrary;
 
 namespace Meow2::Editor
 {
+class ProjectShaders;
+
 /// @brief The config key of the project folder (a native path).
 inline constexpr const char* c_projectKey = "editor.project";
 /// @brief The extension of a project's file, `<name>.m2project`, in its folder beside Assets/ and Scenes/.
@@ -56,7 +58,8 @@ struct SceneDocumentDeps
     Assets::AssetManager& assets;    ///< Scans the project's `.meta` files.
     Log::Logger& log;                ///< What happened.
     Scripting::DotNetLibrary* dotnet =
-        nullptr; ///< Compiles a C# project's scripts when it's packed; null: it can't be.
+        nullptr;                       ///< Compiles a C# project's scripts when it's packed; null: it can't be.
+    ProjectShaders* shaders = nullptr; ///< Compiles the project's compute shaders; null: they aren't, nor packed.
 };
 
 /// @brief The document side of the editor: which project folder is open, which scene file is being edited, whether

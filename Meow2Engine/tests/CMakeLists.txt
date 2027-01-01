@@ -95,6 +95,9 @@ meow2_add_test_suite(
     TARGET    Meow2EnginePackagingTests
     MODULE    Packaging
     SOURCES   Packaging/GameExporterTests.cpp Packaging/PackagingTests.cpp)
+if(MEOW2_SHADER_TOOLS)
+    meow2_copy_dxc_runtime(Meow2EnginePackagingTests) # packing compiles a project's compute shaders
+endif()
 
 # Platform (window) over SDL3. The tests use SDL's "offscreen" video driver, so they run without a desktop; they
 # include SDL themselves only to simulate OS events (e.g. a close request).
@@ -155,6 +158,7 @@ set(meow2RhiGpuTestSources
     Graphics/Renderer/BloomTests.cpp
     Graphics/Renderer/Bounce2DTests.cpp
     Graphics/Renderer/CameraEffectsTests.cpp
+    Graphics/Renderer/ComputePassTests.cpp Graphics/Renderer/ComputeTestProgram.h
     Graphics/Renderer/EffectPassTests.cpp
     Graphics/Renderer/FrameCaptureTests.cpp
     Graphics/Renderer/FrameResourcesTests.cpp Graphics/Renderer/GpuSceneTests.cpp
@@ -171,6 +175,7 @@ if(MEOW2_RHI_VULKAN AND MEOW2_GPU_TESTS AND MEOW2_SHADER_TOOLS)
         SOURCES   ${meow2RhiGpuTestSources})
     add_dependencies(Meow2EngineRhiGpuTests Meow2Shaders)
     meow2_use_fsr(Meow2EngineRhiGpuTests)
+    meow2_copy_dxc_runtime(Meow2EngineRhiGpuTests) # some compile a project's compute shaders
     target_include_directories(Meow2EngineRhiGpuTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(Meow2EngineRhiGpuTests PRIVATE MEOW2_COOKED_DIR="${MEOW2_COOKED_DIR}" MEOW2_TEST_D3D12=0)
 endif()
@@ -188,6 +193,7 @@ if(MEOW2_RHI_D3D12 AND MEOW2_GPU_TESTS AND MEOW2_SHADER_TOOLS)
         MEOW2_COOKED_DIR="${MEOW2_COOKED_DIR}" MEOW2_TEST_D3D12=1)
     meow2_use_agility(Meow2EngineRhiGpuD3D12Tests)
     meow2_use_fsr(Meow2EngineRhiGpuD3D12Tests)
+    meow2_copy_dxc_runtime(Meow2EngineRhiGpuD3D12Tests)
 endif()
 
 # Shader compiler (needs DXC, which lands next to the test executable).
@@ -272,7 +278,7 @@ target_include_directories(Meow2EngineAnimationTests PRIVATE "${CMAKE_CURRENT_SO
 meow2_add_test_suite(
     TARGET    Meow2EngineEffectsTests
     MODULE    Effects
-    SOURCES   Effects/EffectSceneTests.cpp Effects/NebulaFieldTests.cpp Effects/NebulaSceneTests.cpp)
+    SOURCES   Effects/ComputeSceneTests.cpp Effects/EffectSceneTests.cpp Effects/NebulaFieldTests.cpp Effects/NebulaSceneTests.cpp)
 
 # Audio: AudioSystem on its Manual output, sound settings, the components and AudioScene; skipped without sound.
 meow2_add_test_suite(
@@ -334,6 +340,9 @@ meow2_add_test_suite(
 target_compile_definitions(Meow2EngineScriptingTests PRIVATE
     MEOW2_SCRIPTING_LUA=$<BOOL:${MEOW2_SCRIPTING_LUA}>
     MEOW2_SCRIPTING_DOTNET=$<BOOL:${MEOW2_SCRIPTING_DOTNET}>)
+if(MSVC)
+    target_compile_options(Meow2EngineScriptingTests PRIVATE /bigobj) # many templates: over 65 279 sections
+endif()
 if(MEOW2_SCRIPTING_DOTNET)
     add_dependencies(Meow2EngineScriptingTests meow2_scripting_dotnet) # the C# host next to the test executable
 endif()

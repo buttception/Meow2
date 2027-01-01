@@ -14,6 +14,7 @@
 #include <Meow2/Graphics/Renderer/Bloom.h>
 #include <Meow2/Graphics/Renderer/Bounce2D.h>
 #include <Meow2/Graphics/Renderer/CameraEffects.h>
+#include <Meow2/Graphics/Renderer/ComputePass.h>
 #include <Meow2/Graphics/Renderer/DebugLines.h>
 #include <Meow2/Graphics/Renderer/DepthPositionView.h>
 #include <Meow2/Graphics/Renderer/EffectPass.h>
@@ -326,6 +327,15 @@ public:
     /// @param effects What there is, with its textures.
     void setEffects(const Effects::EffectFrame& effects);
 
+    /// @brief The project's compute shaders to run (GameWorld::compute()), copied. They run once a frame, whatever is
+    ///        drawn.
+    /// @param runs Them.
+    void setCompute(std::span<const Effects::ComputeRun> runs);
+
+    /// @brief What they wrote for scripts to read since the last call, for Effects::ComputeScene::setResults().
+    /// @return The results, oldest first.
+    [[nodiscard]] std::vector<Effects::ComputeResult> takeComputeResults();
+
     /// @brief The nebulas to draw (GameWorld::nebulas()), copied; none in a debug view.
     /// @param volumes The nebulas.
     /// @param noise   What they're made of (NebulaScene::noise()); may be null without nebulas.
@@ -558,6 +568,8 @@ private:
     std::unique_ptr<Renderer::DepthPositionView> m_positionView; ///< The Position view's pass; made on first use.
     std::unique_ptr<Renderer::SpritePass> m_spritePass;          ///< Draws the sprites; made on first use.
     std::unique_ptr<Renderer::EffectPass> m_effectPass;          ///< Draws the effects; made on first use.
+    std::unique_ptr<Renderer::ComputePass> m_computePass;        ///< Runs setCompute(); made on first use.
+    std::vector<Effects::ComputeRun> m_computeRuns;              ///< setCompute().
     std::unique_ptr<Renderer::NebulaPass> m_nebulaPass;          ///< Draws the nebulas; made on first use.
     Effects::EffectFrame m_effectFrame;                          ///< setEffects().
     std::vector<Renderer::StarDesc> m_stars;                     ///< setStars().

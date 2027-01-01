@@ -478,6 +478,8 @@ int main(int argc, char** argv)
                  renderer->setSprites(world.sprites());
                  renderer->setSpriteLighting(world.spriteLighting());
                  renderer->setEffects(world.effects().frame());
+                 world.compute().setResults(renderer->takeComputeResults());
+                 renderer->setCompute(world.compute().runs());
                  renderer->setStars(world.stars());
                  renderer->setNebulas(world.nebulas().volumes(), world.nebulas().noise());
                  renderer->resize(*viewport, width, height);

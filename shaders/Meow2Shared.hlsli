@@ -278,6 +278,22 @@ struct InstanceUpdate
     float4 previous2; ///< InstanceTransform::previous2.
 };
 
+/// Slots filled from a buffer of a project's own compute shader (csPlaceSwarm), one instance per element.
+struct SwarmPlacement
+{
+    float4 local0;    ///< A mesh's X axis before an element turns, scales and moves it; w unused.
+    float4 local1;    ///< Its Y axis.
+    float4 local2;    ///< Its Z axis.
+    uint source;      ///< The buffer's heap index; 0: the slots are freed.
+    uint stride;      ///< Bytes per element; each starts with a position, a scale and a quaternion.
+    uint count;       ///< Slots to fill.
+    uint first;       ///< The first of them.
+    uint material;    ///< InstanceInfo::material.
+    uint mesh;        ///< InstanceInfo::mesh.
+    uint flags;       ///< InstanceInfo::flags.
+    uint reset;       ///< 1: what the slots held before was something else, so nothing has moved.
+};
+
 /// One indirect draw, written by culling. The four fields from vertexCount on are the layout VkDrawIndirectCommand and
 /// D3D12_DRAW_ARGUMENTS require. `instance` comes first because D3D12's SV_InstanceID leaves out the draw's first
 /// instance: the command signature writes it into PushConstants::instance before each draw (see indirectInstance()).

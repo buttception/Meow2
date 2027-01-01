@@ -7,7 +7,9 @@
 #   MEOW2_SHADER_TOOLS=OFF   no DXC, no download: no way to compile shaders (cooked ones still load).
 #   MEOW2_DXC_DIR=<folder>   use an already unpacked release, e.g. on a machine without internet.
 #
-# Development only: nothing here is installed, so DXC isn't in the release zip (techstack.md §4).
+# Only the compiler library is used, never DXC's dxil library: since v1.8.2505 the compiler checks and signs DXIL by
+# itself, and dxil has a licence of its own. The editor compiles a project's compute shaders, so the release zip holds
+# the compiler with its licences; games and Meow2Player never do (techstack.md §4).
 option(MEOW2_SHADER_TOOLS "Download DXC and build the shader tools" ON)
 set(MEOW2_DXC_DIR "" CACHE PATH "An unpacked DXC release to use instead of downloading it")
 
@@ -49,12 +51,12 @@ if(WIN32)
     set(MEOW2_DXC_EXECUTABLE "${meow2DxcDir}/bin/x64/dxc.exe")
     set(meow2DxcIncludeDir "${meow2DxcDir}/inc")
     set(MEOW2_DXC_LIBRARY_DIR "${meow2DxcDir}/bin/x64")
-    set(meow2DxcRuntime "${meow2DxcDir}/bin/x64/dxcompiler.dll" "${meow2DxcDir}/bin/x64/dxil.dll")
+    set(meow2DxcRuntime "${meow2DxcDir}/bin/x64/dxcompiler.dll")
 else()
     set(MEOW2_DXC_EXECUTABLE "${meow2DxcDir}/bin/dxc")
     set(meow2DxcIncludeDir "${meow2DxcDir}/include/dxc")
     set(MEOW2_DXC_LIBRARY_DIR "${meow2DxcDir}/lib")
-    set(meow2DxcRuntime "${meow2DxcDir}/lib/libdxcompiler.so" "${meow2DxcDir}/lib/libdxil.so")
+    set(meow2DxcRuntime "${meow2DxcDir}/lib/libdxcompiler.so")
 endif()
 if(NOT EXISTS "${MEOW2_DXC_EXECUTABLE}")
     message(FATAL_ERROR "DXC: no compiler at ${MEOW2_DXC_EXECUTABLE}")
@@ -66,7 +68,7 @@ target_include_directories(meow2_dxc_headers SYSTEM INTERFACE "${meow2DxcInclude
 add_library(Dxc::Headers ALIAS meow2_dxc_headers)
 
 # meow2_copy_dxc_runtime(<target>)
-#   Copies the compiler libraries next to an executable that compiles shaders, where ShaderCompiler looks for them.
+#   Copies the compiler library next to an executable that compiles shaders, where ShaderCompiler looks for it.
 function(meow2_copy_dxc_runtime target)
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${meow2DxcRuntime} "$<TARGET_FILE_DIR:${target}>"

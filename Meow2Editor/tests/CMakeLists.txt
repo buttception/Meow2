@@ -11,6 +11,7 @@ meow2_add_test_suite(
         NebulaCommandsTests.cpp
         StarCommandsTests.cpp
         CaptureToolsTests.cpp
+        ComputeCommandsTests.cpp
         ClickSelectionTests.cpp
         ConsoleDockTests.cpp
         DebugToolsTests.cpp

@@ -164,6 +164,12 @@ private:
     /// @param objectName The editor's object name (tests find its rows by `objectName.<property>`).
     /// @param parent     Owns the editor.
     [[nodiscard]] QWidget* scriptProperties(const QJsonArray& entries, const QString& objectName, QWidget* parent);
+    /// @brief The ComputeEffect component's `values`: the program's values (compute.info) with their defaults; an
+    ///        edited one becomes a `name=numbers` entry (shown bold, with a reset button).
+    /// @param entries    The field's entries now.
+    /// @param objectName The editor's object name (tests find its rows by `objectName.<value>`).
+    /// @param parent     Owns the editor.
+    [[nodiscard]] QWidget* computeValues(const QJsonArray& entries, const QString& objectName, QWidget* parent);
 
     EditorCommandRegistry& m_commands;
     const SceneEditor& m_editor;

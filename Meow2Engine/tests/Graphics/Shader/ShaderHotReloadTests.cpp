@@ -133,6 +133,20 @@ TEST_F(ShaderHotReloadTest, NothingChangedDoesNothing)
     EXPECT_EQ(m_hotReload->poll(), 0U);
 }
 
+// #366: a file a shader has only just begun to include, saved again before the next look, is compiled again.
+TEST_F(ShaderHotReloadTest, EditRightAfterTheFirstCompileIsSeen)
+{
+    write("Other.hlsli", "#define VALUE 2\n");
+    edit("Main.hlsl", "#include \"Other.hlsli\"\n"
+                      "RWStructuredBuffer<uint> g_values : register(u0);\n"
+                      "[numthreads(1, 1, 1)]\n"
+                      "void csMain() { g_values[0] = VALUE; }\n");
+    EXPECT_EQ(pollAndFinish(), 1U);
+    edit("Other.hlsli", "#define VALUE 3\n");
+    EXPECT_EQ(pollAndFinish(), 1U);
+    EXPECT_EQ(pollAndFinish(), 0U);
+}
+
 TEST_F(ShaderHotReloadTest, EditsReachHandles)
 {
     AssetHandle<ShaderAsset> shader = *m_assets.load<ShaderAsset>(m_id);

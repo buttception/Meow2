@@ -13,6 +13,11 @@ stage = "compute"
 name = "csScatter"
 stage = "compute"
 
+# Fills slots from the buffer of a project's own compute shader (docs/wiki/ComputeShaders.md).
+[[entry]]
+name = "csPlaceSwarm"
+stage = "compute"
+
 # Skinning and morph targets (Deform.hlsli): writes the vertices of meshes that bend, before anything reads them.
 [[entry]]
 name = "csDeform"

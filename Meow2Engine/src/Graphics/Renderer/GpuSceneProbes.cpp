@@ -239,7 +239,7 @@ bool GpuScene::bouncedLightTracesVoxels() const
 
 bool GpuScene::probesWanted() const
 {
-    return m_bouncedLightWanted && m_liveInstances > 0 && bouncedLightSupported();
+    return m_bouncedLightWanted && hasInstances() && bouncedLightSupported();
 }
 
 bool GpuScene::ensureProbes(Rhi::IRhiDevice& device, Probes& probes)
