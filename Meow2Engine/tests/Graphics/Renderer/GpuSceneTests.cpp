@@ -526,6 +526,60 @@ TEST_F(GpuSceneTest, ModelDrawsWithItsTexture)
     EXPECT_GT(pink, quarter) << "about half the squares";
     EXPECT_GT(black, quarter) << "and the other half";
 }
+
+// #375: a part whose primitive names no material had no slot, so MeshRenderer::materials was ignored on it.
+TEST_F(GpuSceneTest, PartWithoutMaterialCanBeOverridden)
+{
+    makeScene(4);
+    Assets::ImportedPrimitive triangle;
+    triangle.positions = {{-1.0F, -1.0F, 0.0F}, {-1.0F, 1.0F, 0.0F}, {1.0F, 1.0F, 0.0F}};
+    triangle.normals.assign(3, Math::Vec3{0.0F, 0.0F, -1.0F});
+    triangle.uvs.assign(3, Math::Vec2{0.0F, 0.0F});
+    triangle.indices = {0, 1, 2};
+    triangle.bounds = {.center = {0.0F, 0.0F, 0.0F}, .extents = {1.0F, 1.0F, 0.0F}};
+    ASSERT_LT(triangle.material, 0) << "no material unless one is named";
+    Assets::ImportedNode node;
+    node.mesh = 0;
+
+    // Without any material in the file the part is slot 0; beside named ones it comes after them, which keep theirs.
+    for (const std::uint32_t named : {0U, 2U})
+    {
+        SCOPED_TRACE(named);
+        Assets::ImportedModel model;
+        model.materials.resize(named);
+        Assets::ImportedMesh mesh{.name = "Part", .primitives = {}};
+        for (std::uint32_t i = 0; i < named; ++i)
+        {
+            mesh.primitives.push_back(triangle);
+            mesh.primitives.back().material = static_cast<std::int32_t>(i);
+        }
+        mesh.primitives.push_back(triangle);
+        model.meshes.push_back(mesh);
+        model.nodes.push_back(node);
+
+        RenderMeshes meshes;
+        const Result<std::vector<AssetId>> meshIds = uploadModel(*m_scene, model, m_ids, meshes, m_log);
+        ASSERT_TRUE(meshIds) << meshIds.error().message;
+        Scene::Scene world{m_ids, Memory::globalTracker()};
+        Scene::TransformHierarchy hierarchy{world, m_jobs};
+        const std::vector<entt::entity> entities = instantiateModel(world, hierarchy, model, *meshIds);
+        ASSERT_EQ(entities.size(), 1U);
+        hierarchy.update();
+
+        const AssetId other = m_ids.next<AssetId::c_kind>();
+        constexpr std::uint32_t c_other = 77;
+        std::vector<AssetId>& overrides = world.registry().get<MeshRenderer>(entities.front()).materials;
+        overrides.resize(named + 1);
+        overrides.back() = other;
+        std::vector<InstanceDesc> instances;
+        static_cast<void>(gatherInstances(world, meshes, instances, nullptr,
+                                          [other](AssetId id) -> std::optional<std::uint32_t>
+                                          { return id == other ? std::optional{c_other} : std::nullopt; }));
+        ASSERT_EQ(instances.size(), named + 1U);
+        EXPECT_EQ(std::ranges::count(instances, c_other, &InstanceDesc::material), 1);
+        EXPECT_EQ(instances.back().material, c_other) << "the part without a material";
+    }
+}
 namespace
 {
 /// @brief A 2 × 2 quad in the XY plane facing -Z (towards a camera on -Z), clockwise from there, U along +X.

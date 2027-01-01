@@ -43,15 +43,26 @@ struct MeshRenderer
 /// @brief Finds the GPU material (GpuScene::addMaterial()) a material asset is drawn with; empty if it isn't loaded.
 using MaterialLookup = std::function<std::optional<std::uint32_t>(AssetId)>;
 
-/// @brief GpuSubmesh::slot of a part whose primitive names no material (drawn with the default material).
+/// @brief GpuSubmesh::slot of a part that isn't a model's (the floating mesh shown for a missing one): no override.
 inline constexpr std::uint32_t c_noMaterialSlot = 0xFFFFFFFFU;
+
+/// @brief The material slot of a primitive: its material's index, or for one that names none the slot after the model's
+///        materials (slot 0 of a model without any), so its default material can be overridden too.
+/// @param material      ImportedPrimitive::material: an index, or negative for none.
+/// @param materialCount How many materials the model has.
+/// @return The slot MeshRenderer::materials overrides it by.
+[[nodiscard]] constexpr std::uint32_t materialSlotOf(std::int32_t material, std::size_t materialCount)
+{
+    const bool named = material >= 0 && static_cast<std::size_t>(material) < materialCount;
+    return named ? static_cast<std::uint32_t>(material) : static_cast<std::uint32_t>(materialCount);
+}
 
 /// @brief One part of a mesh on the GPU: a GpuScene mesh and the material it's drawn with. Plain data.
 struct GpuSubmesh
 {
     std::uint32_t mesh = 0;                ///< From GpuScene::addMesh().
     std::uint32_t material = 0;            ///< From GpuScene::addMaterial().
-    std::uint32_t slot = c_noMaterialSlot; ///< Its material slot: the model's material index (glTF), for overrides.
+    std::uint32_t slot = c_noMaterialSlot; ///< Its material slot (materialSlotOf()), for overrides.
     Math::Aabb bounds{};                   ///< Its box in model space.
 };
 

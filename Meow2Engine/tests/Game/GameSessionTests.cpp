@@ -17,6 +17,7 @@
 #include <Meow2/Game/GameInput.h>
 #include <Meow2/Game/GameSession.h>
 #include <Meow2/Game/GameWorld.h>
+#include <Meow2/Graphics/Renderer/SceneModel.h>
 #include <Meow2/Math/Quaternion.h>
 #include <Meow2/Navigation/FlightScene.h>
 #include <Meow2/Navigation/NavigationComponents.h>
@@ -464,6 +465,30 @@ TEST_F(GameSessionTest, PlaysAnimations)
     const Meow2::Animation::Animator ended = run(5.0F);
     EXPECT_FLOAT_EQ(ended.time, 1.0F);
     EXPECT_FALSE(ended.playing);
+}
+
+// #375: a part without a material has a slot after the model's own ones, so the Inspector can give it a material.
+TEST_F(GameSessionTest, ListsTheSlotOfPartsWithoutMaterial)
+{
+    std::string bar = Meow2::Assets::Testing::skinnedBarGltf(); // one material, which its one part names
+    const std::string named = ", \"material\": 0";
+    ASSERT_NE(bar.find(named), std::string::npos);
+    bar.erase(bar.find(named), named.size());
+    write(m_root / "Assets/Bar.gltf", bar);
+    Meow2::Game::GameWorld world{
+        {.ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = m_assets, .log = m_log, .uiFont = {}}};
+    world.newScene();
+    ASSERT_TRUE(world.importModel("game/Assets/Bar.gltf", nullptr));
+    std::size_t meshes = 0;
+    for (const auto [entity, renderer] : world.scene().registry().view<Meow2::Renderer::MeshRenderer>().each())
+    {
+        const auto slots = world.materialSlots(renderer.mesh);
+        ASSERT_EQ(slots.size(), 1U);
+        EXPECT_EQ(slots[0].slot, 1U);
+        EXPECT_EQ(slots[0].name, "Default material");
+        ++meshes;
+    }
+    EXPECT_GT(meshes, 0U);
 }
 
 /// @brief GameSession with a behaviour tree: a guard that patrols until its script sees something, then chases.

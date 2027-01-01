@@ -135,7 +135,7 @@ mipmaps = true
 
 ## Overrides on entities: material slots
 
-A model's meshes are made with its materials; each part of a mesh remembers which of the model's materials it came from, its **slot** (`GpuSubmesh::slot`, the glTF material index). `MeshRenderer::materials` overrides by slot:
+A model's meshes are made with its materials; each part of a mesh remembers which of the model's materials it came from, its **slot** (`GpuSubmesh::slot`, the glTF material index). Parts that name no material share one more slot, after the model's own ("Default material"; slot 0 in a file without materials). `MeshRenderer::materials` overrides by slot:
 
 ```toml
 [entity.MeshRenderer]
