@@ -8,6 +8,14 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.0.0] — 2027-01-01
+
+The first stable release. It adds what a real 3D action game needs besides graphics: prefabs, controls players can change, changing scenes and saved games, particles and lightning, skies and space, UI in the world, compute shaders of your own, and battles with thousands of ships.
+
+From now on, a project made with 1.0 opens, plays and exports the same in every 1.x version: its scenes, prefabs, materials and other files, saved games, script functions in Lua and C#, and the editor's commands for agents. Not promised: opening a newer version's files in an older one, the C++ API, packages without their own player, and pictures that match to the pixel.
+
+Needs Windows 10 or 11, 64-bit, a processor with AVX2 and a graphics card with Vulkan 1.3 or Direct3D 12. Unpack the zip anywhere and start `Meow2Editor.exe`. C# scripts need the .NET 10 runtime or SDK installed to try them in the editor; exported games bring their own.
+
 ### Added
 - Prefabs: save an entity with everything under it as an asset (`.m2prefab`), place copies that may differ from it, and change the prefab once to have the others follow. Right-click an entity → Create prefab, and drag a prefab into the Hierarchy to place it; the Inspector shows what a copy changed, with Apply and Revert. Prefabs can hold other prefabs. Agents use `prefab.*`. (#344)
 - A prefab editor: double-click a prefab to open it on its own, edit it like a small scene, and go back to the scene, where its copies have followed. (#344)

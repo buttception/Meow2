@@ -348,10 +348,6 @@ bool NebulaPass::failed(const Error& error)
 bool NebulaPass::ensureNoise(RenderGraph& graph)
 {
     Rhi::IRhiDevice& device = m_device.device();
-    if (m_noiseUpload.isSet()) // copied by the last frame
-    {
-        device.destroy(std::exchange(m_noiseUpload, {}));
-    }
     if (!m_sampler.isSet())
     {
         Result<Rhi::SamplerHandle> made = device.createSampler({.filter = Rhi::SamplerFilter::Linear,
@@ -673,6 +669,12 @@ std::uint32_t NebulaPass::depthsIndex(std::uint32_t view) const
 
 void NebulaPass::endFrame(const RenderGraph& graph)
 {
+    // Its copy is recorded; the device keeps it until the GPU has run it. Not in ensureNoise(): a frame's second view
+    // gets there before the first view's pass is recorded.
+    if (m_noiseUpload.isSet())
+    {
+        m_device.device().destroy(std::exchange(m_noiseUpload, {}));
+    }
     for (auto& [id, view] : m_views)
     {
         if (view.drawn)

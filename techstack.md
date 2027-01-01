@@ -900,3 +900,4 @@ The engine's entities and components use **[EnTT](https://github.com/skypjack/En
 - 2027-01-01 — §3/§11: UI in the world: panels drawn into the HDR picture, arcs, markers that follow entities (M17 PR 10).
 - 2027-01-01 — §4/§11/§12: compute shaders in a project (M17 PR 11); `dxcompiler.dll` ships with the editor, `dxil.dll` is no longer used.
 - 2027-01-01 — §2/§3/§11: steering in open space (`FlightScene`), and scripts that write compute buffers (M17 PR 12).
+- 2027-01-01 — §21: 1.0.0; what 1.x promises is in force.
