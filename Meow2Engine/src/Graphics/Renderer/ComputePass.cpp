@@ -329,8 +329,11 @@ void ComputePass::addSteps(RenderGraph& graph, std::uint32_t frameSlot, Program&
     const std::span<std::byte> mapped = device.mappedMemory(program.constants[frameSlot]);
     std::memcpy(mapped.data(), &constants, sizeof(constants));
     // The scene packed them with the same program, so they fit; the check is for a caller that didn't.
-    std::memcpy(mapped.data() + sizeof(constants), run.values.data(),
-                std::min(run.values.size(), mapped.size() - sizeof(constants)));
+    if (!run.values.empty()) // a program without values: memcpy takes no null pointers
+    {
+        std::memcpy(mapped.data() + sizeof(constants), run.values.data(),
+                    std::min(run.values.size(), mapped.size() - sizeof(constants)));
+    }
     Shader::PushConstants push{};
     push.userData = device.bindlessIndex(program.constants[frameSlot]);
 

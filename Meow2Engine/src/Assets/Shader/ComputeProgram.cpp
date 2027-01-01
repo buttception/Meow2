@@ -731,7 +731,10 @@ Result<std::array<std::uint32_t, 3>> computeGroupSize(std::span<const std::byte>
     constexpr std::uint32_t c_opExecutionMode = 16;
     constexpr std::uint32_t c_localSize = 17;
     std::vector<std::uint32_t> words(spirv.size() / 4);
-    std::memcpy(words.data(), spirv.data(), words.size() * 4);
+    if (!words.empty()) // memcpy takes no null pointers, not even for nothing
+    {
+        std::memcpy(words.data(), spirv.data(), words.size() * 4);
+    }
     if (words.size() < c_headerWords || words[0] != c_magic)
     {
         return fail(ErrorCode::ParseError, "not a SPIR-V module");
