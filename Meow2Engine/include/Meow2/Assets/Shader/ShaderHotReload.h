@@ -89,6 +89,17 @@ public:
     /// @return Nothing, or the cook's error; the shader isn't watched then.
     [[nodiscard]] Result<void> watch(AssetId id);
 
+    /// @brief Starts watching a shader without cooking it now: the next poll() does, on the job, whatever state the
+    ///        shader is in. A shader that doesn't compile is watched all the same, so fixing it is noticed. For a
+    ///        project's own shaders, which may be broken when the project is opened. Does nothing when it's watched
+    ///        already.
+    /// @param id The asset; must be registered with the AssetManager.
+    void watchLater(AssetId id);
+
+    /// @brief Stops watching a shader, e.g. when another project is opened.
+    /// @param id The asset.
+    void forget(AssetId id);
+
     /// @brief Watches every registered asset.
     /// @return Nothing, or the first error.
     [[nodiscard]] Result<void> watchAll();

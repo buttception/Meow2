@@ -59,6 +59,9 @@ struct ShaderCookResult
 };
 
 /// @brief Compiles shader assets into the `cooked` mount, which must be writable.
+///
+/// A project's compute programs (`.m2compute`, ComputeProgram.h) are cooked too: into c_projectCacheMount when that's
+/// mounted. Besides compiling, it checks that each step's `[numthreads]` can cover the buffer it runs over.
 /// @par Thread safety
 /// Not thread-safe: cook one shader at a time, from a job thread (each cook runs its compiles as jobs).
 /// @par Lifetime
@@ -80,6 +83,12 @@ public:
     /// @return What happened; a compile error with file and line; nothing is written on failure, so the previous cooked
     ///         file stays.
     [[nodiscard]] Result<ShaderCookResult> cook(const AssetRecord& record, const ShaderCookOptions& options);
+
+    /// @brief Every file a shader's source names with `#include`, found by reading the text, for a shader that doesn't
+    ///        compile: fixing any of them may fix it.
+    /// @param record The asset.
+    /// @return Virtual paths, those of missing files included.
+    [[nodiscard]] std::vector<std::string> namedIncludes(const AssetRecord& record) const;
 
 private:
     FileSystem::FileSystem& m_files;

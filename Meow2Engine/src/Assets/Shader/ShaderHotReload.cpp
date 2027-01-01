@@ -9,6 +9,7 @@
 #include <Meow2/Core/Profiling/Profile.h>
 #include <Meow2/Platform/FileSystem/FileSystem.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace Meow2::Assets
@@ -34,13 +35,19 @@ std::filesystem::file_time_type ShaderHotReload::fileTime(const std::string& pat
 
 void ShaderHotReload::setFiles(WatchedShader& shader, const std::vector<std::string>& includes) const
 {
-    shader.files = {shader.record.sourcePath, shader.record.metaPath};
-    shader.files.insert(shader.files.end(), includes.begin(), includes.end());
-    shader.times.clear();
-    for (const std::string& file : shader.files)
+    std::vector<std::string> files{shader.record.sourcePath, shader.record.metaPath};
+    files.insert(files.end(), includes.begin(), includes.end());
+    std::vector<std::filesystem::file_time_type> times;
+    for (const std::string& file : files)
     {
-        shader.times.push_back(fileTime(file));
+        // A file watched already keeps the time it was last cooked with: it may have been edited during that cook.
+        const auto known = std::ranges::find(shader.files, file);
+        times.push_back(known != shader.files.end()
+                            ? shader.times[static_cast<std::size_t>(known - shader.files.begin())]
+                            : fileTime(file));
     }
+    shader.files = std::move(files);
+    shader.times = std::move(times);
 }
 
 Result<void> ShaderHotReload::watch(AssetId id)
@@ -59,6 +66,23 @@ Result<void> ShaderHotReload::watch(AssetId id)
     setFiles(shader, cooked->includes);
     m_shaders.insert_or_assign(id, std::move(shader));
     return {};
+}
+
+void ShaderHotReload::watchLater(AssetId id)
+{
+    const std::optional<AssetRecord> record = m_deps.assets.find(id);
+    if (!record || m_shaders.contains(id))
+    {
+        return;
+    }
+    // No file has the time it starts with, so the next poll() sees a change.
+    WatchedShader shader{*record, {record->sourcePath}, {std::filesystem::file_time_type::max()}};
+    m_shaders.emplace(id, std::move(shader));
+}
+
+void ShaderHotReload::forget(AssetId id)
+{
+    m_shaders.erase(id);
 }
 
 Result<void> ShaderHotReload::watchAll()
@@ -128,6 +152,11 @@ void ShaderHotReload::reload(const std::vector<AssetRecord>& changed)
         Result<ShaderCookResult> cooked = m_deps.cooker.cook(record, {});
         if (!cooked)
         {
+            std::vector<std::string> named = m_deps.cooker.namedIncludes(record);
+            {
+                const std::scoped_lock lock{m_mutex};
+                m_newIncludes.insert_or_assign(record.id, std::move(named));
+            }
             MEOW2_LOG_ERROR(m_deps.log, "Hot reload: {}", cooked.error().message);
             m_deps.events.enqueue(ShaderReloadFailed{record.id, cooked.error().message});
             continue;

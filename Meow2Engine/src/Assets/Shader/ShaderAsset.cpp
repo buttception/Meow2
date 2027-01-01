@@ -204,6 +204,11 @@ std::string cookedShaderPath(AssetId id)
     return std::format("cooked/shaders/{}.m2shader", id.uuid());
 }
 
+std::string projectShaderPath(AssetId id)
+{
+    return std::format("{}/shaders/{}.m2shader", c_projectCacheMount, id.uuid());
+}
+
 ShaderAsset::ShaderAsset(CookedShader cooked, ShaderMeta meta)
     : m_cooked(std::move(cooked))
     , m_meta(std::move(meta))
@@ -212,17 +217,31 @@ ShaderAsset::ShaderAsset(CookedShader cooked, ShaderMeta meta)
 
 Result<ShaderAsset> ShaderAsset::fromCooked(CookedShader cooked)
 {
-    Result<ShaderMeta> meta = parseShaderMeta(cooked.metaText, "cooked shader");
+    std::optional<ComputeProgram> program;
+    if (cooked.metaText.starts_with(c_cookedComputeMark))
+    {
+        Result<ComputeProgram> parsed = parseComputeProgram(cooked.metaText, "cooked compute shader");
+        if (!parsed)
+        {
+            return Unexpected<Error>{parsed.error()};
+        }
+        program = std::move(*parsed);
+    }
+    Result<ShaderMeta> meta = parseShaderMeta(program ? computeMetaText(*program) : cooked.metaText, "cooked shader");
     if (!meta)
     {
         return Unexpected<Error>{meta.error()};
     }
-    return ShaderAsset{std::move(cooked), std::move(*meta)};
+    ShaderAsset asset{std::move(cooked), std::move(*meta)};
+    asset.m_program = std::move(program);
+    return asset;
 }
 
 Result<ShaderAsset> ShaderAsset::loadAsset(AssetManager& assets, AssetId id)
 {
-    const std::string path = cookedShaderPath(id);
+    const std::string cached = projectShaderPath(id);
+    const std::string path =
+        assets.files().isMounted(c_projectCacheMount) && assets.files().exists(cached) ? cached : cookedShaderPath(id);
     Result<std::vector<std::byte>> bytes = assets.files().readFile(path);
     if (!bytes)
     {

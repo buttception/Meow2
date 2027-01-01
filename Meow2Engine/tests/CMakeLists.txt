@@ -197,6 +197,7 @@ if(MEOW2_SHADER_TOOLS)
         MODULE    Shader
         SOURCES
             Graphics/Shader/BindlessTests.cpp
+            Graphics/Shader/ComputeCookTests.cpp
             Graphics/Shader/ShaderCompilerTests.cpp
             Graphics/Shader/ShaderCookerTests.cpp
             Graphics/Shader/ShaderHotReloadTests.cpp)
@@ -223,6 +224,7 @@ meow2_add_test_suite(
         Assets/MaterialFileTests.cpp
         Assets/PrefabTests.cpp
         Assets/SceneFileTests.cpp
+        Assets/ComputeProgramTests.cpp
         Assets/ShaderAssetTests.cpp
         Assets/ShaderMetaTests.cpp
         Assets/TextureSettingsTests.cpp

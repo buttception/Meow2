@@ -229,7 +229,8 @@ std::string ShaderCompiler::version() const
 Result<ShaderCompileOutput> ShaderCompiler::compile(const ShaderCompileDesc& desc) const
 {
     MEOW2_PROFILE_ZONE();
-    Result<std::string> source = m_impl->files.readText(desc.path);
+    const Result<std::string> source =
+        desc.source ? Result<std::string>{*desc.source} : m_impl->files.readText(desc.path);
     if (!source)
     {
         return Unexpected<Error>{source.error()};

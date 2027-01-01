@@ -24,6 +24,7 @@ target_sources(Meow2Engine
         src/Assets/PrefabLibrary.cpp
         src/Assets/SceneFile.cpp
         src/Assets/Material/MaterialFile.cpp
+        src/Assets/Shader/ComputeProgram.cpp
         src/Assets/Shader/ShaderAsset.cpp
         src/Assets/Shader/ShaderMeta.cpp
         src/Assets/Texture/BlockCompression.h
@@ -191,6 +192,7 @@ target_sources(Meow2Engine
             include/Meow2/Assets/Material/MaterialFile.h
             include/Meow2/Assets/PrefabLibrary.h
             include/Meow2/Assets/SceneFile.h
+            include/Meow2/Assets/Shader/ComputeProgram.h
             include/Meow2/Assets/Shader/ShaderAsset.h
             include/Meow2/Assets/Shader/ShaderCooker.h
             include/Meow2/Assets/Shader/ShaderHotReload.h
