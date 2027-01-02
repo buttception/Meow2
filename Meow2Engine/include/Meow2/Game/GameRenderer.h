@@ -429,12 +429,30 @@ public:
     /// @return The target, or null for a window viewport.
     [[nodiscard]] Renderer::OffscreenTarget* offscreenTarget(ViewportId viewport);
 
-    /// @brief The GPU scene every viewport draws.
-    /// @return It.
     /// @brief Replaces the GPU scene with an empty one (its meshes, materials, textures and instances gone), keeping
     ///        every viewport and its view: for opening another scene.
     /// @return Nothing, or the error from creating the new scene (the old one is kept then).
     [[nodiscard]] Result<void> resetScene();
+
+    /// @brief A new, empty GPU scene with this renderer's settings, which isn't drawn: another thread may fill it
+    ///        before showScene() takes it.
+    /// @return It, or the error.
+    [[nodiscard]] Result<std::unique_ptr<Renderer::GpuScene>> makeScene() const;
+
+    /// @brief Draws another GPU scene from now on, as resetScene() does with an empty one.
+    /// @param scene From makeScene(); nothing else may be using it any more.
+    /// @return Nothing, or why some of what's drawn over the scene can't be (it's the drawn one all the same).
+    [[nodiscard]] Result<void> showScene(std::unique_ptr<Renderer::GpuScene> scene);
+
+    /// @brief Copies some of a scene's textures to the GPU in every frame, so that its own first frame needn't copy
+    ///        them all at once.
+    /// @param scene From makeScene(), filled, and alive until it's shown or this is called again; null stops it.
+    /// @param bytes About how much in each frame.
+    void copyAhead(Renderer::GpuScene* scene, std::uint64_t bytes = c_copiedPerFrame)
+    {
+        m_copiedAhead = scene;
+        m_copyBudget = bytes;
+    }
 
     /// @brief The scene's light from its Environment: the sun for shading, shadows and the sky, and the exposure.
     /// @param environment The scene's Environment.
@@ -530,10 +548,6 @@ private:
     /// @return False if a texture couldn't be made (the viewport is skipped this frame).
     bool ensureSceneTextures(Viewport& viewport, bool upscaling);
 
-    /// @brief A new, empty GPU scene with the editor's settings (deferred, shadows, the sky, the current light).
-    /// @return It, or the error.
-    [[nodiscard]] Result<std::unique_ptr<Renderer::GpuScene>> makeScene() const;
-
     /// @brief The tone-map pass for a target format, made on first use (a swapchain's format and RGBA8 differ).
     /// @return The pass, or null if its pipeline couldn't be built.
     Renderer::ToneMapPass* toneMapFor(Rhi::RhiFormat format);
@@ -544,6 +558,10 @@ private:
     std::unique_ptr<Renderer::PipelineLibrary> m_pipelines;
     std::unique_ptr<Renderer::SkyAtmosphere> m_sky;
     std::unique_ptr<Renderer::GpuScene> m_scene;
+    /// @brief About 5 ms over PCI Express 4: what's drawn stays smooth, and a gigabyte takes a quarter of a second.
+    static constexpr std::uint64_t c_copiedPerFrame = 64ULL * 1024 * 1024;
+    Renderer::GpuScene* m_copiedAhead = nullptr; ///< copyAhead()'s; not owned.
+    std::uint64_t m_copyBudget = c_copiedPerFrame;
     std::map<Rhi::RhiFormat, std::unique_ptr<Renderer::ToneMapPass>> m_toneMaps; ///< By target format.
     AssetId m_toneMapShader{};
     Math::Vec3 m_sunDirection{0.4F, 0.8F, -0.6F};       ///< Towards the sun or, at night, the moon.

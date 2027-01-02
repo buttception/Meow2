@@ -80,6 +80,12 @@ public:
     ///         ErrorCode::OutOfMemory when the world holds PhysicsWorldDesc::maxBodies.
     [[nodiscard]] Result<BodyId> createBody(const BodyDesc& desc);
 
+    /// @brief Creates many bodies: the same as createBody() for each in turn, but their shapes, which is where the time
+    ///        goes for meshes and hulls, are made on all cores.
+    /// @param descs The bodies.
+    /// @return One result per body, in order.
+    [[nodiscard]] std::vector<Result<BodyId>> createBodies(std::span<const BodyDesc> descs);
+
     /// @brief Removes a body and destroys it. Its touches end (End events in the next step), and what touched it or was
     ///        joined to it wakes up.
     /// @param body The body.

@@ -72,7 +72,8 @@ class SceneCommands;
 /// - **Memory:** the registry and the ID map allocate through a TaggedResource, so all of it is counted under
 ///   MemTag::Scene.
 /// @par Thread safety
-/// Not thread-safe; owned by the thread that created it (the main thread). Structural calls assert that. Jobs may read
+/// Not thread-safe; owned by the thread that created it (the main thread), or the last one that called takeOver(), so a
+/// loading thread can fill a scene nobody else uses yet. Structural calls assert that. Jobs may read
 /// and write components of *different* entities or *different* component types at the same time while nothing
 /// changes structure, and record structural changes with commands(). See techstack.md §25.
 /// @par Lifetime
@@ -143,6 +144,10 @@ public:
     /// @brief How many alive entities have an EntityId.
     /// @return The count.
     [[nodiscard]] std::size_t persistentCount() const;
+
+    /// @brief Makes the calling thread the scene's owner. Nothing else may be using the scene, and the last owner must
+    ///        have finished with it in a way this thread can rely on (a joined thread, one just started).
+    void takeOver();
 
     /// @brief Creates the storage for component type `T` now, so jobs never trigger its creation.
     /// @tparam T A component (plain data struct).

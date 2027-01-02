@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <format>
 #include <optional>
 #include <string_view>
@@ -238,6 +239,34 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
         return static_cast<std::size_t>(image) * 3 + static_cast<std::size_t>(kind);
     };
     std::vector<std::optional<Result<Assets::CookedTexture>>> precooked(model.images.size() * 3);
+    // Progress by steps: one per texture and one per mesh part.
+    std::size_t steps = 0;
+    std::atomic<std::size_t> stepsDone = 0;
+    std::atomic<bool> stopped = false;
+    const auto stepDone = [&]
+    {
+        const std::size_t done = ++stepsDone;
+        if (cooking.progress &&
+            !cooking.progress(std::min(static_cast<double>(done) / static_cast<double>(steps), 1.0)))
+        {
+            stopped = true;
+        }
+    };
+    /// One primitive of one mesh.
+    struct Part
+    {
+        const Assets::ImportedPrimitive* primitive = nullptr;
+        MeshData packed;
+    };
+    std::vector<Part> parts;
+    for (const Assets::ImportedMesh& mesh : model.meshes)
+    {
+        for (const Assets::ImportedPrimitive& primitive : mesh.primitives)
+        {
+            parts.push_back({.primitive = &primitive, .packed = {}});
+        }
+    }
+    steps = parts.size();
     if (cooking.jobs != nullptr)
     {
         std::vector<std::pair<std::int32_t, Assets::TextureKind>> wanted;
@@ -269,20 +298,57 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
             want(material.transmissionTexture, Assets::TextureKind::Data);
             want(material.thicknessTexture, Assets::TextureKind::Data);
         }
+        steps += wanted.size();
         const Jobs::Job cookAll = cooking.jobs->parallelFor(
             static_cast<std::uint32_t>(wanted.size()), 1,
             [&](std::uint32_t begin, std::uint32_t end, std::uint32_t /*thread*/)
             {
-                for (std::uint32_t i = begin; i < end; ++i)
+                for (std::uint32_t i = begin; i < end && !stopped; ++i)
                 {
                     const auto [image, kind] = wanted[i];
                     const Assets::Image& source = model.images[static_cast<std::size_t>(image)];
                     precooked[cookIndex(image, kind)] =
                         cooking.cache != nullptr ? cooking.cache->cook(source, kind, cooking.compress, cooking.jobs)
                                                  : Assets::cookTexture(source, kind, cooking.compress, cooking.jobs);
+                    stepDone();
                 }
             });
         cooking.jobs->wait(cookAll);
+    }
+    // The meshes likewise: each part is prepared on its own, then added in the model's order.
+    const auto preparePart = [&](Part& part)
+    {
+        const Assets::ImportedPrimitive& primitive = *part.primitive;
+        part.packed = makeMesh({.positions = primitive.positions,
+                                .normals = primitive.normals,
+                                .tangents = primitive.tangents,
+                                .uvs = primitive.uvs,
+                                .colors = primitive.colors,
+                                .indices = primitive.indices},
+                               primitive.bounds);
+        addDeformation(part.packed, primitive);
+        // Ordered for the GPU's caches and split into meshlets once, here, rather than on every backend switch.
+        optimizeMesh(part.packed);
+        buildLevels(part.packed);
+        buildMeshlets(part.packed);
+        stepDone();
+    };
+    if (cooking.jobs != nullptr && !stopped)
+    {
+        const Jobs::Job prepareAll =
+            cooking.jobs->parallelFor(static_cast<std::uint32_t>(parts.size()), 1,
+                                      [&](std::uint32_t begin, std::uint32_t end, std::uint32_t /*thread*/)
+                                      {
+                                          for (std::uint32_t i = begin; i < end && !stopped; ++i)
+                                          {
+                                              preparePart(parts[i]);
+                                          }
+                                      });
+        cooking.jobs->wait(prepareAll);
+    }
+    if (stopped)
+    {
+        return fail(ErrorCode::Cancelled, "uploading the model was stopped");
     }
 
     const auto texture = [&](std::int32_t image, Assets::TextureKind kind) -> std::int32_t
@@ -414,23 +480,18 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
 
     std::vector<AssetId> meshIds;
     meshIds.reserve(model.meshes.size());
+    std::size_t next = 0;
     for (const Assets::ImportedMesh& mesh : model.meshes)
     {
-        std::vector<GpuSubmesh> parts;
+        std::vector<GpuSubmesh> submeshes;
         for (const Assets::ImportedPrimitive& primitive : mesh.primitives)
         {
-            MeshData packed = makeMesh({.positions = primitive.positions,
-                                        .normals = primitive.normals,
-                                        .tangents = primitive.tangents,
-                                        .uvs = primitive.uvs,
-                                        .colors = primitive.colors,
-                                        .indices = primitive.indices},
-                                       primitive.bounds);
-            addDeformation(packed, primitive);
-            // Ordered for the GPU's caches and split into meshlets once, here, rather than on every backend switch.
-            optimizeMesh(packed);
-            buildLevels(packed);
-            buildMeshlets(packed);
+            Part& part = parts[next++];
+            if (cooking.jobs == nullptr)
+            {
+                preparePart(part);
+            }
+            const MeshData packed = std::exchange(part.packed, {}); // freed as soon as it's on the GPU
             Result<std::uint32_t> uploaded = scene.addMesh(packed);
             if (!uploaded)
             {
@@ -438,13 +499,14 @@ Result<std::vector<AssetId>> uploadModel(GpuScene& scene, const Assets::Imported
             }
             const bool named =
                 primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < materialOf.size();
-            parts.push_back({.mesh = *uploaded,
-                             .material = named ? materialOf[static_cast<std::size_t>(primitive.material)] : *fallback,
-                             .slot = materialSlotOf(primitive.material, materialOf.size()),
-                             .bounds = primitive.bounds});
+            submeshes.push_back(
+                {.mesh = *uploaded,
+                 .material = named ? materialOf[static_cast<std::size_t>(primitive.material)] : *fallback,
+                 .slot = materialSlotOf(primitive.material, materialOf.size()),
+                 .bounds = primitive.bounds});
         }
         const AssetId id = givenIds.empty() ? ids.next<AssetId::c_kind>() : givenIds[meshIds.size()];
-        meshes.add(id, std::move(parts));
+        meshes.add(id, std::move(submeshes));
         meshIds.push_back(id);
     }
     return meshIds;
@@ -786,9 +848,19 @@ std::uint32_t sceneInstanceCount(Scene::Scene& scene, const SceneModels& models,
 Result<void> uploadSceneModels(GpuScene& gpu, const SceneModels& models, RenderMeshes& meshes, UuidGenerator& ids,
                                Log::Logger& log, const TextureCooking& cooking)
 {
-    for (const SceneModelImport& model : models.models)
+    TextureCooking each = cooking;
+    for (std::size_t i = 0; i < models.models.size(); ++i)
     {
-        Result<std::vector<AssetId>> uploaded = uploadModel(gpu, model.data, ids, meshes, log, cooking, model.meshIds);
+        const SceneModelImport& model = models.models[i];
+        if (cooking.progress)
+        {
+            // Each model's own progress is its share of the whole.
+            each.progress = [&cooking, i, count = models.models.size()](double done)
+            {
+                return cooking.progress((static_cast<double>(i) + done) / static_cast<double>(count));
+            };
+        }
+        Result<std::vector<AssetId>> uploaded = uploadModel(gpu, model.data, ids, meshes, log, each, model.meshIds);
         if (!uploaded)
         {
             return Unexpected<Error>{uploaded.error()};

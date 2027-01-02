@@ -5,6 +5,7 @@
 
 #include "Graphics/Rhi/D3D12/RhiGpuProfilerD3D12.h"
 #include "Graphics/Rhi/D3D12/RhiGpuTimerD3D12.h"
+#include "Graphics/Rhi/DestroyQueue.h"
 #include "Meow2/Graphics/Rhi/IRhiDevice.h"
 #include "Meow2/Graphics/Rhi/RhiHandle.h"
 
@@ -526,13 +527,6 @@ private:
         std::vector<ThreadCommands> threads; ///< One per job thread.
     };
 
-    /// @brief Something to destroy once the GPU has reached a fence value.
-    struct PendingDestroy
-    {
-        std::uint64_t value = 0;       ///< The value.
-        std::function<void()> destroy; ///< Releases the objects and gives back heap slots.
-    };
-
     /// @brief Turns on the debug layer and DRED, and creates the factory.
     /// @param desc Options.
     /// @return An error if DXGI is missing.
@@ -580,6 +574,9 @@ private:
 
     /// @brief Releases everything the GPU has finished with.
     void collectGarbage();
+
+    /// @brief The last value the GPU has reached; the highest there is for a lost device.
+    [[nodiscard]] std::uint64_t reachedValue() const;
 
     /// @brief Writes a sampler into its heap slot.
     /// @param desc  The settings.
@@ -669,6 +666,6 @@ private:
     DescriptorSlots m_samplerSlots;
     DescriptorSlots m_rtvSlots;
     DescriptorSlots m_dsvSlots;
-    std::vector<PendingDestroy> m_pendingDestroys;
+    DestroyQueue m_destroyQueue;
 };
 } // namespace Meow2::Rhi

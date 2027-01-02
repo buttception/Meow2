@@ -282,27 +282,18 @@ void RhiDeviceD3D12::deferDestroy(std::function<void()> destroyLater)
 {
     // Work recorded so far is covered by the current value; a frame still recording ends with the next one.
     const std::uint64_t value = m_fenceValue.load() + (m_inFrame.load() ? 1 : 0);
-    const std::scoped_lock lock{m_resourceMutex};
-    m_pendingDestroys.push_back({.value = value, .destroy = std::move(destroyLater)});
+    m_destroyQueue.add(value, std::move(destroyLater));
+}
+
+std::uint64_t RhiDeviceD3D12::reachedValue() const
+{
+    // A lost device never reaches the values, but its objects can still be released.
+    return m_fence != nullptr ? m_fence->GetCompletedValue() : UINT64_MAX;
 }
 
 void RhiDeviceD3D12::collectGarbage()
 {
-    // A lost device never reaches the values, but its objects can still be released.
-    const std::uint64_t reached = m_fence != nullptr ? m_fence->GetCompletedValue() : UINT64_MAX;
-    std::vector<PendingDestroy> ready;
-    {
-        const std::scoped_lock lock{m_resourceMutex};
-        const auto firstLater = std::ranges::stable_partition(m_pendingDestroys, [reached](const PendingDestroy& item)
-                                                              { return item.value <= reached; });
-        ready.assign(std::make_move_iterator(m_pendingDestroys.begin()), std::make_move_iterator(firstLater.begin()));
-        m_pendingDestroys.erase(m_pendingDestroys.begin(), firstLater.begin());
-    }
-    // Without the lock: the callbacks take it to give back heap slots.
-    for (const PendingDestroy& item : ready)
-    {
-        item.destroy();
-    }
+    m_destroyQueue.destroyAll(reachedValue());
 }
 
 Result<BufferHandle> RhiDeviceD3D12::createBuffer(const BufferDesc& desc)

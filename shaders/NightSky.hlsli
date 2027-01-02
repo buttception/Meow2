@@ -111,16 +111,8 @@ float3 toStars(SkyConstants sky, float3 direction)
     return float3(dot(sky.starsX.xyz, direction), dot(sky.starsY.xyz, direction), dot(sky.starsZ.xyz, direction));
 }
 
-/// One layer of stars. The sphere is a cube's six sides, each split into cells with at most one star, kept away from its
-/// cell's edge so that no neighbour has to be looked at.
-/// @param direction Unit direction in the stars' space.
-/// @param pixel     The pixel's angular size, radians.
-/// @param cells     Cells along a side's edge.
-/// @param chance    How likely a cell has a star.
-/// @param radius    The stars' size, radians.
-/// @param brightest Luminance of the brightest; most are far dimmer.
-float3 starLayer(SkyConstants sky, float3 direction, float pixel, float cells, float chance, float radius,
-                 float brightest, float flicker)
+/// A direction's place on a cube around the viewer: which side, and the angles from its middle, -pi/4 to pi/4.
+uint cubeSide(float3 direction, out float2 angles)
 {
     const float3 size = abs(direction);
     uint side;
@@ -140,39 +132,132 @@ float3 starLayer(SkyConstants sky, float3 direction, float pixel, float cells, f
         side = direction.z > 0.0 ? 4 : 5;
         flat = direction.xy / size.z;
     }
-    // By angle rather than by distance on the cube, or stars would crowd in the sides' corners.
-    const float2 cell = clamp(floor((atan(flat) * (2.0 / c_pi) + 0.5) * cells), 0.0, cells - 1.0);
-    const uint3 key = uint3(uint2(cell), side * 4096u + uint(cells) + uint(sky.night.w) * 65536u);
-    const float3 where = nightRandom(key);
-    const float3 what = nightRandom(key + uint3(7919u, 104729u, 1299709u));
-    if (where.z >= chance)
+    angles = atan(flat);
+    return side;
+}
+
+/// The unit direction of a place on that cube. Angles past a side's edge give a direction on the next side.
+float3 cubeDirection(uint side, float2 angles)
+{
+    const float2 flat = tan(angles);
+    const float outward = (side & 1u) == 0u ? 1.0 : -1.0;
+    return normalize(side < 2u   ? float3(outward, flat)
+                     : side < 4u ? float3(flat.x, outward, flat.y)
+                                 : float3(flat, outward));
+}
+
+/// How many stars there are around a direction, compared with the average: real skies have rich and empty regions.
+float starRichness(SkyConstants sky, float3 direction)
+{
+    const float3 p = direction + seedRandom(sky, 3u) * 20.0;
+    const float wide = sin(3.1 * p.x + 2.0 * sin(2.3 * p.y)) * sin(2.7 * p.y + 1.9 * sin(3.3 * p.z) + 1.0);
+    const float narrow = sin(8.3 * p.y + 2.2 * sin(5.9 * p.z)) * sin(7.1 * p.z + 2.4 * sin(6.7 * p.x) + 2.0);
+    return 1.0 + 0.55 * wide + 0.35 * narrow;
+}
+
+/// The stars of one cell of a layer, as seen in a direction.
+/// @param key   The cell, for its random numbers.
+/// @param cell  Its place on the side.
+/// @param reach How far from a star its light is drawn, radians.
+float3 cellStars(SkyConstants sky, float3 direction, float pixel, uint3 key, uint side, float2 cell, float cells,
+                 float average, float radius, float2 brightness, float reach, float flicker)
+{
+    // Empty however rich its region is, as almost half the cells are: done before the costly part.
+    const float draw = nightRandom(key).x;
+    if (draw <= exp(-average * 2.25)) // the richest region's 1.9 times the largest cell's 1.18
     {
         return 0.0;
     }
-    const float2 centre = tan(((cell + 0.3 + 0.4 * where.xy) / cells - 0.5) * (c_pi * 0.5));
-    const float outward = (side & 1u) == 0u ? 1.0 : -1.0;
-    const float3 star = normalize(side < 2u   ? float3(outward, centre)
-                                  : side < 4u ? float3(centre.x, outward, centre.y)
-                                              : float3(centre, outward));
-    const float angle = length(direction - star); // exact enough this close, where a dot product has no digits left
-    const float reach = 0.3 * (c_pi * 0.5) * 0.7 / cells; // to the cell's nearest edge; cells shrink in the corners
-    // Never narrower than a pixel: a smaller one would blink on and off between pixels as the camera turns. Its light
-    // is spread over the larger spot instead.
-    const float spread = min(max(radius, 0.6 * pixel), reach * 0.4);
-    const float edge = saturate(1.0 - (angle * angle) / (reach * reach));
-    float shape = exp(-(angle * angle) / (2.0 * spread * spread)) * min(1.0, (radius * radius) / (spread * spread));
-    shape += 0.012 * exp(-angle / (radius * 3.5)); // a trace of glow, for the bright ones
-    const float magnitude = where.z / max(chance, 1e-4);
-    const float dim = 1.0 - magnitude;
-    const float light = brightest * (0.06 + dim * dim * dim * dim);
-    // Red giants to blue ones, unless the scene chose other colours; most are close to the middle one.
-    const float3 color = what.x < 0.5 ? lerp(sky.starColor.rgb, sky.starColor2.rgb, saturate(what.x * 3.0))
-                                      : lerp(sky.starColor2.rgb, sky.starColor3.rgb, saturate(what.x * 2.0 - 1.0));
-    const float time = sky.stars.w;
-    const float wave = sin(time * (3.0 + 5.0 * what.y) + what.z * 40.0) * sin(time * (1.7 + 3.0 * what.z) + what.y * 40.0);
+    const float2 middle = tan(((cell + 0.5) / cells - 0.5) * (c_pi * 0.5));
+    // Cells at a side's edges cover less of the sky than those in its middle; as many stars in each would show the cube.
+    const float2 squares = middle * middle;
+    const float area = (1.0 + squares.x) * (1.0 + squares.y) / pow(1.0 + squares.x + squares.y, 1.5) / 0.849;
+    const float expected =
+        average * area * starRichness(sky, cubeDirection(side, ((cell + 0.5) / cells - 0.5) * (c_pi * 0.5)));
+    // How many: as if stars were thrown at the sky (a Poisson distribution), so there are empty cells, pairs and groups.
+    float chance = exp(-expected);
+    float below = chance;
+    float3 light = 0.0;
+    for (uint i = 1; i <= 6u && draw > below; ++i)
+    {
+        chance *= expected / float(i);
+        below += chance;
+        const float3 where = nightRandom(key + uint3(7919u * i, 0u, 0u));
+        const float3 star = cubeDirection(side, ((cell + where.xy) / cells - 0.5) * (c_pi * 0.5));
+        const float angle = length(direction - star); // exact enough this close, where a dot product has no digits left
+        if (angle >= reach)
+        {
+            continue;
+        }
+        const float3 what = nightRandom(key + uint3(7919u * i, 104729u, 1299709u));
+        // Never narrower than a pixel: a smaller one would blink on and off between pixels as the camera turns. Its
+        // light is spread over the larger spot instead.
+        const float spread = min(max(radius, 0.6 * pixel), reach * 0.4);
+        const float edge = saturate(1.0 - (angle * angle) / (reach * reach));
+        float shape = exp(-(angle * angle) / (2.0 * spread * spread)) * min(1.0, (radius * radius) / (spread * spread));
+        shape += 0.012 * exp(-angle / (radius * 3.5)); // a trace of glow, for the bright ones
+        // As in the real sky, every step down in brightness has several times as many stars.
+        const float luminance = min(brightness.x * pow(max(where.z, 1e-4), -2.0 / 3.0), brightness.y);
+        // Red giants to blue ones, unless the scene chose other colours; most are close to the middle one.
+        const float3 color = what.x < 0.5 ? lerp(sky.starColor.rgb, sky.starColor2.rgb, saturate(what.x * 3.0))
+                                          : lerp(sky.starColor2.rgb, sky.starColor3.rgb, saturate(what.x * 2.0 - 1.0));
+        const float time = sky.stars.w;
+        const float wave =
+            sin(time * (3.0 + 5.0 * what.y) + what.z * 40.0) * sin(time * (1.7 + 3.0 * what.z) + what.y * 40.0);
+        light += color * luminance * shape * edge * edge * (1.0 + flicker * wave);
+    }
+    return light;
+}
+
+/// One layer of stars. The sphere is a cube's six sides, each split into cells. A cell's stars may be anywhere in it, so
+/// nothing shows where cells end; a pixel close to an edge looks at the cells on the other side too.
+/// @param direction  Unit direction in the stars' space.
+/// @param pixel      The pixel's angular size, radians.
+/// @param cells      Cells along a side's edge.
+/// @param average    Stars per cell.
+/// @param radius     The stars' size, radians.
+/// @param brightness Luminance of the faintest (x) and the brightest (y).
+float3 starLayer(SkyConstants sky, float3 direction, float pixel, float cells, float average, float radius,
+                 float2 brightness, float flicker)
+{
+    const float reach = 0.3 / cells; // a fifth of a cell
     // Pixels as large as cells would show squares: fade the layer out before.
     const float shown = saturate(2.0 - pixel / reach);
-    return color * light * shape * edge * edge * (1.0 + flicker * wave) * shown;
+    if (shown <= 0.0)
+    {
+        return 0.0;
+    }
+    float2 angles;
+    const uint side = cubeSide(direction, angles);
+    uint3 seen[4];
+    float3 light = 0.0;
+    for (uint i = 0; i < 4u; ++i)
+    {
+        // The corners of a square that holds every star in reach. It's smaller than a cell, so no cell fits between
+        // them. Angles on a side shrink by up to a half towards its edges, which the 1.5 makes up for.
+        const float2 corner = angles + (float2(i & 1u, i >> 1u) * 2.0 - 1.0) * reach * 1.5;
+        uint cornerSide = side;
+        float2 cell = floor((corner * (2.0 / c_pi) + 0.5) * cells);
+        if (any(cell < 0.0) || any(cell >= cells)) // on the next side
+        {
+            float2 there;
+            cornerSide = cubeSide(cubeDirection(side, corner), there);
+            cell = clamp(floor((there * (2.0 / c_pi) + 0.5) * cells), 0.0, cells - 1.0);
+        }
+        const uint3 key = uint3(uint2(cell), cornerSide * 4096u + uint(cells) + uint(sky.night.w) * 65536u);
+        seen[i] = key;
+        bool again = false;
+        for (uint j = 0; j < i; ++j)
+        {
+            again = again || all(seen[j] == key);
+        }
+        if (!again)
+        {
+            light += cellStars(sky, direction, pixel, key, cornerSide, cell, cells, average, radius, brightness, reach,
+                               flicker);
+        }
+    }
+    return light * shown;
 }
 
 /// Every star in a world direction.
@@ -180,12 +265,13 @@ float3 starLayer(SkyConstants sky, float3 direction, float pixel, float cells, f
 float3 starsIn(SkyConstants sky, float3 worldDirection, float pixel)
 {
     const float3 direction = toStars(sky, worldDirection);
-    const float density = sky.stars.y;
+    const float average = 0.35 * sky.stars.y;
     // Air makes them flicker, and there's more of it towards the horizon.
     const float flicker = sky.stars.z * lerp(0.9, 0.35, saturate(worldDirection.y * 1.5));
-    float3 light = starLayer(sky, direction, pixel, 11.0, min(0.3 * density, 1.0), 9e-4, 5.0, flicker);
-    light += starLayer(sky, direction, pixel, 37.0, min(0.3 * density, 1.0), 6e-4, 1.6, flicker);
-    light += starLayer(sky, direction, pixel, 101.0, min(0.3 * density, 1.0), 4.5e-4, 0.5, flicker);
+    // Few bright ones, many faint ones: each layer goes on where the one before ends.
+    float3 light = starLayer(sky, direction, pixel, 11.0, average, 9e-4, float2(0.8, 9.0), flicker);
+    light += starLayer(sky, direction, pixel, 37.0, average, 6e-4, float2(0.22, 1.6), flicker);
+    light += starLayer(sky, direction, pixel, 101.0, average, 4.5e-4, float2(0.06, 0.5), flicker);
     return light * sky.stars.x;
 }
 

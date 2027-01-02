@@ -445,6 +445,9 @@ struct PhysicsWorld::Impl
     {
     }
 
+    /// @brief Adds a body whose shape has been made.
+    [[nodiscard]] Result<BodyId> addBody(const BodyDesc& body, const JPH::RefConst<JPH::Shape>& shape);
+
     /// @brief Turns this step's contact callbacks into events (and the ends of destroyed bodies' touches).
     void collectEvents();
 
@@ -661,39 +664,70 @@ Result<BodyId> PhysicsWorld::createBody(const BodyDesc& desc)
     {
         return Unexpected<Error>{shape.error()};
     }
-    const JPH::EMotionType motion = desc.motion == MotionType::Static      ? JPH::EMotionType::Static
-                                    : desc.motion == MotionType::Kinematic ? JPH::EMotionType::Kinematic
+    return m_impl->addBody(desc, *shape);
+}
+
+std::vector<Result<BodyId>> PhysicsWorld::createBodies(std::span<const BodyDesc> descs)
+{
+    std::vector<Result<JPH::RefConst<JPH::Shape>>> shapes(descs.size());
+    const Jobs::Job making = m_impl->deps.jobs.parallelFor(
+        static_cast<std::uint32_t>(descs.size()), 1,
+        [&](std::uint32_t begin, std::uint32_t end, std::uint32_t /*thread*/)
+        {
+            for (std::uint32_t i = begin; i < end; ++i)
+            {
+                const Result<void> valid = validateBodyDesc(descs[i], m_impl->desc.layerCount);
+                shapes[i] = valid ? makeShape(descs[i].shape, descs[i].density)
+                                  : Result<JPH::RefConst<JPH::Shape>>{Unexpected<Error>{valid.error()}};
+            }
+        });
+    m_impl->deps.jobs.wait(making);
+    // Added one by one, in order: a body's ID must not depend on threads.
+    std::vector<Result<BodyId>> made;
+    made.reserve(descs.size());
+    for (std::size_t i = 0; i < descs.size(); ++i)
+    {
+        made.push_back(shapes[i] ? m_impl->addBody(descs[i], *shapes[i])
+                                 : Result<BodyId>{Unexpected<Error>{shapes[i].error()}});
+    }
+    return made;
+}
+
+Result<BodyId> PhysicsWorld::Impl::addBody(const BodyDesc& body, const JPH::RefConst<JPH::Shape>& shape)
+{
+    const JPH::EMotionType motion = body.motion == MotionType::Static      ? JPH::EMotionType::Static
+                                    : body.motion == MotionType::Kinematic ? JPH::EMotionType::Kinematic
                                                                            : JPH::EMotionType::Dynamic;
-    JPH::BodyCreationSettings settings(*shape, toJolt(desc.position), toJolt(desc.rotation), motion,
-                                       objectLayer(desc.layer, desc.motion));
-    settings.mFriction = desc.friction;
-    settings.mRestitution = desc.restitution;
-    settings.mLinearDamping = desc.linearDamping;
-    settings.mAngularDamping = desc.angularDamping;
-    settings.mGravityFactor = desc.gravityScale;
-    settings.mIsSensor = desc.sensor;
-    settings.mAllowSleeping = desc.allowSleep;
-    settings.mMotionQuality = desc.continuous ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
-    if (desc.motion == MotionType::Dynamic && desc.mass > 0.0F)
+    JPH::BodyCreationSettings settings(shape, toJolt(body.position), toJolt(body.rotation), motion,
+                                       objectLayer(body.layer, body.motion));
+    settings.mFriction = body.friction;
+    settings.mRestitution = body.restitution;
+    settings.mLinearDamping = body.linearDamping;
+    settings.mAngularDamping = body.angularDamping;
+    settings.mGravityFactor = body.gravityScale;
+    settings.mIsSensor = body.sensor;
+    settings.mAllowSleeping = body.allowSleep;
+    settings.mMotionQuality = body.continuous ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
+    if (body.motion == MotionType::Dynamic && body.mass > 0.0F)
     {
         // The given mass, with the inertia the shape would have at that mass (its density only sets the proportions).
         settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-        settings.mMassPropertiesOverride.mMass = desc.mass;
+        settings.mMassPropertiesOverride.mMass = body.mass;
     }
-    settings.mUserData = desc.userData;
-    if (desc.motion != MotionType::Static)
+    settings.mUserData = body.userData;
+    if (body.motion != MotionType::Static)
     {
-        settings.mLinearVelocity = toJolt(desc.linearVelocity);
-        settings.mAngularVelocity = toJolt(desc.angularVelocity);
+        settings.mLinearVelocity = toJolt(body.linearVelocity);
+        settings.mAngularVelocity = toJolt(body.angularVelocity);
     }
-    const JPH::BodyID id = m_impl->system.GetBodyInterface().CreateAndAddBody(
-        settings, desc.motion == MotionType::Static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+    const JPH::BodyID id = system.GetBodyInterface().CreateAndAddBody(
+        settings, body.motion == MotionType::Static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
     if (id.IsInvalid())
     {
         return fail(ErrorCode::OutOfMemory,
-                    std::format("the world is full ({} bodies, PhysicsWorldDesc::maxBodies)", m_impl->desc.maxBodies));
+                    std::format("the world is full ({} bodies, PhysicsWorldDesc::maxBodies)", desc.maxBodies));
     }
-    ++m_impl->addedSinceOptimize;
+    ++addedSinceOptimize;
     return toBodyId(id);
 }
 

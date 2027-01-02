@@ -62,6 +62,12 @@ Result<BodyId> PhysicsWorld::createBody(const BodyDesc& /*desc*/)
     return fail(ErrorCode::Unsupported);
 }
 
+std::vector<Result<BodyId>> PhysicsWorld::createBodies(std::span<const BodyDesc> /*descs*/)
+{
+    unreachable();
+    return {};
+}
+
 Result<void> PhysicsWorld::destroyBody(BodyId /*body*/)
 {
     unreachable();

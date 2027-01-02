@@ -342,13 +342,17 @@ EditorMainWindow::EditorMainWindow(const EditorMainWindowDeps& deps, QWidget* pa
                      .collisionLayers = [this] { return m_document.project().collisionLayers; },
                      .navigation = deps.navigation,
                      .freshGpu = [this] { return m_document.freshGpu(); },
+                     .gpuLoading = deps.renderer != nullptr
+                                       ? Game::gpuLoading([renderer = deps.renderer] { return renderer; }, deps.log)
+                                       : Game::GpuLoading{},
                      .files = &deps.world.assets().files(),
                      .project =
                          [this]
                      {
                          return PlayedProject{.mount = m_document.mount(),
                                               .folder = m_document.projectFolder(),
-                                              .scene = m_document.scenePath().toStdString()};
+                                              .scene = m_document.scenePath().toStdString(),
+                                              .loadingScene = m_document.project().loadingScene};
                      }});
     connect(&m_gameDock->aspectRatioBox(), &QComboBox::activated, this,
             [this](int index)
@@ -1689,6 +1693,21 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
     {
         place = menu.addAction(u"Place in the scene"_s);
     }
+    QAction* startScene = nullptr;
+    QAction* loadingScene = nullptr;
+    if (path.endsWith(u".m2scene"_s, Qt::CaseInsensitive))
+    {
+        // Ticked for the scene that is one; choosing the loading scene again means none.
+        const auto addChoice = [&](const QString& text, const std::string& current)
+        {
+            QAction* choice = menu.addAction(text);
+            choice->setCheckable(true);
+            choice->setChecked(QString::fromStdString(current) == path);
+            return choice;
+        };
+        startScene = addChoice(u"Start scene of the game"_s, m_document.project().startScene);
+        loadingScene = addChoice(u"Shown while scenes load"_s, m_document.project().loadingScene);
+    }
     QAction* open = nullptr;
     if (!info.isDir() && !path.isEmpty())
     {
@@ -1697,6 +1716,16 @@ void EditorMainWindow::showAssetMenu(const QString& nativePath, const QPoint& at
     QAction* chosen = menu.exec(at);
     if (chosen == nullptr)
     {
+        return;
+    }
+    if (chosen == startScene)
+    {
+        tryRun(u"project.setStartScene"_s, {{u"path"_s, path}});
+        return;
+    }
+    if (chosen == loadingScene)
+    {
+        tryRun(u"project.setLoadingScene"_s, {{u"path"_s, chosen->isChecked() ? path : QString{}}});
         return;
     }
     if (chosen == place)

@@ -17,6 +17,7 @@
 #include <format>
 #include <memory_resource>
 #include <optional>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -77,6 +78,21 @@ TEST_F(SceneTest, DestroyRemovesFromLookup)
 
     const entt::entity next = m_scene.create();
     EXPECT_NE(m_scene.idOf(next), id) << "the handle may be reused, the ID never is";
+}
+
+// #383: a loading thread fills a scene nobody else uses, then the main thread goes on with it.
+TEST_F(SceneTest, AnotherThreadTakesOver)
+{
+    std::thread loading{[this]
+                        {
+                            m_scene.takeOver();
+                            m_scene.create("Loaded");
+                        }};
+    loading.join();
+    m_scene.takeOver();
+    const entt::entity own = m_scene.create("Own");
+    EXPECT_TRUE(m_scene.contains(own));
+    EXPECT_EQ(m_scene.entityCount(), 2U);
 }
 
 TEST_F(SceneTest, CreateWithIdForLoading)

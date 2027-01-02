@@ -331,29 +331,32 @@ int main(int argc, char** argv)
         saves = std::make_unique<Meow2::Scripting::SaveFiles>(files, folder);
         Meow2::Result<std::unique_ptr<Meow2::Game::GameRun>> started =
             opened
-                ? Meow2::Game::GameRun::start({.session = {.world = world,
-                                                           .jobs = jobs,
-                                                           .log = engineLog,
-                                                           .physics = &physics,
-                                                           .physics2D = &physics2D,
-                                                           .input = &input,
-                                                           .actions = &actions,
-                                                           .collisionLayers = game->collisionLayers,
-                                                           .dotnet = &dotnet,
-                                                           .audio = audio.get(),
-                                                           .sounds = sounds.get(),
-                                                           .projectLanguage = game->manifest.scriptLanguage,
-                                                           .compiledScripts = game->compiledScripts,
-                                                           .reloadScripts = false,
-                                                           .copyText =
-                                                               [&platform](std::string_view text)
-                                                           {
-                                                               platform->setClipboardText(text);
-                                                           }},
-                                               .freshGpu = freshGpu,
-                                               .saves = saves.get(),
-                                               .project = std::string{Meow2::Packaging::c_gameMount},
-                                               .startScene = game->startScene})
+                ? Meow2::Game::GameRun::start(
+                      {.session = {.world = world,
+                                   .jobs = jobs,
+                                   .log = engineLog,
+                                   .physics = &physics,
+                                   .physics2D = &physics2D,
+                                   .input = &input,
+                                   .actions = &actions,
+                                   .collisionLayers = game->collisionLayers,
+                                   .dotnet = &dotnet,
+                                   .audio = audio.get(),
+                                   .sounds = sounds.get(),
+                                   .projectLanguage = game->manifest.scriptLanguage,
+                                   .compiledScripts = game->compiledScripts,
+                                   .reloadScripts = false,
+                                   .copyText =
+                                       [&platform](std::string_view text)
+                                   {
+                                       platform->setClipboardText(text);
+                                   }},
+                       .freshGpu = freshGpu,
+                       .gpuLoading = Meow2::Game::gpuLoading([&renderer] { return renderer.get(); }, engineLog),
+                       .saves = saves.get(),
+                       .project = std::string{Meow2::Packaging::c_gameMount},
+                       .startScene = game->startScene,
+                       .loadingScene = game->loadingScene})
                 : Meow2::Result<std::unique_ptr<Meow2::Game::GameRun>>{Meow2::Unexpected<Meow2::Error>{opened.error()}};
         if (started)
         {

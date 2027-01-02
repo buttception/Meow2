@@ -73,6 +73,7 @@ struct SceneDocumentDeps
 /// new scene | | `project.info` | query | — | The project's name, script language, start scene, scripts in another
 /// language | | `project.setScriptLanguage` | action | `language` | Chooses the project's one script language, once |
 /// | `project.setStartScene` | action | `path` | The scene a packed game starts in |
+/// | `project.setLoadingScene` | action | `path` | The scene shown while others load; empty for none |
 /// | `project.pack` | action | `output`, `level` | Packs the project into one game package (`.m2pak`) |
 /// | `scene.new` | action | `discard` | A new scene: a main camera and an Environment |
 /// | `scene.open` | action | `path`, `discard` | Opens a `.m2scene` of the project |

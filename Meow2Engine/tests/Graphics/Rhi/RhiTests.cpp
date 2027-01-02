@@ -1,6 +1,7 @@
 /// @file
 /// @brief RHI tests that need no GPU: handles, the requirements check, backend selection.
 
+#include "Graphics/Rhi/DestroyQueue.h"
 #include "Graphics/Rhi/Vulkan/VulkanDeviceFault.h"
 #include "Graphics/Rhi/Vulkan/VulkanRequirements.h"
 
@@ -13,6 +14,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -129,6 +132,50 @@ TEST(Requirements, SwapchainOnlyNeededForPresentation)
     facts.extensions = {"VK_EXT_mutable_descriptor_type"};
     EXPECT_TRUE(missingVulkanRequirements(facts, false).empty());
     EXPECT_TRUE(mentions(missingVulkanRequirements(facts, true), "VK_KHR_swapchain"));
+}
+
+TEST(DestroyQueue, WaitsForTheGpu)
+{
+    DestroyQueue queue;
+    std::vector<int> destroyed;
+    queue.add(2, [&destroyed] { destroyed.push_back(2); });
+    queue.add(1, [&destroyed] { destroyed.push_back(1); });
+    queue.destroyAll(0);
+    EXPECT_TRUE(destroyed.empty());
+    queue.destroyAll(1);
+    EXPECT_EQ(destroyed, (std::vector{1}));
+    queue.destroySome(2);
+    EXPECT_EQ(destroyed, (std::vector{1, 2}));
+}
+
+TEST(DestroyQueue, SpreadsOutWhatDoesNotFit)
+{
+    DestroyQueue queue;
+    std::size_t destroyed = 0;
+    for (std::size_t i = 0; i < 80; ++i)
+    {
+        queue.add(1, [&destroyed] { ++destroyed; });
+    }
+    queue.destroySome(1, std::chrono::nanoseconds{0}); // no time at all: still a share, so nothing piles up
+    EXPECT_EQ(destroyed, 3U);
+    std::size_t frames = 1;
+    for (; destroyed < 80 && frames < 1000; ++frames)
+    {
+        queue.destroySome(1, std::chrono::nanoseconds{0});
+    }
+    EXPECT_EQ(destroyed, 80U);
+    EXPECT_LE(frames, 80U);
+}
+
+TEST(DestroyQueue, DestroyingMayAddMore)
+{
+    DestroyQueue queue;
+    bool second = false;
+    queue.add(1, [&] { queue.add(1, [&second] { second = true; }); });
+    queue.destroyAll(1);
+    EXPECT_FALSE(second);
+    queue.destroyAll(1);
+    EXPECT_TRUE(second);
 }
 
 TEST(DeviceFault, DescribesVulkanFaults)

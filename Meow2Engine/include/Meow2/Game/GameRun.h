@@ -7,6 +7,7 @@
 #include <Meow2/Core/Result.h>
 #include <Meow2/Game/GameSession.h>
 #include <Meow2/Game/GameWorld.h>
+#include <Meow2/Game/GpuLoading.h>
 #include <Meow2/Scripting/SaveFiles.h>
 #include <Meow2/Scripting/ScriptApi.h>
 
@@ -15,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Meow2::Game
 {
@@ -23,12 +25,14 @@ struct GameRunDeps
 {
     GameSessionDeps session;               ///< What each scene is played with; `game` is the run's to fill in.
     GameWorld::FreshGpu freshGpu{};        ///< Empties the GPU scene for the next scene; unset without a GPU.
+    GpuLoading gpuLoading{};               ///< Prepares GPU scenes ahead; unset without a GPU.
     Scripting::SaveFiles* saves = nullptr; ///< The player's saved games; null: `save.*` fails.
     std::string project{};                 ///< The project's virtual folder, which scripts' scene paths start from.
     std::string startScene{};              ///< The virtual path of the scene the world shows; "" if never saved.
     /// @brief The start scene as text, for one with unsaved edits (the editor's Play): opening it again reads this
     ///        rather than its file. Unset: the file.
     std::optional<std::string> startText{};
+    std::string loadingScene{}; ///< As scripts name it: shown when `scene.open` names none; "" for none.
     /// @brief Told before a scene's session goes (null) and when the next one has started.
     std::function<void(GameSession* session)> sessionChanged{};
 };
@@ -38,15 +42,17 @@ struct GameRunDeps
 /// - **Changing scenes** waits for the end of the frame, since the scripts asking run in the scene that goes. The new
 ///   scene is read first, so one that's damaged is an error in the log and the old one plays on. Then the old scene's
 ///   session ends (`onDestroy`), the world and the GPU scene are replaced, and a new session starts.
-/// - **With a loading scene** the next one's models are read on another thread while the loading scene plays like any
-///   other; the next scene replaces it as soon as they're there. Asking for another scene meanwhile drops the one
-///   being loaded.
+/// - **With a loading scene** nothing slow happens on the main thread. Another thread reads the next scene's file and
+///   prepares the loading scene, while the old scene plays on; then the loading scene plays like any other while the
+///   thread reads and prepares the next one (models, textures, meshes, fonts) in a GPU scene of its own, whose textures
+///   are copied to the GPU over several frames. Then it's shown, unless a script holds it back. Asking for the same
+///   scene again meanwhile changes nothing; asking for another one drops the one being loaded.
 /// - **Kept across scenes:** `game.set`'s values, the saved games, the input actions with the player's controls. Not
 ///   kept: entities, sounds, a locked mouse and `time.seconds`, which belong to a scene.
 /// - **Its end:** `game.quit` only sets ended(); the app closes its window, or stops playing.
 /// @par Thread safety
 /// Not thread-safe; the main thread. It has a thread of its own only while a scene loads behind a loading screen; that
-/// one touches no scene, only the files being read.
+/// one touches only the scenes being loaded, which nothing else uses until it's done.
 /// @par Lifetime
 /// While it lives, nothing else may replace the world's scene. Destroying it ends the session and waits for a model
 /// being read.
@@ -128,7 +134,11 @@ private:
     {
         std::string scene;   ///< The scene's virtual path.
         std::string loading; ///< The loading scene's; "" for none.
+        friend bool operator==(const Request&, const Request&) = default;
     };
+
+    /// @brief `scene.open`: finds the scenes, so a wrong name is an error where the script asks.
+    [[nodiscard]] Result<void> request(std::string_view scene, const std::optional<std::string>& loading);
 
     /// @brief A scene as scripts name it (`Scenes/Level2.m2scene`, `Level2`) as a virtual path.
     [[nodiscard]] Result<std::string> findScene(std::string_view name) const;
@@ -136,8 +146,17 @@ private:
     /// @brief Starts a session on the world's scene.
     [[nodiscard]] Result<void> startSession();
 
-    /// @brief Does what `m_request` asks, or shows the scene that has loaded.
+    /// @brief Does what `m_request` asks, and goes on with the scene being loaded.
     void changeScene();
+
+    /// @brief The next step of the scene being loaded, if the last one is finished.
+    void advanceLoading();
+
+    /// @brief Gives the scene being loaded up without waiting for its thread.
+    void dropLoading();
+
+    /// @brief A scene for another thread to read (the start scene from its text, if there is one).
+    [[nodiscard]] GameWorld::LoadedScenePtr begin(const std::string& path) const;
 
     /// @brief Reads a scene (the start scene from its text, if there is one).
     [[nodiscard]] Result<GameWorld::LoadedScenePtr> load(const std::string& path) const;
@@ -150,6 +169,8 @@ private:
     std::string m_scene;                             ///< scene().
     std::optional<Request> m_request;                ///< Asked for, not done yet; the last one asked for wins.
     std::unique_ptr<Loading> m_loading;              ///< The scene being loaded behind a loading screen.
+    std::vector<std::unique_ptr<Loading>> m_dropped; ///< Given up; each goes once its thread has noticed.
+    bool m_hold = false;                             ///< `scene.holdLoading`, for the scene being played.
     double m_seconds = 0.0;                          ///< Of the scenes before this one.
     std::size_t m_sceneChanges = 0;                  ///< sceneChanges().
     bool m_ended = false;                            ///< ended().

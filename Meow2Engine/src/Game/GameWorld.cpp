@@ -35,14 +35,89 @@ GameWorld::GameWorld(const GameWorldDeps& deps)
 /// @brief A scene read but not shown: its entities, and the models it needs, found and then read.
 struct GameWorld::LoadedScene
 {
-    std::string name;                ///< Its path, for messages.
-    Fresh fresh;                     ///< The scene.
-    Assets::SceneReadReport report;  ///< What reading it said.
-    std::vector<AssetId> animations; ///< The animations it plays.
-    Renderer::SceneModelPlan plan;   ///< The models to read.
-    Renderer::SceneModels models;    ///< The models, after readModels().
-    double readSeconds = 0.0;        ///< How long reading them took.
+    std::string name;                    ///< Its path, for messages.
+    Fresh fresh;                         ///< The scene.
+    Assets::SceneReadReport report;      ///< What reading it said.
+    std::vector<AssetId> animations;     ///< The animations it plays.
+    Renderer::SceneModelPlan plan;       ///< The models to read.
+    Renderer::SceneModels models;        ///< The models, after readModels().
+    double readSeconds = 0.0;            ///< How long reading them took.
+    const GameWorldDeps* deps = nullptr; ///< The world's.
+    std::optional<std::string> text;     ///< Its text, when that isn't what the file holds.
+
+    // What prepare() makes.
+    std::unique_ptr<Renderer::GpuScene> gpu;              ///< From giveGpu().
+    Renderer::RenderMeshes meshes;                        ///< The models' meshes in it.
+    Physics::CollisionMeshes collisionMeshes;             ///< The models' meshes for Colliders.
+    std::unordered_set<AssetId> failedTextures;           ///< Textures that can't be loaded.
+    std::shared_ptr<const Assets::FontAsset> defaultFont; ///< The cooked default font, once there is one.
+    std::unique_ptr<Renderer::MaterialLibrary> materials; ///< Its materials and textures; goes before the GPU scene.
+    std::unique_ptr<Renderer::FontLibrary> fonts;         ///< Its fonts; likewise.
 };
+
+namespace
+{
+/// @brief Keeps a model's meshes as triangles for Colliders: all of a mesh's primitives as one list, since a Collider
+///        uses the whole mesh, whatever its materials.
+void addCollisionMeshes(Physics::CollisionMeshes& meshes, const Assets::ImportedModel& model,
+                        std::span<const AssetId> meshIds)
+{
+    for (std::size_t i = 0; i < meshIds.size() && i < model.meshes.size(); ++i)
+    {
+        Physics::CollisionMesh mesh;
+        for (const Assets::ImportedPrimitive& primitive : model.meshes[i].primitives)
+        {
+            const auto first = static_cast<std::uint32_t>(mesh.positions.size());
+            mesh.positions.insert(mesh.positions.end(), primitive.positions.begin(), primitive.positions.end());
+            for (const std::uint32_t index : primitive.indices)
+            {
+                mesh.indices.push_back(first + index);
+            }
+        }
+        meshes.add(meshIds[i], std::move(mesh));
+    }
+}
+
+/// @brief The assets of one kind a scene's components name, each once; an empty ID where a field is empty.
+std::vector<AssetId> namedAssets(const Scene::Scene& scene, const Scene::ComponentRegistry& components,
+                                 std::string_view kind)
+{
+    std::vector<AssetId> found;
+    std::unordered_set<AssetId> seen;
+    const auto& registry = scene.registry();
+    for (const Scene::ComponentDesc& component : components.components())
+    {
+        // A Collider's texture holds heights, which the GPU never sees.
+        if (component.setting || component.name.starts_with("Collider"))
+        {
+            continue;
+        }
+        for (const Scene::FieldDesc& field : component.fields)
+        {
+            if (field.type != Scene::FieldType::Asset || field.assetKind != kind)
+            {
+                continue;
+            }
+            for (const auto [entity, id] : registry.view<Scene::IdComponent>().each())
+            {
+                if (!component.has(registry, entity))
+                {
+                    continue;
+                }
+                const Scene::FieldValue value = field.get(component.get(registry, entity), scene);
+                const auto* text = std::get_if<std::string>(&value); // an asset field is its ID as text, or ""
+                const Result<Uuid> uuid = text != nullptr && !text->empty() ? Uuid::parse(*text) : Result<Uuid>{Uuid{}};
+                const Result<AssetId> asset = uuid && uuid->isValid() ? AssetId::fromUuid(*uuid) : AssetId{};
+                if (asset && seen.insert(*asset).second)
+                {
+                    found.push_back(*asset);
+                }
+            }
+        }
+    }
+    return found;
+}
+} // namespace
 
 void GameWorld::LoadedSceneDeleter::operator()(LoadedScene* scene) const
 {
@@ -504,13 +579,17 @@ void GameWorld::refreshAnimationEvents(AssetId animation)
     m_animationLibrary.setEvents(animation, m_deps.assets.animationEvents(animation));
 }
 
-void GameWorld::takeModels(const Renderer::SceneModels& models, Renderer::GpuScene* gpu, std::string_view what)
+void GameWorld::takeModels(const Renderer::SceneModels& models, Renderer::GpuScene* gpu, std::string_view what,
+                           bool keepCollision)
 {
     for (const Renderer::SceneModelImport& model : models.models)
     {
         const std::optional<Assets::AssetRecord> record = m_deps.assets.find(model.model);
         nameMeshes(record ? record->sourcePath : std::string{}, model.data, model.meshIds);
-        keepCollisionMeshes(model.data, model.meshIds);
+        if (keepCollision)
+        {
+            keepCollisionMeshes(model.data, model.meshIds);
+        }
         takeAnimations(model.data, model.meshIds, model.animationIds);
         if (record)
         {
@@ -794,6 +873,21 @@ void GameWorld::gatherSwarms()
     m_instanceEntities.resize(kept);
 }
 
+namespace
+{
+/// @brief Cooks the UI's default font; null (and a warning) if it can't be.
+std::shared_ptr<const Assets::FontAsset> cookDefaultFont(const GameWorldDeps& deps)
+{
+    Result<Assets::FontData> cooked = Assets::cookFont(deps.uiFont, Assets::FontSettings{}, "Barlow Semi Condensed");
+    if (!cooked)
+    {
+        MEOW2_LOG_WARN(deps.log, "UI default font: {}", cooked.error());
+        return nullptr;
+    }
+    return std::make_shared<const Assets::FontAsset>(Assets::FontAsset{.data = std::move(*cooked)});
+}
+} // namespace
+
 Renderer::FontLibrary& GameWorld::fonts()
 {
     if (m_fonts == nullptr)
@@ -802,10 +896,11 @@ Renderer::FontLibrary& GameWorld::fonts()
             Renderer::FontLibraryDeps{.gpu = *m_materialGpu, .assets = m_deps.assets, .log = m_deps.log});
         if (!m_deps.uiFont.empty())
         {
-            if (Result<void> set = m_fonts->setDefaultFont(m_deps.uiFont, "Barlow Semi Condensed"); !set)
+            if (m_defaultFont == nullptr)
             {
-                MEOW2_LOG_WARN(m_deps.log, "UI default font: {}", set.error());
+                m_defaultFont = cookDefaultFont(m_deps);
             }
+            m_fonts->setDefaultFont(m_defaultFont);
         }
     }
     return *m_fonts;
@@ -1330,7 +1425,12 @@ Result<GameWorld::LoadedScenePtr> GameWorld::loadScene(std::string_view path)
     {
         return Unexpected<Error>{read.error()};
     }
-    return finishLoading(std::move(fresh), std::move(*read), path);
+    LoadedScenePtr loaded{std::make_unique<LoadedScene>().release()};
+    loaded->name = path;
+    loaded->deps = &m_deps;
+    loaded->fresh = std::move(fresh);
+    finishLoading(*loaded, std::move(*read));
+    return loaded;
 }
 
 Result<GameWorld::LoadedScenePtr> GameWorld::loadSceneText(std::string_view text, std::string_view name)
@@ -1342,24 +1442,144 @@ Result<GameWorld::LoadedScenePtr> GameWorld::loadSceneText(std::string_view text
     {
         return Unexpected<Error>{read.error()};
     }
-    return finishLoading(std::move(fresh), std::move(*read), name);
+    LoadedScenePtr loaded{std::make_unique<LoadedScene>().release()};
+    loaded->name = name;
+    loaded->deps = &m_deps;
+    loaded->fresh = std::move(fresh);
+    finishLoading(*loaded, std::move(*read));
+    return loaded;
 }
 
-GameWorld::LoadedScenePtr GameWorld::finishLoading(Fresh fresh, Assets::SceneReadReport report, std::string_view name)
+void GameWorld::finishLoading(LoadedScene& loaded, Assets::SceneReadReport report)
 {
     for (const std::string& warning : report.warnings)
     {
-        MEOW2_LOG_WARN(m_deps.log, "{}", warning);
+        MEOW2_LOG_WARN(loaded.deps->log, "{}", warning);
     }
-    LoadedScenePtr loaded{std::make_unique<LoadedScene>().release()};
-    loaded->name = name;
-    loaded->report = std::move(report);
+    loaded.report = std::move(report);
     // The models its MeshRenderers name, found by their stable mesh IDs in the models' .meta files. All of them: the
     // current scene's meshes go when this one is shown.
-    loaded->animations = usedAnimations(*fresh.scene);
-    loaded->plan = Renderer::planSceneModels(*fresh.scene, m_deps.assets, {}, loaded->animations);
-    loaded->fresh = std::move(fresh);
+    loaded.animations = usedAnimations(*loaded.fresh.scene);
+    loaded.plan = Renderer::planSceneModels(*loaded.fresh.scene, loaded.deps->assets, {}, loaded.animations);
+}
+
+GameWorld::LoadedScenePtr GameWorld::beginLoading(std::string_view path, std::optional<std::string> text) const
+{
+    LoadedScenePtr loaded{std::make_unique<LoadedScene>().release()};
+    loaded->name = path;
+    loaded->deps = &m_deps;
+    loaded->text = std::move(text);
+    loaded->fresh = makeScene();
+    loaded->defaultFont = m_defaultFont;
     return loaded;
+}
+
+Result<void> GameWorld::readFile(LoadedScene& loaded, Jobs::JobSystem& jobs)
+{
+    const GameWorldDeps& deps = *loaded.deps;
+    // Its own prefabs: the world's belong to the main thread.
+    Assets::PrefabLibrary prefabs{Assets::PrefabLibraryDeps{
+        .assets = deps.assets, .components = deps.components, .ids = deps.ids, .jobs = jobs, .log = deps.log}};
+    Scene::Scene& scene = *loaded.fresh.scene;
+    Scene::TransformHierarchy& hierarchy = *loaded.fresh.hierarchy;
+    scene.takeOver();
+    Result<Assets::SceneReadReport> read =
+        loaded.text ? Assets::readScene(*loaded.text, scene, hierarchy, deps.components, loaded.name, &prefabs)
+                    : Assets::loadScene(deps.assets.files(), loaded.name, scene, hierarchy, deps.components, &prefabs);
+    if (!read)
+    {
+        return Unexpected<Error>{read.error()};
+    }
+    finishLoading(loaded, std::move(*read));
+    return {};
+}
+
+void GameWorld::giveGpu(LoadedScene& loaded, std::unique_ptr<Renderer::GpuScene> gpu)
+{
+    loaded.gpu = std::move(gpu);
+}
+
+Renderer::GpuScene* GameWorld::gpuOf(const LoadedScene& loaded)
+{
+    return loaded.gpu.get();
+}
+
+void GameWorld::prepare(LoadedScene& loaded, Jobs::JobSystem& jobs, const std::function<bool(double done)>& progress)
+{
+    const GameWorldDeps& deps = *loaded.deps;
+    // Shares of the whole, roughly as long as each takes.
+    constexpr double c_read = 0.4;
+    constexpr double c_uploaded = 0.9;
+    bool going = true;
+    loaded.fresh.scene->takeOver();
+    readModels(loaded, deps.assets, deps.log, &jobs,
+               [&](double done)
+               {
+                   going = progress(done * c_read);
+                   return going;
+               });
+    for (const Renderer::SceneModelImport& model : loaded.models.models)
+    {
+        addCollisionMeshes(loaded.collisionMeshes, model.data, model.meshIds);
+    }
+    if (loaded.gpu == nullptr || !going)
+    {
+        return;
+    }
+    Renderer::GpuScene& gpu = *loaded.gpu;
+    const Result<void> uploaded =
+        Renderer::uploadSceneModels(gpu, loaded.models, loaded.meshes, deps.ids, deps.log,
+                                    {.jobs = &jobs,
+                                     .progress = [&](double done)
+                                     {
+                                         return progress(c_read + done * (c_uploaded - c_read));
+                                     }});
+    if (!uploaded)
+    {
+        if (uploaded.error().code == ErrorCode::Cancelled)
+        {
+            return;
+        }
+        MEOW2_LOG_ERROR(deps.log, "{}: its models can't all be drawn: {}", loaded.name, uploaded.error());
+    }
+    for (Renderer::SceneModelImport& model : loaded.models.models)
+    {
+        model.data.images.clear(); // on the GPU now; freed here rather than where the scene is shown
+    }
+    // What the scene would otherwise ask for in its first frame.
+    loaded.materials = std::make_unique<Renderer::MaterialLibrary>(
+        Renderer::MaterialLibraryDeps{.gpu = gpu, .assets = deps.assets, .jobs = &jobs, .log = deps.log});
+    loaded.materials->prepare(*loaded.fresh.scene);
+    for (const AssetId texture : namedAssets(*loaded.fresh.scene, deps.components, "texture"))
+    {
+        if (!progress(c_uploaded))
+        {
+            return;
+        }
+        if (!texture.isValid())
+        {
+            continue;
+        }
+        if (const Result<std::uint32_t> added = loaded.materials->requireTexture(texture); !added)
+        {
+            loaded.failedTextures.insert(texture);
+            const std::optional<Assets::AssetRecord> record = deps.assets.find(texture);
+            MEOW2_LOG_WARN(deps.log, "{}: texture {} can't be loaded: {}", loaded.name,
+                           record ? record->sourcePath : texture.uuid().toString(), added.error());
+        }
+    }
+    loaded.fonts = std::make_unique<Renderer::FontLibrary>(
+        Renderer::FontLibraryDeps{.gpu = gpu, .assets = deps.assets, .log = deps.log});
+    if (loaded.defaultFont == nullptr && !deps.uiFont.empty())
+    {
+        loaded.defaultFont = cookDefaultFont(deps);
+    }
+    loaded.fonts->setDefaultFont(loaded.defaultFont);
+    for (const AssetId font : namedAssets(*loaded.fresh.scene, deps.components, "font"))
+    {
+        static_cast<void>(loaded.fonts->font(font)); // a missing one is reported where it's drawn
+    }
+    static_cast<void>(progress(1.0));
 }
 
 void GameWorld::readModels(LoadedScene& loaded, Assets::AssetManager& assets, Log::Logger& log, Jobs::JobSystem* jobs,
@@ -1370,9 +1590,31 @@ void GameWorld::readModels(LoadedScene& loaded, Assets::AssetManager& assets, Lo
     loaded.readSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
-Assets::SceneReadReport GameWorld::showScene(LoadedScenePtr loaded, const FreshGpu& freshGpu)
+Assets::SceneReadReport GameWorld::showScene(LoadedScenePtr loaded, const FreshGpu& freshGpu, const ShowGpu& showGpu)
 {
+    loaded->fresh.scene->takeOver(); // a loading thread may have filled it
     adopt(std::move(loaded->fresh));
+    if (loaded->gpu != nullptr)
+    {
+        MEOW2_ASSERT(showGpu != nullptr, "a scene with a GPU scene of its own needs somebody to draw it");
+        m_materialGpu = &showGpu(std::move(loaded->gpu));
+        m_meshes = std::move(loaded->meshes);
+        m_materialLibrary = std::move(loaded->materials);
+        m_materialLibrary->setJobs(&m_deps.jobs); // the loading thread's are gone
+        m_poser = std::make_unique<MeshPoser>(*m_materialGpu, m_deps.log);
+        m_fonts = std::move(loaded->fonts);
+        m_defaultFont = loaded->defaultFont;
+        m_failedSpriteTextures = std::move(loaded->failedTextures);
+        m_triedMeshes.insert(loaded->animations.begin(), loaded->animations.end());
+        takeModels(loaded->models, nullptr, loaded->name, false);
+        m_collisionMeshes = std::move(loaded->collisionMeshes);
+        for (const auto [entity, renderer] : m_scene->registry().view<Renderer::MeshRenderer>().each())
+        {
+            m_triedMeshes.insert(renderer.mesh); // the ones that aren't there have been reported
+        }
+        MEOW2_LOG_INFO(m_deps.log, "{}: models read in {:.2f} s", loaded->name, loaded->readSeconds);
+        return std::move(loaded->report);
+    }
     Renderer::GpuScene* gpu = freshGpu ? freshGpu() : nullptr; // only now: a file that can't be read keeps the old
     const auto start = std::chrono::steady_clock::now();
     m_triedMeshes.insert(loaded->animations.begin(), loaded->animations.end());
@@ -1528,21 +1770,7 @@ std::vector<GameWorld::MaterialSlot> GameWorld::materialSlots(AssetId mesh) cons
 
 void GameWorld::keepCollisionMeshes(const Assets::ImportedModel& model, std::span<const AssetId> meshIds)
 {
-    // All of a mesh's primitives as one triangle list: a Collider uses the whole mesh, whatever its materials.
-    for (std::size_t i = 0; i < meshIds.size() && i < model.meshes.size(); ++i)
-    {
-        Physics::CollisionMesh mesh;
-        for (const Assets::ImportedPrimitive& primitive : model.meshes[i].primitives)
-        {
-            const auto first = static_cast<std::uint32_t>(mesh.positions.size());
-            mesh.positions.insert(mesh.positions.end(), primitive.positions.begin(), primitive.positions.end());
-            for (const std::uint32_t index : primitive.indices)
-            {
-                mesh.indices.push_back(first + index);
-            }
-        }
-        m_collisionMeshes.add(meshIds[i], std::move(mesh));
-    }
+    addCollisionMeshes(m_collisionMeshes, model, meshIds);
 }
 
 Result<std::string> GameWorld::snapshot() const

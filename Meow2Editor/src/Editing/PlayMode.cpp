@@ -107,10 +107,12 @@ Result<void> PlayMode::start()
     Result<std::unique_ptr<Game::GameRun>> run = Game::GameRun::start(
         {.session = std::move(session),
          .freshGpu = m_deps.freshGpu,
+         .gpuLoading = m_deps.gpuLoading,
          .saves = m_saves.get(),
          .project = project.mount,
          .startScene = project.scene.empty() ? std::string{} : project.mount + "/" + project.scene,
          .startText = *snapshot,
+         .loadingScene = project.loadingScene,
          .sessionChanged = [this](Game::GameSession* playingScene)
          {
              if (m_deps.navigation != nullptr)

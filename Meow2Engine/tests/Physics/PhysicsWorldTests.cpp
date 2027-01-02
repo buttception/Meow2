@@ -171,6 +171,38 @@ TEST_F(PhysicsWorldTest, ShapesAndMotionTypes)
 }
 
 // T3: layers that don't collide pass through each other; queries see only the layers in their mask.
+// #383: many at once get the same bodies, IDs and errors as one after another.
+TEST_F(PhysicsWorldTest, CreatesManyBodies)
+{
+    std::vector<BodyDesc> descs;
+    for (int i = 0; i < 40; ++i)
+    {
+        const auto x = static_cast<float>(i * 10);
+        descs.push_back({.shape = MeshShape{.vertices = {{x, 0, 0}, {x, 0, 5}, {x + 5, 0, 5}}, .indices = {0, 1, 2}},
+                         .motion = MotionType::Static});
+    }
+    descs[7].shape = MeshShape{}; // no triangles
+    const std::vector<Result<BodyId>> together = m_world->createBodies(descs);
+    ASSERT_EQ(together.size(), descs.size());
+    EXPECT_TRUE(m_world->createBodies({}).empty());
+
+    const Result<std::unique_ptr<PhysicsWorld>> other = makeWorld();
+    ASSERT_TRUE(other);
+    for (std::size_t i = 0; i < descs.size(); ++i)
+    {
+        const Result<BodyId> alone = (*other)->createBody(descs[i]);
+        ASSERT_EQ(alone.has_value(), together[i].has_value()) << i;
+        if (alone)
+        {
+            EXPECT_EQ(*alone, *together[i]) << i;
+        }
+        else
+        {
+            EXPECT_EQ(alone.error().message, together[i].error().message);
+        }
+    }
+}
+
 TEST_F(PhysicsWorldTest, LayersFilterCollisions)
 {
     PhysicsWorldDesc desc;

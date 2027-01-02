@@ -327,6 +327,13 @@ Result<PackagePlan> planGamePackage(FileSystem::FileSystem& files, const GamePac
         return fail(ErrorCode::NotFound,
                     std::format("the start scene {} isn't in the project's Assets/ or Scenes/", project->startScene));
     }
+    const std::string loadingScene = joined(c_packageProjectFolder, project->loadingScene);
+    if (!project->loadingScene.empty() &&
+        std::ranges::find(sources, loadingScene, &SourceFile::packagePath) == sources.end())
+    {
+        return fail(ErrorCode::NotFound, std::format("the loading scene {} isn't in the project's Assets/ or Scenes/",
+                                                     project->loadingScene));
+    }
     // One language per project: a script in the other couldn't run in the game, so packing stops and names them all.
     std::string otherLanguage;
     for (const SourceFile& source : sources)

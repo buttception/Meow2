@@ -226,14 +226,15 @@ class SaveFiles;
 ///        data.
 struct ScriptGame
 {
-    /// @brief Asks for another scene once the frame is over, optionally with a scene to show while it loads (`loading`,
-    ///        empty for none). Fails at once when either doesn't exist.
-    std::function<Result<void>(std::string_view scene, std::string_view loading)> openScene{};
-    std::function<std::string()> currentScene{}; ///< The playing scene's path in the project; "" for an unsaved one.
-    std::function<double()> loadingProgress{};   ///< How much of the next scene is loaded, 0 to 1; 1 when none is.
-    std::function<void()> quit{};                ///< Ends the game once the frame is over.
-    ScriptRecord* values = nullptr;              ///< What `game.set` keeps, sorted by name; never an entity.
-    SaveFiles* saves = nullptr;                  ///< What `save.*` reads and writes; null: they fail.
+    /// @brief Asks for another scene once the frame is over. `loading` is a scene to show while it loads: empty for
+    ///        none, unset for the project's. Fails at once when either doesn't exist.
+    std::function<Result<void>(std::string_view scene, std::optional<std::string> loading)> openScene{};
+    std::function<void(bool hold)> holdLoading{}; ///< Whether the next scene waits, once loaded, until this is undone.
+    std::function<std::string()> currentScene{};  ///< The playing scene's path in the project; "" for an unsaved one.
+    std::function<double()> loadingProgress{};    ///< How much of the next scene is loaded, 0 to 1; 1 when none is.
+    std::function<void()> quit{};                 ///< Ends the game once the frame is over.
+    ScriptRecord* values = nullptr;               ///< What `game.set` keeps, sorted by name; never an entity.
+    SaveFiles* saves = nullptr;                   ///< What `save.*` reads and writes; null: they fail.
 };
 
 /// @brief What API functions work on: the scene, its transforms and components, input, time and the log. Set by

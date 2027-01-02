@@ -549,7 +549,7 @@ Result<IRhiCommandList*> RhiDeviceD3D12::beginFrame()
     {
         return Unexpected<Error>{waited.error()};
     }
-    collectGarbage();
+    m_destroyQueue.destroySome(reachedValue());
     // Every list of this slot finished on the GPU, so their memory can be recorded over.
     for (RecordedList* list : {&frame.first, &frame.last})
     {

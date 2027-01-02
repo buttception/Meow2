@@ -319,6 +319,15 @@ TEST_F(SceneDocumentTest, PacksTheProject)
     EXPECT_FALSE(m_commands.execute(u"project.setStartScene", {{u"path"_s, u"../Main.m2scene"_s}}));
     ASSERT_TRUE(m_commands.execute(u"project.setStartScene", {{u"path"_s, u"Scenes/Main.m2scene"_s}}));
     EXPECT_EQ(m_document->project().startScene, "Scenes/Main.m2scene");
+    // The loading scene likewise; an empty path means none again.
+    EXPECT_FALSE(m_commands.execute(u"project.setLoadingScene", {{u"path"_s, u"Scenes/Gone.m2scene"_s}}));
+    EXPECT_FALSE(m_commands.execute(u"project.setLoadingScene", {{u"path"_s, u"../Main.m2scene"_s}}));
+    ASSERT_TRUE(m_commands.execute(u"project.setLoadingScene", {{u"path"_s, u"Scenes/Main.m2scene"_s}}));
+    EXPECT_EQ(m_document->project().loadingScene, "Scenes/Main.m2scene");
+    EXPECT_EQ(m_commands.execute(u"project.info", {})->toObject().value(u"loadingScene").toString(),
+              u"Scenes/Main.m2scene");
+    ASSERT_TRUE(m_commands.execute(u"project.setLoadingScene", {{u"path"_s, QString{}}}));
+    EXPECT_TRUE(m_document->project().loadingScene.empty());
 
     EXPECT_FALSE(m_commands.execute(u"project.pack", {{u"output"_s, u"../Out.m2pak"_s}})) << "outside the project";
     EXPECT_FALSE(m_commands.execute(u"project.pack", {{u"output"_s, u"Builds/Out.zip"_s}}));

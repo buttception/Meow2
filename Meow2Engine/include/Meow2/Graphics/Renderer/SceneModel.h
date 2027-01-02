@@ -153,6 +153,10 @@ struct TextureCooking
     bool compress = false;                 ///< BC7 for colour and data, BC5 for normal maps; false keeps RGBA8.
     Assets::TextureCache* cache = nullptr; ///< Keeps cooked textures between runs; null cooks every time.
     Jobs::JobSystem* jobs = nullptr;       ///< Cooks the textures in parallel; null cooks them on the calling thread.
+                                           ///< It prepares the meshes too.
+    /// @brief Told how much is done, 0 to 1; returning false stops the upload, which then fails with Cancelled. Called
+    ///        from the jobs' threads too, several at once.
+    std::function<bool(double done)> progress{};
 };
 
 /// @brief Uploads a model's meshes, materials and the textures they use to a GpuScene.

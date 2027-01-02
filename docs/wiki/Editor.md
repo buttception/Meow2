@@ -152,9 +152,10 @@ The editor works on a **project folder**: the scenes, models and their `.meta` f
 | Command | Kind | Parameters | What it does |
 |---|---|---|---|
 | `project.open` | action | `path` (full folder path), `discard`, `scriptLanguage` | Opens a project, made if the folder doesn't exist and given `Assets/`, `Scenes/` and a project file if missing; starts a new scene in it. `scriptLanguage` (`lua`, `csharp`) is a new project's language, or an older one's that has none |
-| `project.info` | query | — | The project's folder, name, script language (null until chosen), start scene, game version, publisher, and scripts in another language |
+| `project.info` | query | — | The project's folder, name, script language (null until chosen), start scene, loading scene, game version, publisher, and scripts in another language |
 | `project.setScriptLanguage` | action | `language` | Chooses the project's one script language; only once ([Packaging](Packaging.md#one-script-language-per-project)) |
 | `project.setStartScene` | action | `path` | The scene a packed game starts in |
+| `project.setLoadingScene` | action | `path` | The [scene shown while others load](ScenesAndSaves.md#a-loading-screen); empty for none |
 | `project.pack` | action | `output`, `level` | Packs the project into one game package, `Builds/<name>.m2pak` by default ([Packaging](Packaging.md)) |
 | `project.setGameDetails` | action | `version`, `publisher` | What the game's installer says ([Packaging](Packaging.md#the-windows-installer)) |
 | `project.export`, `project.exportState`, … | | | Export the project as a game folder, with an installer if wanted; File → Export game… ([Packaging](Packaging.md#exporting-a-game)) |

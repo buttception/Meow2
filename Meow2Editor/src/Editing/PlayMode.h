@@ -37,6 +37,7 @@ struct PlayedProject
     std::string mount;            ///< The project folder's mount.
     std::filesystem::path folder; ///< The project folder; games save in its Saves folder.
     std::string scene;            ///< The scene's path in the project; empty when it was never saved.
+    std::string loadingScene{};   ///< The project's loading scene; empty for none.
 };
 
 /// @brief What PlayMode works with. Plain data; everything must outlive it.
@@ -67,6 +68,7 @@ struct PlayModeDeps
     NavigationCommands* navigation = nullptr; ///< Shows the playing game's navigation; null: nothing does.
     /// @brief Empties the GPU scene when a script changes the scene; unset: without a GPU.
     Game::GameWorld::FreshGpu freshGpu{};
+    Game::GpuLoading gpuLoading{}; ///< Prepares GPU scenes ahead (GameRunDeps::gpuLoading); unset without a GPU.
     /// @brief The file system the game's saves go through; null: scripts can't save.
     FileSystem::FileSystem* files = nullptr;
     /// @brief Where the project and the open scene are, asked at each Play; empty: scripts can't open scenes.
