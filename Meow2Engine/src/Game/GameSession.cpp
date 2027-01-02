@@ -5,6 +5,7 @@
 #include <Meow2/Assets/AssetManager.h>
 #include <Meow2/Audio/AudioScene.h>
 #include <Meow2/Audio/AudioSystem.h>
+#include <Meow2/Audio/KeptSounds.h>
 #include <Meow2/Audio/SoundBank.h>
 #include <Meow2/Game/GameSession.h>
 #include <Meow2/Game/SceneShapes.h>
@@ -197,12 +198,16 @@ Result<std::unique_ptr<GameSession>> GameSession::start(const GameSessionDeps& d
                                                                               .jobs = deps.jobs,
                                                                               .physics = parts.physicsScene.get(),
                                                                               .world = parts.physicsWorld.get()});
-    // Sound before the scripts, which use it; the files are read again, so edits since the last Play are heard.
+    // Sound before the scripts, which use it; the files are read again, so edits since the last Play are heard;
+    // but for those still playing from the scene before, which unloading would stop.
     if (deps.audio != nullptr && deps.sounds != nullptr)
     {
-        deps.sounds->clear();
-        parts.audioScene = std::make_unique<Audio::AudioScene>(Audio::AudioSceneDeps{
-            .scene = world.scene(), .audio = *deps.audio, .sounds = *deps.sounds, .log = deps.log});
+        deps.sounds->clear(deps.keptSounds != nullptr ? deps.keptSounds->sounds() : std::vector<Audio::SoundId>{});
+        parts.audioScene = std::make_unique<Audio::AudioScene>(Audio::AudioSceneDeps{.scene = world.scene(),
+                                                                                     .audio = *deps.audio,
+                                                                                     .sounds = *deps.sounds,
+                                                                                     .log = deps.log,
+                                                                                     .kept = deps.keptSounds});
         parts.audioScene->start();
     }
     // Behaviour trees before the scripts, whose onStart may write to blackboards; they call the scripts as they step.

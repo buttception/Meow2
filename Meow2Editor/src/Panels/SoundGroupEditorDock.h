@@ -24,7 +24,7 @@ namespace Meow2::Editor
 ///
 /// - **Sounds:** the list; Add asks for sound files in the project, Remove drops the selected ones.
 /// - **Pick:** random, random without repeating the last, in sequence, or shuffled.
-/// - **Variation:** volume and pitch, 0 to 1: each play is that much quieter, and that much higher or lower.
+/// - **Variation:** volume and pitch, 0 to 1: each play is up to that much louder or quieter, and higher or lower.
 /// - **Play:** plays the group once, a different pick each time.
 ///
 /// It refreshes when `revision` changes (an undo, an agent's edit).

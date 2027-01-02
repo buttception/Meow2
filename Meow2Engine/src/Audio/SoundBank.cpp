@@ -173,13 +173,18 @@ void SoundBank::forget(AssetId sound)
     }
 }
 
-void SoundBank::clear()
+void SoundBank::clear(std::span<const SoundId> keep)
 {
-    for (const auto& [asset, sound] : m_loaded)
-    {
-        m_audio.unloadSound(sound);
-    }
-    m_loaded.clear();
+    std::erase_if(m_loaded,
+                  [&](const auto& entry)
+                  {
+                      if (std::ranges::find(keep, entry.second) != keep.end())
+                      {
+                          return false;
+                      }
+                      m_audio.unloadSound(entry.second);
+                      return true;
+                  });
     m_failed.clear();
     m_groups.clear();
 }

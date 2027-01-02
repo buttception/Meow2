@@ -6,6 +6,7 @@
 #include <Meow2/Audio/AudioComponents.h>
 #include <Meow2/Audio/AudioScene.h>
 #include <Meow2/Audio/AudioSystem.h>
+#include <Meow2/Audio/KeptSounds.h>
 #include <Meow2/Core/Text/Regex.h>
 #include <Meow2/Core/Time/TimeScale.h>
 #include <Meow2/Effects/ComputeScene.h>
@@ -2340,6 +2341,20 @@ Result<Audio::Bus> busNamed(std::string_view name, bool master)
     return *bus;
 }
 
+/// @brief A number among a record's options.
+Result<float> numberOption(const ScriptField& field)
+{
+    if (const auto* real = std::get_if<double>(&field.value))
+    {
+        return static_cast<float>(*real);
+    }
+    if (const auto* whole = std::get_if<std::int64_t>(&field.value))
+    {
+        return static_cast<float>(*whole);
+    }
+    return fail(ErrorCode::InvalidArgument, std::format("option {} must be a number", field.name));
+}
+
 /// @brief What audio.play's options give: how the voice plays, and its random variations. Plain data.
 struct PlayOptions
 {
@@ -2360,18 +2375,6 @@ Result<PlayOptions> playOptions(const ApiContext& context, const ScriptValue& va
     {
         return options;
     }
-    const auto number = [](const ScriptValue& field, std::string_view name) -> Result<float>
-    {
-        if (const auto* real = std::get_if<double>(&field))
-        {
-            return static_cast<float>(*real);
-        }
-        if (const auto* whole = std::get_if<std::int64_t>(&field))
-        {
-            return static_cast<float>(*whole);
-        }
-        return fail(ErrorCode::InvalidArgument, std::format("option {} must be a number", name));
-    };
     for (const ScriptField& field : record->fields)
     {
         const std::string_view name = field.name;
@@ -2444,7 +2447,7 @@ Result<PlayOptions> playOptions(const ApiContext& context, const ScriptValue& va
                                         "maxDistance, rolloff, fadeIn, volumeVariation, pitchVariation)",
                                         name));
             }
-            Result<float> read = number(field.value, name);
+            Result<float> read = numberOption(field);
             if (!read)
             {
                 return Unexpected<Error>{read.error()};
@@ -3552,13 +3555,24 @@ Result<ScriptValue> entitySetSoundVolume(ApiContext& context, Arguments argument
     return ScriptValue{};
 }
 
-Result<ScriptValue> audioPlay(ApiContext& context, Arguments arguments)
+/// @brief The sound asset an argument names by its ID.
+Result<AssetId> soundArgument(const ScriptValue& argument)
 {
-    Result<Uuid> parsed = Uuid::parse(std::get<std::string>(arguments[0]));
+    const auto& text = std::get<std::string>(argument);
+    const Result<Uuid> parsed = Uuid::parse(text);
     if (!parsed || parsed->kind() != IdKind::Asset)
     {
-        return fail(ErrorCode::InvalidArgument,
-                    std::format("\"{}\" isn't a sound asset's ID", std::get<std::string>(arguments[0])));
+        return fail(ErrorCode::InvalidArgument, std::format("\"{}\" isn't a sound asset's ID", text));
+    }
+    return AssetId{*parsed};
+}
+
+Result<ScriptValue> audioPlay(ApiContext& context, Arguments arguments)
+{
+    const Result<AssetId> sound = soundArgument(arguments[0]);
+    if (!sound)
+    {
+        return Unexpected<Error>{sound.error()};
     }
     Result<PlayOptions> desc = playOptions(context, arguments[1]);
     if (!desc)
@@ -3570,12 +3584,88 @@ Result<ScriptValue> audioPlay(ApiContext& context, Arguments arguments)
         return std::int64_t{0};
     }
     Result<Audio::VoiceId> voice =
-        context.audio.scene->playSound(AssetId{*parsed}, desc->desc, desc->volumeVariation, desc->pitchVariation);
+        context.audio.scene->playSound(*sound, desc->desc, desc->volumeVariation, desc->pitchVariation);
     if (!voice)
     {
         return Unexpected<Error>{voice.error()};
     }
     return voiceValue(*voice);
+}
+
+Result<ScriptValue> audioPlayMusic(ApiContext& context, Arguments arguments)
+{
+    const Result<AssetId> sound = soundArgument(arguments[0]);
+    if (!sound)
+    {
+        return Unexpected<Error>{sound.error()};
+    }
+    Audio::PlayDesc desc{.bus = Audio::Bus::Music, .loop = true};
+    std::optional<float> fade;
+    bool restart = false;
+    if (const auto* record = std::get_if<ScriptRecord>(&arguments[1]))
+    {
+        for (const ScriptField& field : record->fields)
+        {
+            if (field.name == "loop" || field.name == "restart")
+            {
+                const auto* flag = std::get_if<bool>(&field.value);
+                if (flag == nullptr)
+                {
+                    return fail(ErrorCode::InvalidArgument, std::format("option {} must be true or false", field.name));
+                }
+                (field.name == "loop" ? desc.loop : restart) = *flag;
+                continue;
+            }
+            if (field.name != "volume" && field.name != "fade")
+            {
+                return fail(ErrorCode::InvalidArgument,
+                            std::format("unknown option \"{}\" (volume, loop, fade, restart)", field.name));
+            }
+            const Result<float> number = numberOption(field);
+            if (!number)
+            {
+                return Unexpected<Error>{number.error()};
+            }
+            if (!(*number >= 0.0F))
+            {
+                return fail(ErrorCode::InvalidArgument, std::format("option {} must be 0 or more", field.name));
+            }
+            if (field.name == "volume")
+            {
+                desc.volume = *number;
+            }
+            else
+            {
+                fade = *number;
+            }
+        }
+    }
+    if (context.audio.scene == nullptr)
+    {
+        return std::int64_t{0};
+    }
+    Result<Audio::VoiceId> voice = context.audio.scene->playKept(*sound, desc, fade, restart);
+    if (!voice)
+    {
+        return Unexpected<Error>{voice.error()};
+    }
+    return voiceValue(*voice);
+}
+
+Result<ScriptValue> audioStopMusic(ApiContext& context, Arguments arguments)
+{
+    if (context.audio.scene != nullptr)
+    {
+        context.audio.scene->kept().stop(Audio::Bus::Music, numberOr(arguments[0], Audio::KeptSounds::c_fadeSeconds));
+    }
+    return ScriptValue{};
+}
+
+Result<ScriptValue> audioMusic(ApiContext& context, Arguments /*arguments*/)
+{
+    const AssetId music =
+        context.audio.scene != nullptr ? context.audio.scene->kept().current(Audio::Bus::Music) : AssetId{};
+    return music.isValid() ? music.uuid().toString() : std::string{};
 }
 
 Result<ScriptValue> audioStop(ApiContext& context, Arguments arguments)
@@ -3594,7 +3684,11 @@ Result<ScriptValue> audioSetVolume(ApiContext& context, Arguments arguments)
     {
         return fail(ErrorCode::InvalidArgument, "the volume must be 0 or more");
     }
-    if (context.audio.system != nullptr)
+    if (context.audio.scene != nullptr)
+    {
+        context.audio.scene->setVoiceVolume(voiceOf(arguments[0]), volume, numberOr(arguments[2], 0.0F));
+    }
+    else if (context.audio.system != nullptr)
     {
         context.audio.system->setVolume(voiceOf(arguments[0]), volume, numberOr(arguments[2], 0.0F));
     }
@@ -4709,6 +4803,28 @@ std::span<const ApiFunction> scriptApi()
          {{"sound", String}, {"options", Record, true}},
          Int,
          audioPlay},
+        {"audio",
+         "playMusic",
+         "Plays a sound asset (its ID) as the game's music, which goes on when the scene changes, and returns the "
+         "voice. One at a time: when it's already playing it goes on, and another one is faded out. Options (a "
+         "record, optional): volume, loop (true unless set), fade (seconds; 1 from other music and none from silence "
+         "unless set), restart (true: from the beginning even when it's already playing).",
+         {{"sound", String}, {"options", Record, true}},
+         Int,
+         audioPlayMusic},
+        {"audio",
+         "stopMusic",
+         "Stops the music playMusic (or an AudioSource that keeps playing on the music bus) started, fading out over "
+         "`fade` seconds (1 unless given).",
+         {{"fade", Number, true}},
+         Nil,
+         audioStopMusic},
+        {"audio",
+         "music",
+         "The ID of the sound asset playing as music; empty text when none is.",
+         {},
+         String,
+         audioMusic},
         {"audio",
          "stop",
          "Stops a voice, fading out over `fade` seconds (optional). Nothing for a voice that has ended.",

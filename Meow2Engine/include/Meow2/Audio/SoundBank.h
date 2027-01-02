@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -82,8 +83,9 @@ public:
     /// @param sound The sound asset.
     void forget(AssetId sound);
 
-    /// @brief Unloads every sound and forgets every group.
-    void clear();
+    /// @brief Unloads every sound (their voices stop) and forgets every group, so their files are read again.
+    /// @param keep Sounds that stay loaded: those a kept voice still plays (KeptSounds::sounds()).
+    void clear(std::span<const SoundId> keep = {});
 
     /// @brief How many sounds are loaded.
     /// @return The count.

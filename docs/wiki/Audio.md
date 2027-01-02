@@ -10,6 +10,7 @@ Sound in games (M11): music, effects and 3D sounds placed on entities, played wh
 | `SoundBank` | `Meow2/Audio/SoundBank.h` | Sound assets (`AssetId`s) loaded into the system on first use and kept |
 | `AudioScene` | `Meow2/Audio/AudioScene.h` | Plays a scene's `AudioSource`s while the game runs and hears them from its listener (the audio twin of `PhysicsScene`) |
 | `AudioSource`, `AudioListener` | `Meow2/Audio/AudioComponents.h` | The components, in scene files, the Inspector and MCP |
+| `KeptSounds` | `Meow2/Audio/KeptSounds.h` | Music and other sounds that play on when the scene changes |
 | `SoundSettings` | `Meow2/Assets/Sound/SoundSettings.h` | A sound's import setting in its `.meta`: decoded or streamed |
 | `SoundGroup` | `Meow2/Assets/Sound/SoundGroup.h` | A `.m2soundgroup`: sounds of which one plays each time, how it's picked, volume and pitch variation |
 | `BusMix`, `AudioMix` | `Meow2/Audio/AudioTypes.h`, `AudioComponents.h` | A bus's ducking and effects; a scene's five of them, saved as scene settings |
@@ -59,11 +60,37 @@ Each bus can run up to four effects, in this order:
 
 Ducking and effects are a `BusMix`. A scene keeps one per bus as its **`MasterBus`, `MusicBus`, `EffectsBus`, `UiBus` and `VoiceBus` settings** (`[settings.MusicBus]` in the `.m2scene`, the Scene settings dock, `scene.setSetting`), applied by `AudioScene` when the game starts and whenever they change, and put back when it ends. Scripts change them at run time (`audio.setBusMix`), e.g. a low-pass on effects while the player is underwater.
 
+## Music that plays on between scenes
+
+A sound belongs to its scene and stops with it. Music usually shouldn't. There are two ways to keep it, and they work together:
+
+- **Without a script:** tick `keepPlaying` on the `AudioSource`, with `bus` set to `music` and `loop` on. Put the same source in every scene that should have this music.
+- **From a script:** `audio.playMusic(sound, options?)`, which loops unless told otherwise.
+
+```lua
+function Menu:onStart()
+    audio.playMusic(self.theme)                                  -- goes on through scene.open()
+end
+function Boss:onStart()
+    audio.playMusic(self.battle, { fade = 2, volume = 0.8 })     -- crossfades from whatever was playing
+end
+function Credits:onStart()
+    audio.stopMusic(3)                                           -- out over three seconds
+end
+```
+
+- **One at a time, per bus.** Starting another track fades the one before it out (1 second unless given). `playMusic` uses the music bus; a source with `keepPlaying` uses its own, so an ambience on the effects bus can be kept beside the music. Two such sources on one bus in the same scene replace each other.
+- **The same track goes on.** A scene that asks for what's already playing doesn't start it again, and only its volume follows the new scene's. `{ restart = true }` starts it again.
+- **A scene that says nothing keeps the music.** For silence, call `audio.stopMusic()`.
+- **Never in 3D:** its scene and listener go, so a kept sound is heard the same everywhere, whatever `spatial` says.
+- **No gap while loading.** Sound is mixed on a thread of its own that never waits for the game, and the music's bus keeps its effects and fades until the next scene starts. Then that scene's own bus settings apply, and a fade goes back to full over a second.
+- It ends with the game: on Stop in the editor.
+
 ## Sound groups and variation
 
 The same footstep a hundred times in a row sounds mechanical. Two tools fix that:
 
-- **Variation** on an `AudioSource` (`volumeVariation`, `pitchVariation`, 0..1): each play is up to that much quieter, and up to that much higher or lower (0.1 = ±10 % pitch).
+- **Variation** on an `AudioSource` (`volumeVariation`, `pitchVariation`, 0..1): each play is up to that much louder or quieter, and up to that much higher or lower (0.1 = ±10 %).
 - **Sound groups** (`.m2soundgroup`, TOML): several sounds of which one plays each time. An `AudioSource`, `audio.play` and the editor's preview take a group wherever they take a sound.
 
 | `pick` | Each play gets |
@@ -113,6 +140,8 @@ Scripts (Lua and C#, [Scripting](Scripting.md)) reach sound through the `entity`
 | `entity:playSound(fadeIn?)` | Plays the entity's `AudioSource` (from the start); returns the voice |
 | `entity:stopSound(fade?)`, `entity:isPlayingSound()`, `entity:setSoundVolume(volume, fade?)` | Its voice |
 | `audio.play(sound, options?)` | A sound asset once, not tied to a source; options: `bus`, `volume`, `pitch`, `loop`, `position` or `at` (an entity), `minDistance`, `maxDistance`, `rolloff`, `fadeIn` |
+| `audio.playMusic(sound, options?)` | Music that goes on between scenes; options: `volume`, `loop`, `fade`, `restart` ([above](#music-that-plays-on-between-scenes)) |
+| `audio.stopMusic(fade?)`, `audio.music()` | Fades the music out (1 second unless given); the ID of what's playing, or empty text |
 | `audio.stop(voice, fade?)`, `audio.setVolume(voice, volume, fade?)`, `audio.isPlaying(voice)` | Any voice |
 | `audio.setBusVolume(bus, volume)`, `audio.busVolume(bus)` | A game's sound settings |
 | `audio.fadeBus(bus, level, seconds?)`, `audio.busLevel(bus)` | A bus's fade, and its level now (fade × ducking) |
@@ -155,6 +184,7 @@ Audio.Play(Creak, new Record { { "at", Entity }, { "volume", 0.8 } });
 - **The bus graph:** every bus is a miniaudio sound group; `master` feeds the output and the others feed `master`. A bus with effects is routed through a chain of miniaudio nodes (`ma_lpf_node`, `ma_hpf_node`, `ma_delay_node`, and the Freeverb `ma_reverb_node` from miniaudio's `extras/nodes`) on its way there. The chain is rebuilt only when its shape changes (an effect turned on or off): the group is first attached straight to its destination, then the new chain is linked from its end backwards, so the mixing thread never reads a half-made chain. Changing a cutoff or a wet level only retunes the nodes in place.
 - **Fades and ducking** are one number per bus, `fade × duck`, moved in `update()` and handed to miniaudio as a short ramp lasting about one frame (at most 100 ms), so changes are smooth without a click. Their time is the mixer's clock (frames mixed / rate), not the wall clock, so they keep time in `Manual` output (tests). While paused, ducking stays where it is (nothing plays to trigger or release it); a bus fade goes on, so a menu can fade the music it pauses.
 - **Planar voices** are played without miniaudio's spatializer; `update()`, `setPosition` and `setListener` set their pan and their attenuation (the same inverse-distance curve the 3D path uses) from the XY offset.
+- **Kept sounds:** `Game::GameRun` owns a `KeptSounds` for the whole game, and each scene's `AudioScene` plays through it. When a scene ends, its `AudioScene` stops only its own voices, and `SoundBank::clear()` leaves the sounds still being played loaded.
 - **Memory:** miniaudio's allocations go through its allocation callbacks into the tracker under `MemTag::Audio`; decoded samples come from a `TaggedResource` under the same tag.
 - **No resource manager:** miniaudio is built with `MA_NO_RESOURCE_MANAGER` and `MA_NO_ENCODING`. The engine's own sound list loads through the VFS and the asset core, so no library job thread runs and loading follows the engine's rules.
 - **Why miniaudio** (owner decision 2026-12-06): one file, public domain or MIT-0, decoding, mixing and 3D on Windows, Linux and Android with run-time-loaded device backends (nothing extra to link). SDL3's audio would need our own mixer and 3D; OpenAL Soft is LGPL; FMOD and Wwise are commercial.

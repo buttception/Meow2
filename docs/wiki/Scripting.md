@@ -213,6 +213,7 @@ function Speaker:onStart()
     audio.setBusVolume("music", 0.25)
     audio.setBusMix("effects", { lowPass = true, lowPassCutoff = 600 })  -- muffled, only the fields named change
     audio.fadeBus("music", 0, 2.0)                               -- music out over two seconds
+    audio.playMusic(self.theme)                                  -- goes on when the scene changes
 end
 ```
 
@@ -244,7 +245,7 @@ result per function. In Lua the modules are globals, and the `entity` module's f
 | `physics` | `raycast(origin, direction, distance)`, `sweepSphere(origin, radius, direction, distance)`, `sweepBox(origin, size, rotation, direction, distance)`, `overlapSphere(center, radius)`, `overlapBox(center, size, rotation)`, all with `[, ignore][, layers]` at the end |
 | `physics2d` | `raycast(origin, direction, distance)`, `sweepCircle(origin, radius, direction, distance)`, `sweepBox(origin, size, angle, direction, distance)`, `overlapCircle(center, radius)`, `overlapBox(center, size, angle)`, likewise |
 | `navigation` | `findPath(from, to)`, `nearestPoint(position[, distance])`, `raycast(from, to)`, `randomPoint(around, radius)` ([Navigation](Navigation.md)) |
-| `audio` | `play(sound[, options])`, `stop(voice[, fade])`, `setVolume(voice, volume[, fade])`, `isPlaying(voice)`, `setBusVolume(bus, volume)`, `busVolume(bus)` |
+| `audio` | `play(sound[, options])`, `stop(voice[, fade])`, `setVolume(voice, volume[, fade])`, `isPlaying(voice)`, `setBusVolume(bus, volume)`, `busVolume(bus)`, `playMusic(sound[, options])`, `stopMusic([fade])`, `music()` ([music that plays on between scenes](Audio.md#music-that-plays-on-between-scenes)) |
 | (global) | `require(path)` |
 
 - **Components by name:** `get` and `set` reach any registered component's fields through the
