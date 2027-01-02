@@ -2393,6 +2393,71 @@ return Speaker
     EXPECT_EQ(m_audio->stats().voices, 0U);
 }
 
+// #381 T6: music: asked for twice it goes on, `music` names it, a wrong option is refused, and stopMusic ends it.
+TEST_F(LuaAudioTest, PlaysMusic)
+{
+    const AssetId script = addScript("Scripts/Dj.lua", "");
+    const auto [sound, entity] = speaker(script);
+    m_sources[script].text = std::format(R"(
+local Dj = {{}}
+function Dj:onStart()
+    local silent = audio.music() == ""
+    local first = audio.playMusic("{0}", {{ volume = 0.5, fade = 0 }})
+    local again = audio.playMusic("{0}", {{ volume = 0.25 }})
+    local bad = pcall(audio.playMusic, "{0}", {{ bus = "ui" }})
+    local negative = pcall(audio.playMusic, "{0}", {{ fade = -1 }})
+    local restarted = audio.playMusic("{0}", {{ restart = true, fade = 0 }})
+    local name = audio.music()
+    audio.stopMusic(0)
+    self.entity:setName(string.format("%s|%s|%s|%s|%s|%s|%s", tostring(silent), tostring(first == again), tostring(bad),
+        tostring(negative), tostring(restarted ~= first), tostring(name == "{0}"), tostring(audio.music() == "")))
+end
+return Dj
+)",
+                                         sound.uuid().toString());
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    scene->update(c_step);
+    for (const auto& error : scene->errors())
+    {
+        ADD_FAILURE() << error;
+    }
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "true|true|false|false|true|true|true");
+    EXPECT_EQ(m_audio->stats().voices, 0U);
+}
+
+// #381 T6: the same in C#.
+TEST_F(CSharpAudioTest, PlaysMusic)
+{
+    const AssetId script = addScript("Scripts/Dj.cs", "");
+    const auto [sound, entity] = speaker(script);
+    m_sources[script].text = std::format(R"(
+public class Dj : Script
+{{
+    public void OnStart()
+    {{
+        bool silent = Audio.Music() == "";
+        var first = Audio.PlayMusic("{0}", new Record {{ {{ "volume", 0.5 }} }});
+        var again = Audio.PlayMusic("{0}");
+        bool named = Audio.Music() == "{0}";
+        Audio.StopMusic(0);
+        Entity.SetName($"{{silent}}|{{first == again}}|{{named}}|{{Audio.Music().Length == 0}}");
+    }}
+}}
+)",
+                                         sound.uuid().toString());
+    std::unique_ptr<ScriptScene> scene = scripts();
+    const std::vector<std::string> report = scene->build();
+    ASSERT_TRUE(report.empty()) << report.front();
+    scene->update(c_step);
+    for (const auto& error : scene->errors())
+    {
+        ADD_FAILURE() << error;
+    }
+    EXPECT_EQ(m_scene.registry().get<Scene::NameComponent>(entity).name, "True|True|True|True");
+}
+
 // #282 T12: the same in C#, options as a Record built with a collection initializer; a refused call throws.
 TEST_F(CSharpAudioTest, ScriptsPlaySounds)
 {

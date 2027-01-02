@@ -146,13 +146,14 @@ private:
     void show(GameWorld::LoadedScenePtr loaded, const std::string& path);
 
     GameRunDeps m_deps;
-    Scripting::ScriptRecord m_values;       ///< `game.set`.
-    std::string m_scene;                    ///< scene().
-    std::optional<Request> m_request;       ///< Asked for, not done yet; the last one asked for wins.
-    std::unique_ptr<Loading> m_loading;     ///< The scene being loaded behind a loading screen.
-    double m_seconds = 0.0;                 ///< Of the scenes before this one.
-    std::size_t m_sceneChanges = 0;         ///< sceneChanges().
-    bool m_ended = false;                   ///< ended().
-    std::unique_ptr<GameSession> m_session; ///< Last: its scripts' onDestroy may use everything above.
+    Scripting::ScriptRecord m_values;                ///< `game.set`.
+    std::string m_scene;                             ///< scene().
+    std::optional<Request> m_request;                ///< Asked for, not done yet; the last one asked for wins.
+    std::unique_ptr<Loading> m_loading;              ///< The scene being loaded behind a loading screen.
+    double m_seconds = 0.0;                          ///< Of the scenes before this one.
+    std::size_t m_sceneChanges = 0;                  ///< sceneChanges().
+    bool m_ended = false;                            ///< ended().
+    std::unique_ptr<Audio::KeptSounds> m_keptSounds; ///< Sounds that play on between scenes; null without sound.
+    std::unique_ptr<GameSession> m_session;          ///< Last: its scripts' onDestroy may use everything above.
 };
 } // namespace Meow2::Game

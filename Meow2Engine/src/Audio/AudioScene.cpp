@@ -61,6 +61,7 @@ std::vector<entt::entity> inIdOrder(Scene::Scene::Registry& registry)
 
 AudioScene::AudioScene(const AudioSceneDeps& deps)
     : m_deps(deps)
+    , m_ownKept(deps.audio)
     , m_random(deps.seed != 0 ? Math::Random{deps.seed} : Math::Random::fromEntropy())
 {
 }
@@ -68,16 +69,16 @@ AudioScene::AudioScene(const AudioSceneDeps& deps)
 AudioScene::~AudioScene()
 {
     stopAll();
-    // The buses back as they were before the game: no ducking, no effects, no fade (the volumes are settings, kept).
-    if (m_appliedMix)
+    if (!m_appliedMix)
     {
-        for (std::size_t bus = 0; bus < c_busCount; ++bus)
-        {
-            m_deps.audio.setBusMix(static_cast<Bus>(bus), BusMix{});
-            m_deps.audio.fadeBus(static_cast<Bus>(bus), 1.0F);
-        }
-        m_deps.audio.update();
+        return;
     }
+    if (m_deps.kept != nullptr && m_deps.kept->playing())
+    {
+        m_deps.kept->leaveBuses(); // it would be heard changing while the next scene loads
+        return;
+    }
+    resetBuses(m_deps.audio);
 }
 
 void AudioScene::applyMix()
@@ -92,6 +93,14 @@ void AudioScene::applyMix()
         if (!m_appliedMix || m_appliedMix->buses[bus] != mix.buses[bus])
         {
             m_deps.audio.setBusMix(static_cast<Bus>(bus), mix.buses[bus]);
+        }
+    }
+    if (!m_appliedMix && m_deps.kept != nullptr && m_deps.kept->takeBuses())
+    {
+        // The last scene's fades, left in place while this one loaded. Scripts start after this and may set their own.
+        for (std::size_t bus = 0; bus < c_busCount; ++bus)
+        {
+            m_deps.audio.fadeBus(static_cast<Bus>(bus), 1.0F, KeptSounds::c_fadeSeconds);
         }
     }
     m_appliedMix = mix;
@@ -157,7 +166,10 @@ void AudioScene::update()
         const auto& [entity, voice] = *it;
         if (!registry.valid(entity) || !registry.all_of<AudioSource>(entity))
         {
-            m_deps.audio.stop(voice); // its entity (or its source) is gone: so is its sound
+            if (!kept().owns(voice))
+            {
+                m_deps.audio.stop(voice); // its entity (or its source) is gone: so is its sound
+            }
             it = m_voices.erase(it);
             continue;
         }
@@ -183,6 +195,25 @@ Result<VoiceId> AudioScene::play(entt::entity entity, float fadeInSeconds)
     if (source == nullptr || !source->sound.isValid())
     {
         return fail(ErrorCode::NotFound, "the entity has no AudioSource with a sound");
+    }
+    if (source->keepPlaying)
+    {
+        if (const auto found = m_voices.find(entity); found != m_voices.end() && !kept().owns(found->second))
+        {
+            stop(entity); // it played before it was told to keep playing
+        }
+        Result<VoiceId> voice = playKept(
+            source->sound,
+            {.bus = toBus(source->bus), .volume = source->volume, .pitch = source->pitch, .loop = source->loop},
+            fadeInSeconds > 0.0F ? std::optional<float>{fadeInSeconds} : std::nullopt, false, source->volumeVariation,
+            source->pitchVariation);
+        if (!voice)
+        {
+            MEOW2_LOG_WARN(m_deps.log, "Audio: a source can't play: {}", voice.error().message);
+            return voice;
+        }
+        m_voices[entity] = *voice;
+        return voice;
     }
     stop(entity);
     Result<SoundChoice> sound = m_deps.sounds.pick(source->sound, m_random);
@@ -233,8 +264,35 @@ void AudioScene::setVolume(entt::entity entity, float volume, float fadeSeconds)
 {
     if (const auto found = m_voices.find(entity); found != m_voices.end())
     {
-        m_deps.audio.setVolume(found->second, volume, fadeSeconds);
+        setVoiceVolume(found->second, volume, fadeSeconds);
     }
+}
+
+void AudioScene::setVoiceVolume(VoiceId voice, float volume, float fadeSeconds)
+{
+    m_deps.audio.setVolume(voice, volume, fadeSeconds);
+    kept().noteVolume(voice, volume);
+}
+
+Result<VoiceId> AudioScene::playKept(AssetId sound, const PlayDesc& desc, std::optional<float> fade, bool restart,
+                                     float volumeVariation, float pitchVariation)
+{
+    if (!restart)
+    {
+        if (const std::optional<VoiceId> voice =
+                kept().goOn(desc.bus, sound, desc.volume, fade.value_or(KeptSounds::c_fadeSeconds)))
+        {
+            return *voice;
+        }
+    }
+    Result<SoundChoice> loaded = m_deps.sounds.pick(sound, m_random);
+    if (!loaded)
+    {
+        return Unexpected<Error>{loaded.error()};
+    }
+    loaded->volume *= varied(m_random, volumeVariation);
+    loaded->pitch *= varied(m_random, pitchVariation);
+    return kept().start(sound, *loaded, desc, fade);
 }
 
 Result<VoiceId> AudioScene::playSound(AssetId sound, const PlayDesc& desc, float volumeVariation, float pitchVariation)
@@ -260,7 +318,10 @@ void AudioScene::stopAll()
 {
     for (const auto& [entity, voice] : m_voices)
     {
-        m_deps.audio.stop(voice);
+        if (!kept().owns(voice))
+        {
+            m_deps.audio.stop(voice);
+        }
     }
     for (const VoiceId voice : m_oneShots)
     {

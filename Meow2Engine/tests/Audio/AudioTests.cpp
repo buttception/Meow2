@@ -27,6 +27,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -38,6 +39,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -458,7 +460,8 @@ TEST_F(AudioSceneTest, ComponentsRoundTrip)
                                                                  .spatial = false,
                                                                  .minDistance = 2.0F,
                                                                  .maxDistance = 30.0F,
-                                                                 .rolloff = 0.5F});
+                                                                 .rolloff = 0.5F,
+                                                                 .keepPlaying = true});
     m_scene.registry().emplace<AudioListener>(speaker, AudioListener{.active = false});
     const Result<std::string> text = Assets::writeScene(m_scene, m_components);
     ASSERT_TRUE(text) << text.error().message;
@@ -482,6 +485,7 @@ TEST_F(AudioSceneTest, ComponentsRoundTrip)
     EXPECT_FLOAT_EQ(source.minDistance, 2.0F);
     EXPECT_FLOAT_EQ(source.maxDistance, 30.0F);
     EXPECT_FLOAT_EQ(source.rolloff, 0.5F);
+    EXPECT_TRUE(source.keepPlaying);
     EXPECT_FALSE(copy.registry().get<AudioListener>(*found).active);
 
     const Scene::ComponentDesc* desc = m_components.find("AudioSource");
@@ -574,7 +578,7 @@ TEST_F(AudioSceneTest, PlayStopFromCode)
     EXPECT_EQ(m_audio->stats().voices, 0U);
 }
 
-// ---- #284: bus fades, ducking, effects, 2D placement, voices, sound groups, variation, the scene's mix ----
+// ---- #381: sounds that play on when the scene changes ----
 
 namespace
 {
@@ -592,7 +596,195 @@ std::vector<float> run(AudioSystem& audio, double seconds)
     }
     return all;
 }
+} // namespace
 
+// #381 T1: mixing doesn't wait for the main thread: a voice moves on while it does nothing (as when a scene loads).
+TEST_F(AudioSystemTest, PlaysWhileTheMainThreadIsBusy)
+{
+    const Result<std::unique_ptr<AudioSystem>> audio = AudioSystem::create(m_log, {.output = AudioOutput::Silent});
+    ASSERT_TRUE(audio) << audio.error().message;
+    const Result<SoundId> sound = (*audio)->loadSound("Music.wav", constantWav(48000, 0.5F), SoundLoading::Stream);
+    ASSERT_TRUE(sound);
+    const Result<VoiceId> voice = (*audio)->play(*sound, {.bus = Bus::Music, .loop = true});
+    ASSERT_TRUE(voice);
+    // Nothing of ours runs in between: no update(), no frames read.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+    while ((*audio)->voices().front().seconds < 0.2 && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds{50});
+    }
+    EXPECT_GE((*audio)->voices().front().seconds, 0.2);
+}
+
+// #381 T7: a source saved before keepPlaying existed reads with it off.
+TEST_F(AudioSceneTest, OldSourcesAreRead)
+{
+    const Scene::ComponentDesc* desc = m_components.find("AudioSource");
+    ASSERT_NE(desc, nullptr);
+    EXPECT_EQ(desc->version, 3U);
+    Scene::FieldTable table{{"loop", true}};
+    for (const Scene::Migration& migration : desc->migrations)
+    {
+        migration.up(table);
+    }
+    EXPECT_EQ(table.at("keepPlaying"), Scene::FieldValue{false});
+    EXPECT_EQ(table.at("volumeVariation"), Scene::FieldValue{0.0});
+    desc->migrations.back().down(table);
+    EXPECT_FALSE(table.contains("keepPlaying"));
+}
+
+// #381 T2: a kept source plays on through the end of its scene and the bank's clearing, and the next scene's source
+//          with the same sound takes the voice over. Ordinary voices stop.
+TEST_F(AudioSceneTest, KeptSoundsOutliveTheScene)
+{
+    if (!m_audio)
+    {
+        GTEST_SKIP() << "this build has no sound";
+    }
+    const AssetId track = addSound("Track.wav", sineWav(48000));
+    const AssetId hum = addSound("Hum.wav", sineWav(48000));
+    const entt::entity music = make("Music", {});
+    const AudioSource source{.sound = track, .bus = SourceBus::Music, .loop = true, .keepPlaying = true};
+    m_scene.registry().emplace<AudioSource>(music, source);
+    m_scene.registry().emplace<AudioSource>(make("Hum", {}), AudioSource{.sound = hum, .loop = true});
+    const auto sceneWith = [this](KeptSounds* kept)
+    {
+        return std::make_unique<AudioScene>(
+            AudioSceneDeps{.scene = m_scene, .audio = *m_audio, .sounds = *m_sounds, .log = m_log, .kept = kept});
+    };
+    {
+        KeptSounds kept{*m_audio};
+        m_audioScene = sceneWith(&kept);
+        m_audioScene->start();
+        ASSERT_EQ(m_audio->stats().voices, 2U);
+        const VoiceId voice = *m_audioScene->play(music); // again: it goes on
+        EXPECT_EQ(m_audio->stats().voices, 2U);
+        EXPECT_EQ(kept.current(Bus::Music), track);
+        static_cast<void>(run(*m_audio, 0.25));
+
+        m_audioScene.reset();
+        m_sounds->clear(kept.sounds());
+        EXPECT_EQ(m_sounds->size(), 1U);
+        ASSERT_EQ(m_audio->voices().size(), 1U);
+        EXPECT_GT(rms(run(*m_audio, 0.1), 0), 0.1F) << "heard between the scenes";
+
+        m_scene.registry().get<AudioSource>(music).volume = 0.5F;
+        m_audioScene = sceneWith(&kept);
+        m_audioScene->start();
+        const std::vector<VoiceInfo> voices = m_audio->voices();
+        ASSERT_EQ(voices.size(), 2U);
+        EXPECT_EQ(voices.front().id, voice);
+        EXPECT_GT(voices.front().seconds, 0.3) << "not started again";
+        EXPECT_TRUE(m_audioScene->isPlaying(music));
+        static_cast<void>(run(*m_audio, static_cast<double>(KeptSounds::c_fadeSeconds) + 0.1));
+        EXPECT_NEAR(m_audio->voices().front().volume, 0.5F, 0.01F) << "the new scene's volume";
+
+        // Its entity goes: the sound doesn't. The scene can still stop it.
+        m_scene.destroy(music);
+        m_audioScene->update();
+        EXPECT_TRUE(m_audio->isPlaying(voice));
+        kept.stop(Bus::Music, 0.2F);
+        EXPECT_FALSE(kept.current(Bus::Music).isValid());
+        EXPECT_EQ(kept.sounds().size(), 1U) << "loaded until it has faded out";
+        static_cast<void>(run(*m_audio, 0.3));
+        EXPECT_FALSE(m_audio->isPlaying(voice));
+        ASSERT_TRUE(m_audioScene->playKept(track, {.bus = Bus::Music}));
+        m_audioScene.reset();
+    }
+    EXPECT_EQ(m_audio->stats().voices, 0U) << "the game is over";
+
+    // Without a game to keep it, it ends with its scene.
+    m_audioScene = sceneWith(nullptr);
+    ASSERT_TRUE(m_audioScene->playKept(track, {.bus = Bus::Music}));
+    m_audioScene.reset();
+    EXPECT_EQ(m_audio->stats().voices, 0U);
+}
+
+// #381 T3: another track on the same bus fades the first one out while it fades in; other buses are left alone.
+TEST_F(AudioSceneTest, AnotherTrackIsCrossfaded)
+{
+    if (!m_audio)
+    {
+        GTEST_SKIP() << "this build has no sound";
+    }
+    const AssetId calm = addSound("Calm.wav", constantWav(48000, 0.5F));
+    const AssetId battle = addSound("Battle.wav", constantWav(48000, 0.5F));
+    KeptSounds& kept = m_audioScene->kept();
+    const PlayDesc music{.bus = Bus::Music, .loop = true};
+    const Result<VoiceId> first = m_audioScene->playKept(calm, music);
+    const Result<VoiceId> wind = m_audioScene->playKept(calm, {.bus = Bus::Effects, .volume = 0.0F, .loop = true});
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(wind);
+    EXPECT_NEAR(rms(run(*m_audio, 0.05), 0), 0.5F, 0.02F) << "from silence it starts at once";
+
+    const Result<VoiceId> second = m_audioScene->playKept(battle, music, 0.4F);
+    ASSERT_TRUE(second);
+    EXPECT_EQ(kept.current(Bus::Music), battle);
+    EXPECT_EQ(kept.current(Bus::Effects), calm);
+    EXPECT_TRUE(kept.owns(*first));
+    static_cast<void>(run(*m_audio, 0.2));
+    for (const VoiceInfo& voice : m_audio->voices())
+    {
+        if (voice.id != *wind)
+        {
+            EXPECT_NEAR(voice.volume, 0.5F, 0.1F) << "half way";
+        }
+    }
+    static_cast<void>(run(*m_audio, 0.3));
+    EXPECT_FALSE(m_audio->isPlaying(*first));
+    EXPECT_TRUE(m_audio->isPlaying(*second));
+    EXPECT_TRUE(m_audio->isPlaying(*wind));
+
+    EXPECT_EQ(*m_audioScene->playKept(battle, music), *second);
+    EXPECT_NE(*m_audioScene->playKept(battle, music, {}, true), *second) << "restarted";
+    const Result<VoiceId> missing = m_audioScene->playKept(m_ids.next<IdKind::Asset>(), music);
+    EXPECT_FALSE(missing);
+    EXPECT_EQ(kept.current(Bus::Music), battle) << "a missing track leaves the music playing";
+}
+
+// #381 T4: a kept sound isn't heard changing while the next scene loads: the buses keep their mix and fades until that
+//          scene starts, and are put back when the game ends.
+TEST_F(AudioSceneTest, BusesStayForKeptSounds)
+{
+    if (!m_audio)
+    {
+        GTEST_SKIP() << "this build has no sound";
+    }
+    const AssetId track = addSound("Track.wav", sineWav(48000));
+    {
+        KeptSounds kept{*m_audio};
+        const AudioSceneDeps deps{
+            .scene = m_scene, .audio = *m_audio, .sounds = *m_sounds, .log = m_log, .kept = &kept};
+        m_audioScene = std::make_unique<AudioScene>(deps);
+        m_audioScene->start();
+        ASSERT_TRUE(m_audioScene->playKept(track, {.bus = Bus::Music, .loop = true}));
+        m_audio->setBusMix(Bus::Music, {.lowPass = true, .lowPassCutoff = 500.0F});
+        m_audio->fadeBus(Bus::Music, 0.25F);
+        static_cast<void>(run(*m_audio, 0.05));
+
+        m_audioScene = nullptr;
+        static_cast<void>(run(*m_audio, 0.05));
+        EXPECT_TRUE(m_audio->busMix(Bus::Music).lowPass);
+        EXPECT_NEAR(m_audio->busLevel(Bus::Music), 0.25F, 0.01F);
+
+        m_audioScene = std::make_unique<AudioScene>(deps);
+        m_audioScene->start();
+        EXPECT_FALSE(m_audio->busMix(Bus::Music).lowPass) << "the new scene's mix";
+        static_cast<void>(run(*m_audio, static_cast<double>(KeptSounds::c_fadeSeconds) / 2.0));
+        EXPECT_NEAR(m_audio->busLevel(Bus::Music), 0.625F, 0.1F) << "the fade goes smoothly";
+        static_cast<void>(run(*m_audio, static_cast<double>(KeptSounds::c_fadeSeconds)));
+        EXPECT_NEAR(m_audio->busLevel(Bus::Music), 1.0F, 0.01F);
+
+        m_audio->fadeBus(Bus::Music, 0.0F);
+        m_audioScene.reset();
+    }
+    EXPECT_NEAR(m_audio->busLevel(Bus::Music), 1.0F, 0.01F);
+}
+
+// ---- #284: bus fades, ducking, effects, 2D placement, voices, sound groups, variation, the scene's mix ----
+
+namespace
+{
 /// @brief A text file's bytes.
 std::vector<std::byte> bytesOf(std::string_view text)
 {

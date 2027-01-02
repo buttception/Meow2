@@ -46,6 +46,7 @@ struct AudioSource
     float rolloff = 1.0F;               ///< How fast it gets quieter between the two, ≥ 0.
     float volumeVariation = 0.0F;       ///< 0..1: each play's volume is scaled by 1 ± up to this (a sound group's too).
     float pitchVariation = 0.0F;        ///< 0..1: each play's pitch is scaled by 1 ± up to this (a sound group's too).
+    bool keepPlaying = false; ///< Plays on when the scene changes (KeptSounds): one such sound per bus, never spatial.
 };
 
 /// @brief Where the game is heard from: its entity's WorldTransform (looking along +Z, +Y up). Plain data.

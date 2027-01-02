@@ -5,6 +5,9 @@
 #include "Assets/SkinnedBar.h"
 
 #include <Meow2/Assets/AssetManager.h>
+#include <Meow2/Audio/AudioComponents.h>
+#include <Meow2/Audio/AudioSystem.h>
+#include <Meow2/Audio/SoundBank.h>
 #include <Meow2/Core/Id/UuidGenerator.h>
 #include <Meow2/Core/Jobs/JobSystem.h>
 #include <Meow2/Core/Log/LogSystem.h>
@@ -55,6 +58,7 @@ protected:
         Meow2::Renderer::registerRenderComponents(m_components);
         Meow2::Physics::registerPhysicsComponents(m_components);
         Meow2::Scripting::registerScriptComponents(m_components);
+        Meow2::Audio::registerAudioComponents(m_components);
     }
 
     ~GameRunTest() override
@@ -137,6 +141,8 @@ protected:
                                                      .physics = &m_physics,
                                                      .physics2D = &m_physics2D,
                                                      .dotnet = &m_dotnet,
+                                                     .audio = m_audio.get(),
+                                                     .sounds = m_sounds.get(),
                                                      .projectLanguage = language,
                                                      .reloadScripts = false},
                                          .saves = &m_saves,
@@ -198,6 +204,8 @@ protected:
     Meow2::Game::GameWorld m_world{
         {.ids = m_ids, .jobs = m_jobs, .components = m_components, .assets = m_assets, .log = m_log, .uiFont = {}}};
     Meow2::Scripting::SaveFiles m_saves{m_files, m_root / "Saves"};
+    std::unique_ptr<Meow2::Audio::AudioSystem> m_audio; ///< Null unless a test makes one, as is the next.
+    std::unique_ptr<Meow2::Audio::SoundBank> m_sounds;
     std::vector<bool> m_sessions; ///< What sessionChanged was told: a scene started (true) or is going (false).
 };
 
@@ -371,6 +379,76 @@ TEST_F(GameRunTest, ShowsALoadingScreen)
         ++meshes;
     }
     EXPECT_GT(meshes, 0U);
+}
+
+// #381 T5: music plays on through a loading screen and plain changes of scene, from a script or an AudioSource, as one
+// voice that never starts again; what else was playing stops, and the music ends with the game.
+TEST_F(GameRunTest, MusicPlaysAcrossScenes)
+{
+    MEOW2_NEEDS_LUA();
+    Meow2::Result<std::unique_ptr<Meow2::Audio::AudioSystem>> audio =
+        Meow2::Audio::AudioSystem::create(m_log, {.output = Meow2::Audio::AudioOutput::Manual});
+    if (!audio)
+    {
+        GTEST_SKIP() << "this build has no sound";
+    }
+    m_audio = std::move(*audio);
+    m_sounds = std::make_unique<Meow2::Audio::SoundBank>(*m_audio, m_assets, m_log);
+    // One second of silence as 16-bit mono: what matters is how far the voice has got.
+    const std::uint32_t c_rate = 48000;
+    const auto little = [](std::uint32_t value, std::size_t bytes)
+    {
+        std::string text;
+        for (std::size_t i = 0; i < bytes; ++i)
+        {
+            text += static_cast<char>((value >> (8U * i)) & 0xFFU);
+        }
+        return text;
+    };
+    const std::string wav = "RIFF" + little(36 + c_rate * 2, 4) + "WAVEfmt " + little(16, 4) + little(1, 2) +
+                            little(1, 2) + little(c_rate, 4) + little(c_rate * 2, 4) + little(2, 2) + little(16, 2) +
+                            "data" + little(c_rate * 2, 4) + std::string(std::size_t{c_rate} * 2, '\0');
+    write(m_root / "Assets/Theme.wav", wav);
+    const Meow2::Result<AssetId> theme = m_assets.importSource("game/Assets/Theme.wav");
+    ASSERT_TRUE(theme.has_value());
+    const std::string id = theme->uuid().toString();
+
+    addScene("Menu", addLua("Menu", std::format("audio.playMusic(\"{0}\") audio.play(\"{0}\", {{ loop = true }})\n"
+                                                "scene.open(\"Level\", {{ loading = \"Loading\" }})",
+                                                id)));
+    addScene("Loading", addLua("Loading", std::format("assert(audio.music() == \"{}\")", id)));
+    const AssetId level = addLua("Level", "", "scene.open(\"End\")");
+    const entt::entity speaker = fill("Level", level);
+    m_world.scene().registry().emplace<Meow2::Audio::AudioSource>(
+        speaker, Meow2::Audio::AudioSource{
+                     .sound = *theme, .bus = Meow2::Audio::SourceBus::Music, .loop = true, .keepPlaying = true});
+    saveAs("Level");
+    addScene("End", addLua("End", std::format("assert(audio.playMusic(\"{}\") > 0)", id)));
+
+    std::unique_ptr<Meow2::Game::GameRun> run = start("Menu");
+    ASSERT_NE(run, nullptr);
+    const std::vector<Meow2::Audio::VoiceInfo> before = m_audio->voices();
+    ASSERT_EQ(before.size(), 2U);
+    std::vector<float> mixed(std::size_t{c_rate} / 10 * m_audio->stats().channels);
+    std::size_t frames = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+    while (run->sceneChanges() < 3 && std::chrono::steady_clock::now() < deadline)
+    {
+        frame(*run);
+        expectNoErrors(*run);
+        if (frames < 8) // 0.8 seconds at most: it must not wrap around
+        {
+            m_audio->readFrames(mixed);
+            ++frames;
+        }
+    }
+    EXPECT_EQ(run->scene(), "game/Scenes/End.m2scene");
+    const std::vector<Meow2::Audio::VoiceInfo> after = m_audio->voices();
+    ASSERT_EQ(after.size(), 1U) << "the other sound stopped with its scene";
+    EXPECT_EQ(after.front().id, before.front().id);
+    EXPECT_NEAR(after.front().seconds, 0.1 * static_cast<double>(frames), 0.02) << "never started again";
+    run.reset();
+    EXPECT_EQ(m_audio->stats().voices, 0U);
 }
 
 // #347 T5: ending the game while a scene loads, or asking for another one, drops the loading.

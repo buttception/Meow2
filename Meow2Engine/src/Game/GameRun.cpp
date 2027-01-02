@@ -3,6 +3,7 @@
 
 #include "Meow2/Game/GameRun.h"
 
+#include "Meow2/Audio/KeptSounds.h"
 #include "Meow2/Core/Jobs/JobSystem.h"
 #include "Meow2/Core/Memory/MemTag.h"
 
@@ -71,6 +72,11 @@ GameRun::GameRun(Passkey /*key*/, GameRunDeps deps)
     : m_deps(std::move(deps))
     , m_scene(m_deps.startScene)
 {
+    if (m_deps.session.audio != nullptr)
+    {
+        m_keptSounds = std::make_unique<Audio::KeptSounds>(*m_deps.session.audio);
+        m_deps.session.keptSounds = m_keptSounds.get();
+    }
     m_deps.session.game =
         Scripting::ScriptGame{.openScene = [this](std::string_view scene, std::string_view loading) -> Result<void>
                               {

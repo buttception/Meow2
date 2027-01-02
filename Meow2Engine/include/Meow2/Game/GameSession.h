@@ -25,6 +25,7 @@
 namespace Meow2::Audio
 {
 class AudioSystem;
+class KeptSounds;
 class SoundBank;
 } // namespace Meow2::Audio
 
@@ -88,6 +89,8 @@ struct GameSessionDeps
     Scripting::DotNetLibrary* dotnet = nullptr; ///< Runs C# scripts; null: they fail to load.
     Audio::AudioSystem* audio = nullptr;        ///< Plays AudioSources and scripts' sounds; null: silence.
     Audio::SoundBank* sounds = nullptr;         ///< The sound assets; null: silence, as without `audio`.
+    /// @brief Sounds that play on when the scene changes (GameRun sets it); null: they end with this scene.
+    Audio::KeptSounds* keptSounds = nullptr;
     /// @brief The project's script language: scripts in the other one are reported and not run. Empty: every language
     ///        runs.
     std::optional<Scripting::ScriptLanguage> projectLanguage{};

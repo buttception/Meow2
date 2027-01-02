@@ -56,6 +56,18 @@ Scene::ComponentDesc busSetting()
     return desc;
 }
 
+/// @brief Version 2 → 3 of AudioSource, which gained `keepPlaying` (and back).
+Scene::Migration addedKeepPlaying()
+{
+    return {.from = 2,
+            .up = [](Scene::FieldTable& table) { table.emplace("keepPlaying", false); },
+            .down =
+                [](Scene::FieldTable& table)
+            {
+                table.erase("keepPlaying");
+            }};
+}
+
 /// @brief Version 1 → 2 of a component that gained float fields with these defaults (and back).
 Scene::Migration addedFloats(std::initializer_list<std::pair<const char*, double>> fields)
 {
@@ -122,9 +134,10 @@ void registerAudioComponents(Scene::ComponentRegistry& registry)
     using Scene::component;
     using Scene::field;
     using S = AudioSource;
-    // Version 2 added the variations (and the voice bus, a new name an older build reads as unknown).
+    // Version 2 added the variations (and the voice bus, a new name an older build reads as unknown),
+    // version 3 keepPlaying.
     Scene::ComponentDesc source =
-        component<S>("AudioSource", 2,
+        component<S>("AudioSource", 3,
                      {Scene::withAssetKind(field<S>("sound", [](S& c) -> auto& { return c.sound; }), "sound"),
                       field<S>("bus", [](S& c) -> auto& { return c.bus; }),
                       field<S>("volume", [](S& c) -> auto& { return c.volume; }),
@@ -136,8 +149,10 @@ void registerAudioComponents(Scene::ComponentRegistry& registry)
                       field<S>("maxDistance", [](S& c) -> auto& { return c.maxDistance; }),
                       field<S>("rolloff", [](S& c) -> auto& { return c.rolloff; }),
                       field<S>("volumeVariation", [](S& c) -> auto& { return c.volumeVariation; }),
-                      field<S>("pitchVariation", [](S& c) -> auto& { return c.pitchVariation; })});
+                      field<S>("pitchVariation", [](S& c) -> auto& { return c.pitchVariation; }),
+                      field<S>("keepPlaying", [](S& c) -> auto& { return c.keepPlaying; })});
     source.migrations.push_back(addedFloats({{"volumeVariation", 0.0}, {"pitchVariation", 0.0}}));
+    source.migrations.push_back(addedKeepPlaying());
     registry.add(std::move(source));
     using L = AudioListener;
     // Version 2 added the 2D pan width.

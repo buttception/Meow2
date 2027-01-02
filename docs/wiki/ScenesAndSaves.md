@@ -11,8 +11,8 @@ scene.open(scene.current())                           -- start this one again
 ```
 
 - **When:** at the end of the frame. The script asking still finishes what it's doing. The last request in a frame wins.
-- **What ends:** everything in the old scene. Its scripts' `onDestroy` run, its sounds stop, a locked mouse is let go, and `time.seconds()` starts at 0 in the new one.
-- **What stays:** the values kept with `game.set`, saved games, and the player's own controls.
+- **What ends:** everything in the old scene. Its scripts' `onDestroy` run, its sounds stop (but for [music that plays on](Audio.md#music-that-plays-on-between-scenes)), a locked mouse is let go, and `time.seconds()` starts at 0 in the new one.
+- **What stays:** the values kept with `game.set`, saved games, the player's own controls, and music started with `audio.playMusic` or an `AudioSource` with `keepPlaying`.
 - **Names:** a path in the project (`"Scenes/Boss/Arena.m2scene"`), or the part after `Scenes/` (`"Level2"`, `"Boss/Arena"`). A scene that isn't there is an error where the script asks. One that can't be read is an error in the log, and the scene being played goes on.
 - **In the editor,** opening the scene you pressed Play in opens it as it was then, with unsaved edits. Stop always puts that scene back.
 

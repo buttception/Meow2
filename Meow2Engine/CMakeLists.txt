@@ -560,6 +560,7 @@ target_sources(Meow2Engine PRIVATE
     src/Audio/AudioComponents.cpp
     src/Audio/AudioScene.cpp
     src/Audio/AudioTypes.cpp
+    src/Audio/KeptSounds.cpp
     src/Audio/SoundBank.cpp)
 if(MEOW2_AUDIO_BACKEND STREQUAL "Miniaudio")
     target_sources(Meow2Engine PRIVATE src/Audio/Miniaudio/AudioSystemMiniaudio.cpp)
