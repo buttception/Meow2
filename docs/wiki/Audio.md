@@ -90,7 +90,7 @@ end
 
 The same footstep a hundred times in a row sounds mechanical. Two tools fix that:
 
-- **Variation** on an `AudioSource` (`volumeVariation`, `pitchVariation`, 0..1): each play is up to that much quieter, and up to that much higher or lower (0.1 = ±10 % pitch).
+- **Variation** on an `AudioSource` (`volumeVariation`, `pitchVariation`, 0..1): each play is up to that much louder or quieter, and up to that much higher or lower (0.1 = ±10 %).
 - **Sound groups** (`.m2soundgroup`, TOML): several sounds of which one plays each time. An `AudioSource`, `audio.play` and the editor's preview take a group wherever they take a sound.
 
 | `pick` | Each play gets |

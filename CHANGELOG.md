@@ -11,6 +11,9 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 ### Added
 - Music that plays on when the scene changes, also while the next one loads: tick `keepPlaying` on an `AudioSource`, or call `audio.playMusic(sound)` from a script. A scene with the same music lets it go on, another track is crossfaded, and `audio.stopMusic()` fades it out. (#382)
 
+### Fixed
+- The time and volume shown for a playing sound (the Audio window, `audio.state`) are always right, also while it is being mixed. (#382)
+
 ## [1.1.0] — 2027-01-02
 
 Smooth edges, and two fixes for problems found while making a game. Anti-aliasing is off until you choose it, so existing projects look the same but for the fixes. Projects made with 1.0 open as they are.

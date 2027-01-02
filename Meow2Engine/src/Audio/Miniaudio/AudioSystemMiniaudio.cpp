@@ -126,6 +126,36 @@ ma_uint64 fadeMilliseconds(float seconds)
     return seconds > 0.0F ? static_cast<ma_uint64>(std::lround(static_cast<double>(seconds) * 1000.0)) : 0;
 }
 
+/// @brief A level on its way from one value to another, on a clock its owner picks.
+struct Fade
+{
+    float from = 1.0F;   ///< The level it started from.
+    float to = 1.0F;     ///< The level it goes to.
+    double start = 0.0;  ///< When it started, seconds.
+    double length = 0.0; ///< How long it takes, seconds (0: at once).
+
+    /// @brief The level at a time.
+    [[nodiscard]] float at(double now) const
+    {
+        if (length <= 0.0 || now >= start + length)
+        {
+            return to;
+        }
+        const double t = std::clamp((now - start) / length, 0.0, 1.0);
+        return static_cast<float>(static_cast<double>(from) +
+                                  (static_cast<double>(to) - static_cast<double>(from)) * t);
+    }
+
+    /// @brief Goes from the level it has now to another.
+    void go(float level, double now, float seconds)
+    {
+        from = at(now);
+        to = level;
+        start = now;
+        length = seconds > 0.0F ? static_cast<double>(seconds) : 0.0;
+    }
+};
+
 /// @brief A sound: the file's bytes (streamed sounds read them while they play) or its decoded samples.
 struct Sound
 {
@@ -145,6 +175,7 @@ struct Voice
     std::unique_ptr<ma_audio_buffer_ref> buffer; ///< Decoded sounds: reads the shared samples.
     std::unique_ptr<ma_sound> playing;           ///< The voice in the sound graph.
     Bus bus = Bus::Effects;                      ///< The bus it mixes into.
+    Fade volume{};                               ///< Its fader's level, on its own clock (heardSeconds()).
     float pitch = 1.0F;                          ///< Its playback speed.
     bool loop = false;                           ///< Whether it loops.
     bool spatial = false;                        ///< Has a position.
@@ -191,6 +222,27 @@ bool finished(const Voice& voice, bool pausedNow)
     return voice.stopping && (pausedNow || ma_sound_is_playing(sound) == MA_FALSE);
 }
 
+/// @brief How long a voice has been heard, in seconds: a clock that stands still while the voice is paused.
+///
+/// The only progress of a voice miniaudio keeps in an atomic. Its cursor (ma_sound_get_cursor_*) and its fader's level
+/// (ma_sound_get_current_fade_volume()) are plain values the mixing thread writes, so reading them here is a data race.
+double heardSeconds(const Voice& voice, ma_uint32 rate)
+{
+    return static_cast<double>(ma_sound_get_time_in_pcm_frames(voice.playing.get())) / static_cast<double>(rate);
+}
+
+/// @brief How far into its sound a voice is, in seconds: what was heard at its pitch, wrapped at the end of a loop.
+double positionSeconds(const Voice& voice, ma_uint32 rate)
+{
+    const double played = heardSeconds(voice, rate) * static_cast<double>(voice.pitch);
+    const double length = voice.sound->info.seconds;
+    if (length <= 0.0)
+    {
+        return played; // a format that doesn't say how long it is
+    }
+    return voice.loop ? std::fmod(played, length) : std::min(played, length);
+}
+
 /// @brief Inverse-distance attenuation, as miniaudio computes it for spatial voices, for planar ones.
 float inverseAttenuation(float distance, float minDistance, float maxDistance, float rolloff)
 {
@@ -235,10 +287,7 @@ struct BusState
 {
     std::unique_ptr<ma_sound_group> group;  ///< Its voices mix here (the master group: the other buses do).
     BusMix mix{};                           ///< Ducking and effects, as set.
-    float fadeFrom = 1.0F;                  ///< fadeBus(): the level it started from.
-    float fadeTo = 1.0F;                    ///< fadeBus(): the level it goes to.
-    double fadeStart = 0.0;                 ///< fadeBus(): when, on the mixer's clock (seconds).
-    double fadeLength = 0.0;                ///< fadeBus(): how long.
+    Fade fade{};                            ///< fadeBus(), on the mixer's clock.
     float duck = 1.0F;                      ///< The ducking multiplier now (1: not ducked).
     bool ducking = false;                   ///< Its trigger bus has a voice playing.
     float applied = 1.0F;                   ///< The level last given to the group's fader.
@@ -247,18 +296,6 @@ struct BusState
     std::unique_ptr<ma_delay_node> echo;    ///< mix.echo (its delay is fixed when made).
     std::unique_ptr<ma_reverb_node> reverb; ///< mix.reverb (mono or stereo outputs only).
     ma_uint32 echoFrames = 0;               ///< The delay `echo` was made with.
-
-    /// @brief Its fade level at a time on the mixer's clock.
-    [[nodiscard]] float fadeAt(double now) const
-    {
-        if (fadeLength <= 0.0 || now >= fadeStart + fadeLength)
-        {
-            return fadeTo;
-        }
-        const double t = std::clamp((now - fadeStart) / fadeLength, 0.0, 1.0);
-        return static_cast<float>(static_cast<double>(fadeFrom) +
-                                  (static_cast<double>(fadeTo) - static_cast<double>(fadeFrom)) * t);
-    }
 };
 } // namespace
 
@@ -839,6 +876,7 @@ Result<VoiceId> AudioSystem::play(SoundId soundId, const PlayDesc& desc)
     // The voice's volume is its fader's level (the sound's own volume stays 1), so fades and setVolume() are one thing.
     ma_sound_set_fade_in_milliseconds(playing, desc.fadeInSeconds > 0.0F ? 0.0F : desc.volume, desc.volume,
                                       fadeMilliseconds(desc.fadeInSeconds));
+    voice.volume = {.from = 0.0F, .to = desc.volume, .start = 0.0, .length = static_cast<double>(desc.fadeInSeconds)};
     impl.applyPlanar(voice);
     if (desc.spatial && !desc.planar)
     {
@@ -876,6 +914,7 @@ void AudioSystem::stop(VoiceId voiceId, float fadeSeconds)
         return;
     }
     voice->stopping = true;
+    voice->volume.go(0.0F, heardSeconds(*voice, ma_engine_get_sample_rate(impl.engine.get())), fadeSeconds);
     ma_sound_stop_with_fade_in_milliseconds(voice->playing.get(), fadeMilliseconds(fadeSeconds));
 }
 
@@ -886,6 +925,8 @@ void AudioSystem::setVolume(VoiceId voiceId, float volume, float fadeSeconds)
         // -1: from where the fader is now, so a change in the middle of a fade doesn't jump.
         ma_sound_set_fade_in_milliseconds(voice->playing.get(), -1.0F, std::max(volume, 0.0F),
                                           fadeMilliseconds(fadeSeconds));
+        voice->volume.go(std::max(volume, 0.0F), heardSeconds(*voice, ma_engine_get_sample_rate(m_impl->engine.get())),
+                         fadeSeconds);
     }
 }
 
@@ -1008,7 +1049,7 @@ void AudioSystem::update()
             state.duck =
                 state.duck < target ? std::min(state.duck + step, target) : std::max(state.duck - step, target);
         }
-        const float level = state.fadeAt(now) * state.duck;
+        const float level = state.fade.at(now) * state.duck;
         if (std::abs(level - state.applied) > 1e-5F)
         {
             // The fader ramps from where it is over about a frame, so a moving level doesn't click.
@@ -1027,11 +1068,7 @@ void AudioSystem::fadeBus(Bus bus, float level, float fadeSeconds)
     }
     Impl& impl = *m_impl;
     BusState& state = impl.buses[static_cast<std::size_t>(bus)];
-    const double now = impl.clock();
-    state.fadeFrom = state.fadeAt(now);
-    state.fadeTo = std::clamp(std::isfinite(level) ? level : 0.0F, 0.0F, 1.0F);
-    state.fadeStart = now;
-    state.fadeLength = fadeSeconds > 0.0F ? static_cast<double>(fadeSeconds) : 0.0;
+    state.fade.go(std::clamp(std::isfinite(level) ? level : 0.0F, 0.0F, 1.0F), impl.clock(), fadeSeconds);
 }
 
 float AudioSystem::busLevel(Bus bus) const
@@ -1041,7 +1078,7 @@ float AudioSystem::busLevel(Bus bus) const
         return 0.0F;
     }
     const BusState& state = m_impl->buses[static_cast<std::size_t>(bus)];
-    return state.fadeAt(m_impl->clock()) * state.duck;
+    return state.fade.at(m_impl->clock()) * state.duck;
 }
 
 bool AudioSystem::busDucked(Bus bus) const
@@ -1097,6 +1134,7 @@ float AudioSystem::planarWidth() const
 std::vector<VoiceInfo> AudioSystem::voices() const
 {
     const Impl& impl = *m_impl;
+    const ma_uint32 rate = ma_engine_get_sample_rate(impl.engine.get());
     std::vector<VoiceInfo> list;
     list.reserve(impl.voices.size());
     for (const auto& [id, voice] : impl.voices)
@@ -1105,21 +1143,13 @@ std::vector<VoiceInfo> AudioSystem::voices() const
         {
             continue;
         }
-        const ma_sound* sound = voice.playing.get();
-        // In frames, divided by the mixing rate here: ma_sound_get_cursor_in_seconds() divides by the data source's
-        // rate, and an ma_audio_buffer_ref (decoded sounds) reports 0 until miniaudio 0.12, which gives infinity.
-        // Decoded and streamed sounds both run at the mixing rate.
-        ma_uint64 frames = 0;
-        static_cast<void>(ma_sound_get_cursor_in_pcm_frames(sound, &frames));
-        const double cursor =
-            static_cast<double>(frames) / static_cast<double>(ma_engine_get_sample_rate(impl.engine.get()));
         const float dx = voice.position.x - impl.listener.x;
         const float dy = voice.position.y - impl.listener.y;
         const float dz = voice.planar ? 0.0F : voice.position.z - impl.listener.z;
         list.push_back(VoiceInfo{.id = VoiceId{id},
                                  .sound = voice.sound->name,
                                  .bus = voice.bus,
-                                 .volume = ma_sound_get_current_fade_volume(sound),
+                                 .volume = voice.volume.at(heardSeconds(voice, rate)),
                                  .pitch = voice.pitch,
                                  .loop = voice.loop,
                                  .spatial = voice.spatial,
@@ -1127,7 +1157,7 @@ std::vector<VoiceInfo> AudioSystem::voices() const
                                  .stopping = voice.stopping,
                                  .position = voice.position,
                                  .distance = voice.spatial ? std::sqrt(dx * dx + dy * dy + dz * dz) : 0.0F,
-                                 .seconds = cursor,
+                                 .seconds = positionSeconds(voice, rate),
                                  .lengthSeconds = voice.sound->info.seconds});
     }
     std::ranges::sort(list, {}, [](const VoiceInfo& info) { return info.id.value; });

@@ -614,6 +614,41 @@ TEST_F(AudioSystemTest, PlaysWhileTheMainThreadIsBusy)
         std::this_thread::sleep_for(std::chrono::milliseconds{50});
     }
     EXPECT_GE((*audio)->voices().front().seconds, 0.2);
+    // Its level is read while the mixer moves it (the thread sanitizer watches this test).
+    (*audio)->setVolume(*voice, 0.25F, 0.1F);
+    while ((*audio)->voices().front().volume > 0.25F && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    EXPECT_FLOAT_EQ((*audio)->voices().front().volume, 0.25F);
+}
+
+// #381 T1: a voice's place follows its pitch and its loop, and its level its fades; both stand still while paused.
+TEST_F(AudioSystemTest, VoicePlaceAndLevel)
+{
+    const SoundId sound = load(constantWav(c_rate, 0.5F)); // one second
+    const Result<VoiceId> voice = m_audio->play(sound, {.pitch = 2.0F, .loop = true, .fadeInSeconds = 1.0F});
+    ASSERT_TRUE(voice);
+    const auto now = [this]
+    {
+        return m_audio->voices().front();
+    };
+    static_cast<void>(read(c_rate / 4));
+    EXPECT_NEAR(now().seconds, 0.5, 1e-3) << "twice as fast";
+    EXPECT_NEAR(now().volume, 0.25F, 1e-3F);
+    static_cast<void>(read(c_rate / 2));
+    EXPECT_NEAR(now().seconds, 0.5, 1e-3) << "once around";
+    EXPECT_NEAR(now().volume, 0.75F, 1e-3F);
+    m_audio->setVolume(*voice, 0.25F, 0.5F); // from where the fade is
+    static_cast<void>(read(c_rate / 4));
+    EXPECT_NEAR(now().volume, 0.5F, 1e-3F);
+    m_audio->setPaused(true);
+    static_cast<void>(read(c_rate / 4));
+    EXPECT_NEAR(now().volume, 0.5F, 1e-3F);
+    EXPECT_NEAR(now().seconds, 0.0, 1e-3);
+    m_audio->setPaused(false);
+    static_cast<void>(read(c_rate / 4));
+    EXPECT_NEAR(now().volume, 0.25F, 1e-3F);
 }
 
 // #381 T7: a source saved before keepPlaying existed reads with it off.
@@ -1102,7 +1137,7 @@ TEST_F(AudioSceneTest, Variation)
         EXPECT_GE(pitch, 0.8F - 1e-4F);
         EXPECT_LE(pitch, 1.2F + 1e-4F);
         EXPECT_GE(volume, 0.5F - 1e-4F);
-        EXPECT_LE(volume, 1.0F + 1e-4F);
+        EXPECT_LE(volume, 1.5F + 1e-4F);
         distinct.insert(pitch);
     }
     EXPECT_GT(distinct.size(), 4U);
