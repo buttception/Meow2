@@ -700,7 +700,7 @@ Result<IRhiCommandList*> RhiDeviceVulkan::beginFrame()
         return fail(result == VK_TIMEOUT ? ErrorCode::Timeout : ErrorCode::Unknown,
                     std::format("Waiting for the GPU: {}", vulkanResultName(result)));
     }
-    collectGarbage();
+    m_destroyQueue.destroySome(reachedValue());
     vkResetCommandPool(m_device, frame.pool, 0);
     for (ThreadCommands& thread : frame.threads)
     {

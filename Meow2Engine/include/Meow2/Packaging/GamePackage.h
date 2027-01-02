@@ -45,6 +45,9 @@ struct OpenedGame
     std::vector<Input::InputAction> actions{};
     /// @brief The game's collision layers, from its project file (GameSessionDeps::collisionLayers).
     std::vector<Physics::CollisionLayerDesc> collisionLayers{};
+    /// @brief The scene shown while others load, relative to the project, from its project file; empty for none
+    ///        (GameRunDeps::loadingScene).
+    std::string loadingScene{};
 };
 
 /// @brief Opens a game package and mounts it: its project folder at c_gameMount (read-only), its cooked folder at

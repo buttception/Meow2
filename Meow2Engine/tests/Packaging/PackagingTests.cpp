@@ -112,8 +112,10 @@ private:
 // T6: the project file keeps its name, language and start scene; old files (no language) still read; bad ones don't.
 TEST(ProjectFile, ReadsAndWrites)
 {
-    const ProjectFile full{
-        .name = "Cat \"Game\"", .scriptLanguage = ScriptLanguage::CSharp, .startScene = "Scenes/A.m2scene"};
+    const ProjectFile full{.name = "Cat \"Game\"",
+                           .scriptLanguage = ScriptLanguage::CSharp,
+                           .startScene = "Scenes/A.m2scene",
+                           .loadingScene = "Scenes/B.m2scene"};
     EXPECT_EQ(Meow2::Packaging::parseProjectFile(Meow2::Packaging::writeProjectFile(full)).value(), full);
 
     // A project made before the language existed (what the editor wrote up to 0.13).
@@ -123,12 +125,14 @@ TEST(ProjectFile, ReadsAndWrites)
     EXPECT_EQ(old->name, "Old");
     EXPECT_FALSE(old->scriptLanguage.has_value());
     EXPECT_TRUE(old->startScene.empty());
+    EXPECT_TRUE(old->loadingScene.empty());
     EXPECT_EQ(Meow2::Packaging::writeProjectFile(*old).find("scriptLanguage"), std::string::npos);
 
     for (const char* bad :
          {"not toml [", "format = \"other\"\nversion = 1\n", "format = \"meow2-project\"\nversion = 4\n",
           "format = \"meow2-project\"\nversion = 1\nscriptLanguage = \"python\"\n",
-          "format = \"meow2-project\"\nversion = 1\nstartScene = \"../outside.m2scene\"\n"})
+          "format = \"meow2-project\"\nversion = 1\nstartScene = \"../outside.m2scene\"\n",
+          "format = \"meow2-project\"\nversion = 1\nloadingScene = \"../outside.m2scene\"\n"})
     {
         EXPECT_EQ(Meow2::Packaging::parseProjectFile(bad).error().code, ErrorCode::ParseError) << bad;
     }
@@ -272,6 +276,12 @@ TEST_F(GamePackagerTest, RefusesIncompleteProjects)
     writeProject({.name = "Cat Game", .scriptLanguage = ScriptLanguage::Lua, .startScene = "Scenes/Gone.m2scene"});
     EXPECT_EQ(pack().error().code, ErrorCode::NotFound);
 
+    writeProject({.name = "Cat Game",
+                  .scriptLanguage = ScriptLanguage::Lua,
+                  .startScene = "Scenes/Main.m2scene",
+                  .loadingScene = "Scenes/Gone.m2scene"});
+    EXPECT_EQ(pack().error().code, ErrorCode::NotFound);
+
     writeProject({.name = "Cat Game", .scriptLanguage = ScriptLanguage::CSharp, .startScene = "Scenes/Main.m2scene"});
     writeNative(m_root / "proj/Assets/Scripts/Enemy.lua", "return {}");
     const auto mixed = pack();
@@ -407,6 +417,10 @@ using GamePackageTest = GamePackagerTest;
 // named by its virtual path.
 TEST_F(GamePackageTest, OpensAndMounts)
 {
+    writeProject({.name = "Cat Game",
+                  .scriptLanguage = ScriptLanguage::Lua,
+                  .startScene = "Scenes/Main.m2scene",
+                  .loadingScene = "Scenes/Main.m2scene"});
     ASSERT_TRUE(Meow2::Packaging::packGame(m_files, desc(), &m_jobs, m_log).has_value());
     Meow2::FileSystem::FileSystem player{m_log};
     const Meow2::Result<Meow2::Packaging::OpenedGame> game =
@@ -415,6 +429,7 @@ TEST_F(GamePackageTest, OpensAndMounts)
     EXPECT_EQ(game->manifest.name, "Cat Game");
     EXPECT_EQ(game->manifest.scriptLanguage, ScriptLanguage::Lua);
     EXPECT_EQ(game->startScene, "game/Scenes/Main.m2scene");
+    EXPECT_EQ(game->loadingScene, "Scenes/Main.m2scene");
     EXPECT_TRUE(game->compiledScripts.empty()); // Lua: scripts run from their source
     EXPECT_TRUE(game->apiImage.empty());
     EXPECT_EQ(player.readText("game/Scenes/Main.m2scene").value(), std::string(4000, 's'));

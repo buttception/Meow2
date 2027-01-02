@@ -179,6 +179,7 @@ Result<ProjectFile> parseProjectFile(std::string_view text)
     }
     ProjectFile project{.name = std::string{table["name"].value_or(std::string_view{})},
                         .startScene = std::string{table["startScene"].value_or(std::string_view{})},
+                        .loadingScene = std::string{table["loadingScene"].value_or(std::string_view{})},
                         .gameVersion = std::string{table["gameVersion"].value_or(std::string_view{})},
                         .publisher = std::string{table["publisher"].value_or(std::string_view{})}};
     if (const std::optional<std::string_view> language = table["scriptLanguage"].value<std::string_view>())
@@ -191,12 +192,16 @@ Result<ProjectFile> parseProjectFile(std::string_view text)
         }
     }
     // The start scene is found in the project folder or the game's package, so it's a relative path with '/'.
-    if (!project.startScene.empty() && !FileSystem::isValidPackagePath(project.startScene))
+    for (const auto& [what, scene] : {std::pair<std::string_view, const std::string&>{"start", project.startScene},
+                                      std::pair<std::string_view, const std::string&>{"loading", project.loadingScene}})
     {
-        return fail(ErrorCode::ParseError,
-                    std::format("the start scene '{}' isn't a path inside the project (relative, "
-                                "'/' between folders, no '..')",
-                                project.startScene));
+        if (!scene.empty() && !FileSystem::isValidPackagePath(scene))
+        {
+            return fail(ErrorCode::ParseError,
+                        std::format("the {} scene '{}' isn't a path inside the project (relative, "
+                                    "'/' between folders, no '..')",
+                                    what, scene));
+        }
     }
     if (!project.gameVersion.empty())
     {
@@ -247,6 +252,11 @@ std::string writeProjectFile(const ProjectFile& project)
     if (!project.startScene.empty())
     {
         text += std::format("startScene = {}\n", tomlQuoted(project.startScene));
+    }
+    if (!project.loadingScene.empty())
+    {
+        text += "# Shown while another scene loads, unless a script names one itself.\n";
+        text += std::format("loadingScene = {}\n", tomlQuoted(project.loadingScene));
     }
     if (!project.gameVersion.empty())
     {

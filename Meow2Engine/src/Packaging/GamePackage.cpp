@@ -68,7 +68,8 @@ Result<OpenedGame> openGame(FileSystem::FileSystem& files, const std::filesystem
                     .compiledScripts = {},
                     .apiImage = {},
                     .actions = std::move(project->actions),
-                    .collisionLayers = std::move(project->collisionLayers)};
+                    .collisionLayers = std::move(project->collisionLayers),
+                    .loadingScene = std::move(project->loadingScene)};
     if (game.manifest.scriptLanguage == Scripting::ScriptLanguage::CSharp)
     {
         Result<std::vector<std::byte>> api =

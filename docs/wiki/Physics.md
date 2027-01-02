@@ -49,7 +49,7 @@ for (const ContactEvent& event : world->contactEvents()) { /* play a sound on Be
 
 ## The API
 
-- **Bodies** (`createBody(BodyDesc)`, `destroyBody`, `contains`): a shape, a position and rotation, a `MotionType`, a collision layer, friction, restitution, density (mass comes from volume × density), damping, a gravity scale, `sensor`, `allowSleep`, `continuous` (no tunnelling for fast bodies), starting velocities and `userData` (an `EntityId`'s bits, given back in hits and events).
+- **Bodies** (`createBody(BodyDesc)`, `createBodies` for many at once on all cores, `destroyBody`, `contains`): a shape, a position and rotation, a `MotionType`, a collision layer, friction, restitution, density (mass comes from volume × density), damping, a gravity scale, `sensor`, `allowSleep`, `continuous` (no tunnelling for fast bodies), starting velocities and `userData` (an `EntityId`'s bits, given back in hits and events).
   - `Static`: never moves, cheapest. `Kinematic`: moved by code with `moveKinematic()`, which gives it the velocity to get there in one step, so it pushes what's in the way. `Dynamic`: moved by the simulation.
   - A destroyed body's id stays invalid even when the library reuses its slot.
 - **Shapes** (plain data, `ShapeDesc` is a `std::variant`): `SphereShape`, `BoxShape` (half extents), `CapsuleShape` (along local Y: half the cylinder's height and a radius), `ConvexHullShape` (points; at least 4, not flat), `MeshShape` (triangles, clockwise seen from the front like the renderer's; static and kinematic bodies only) and `CompoundShape` (convex parts placed in the body).

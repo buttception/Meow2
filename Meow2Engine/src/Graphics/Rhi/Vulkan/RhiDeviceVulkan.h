@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "Graphics/Rhi/DestroyQueue.h"
 #include "Graphics/Rhi/Vulkan/RhiGpuProfilerVulkan.h"
 #include "Graphics/Rhi/Vulkan/RhiGpuTimerVulkan.h"
 #include "Meow2/Graphics/Rhi/IRhiDevice.h"
@@ -458,13 +459,6 @@ private:
         std::vector<ThreadCommands> threads;       ///< One per job thread.
     };
 
-    /// @brief Something to destroy once the GPU has reached a timeline value.
-    struct PendingDestroy
-    {
-        std::uint64_t value = 0;       ///< The value.
-        std::function<void()> destroy; ///< Destroys the objects and gives back heap slots.
-    };
-
     /// @brief Creates the instance and, with validation, the debug messenger.
     /// @param desc Options.
     /// @return An error if Vulkan is missing.
@@ -502,6 +496,9 @@ private:
 
     /// @brief Destroys everything the GPU has finished with.
     void collectGarbage();
+
+    /// @brief The last value the GPU has reached; the highest there is for a lost device.
+    [[nodiscard]] std::uint64_t reachedValue() const;
 
     /// @brief Writes a buffer into the resource heap.
     /// @param index  The slot.
@@ -573,6 +570,6 @@ private:
     HandlePool<AccelerationStructureVulkan, AccelerationStructureTag> m_structures;
     HeapIndexAllocator m_resourceSlots;
     HeapIndexAllocator m_samplerSlots;
-    std::vector<PendingDestroy> m_pendingDestroys;
+    DestroyQueue m_destroyQueue;
 };
 } // namespace Meow2::Rhi

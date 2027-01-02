@@ -158,6 +158,11 @@ const Scene::Registry& Scene::registry() const
     return m_registry;
 }
 
+void Scene::takeOver()
+{
+    m_owner = std::this_thread::get_id();
+}
+
 void Scene::assertOwnerThread() const
 {
     MEOW2_ASSERT(std::this_thread::get_id() == m_owner,

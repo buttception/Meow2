@@ -212,12 +212,49 @@ public:
     static void readModels(LoadedScene& loaded, Assets::AssetManager& assets, Log::Logger& log,
                            Jobs::JobSystem* jobs = nullptr, const std::function<bool(double done)>& progress = {});
 
-    /// @brief Replaces the scene with a loaded one and uploads its models.
-    /// @param loaded   The scene, after readModels().
+    /// @brief An empty scene for another thread to fill, so that nothing slow is left for the main thread:
+    ///        readFile(), then giveGpu() on the main thread, then prepare().
+    /// @param path Virtual path of the `.m2scene`.
+    /// @param text Its text, when that isn't what the file holds.
+    /// @return The scene, to be shown with showScene() once it's filled.
+    [[nodiscard]] LoadedScenePtr beginLoading(std::string_view path, std::optional<std::string> text = {}) const;
+
+    /// @brief Reads a scene's file and finds the models it needs.
+    /// @param loaded From beginLoading().
+    /// @param jobs   The calling thread's own jobs.
+    /// @return Nothing, or why the file can't be read.
+    /// @note May run on any thread while the world is used on its own, as long as nothing else touches `loaded`.
+    [[nodiscard]] static Result<void> readFile(LoadedScene& loaded, Jobs::JobSystem& jobs);
+
+    /// @brief Gives a scene a GPU scene of its own to be prepared in. Without one, only the models are read.
+    /// @param loaded The scene; nothing else may be using it.
+    /// @param gpu    An empty GPU scene that isn't drawn; may be null.
+    static void giveGpu(LoadedScene& loaded, std::unique_ptr<Renderer::GpuScene> gpu);
+
+    /// @brief The GPU scene from giveGpu().
+    /// @param loaded The scene; nothing else may be using it.
+    /// @return It, or null.
+    [[nodiscard]] static Renderer::GpuScene* gpuOf(const LoadedScene& loaded);
+
+    /// @brief Reads a scene's models and puts all it draws into its GPU scene: meshes, materials, and the textures and
+    ///        fonts its entities name.
+    /// @param loaded   The scene, after readFile() and giveGpu().
+    /// @param jobs     The calling thread's own jobs.
+    /// @param progress Told how much is done, 0 to 1, from the jobs' threads too; returning false stops it.
+    /// @note May run on any thread while the world is used on its own, as long as nothing else touches `loaded`.
+    static void prepare(LoadedScene& loaded, Jobs::JobSystem& jobs, const std::function<bool(double done)>& progress);
+
+    /// @brief Draws a GPU scene from now on, in place of the one drawn so far (GameRenderer::showScene()).
+    using ShowGpu = std::function<Renderer::GpuScene&(std::unique_ptr<Renderer::GpuScene> scene)>;
+
+    /// @brief Replaces the scene with a loaded one, and uploads its models unless prepare() did.
+    /// @param loaded   The scene, after readModels() or prepare().
     /// @param freshGpu Empties the GPU scene; unset without a GPU.
+    /// @param showGpu  Draws the scene's own GPU scene. Needed for one with giveGpu().
     /// @return What reading the file reported.
     /// @pre No game session plays the current scene.
-    Assets::SceneReadReport showScene(LoadedScenePtr loaded, const FreshGpu& freshGpu = {});
+    Assets::SceneReadReport showScene(LoadedScenePtr loaded, const FreshGpu& freshGpu = {},
+                                      const ShowGpu& showGpu = {});
 
     /// @brief Writes the scene to a `.m2scene` file.
     /// @param path Virtual path (a writable mount).
@@ -738,7 +775,8 @@ private:
     /// @param models The models.
     /// @param gpu    Where to upload them, or null for none.
     /// @param what   What they're for, for messages.
-    void takeModels(const Renderer::SceneModels& models, Renderer::GpuScene* gpu, std::string_view what);
+    void takeModels(const Renderer::SceneModels& models, Renderer::GpuScene* gpu, std::string_view what,
+                    bool keepCollision = true);
 
     /// @brief Makes `fresh` the current scene; its meshes start empty.
     void adopt(Fresh fresh);
@@ -753,8 +791,8 @@ private:
     /// @brief usedAnimations() without those a loaded model has.
     [[nodiscard]] std::vector<AssetId> missingAnimations(Scene::Scene& scene) const;
 
-    /// @brief The shared end of loadScene() and loadSceneText(): warnings logged, the models found.
-    [[nodiscard]] LoadedScenePtr finishLoading(Fresh fresh, Assets::SceneReadReport report, std::string_view name);
+    /// @brief The shared end of loadScene(), loadSceneText() and readFile(): warnings logged, the models found.
+    static void finishLoading(LoadedScene& loaded, Assets::SceneReadReport report);
 
     /// @brief Whether a scene's MeshRenderers name meshes that aren't loaded and weren't tried; they count as tried
     ///        from now on.
@@ -810,10 +848,11 @@ private:
     std::unordered_map<AssetId, std::vector<MaterialSlot>> m_materialSlots; ///< materialSlots().
     Physics::CollisionMeshes m_collisionMeshes;                             ///< collisionMeshes().
     std::unique_ptr<Renderer::MaterialLibrary>
-        m_materialLibrary;                          ///< materials(); made for the GPU scene update() gets.
-    Renderer::GpuScene* m_materialGpu = nullptr;    ///< The GPU scene m_materialLibrary fills.
-    std::unique_ptr<Renderer::FontLibrary> m_fonts; ///< The UI's fonts in m_materialGpu; made with the library.
-    std::vector<GameUi::UiElement> m_uiElements;    ///< The last UI layout, reused.
+        m_materialLibrary;                                  ///< materials(); made for the GPU scene update() gets.
+    Renderer::GpuScene* m_materialGpu = nullptr;            ///< The GPU scene m_materialLibrary fills.
+    std::unique_ptr<Renderer::FontLibrary> m_fonts;         ///< The UI's fonts in m_materialGpu; made with the library.
+    std::shared_ptr<const Assets::FontAsset> m_defaultFont; ///< m_deps.uiFont cooked, once for every scene.
+    std::vector<GameUi::UiElement> m_uiElements;            ///< The last UI layout, reused.
     /// @brief A canvas in the world as buildWorldUi() laid it out. Plain data.
     struct WorldCanvas
     {

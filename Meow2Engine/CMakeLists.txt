@@ -74,6 +74,7 @@ target_sources(Meow2Engine
         src/Game/GameInput.cpp
         src/Game/GameRenderer.cpp
         src/Game/GameRun.cpp
+        src/Game/GpuLoading.cpp
         src/Game/GameSession.cpp
         src/Game/LightOccluders2D.cpp
         src/Game/GameWorld.cpp
@@ -139,6 +140,8 @@ target_sources(Meow2Engine
         src/Graphics/Renderer/UiPass.cpp
         src/Graphics/Renderer/WorldUiPass.cpp
         src/Graphics/Renderer/Upscaling.cpp
+        src/Graphics/Rhi/DestroyQueue.cpp
+        src/Graphics/Rhi/DestroyQueue.h
         src/Graphics/Rhi/GpuPassLog.cpp
         src/Graphics/Rhi/GpuPassLog.h
         src/Graphics/Rhi/RenderDocCapture.cpp
@@ -258,6 +261,7 @@ target_sources(Meow2Engine
             include/Meow2/Game/GameInput.h
             include/Meow2/Game/GameRenderer.h
             include/Meow2/Game/GameRun.h
+            include/Meow2/Game/GpuLoading.h
             include/Meow2/Game/GameSession.h
             include/Meow2/Game/LightOccluders2D.h
             include/Meow2/Game/GameWorld.h

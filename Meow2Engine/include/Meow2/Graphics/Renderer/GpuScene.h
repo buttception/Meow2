@@ -430,7 +430,9 @@ struct LightShadowStats
 /// It's a RenderDevice user: it keeps a CPU copy of its meshes and instances, and makes its buffers again from them
 /// when the backend changes.
 /// @par Thread safety
-/// Not thread-safe. The passes it adds run on jobs, which only read it.
+/// Not thread-safe. The passes it adds run on jobs, which only read it. One that isn't drawn yet may be filled (meshes,
+/// textures, samplers, materials) on another thread, as long as only that thread uses it; it's made, drawn and
+/// destroyed on the main thread.
 class GpuScene
 {
 public:
@@ -970,6 +972,20 @@ public:
     GraphResource addPasses(RenderGraph& graph, std::uint32_t frameSlot, Rhi::IRhiSwapchain* swapchain,
                             Rhi::TextureHandle color, Rhi::TextureHandle depth, const Math::Color& clear,
                             ViewId view = c_mainView);
+
+    /// @brief How much of its textures the GPU hasn't copied yet.
+    /// @return Bytes; 0 once every texture added so far has been in a frame.
+    [[nodiscard]] std::uint64_t pendingTextureBytes() const;
+
+    /// @brief Copies some of the textures added, in the frame of another scene: a scene that isn't drawn yet gets ready
+    ///        over several frames this way. Drawn, a scene copies all that's left in its first one.
+    /// @param graph The frame's graph. Call endTextureCopies() once it has been executed.
+    /// @param bytes About how much; one texture at least, however large.
+    void addTextureCopies(RenderGraph& graph, std::uint64_t bytes);
+
+    /// @brief Lets go of what addTextureCopies() copied from. Call after the graph has been executed (endFrame() does
+    ///        it for a scene that's drawn).
+    void endTextureCopies();
 
     /// @brief Records the state of the graph's resources (every view drawn in it), once it's compiled. Call once per
     ///        frame, before the next addPasses().

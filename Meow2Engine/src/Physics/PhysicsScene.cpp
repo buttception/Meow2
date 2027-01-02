@@ -436,16 +436,13 @@ std::vector<std::string> PhysicsScene::make(const std::unordered_set<entt::entit
         }
     }
 
-    const auto addBody = [&](entt::entity entity, const BodyDesc& desc, MotionType motion)
+    // Gathered first and made together: a level's meshes are then prepared on all cores.
+    std::vector<BodyDesc> wanted;
+    std::vector<entt::entity> wantedBy;
+    const auto addBody = [&](entt::entity entity, BodyDesc desc)
     {
-        Result<BodyId> made = m_deps.world.createBody(desc);
-        if (!made)
-        {
-            warnings.push_back(std::format("{}: no body: {}", nameOf(entity), made.error().message));
-            return;
-        }
-        m_bodies.push_back(Body{.entity = entity, .id = *made, .motion = motion});
-        m_bodyOf.try_emplace(entity, *made);
+        wanted.push_back(std::move(desc));
+        wantedBy.push_back(entity);
     };
 
     // Static scenery: one body per Collider, where its entity is.
@@ -486,17 +483,15 @@ std::vector<std::string> PhysicsScene::make(const std::unordered_set<entt::entit
             warnings.push_back(std::format("{}: {}; skipped", nameOf(entity), shape.error().message));
             continue;
         }
-        addBody(entity,
-                BodyDesc{.shape = std::move(*shape),
-                         .position = position,
-                         .rotation = world->rotation,
-                         .motion = MotionType::Static,
-                         .layer = layerOf(m_deps.layers, scene, entity, warnings),
-                         .friction = collider.friction,
-                         .restitution = collider.restitution,
-                         .sensor = collider.sensor,
-                         .userData = static_cast<std::uint64_t>(entt::to_integral(entity))},
-                MotionType::Static);
+        addBody(entity, BodyDesc{.shape = std::move(*shape),
+                                 .position = position,
+                                 .rotation = world->rotation,
+                                 .motion = MotionType::Static,
+                                 .layer = layerOf(m_deps.layers, scene, entity, warnings),
+                                 .friction = collider.friction,
+                                 .restitution = collider.restitution,
+                                 .sensor = collider.sensor,
+                                 .userData = static_cast<std::uint64_t>(entt::to_integral(entity))});
     }
 
     // RigidBodies: their Colliders as one shape, each placed relative to the body.
@@ -568,23 +563,32 @@ std::vector<std::string> PhysicsScene::make(const std::unordered_set<entt::entit
         {
             surface = &registry.get<Collider>(colliderEntities.front());
         }
-        addBody(entity,
-                BodyDesc{.shape = std::move(*shape),
-                         .position = world->position,
-                         .rotation = world->rotation,
-                         .motion = rigidBody.motion,
-                         .layer = layerOf(m_deps.layers, scene, entity, warnings),
-                         .friction = surface->friction,
-                         .restitution = surface->restitution,
-                         .mass = rigidBody.mass,
-                         .linearDamping = rigidBody.linearDamping,
-                         .angularDamping = rigidBody.angularDamping,
-                         .gravityScale = rigidBody.gravityScale,
-                         .sensor = surface->sensor,
-                         .allowSleep = rigidBody.allowSleep,
-                         .continuous = rigidBody.continuous,
-                         .userData = static_cast<std::uint64_t>(entt::to_integral(entity))},
-                rigidBody.motion);
+        addBody(entity, BodyDesc{.shape = std::move(*shape),
+                                 .position = world->position,
+                                 .rotation = world->rotation,
+                                 .motion = rigidBody.motion,
+                                 .layer = layerOf(m_deps.layers, scene, entity, warnings),
+                                 .friction = surface->friction,
+                                 .restitution = surface->restitution,
+                                 .mass = rigidBody.mass,
+                                 .linearDamping = rigidBody.linearDamping,
+                                 .angularDamping = rigidBody.angularDamping,
+                                 .gravityScale = rigidBody.gravityScale,
+                                 .sensor = surface->sensor,
+                                 .allowSleep = rigidBody.allowSleep,
+                                 .continuous = rigidBody.continuous,
+                                 .userData = static_cast<std::uint64_t>(entt::to_integral(entity))});
+    }
+    const std::vector<Result<BodyId>> made = m_deps.world.createBodies(wanted);
+    for (std::size_t i = 0; i < made.size(); ++i)
+    {
+        if (!made[i])
+        {
+            warnings.push_back(std::format("{}: no body: {}", nameOf(wantedBy[i]), made[i].error().message));
+            continue;
+        }
+        m_bodies.push_back(Body{.entity = wantedBy[i], .id = *made[i], .motion = wanted[i].motion});
+        m_bodyOf.try_emplace(wantedBy[i], *made[i]);
     }
     buildJoints(entities, warnings); // after the bodies they hold
     buildCharacters(entities, warnings);

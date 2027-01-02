@@ -616,6 +616,7 @@ void SceneDocument::registerCommands()
                          ? QJsonValue{QString::fromUtf8(Scripting::scriptLanguageId(*m_project.scriptLanguage))}
                          : QJsonValue{QJsonValue::Null}},
                     {u"startScene"_s, QString::fromStdString(m_project.startScene)},
+                    {u"loadingScene"_s, QString::fromStdString(m_project.loadingScene)},
                     {u"gameVersion"_s, m_project.gameVersion.empty() ? QString{Packaging::c_defaultGameVersion.data()}
                                                                      : QString::fromStdString(m_project.gameVersion)},
                     {u"publisher"_s, QString::fromStdString(m_project.publisher)},
@@ -682,6 +683,39 @@ void SceneDocument::registerCommands()
             if (Result<void> saved = saveProjectFile(); !saved)
             {
                 m_project.startScene = previous;
+                return Unexpected<Error>{saved.error()};
+            }
+            return CommandOutcome{};
+        });
+
+    add({.name = u"project.setLoadingScene"_s,
+         .description =
+             u"Sets the scene shown while another one loads, for every scene.open that names none itself; an "
+             u"empty path: none. With it, changing scenes never stops the game. Nothing to undo."_s,
+         .parameters = objectSchema(
+             {{.name = u"path"_s,
+               .schema = pathParameter(u"Relative to the project folder, e.g. Scenes/Loading.m2scene; empty: none."_s),
+               .required = true}})},
+        [this](const QJsonObject& parameters) -> Result<CommandOutcome>
+        {
+            const QString path = parameters.value(u"path").toString();
+            if (!path.isEmpty())
+            {
+                Result<std::string> checked = virtualPath(path, {".m2scene"});
+                if (!checked)
+                {
+                    return Unexpected<Error>{checked.error()};
+                }
+                if (!m_deps.files.exists(*checked))
+                {
+                    return fail(ErrorCode::NotFound, std::format("{} doesn't exist", toUtf8(path)));
+                }
+            }
+            const std::string previous = m_project.loadingScene;
+            m_project.loadingScene = toUtf8(path);
+            if (Result<void> saved = saveProjectFile(); !saved)
+            {
+                m_project.loadingScene = previous;
                 return Unexpected<Error>{saved.error()};
             }
             return CommandOutcome{};

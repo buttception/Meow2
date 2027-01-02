@@ -2525,6 +2525,71 @@ TEST_F(GpuSceneTest, StarsOnAPlanetAndInSpace)
     EXPECT_NEAR(look(-45.0F, sky).light, 0.0, 0.01) << "space without anything in it is black: no ground, no air";
 }
 
+// #383: stars must not line up. Made cell by cell, they once all kept to the middle of their cells, which showed as a
+// grid on the sides of a box. Folding their places at every spacing finds any such grid: random places cancel out.
+TEST_F(GpuSceneTest, StarsFollowNoGrid)
+{
+    m_size = 1024;
+    makeScene(1);
+    makeSky();
+    m_scene->setLighting({.exposure = 8.0F});
+    Math::Frustum frustum{};
+    Scene::Environment space{.sunElevation = 0.0F, .stars = 1.0F};
+    space.sky = Scene::SkyKind::Space;
+    m_skySettings = skySettings(space, 0.05F, 0.0F, 0.0F);
+    static_cast<void>(runFrame(frustum));
+
+    const auto sum = [this](std::uint32_t x, std::uint32_t y)
+    {
+        const auto rgb = pixelAt(x, y);
+        return rgb[0] + rgb[1] + rgb[2];
+    };
+    // Each star's place as angles from the middle of the picture, which is the middle of a cube's side.
+    const double halfHeight = std::tan(static_cast<double>(Math::CameraLens{}.verticalFov) * 0.5);
+    std::vector<std::array<double, 2>> places;
+    for (std::uint32_t y = 2; y < m_size - 2; ++y)
+    {
+        for (std::uint32_t x = 2; x < m_size - 2; ++x)
+        {
+            const int here = sum(x, y);
+            if (here < 40 || here <= sum(x - 1, y) || here <= sum(x, y - 1) || here < sum(x + 1, y) ||
+                here < sum(x, y + 1))
+            {
+                continue;
+            }
+            const auto angle = [&](std::uint32_t at)
+            {
+                return std::atan(((at + 0.5) / m_size * 2.0 - 1.0) * halfHeight);
+            };
+            places.push_back({angle(x), angle(y)});
+        }
+    }
+    ASSERT_GT(places.size(), 500U);
+    double strongest = 0.0;
+    int spacing = 0;
+    // Wider spacings find the regions with more stars than others, which are wanted.
+    for (int cells = 20; cells <= 160; ++cells) // along a quarter turn
+    {
+        for (const std::size_t axis : {std::size_t{0}, std::size_t{1}})
+        {
+            double real = 0.0;
+            double imaginary = 0.0;
+            for (const std::array<double, 2>& place : places)
+            {
+                real += std::cos(place[axis] * 4.0 * cells); // a whole turn per cell
+                imaginary += std::sin(place[axis] * 4.0 * cells);
+            }
+            const double strength = std::hypot(real, imaginary) / static_cast<double>(places.size());
+            if (strength > strongest)
+            {
+                strongest = strength;
+                spacing = cells;
+            }
+        }
+    }
+    EXPECT_LT(strongest, 0.1) << places.size() << " stars line up at " << spacing << " to a quarter turn";
+}
+
 // #351: the moon is drawn with its phase, hides the stars behind it, and lights the sky and the scene.
 TEST_F(GpuSceneTest, TheMoonLightsTheScene)
 {

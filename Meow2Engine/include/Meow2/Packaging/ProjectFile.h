@@ -34,9 +34,10 @@ struct ProjectFile
     /// @brief The language every script of the project is written in, chosen once and never changed (owner decision
     ///        2026-12-13). Unset in projects made before the choice existed: the editor asks once when they're opened.
     std::optional<Scripting::ScriptLanguage> scriptLanguage = std::nullopt;
-    std::string startScene{};  ///< The scene the game starts in, relative to the project folder; empty until chosen.
-    std::string gameVersion{}; ///< The game's version, e.g. `1.2.0` (checkGameVersion()); empty: the default one.
-    std::string publisher{};   ///< Who makes the game, as its installer says; empty: the game's name.
+    std::string startScene{};   ///< The scene the game starts in, relative to the project folder; empty until chosen.
+    std::string loadingScene{}; ///< The scene shown while others load, likewise; empty for none.
+    std::string gameVersion{};  ///< The game's version, e.g. `1.2.0` (checkGameVersion()); empty: the default one.
+    std::string publisher{};    ///< Who makes the game, as its installer says; empty: the game's name.
     /// @brief Which game it is, for its installer (InstallerDetails::id): made with the first installer and never
     ///        changed, so players can update. Invalid until then.
     GameId gameId{};

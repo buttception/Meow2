@@ -10,6 +10,15 @@ All notable changes to Meow2, per released version. The format follows [Keep a C
 
 ### Added
 - Music that plays on when the scene changes, also while the next one loads: tick `keepPlaying` on an `AudioSource`, or call `audio.playMusic(sound)` from a script. A scene with the same music lets it go on, another track is crossfaded, and `audio.stopMusic()` fades it out. (#382)
+- A loading scene for the whole project: right-click a scene in the Assets window → Shown while scenes load, or `project.setLoadingScene`. Every `scene.open` uses it unless it names another or says `loading = false`. (#384)
+- `scene.holdLoading(true)` keeps the loading scene after the next one is ready, for "press any key" or a fade. (#384)
+- The Assets window's menu sets the game's start scene. (#384)
+
+### Changed
+- Changing scene with a loading screen no longer freezes the game: files, models, textures, materials and fonts are prepared in the background, and textures reach the graphics card over several frames. The old scene now plays on until the loading screen is ready, instead of stopping in the frame that asked; asking for the same scene again meanwhile changes nothing. (#384)
+- Opening scenes is faster: the UI's font is prepared once instead of for every scene, and a model's meshes and many colliders at once on all cores. (#384)
+- A scene that ends gives back its graphics memory over several frames instead of stopping the game for it. (#384)
+- Stars in the night sky and in space look random: pairs, groups, rich and empty regions, and many more faint ones than bright, instead of a grid. They're in other places than before. (#384)
 
 ### Fixed
 - The time and volume shown for a playing sound (the Audio window, `audio.state`) are always right, also while it is being mixed. (#382)

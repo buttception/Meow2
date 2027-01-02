@@ -34,7 +34,9 @@ namespace Meow2::Rhi
 /// Only one Vulkan device can exist at a time, because volk keeps its function pointers in globals. A device that's
 /// lost (a GPU crash, a driver reset) logs what the API can say about it, then fails every later frame.
 /// @par Thread safety
-/// Not thread-safe. Use on the thread that renders.
+/// Frames (beginFrame(), endFrame(), submitting, swapchains) belong to the thread that renders. Buffers, textures,
+/// samplers and pipelines can be made, looked up and destroyed on any thread, also during a frame: the device guards
+/// them itself. Command lists are recorded one thread each.
 /// @see techstack.md §11, docs/wiki/Rhi.md
 class IRhiDevice
 {

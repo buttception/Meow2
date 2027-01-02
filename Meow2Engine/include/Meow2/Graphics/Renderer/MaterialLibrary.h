@@ -83,6 +83,14 @@ public:
     /// @param texture The texture's asset ID.
     void textureChanged(AssetId texture);
 
+    /// @brief Cooks textures on other jobs from now on: a library filled on a loading thread, with that thread's jobs,
+    ///        goes on with the app's.
+    /// @param jobs The job system; null cooks on the calling thread.
+    void setJobs(Jobs::JobSystem* jobs)
+    {
+        m_deps.jobs = jobs;
+    }
+
     /// @brief The lookup gatherInstances() takes: find() on this library.
     /// @return The lookup; valid while the library lives.
     [[nodiscard]] MaterialLookup lookup() const;

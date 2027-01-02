@@ -88,7 +88,7 @@ end
 ## How it works
 
 - **The daytime sky** is the physically based atmosphere in [Rendering](Rendering.md#sky-and-image-based-lighting). The night is added on top, seen through the same air, so stars redden and fade towards the horizon. A bright sky drowns them, first where the sun has just set.
-- **Stars** (`shaders/NightSky.hlsli`) are worked out per pixel. The sphere is a cube's six sides split into cells; a hash of the cell's number says whether it has a star, where, how bright and which colour. Three layers, from few bright to many faint ones. A star stays away from its cell's edge, so a pixel only looks at its own cell.
+- **Stars** (`shaders/NightSky.hlsli`) are worked out per pixel. The sphere is a cube's six sides split into cells; a hash of the cell's number says how many stars it has (none, one or several, as if they had been thrown at the sky), where, how bright and which colour. They may be anywhere in the cell, so a pixel near an edge looks at the cells on the other side too. Cells towards a side's edge cover less sky and get fewer, and some regions are richer than others. Without these three, the cells and the cube show as a grid. Three layers, from few bright to many faint ones; each step down in brightness has several times as many stars, as in the real sky.
 - **Steady while the camera turns:** a star is far smaller than a pixel, and would blink on and off between pixels. It's drawn at least a pixel wide with the same total light, so it dims instead of blinking.
 - **The Milky Way and nebulas** are layers of noise, too slow for every pixel in every frame. `csNightMap` paints them into a 1024 × 1024 map of the whole sphere when their settings change, never otherwise. Turning the sky only turns the lookup. A seed looks at another place in the same endless noise. The map (11 MB) exists only once a scene shows a band or nebula.
 - **The moon** is a ball lit from the direction its phase says, with darker seas from noise. Its face is shown brighter than its light alone would make it, but far below the truth, or it would be a white spot. **By day** it's about as bright as grey ground in the same sunlight, which against the sky's own brightness is what makes a real one look pale. The sky is added over it, so its dark part is sky-blue, not black.
@@ -110,6 +110,7 @@ end
 
 ## Tests
 
+- `RhiGpu*.GpuSceneTest.StarsFollowNoGrid`: the stars' places, folded at every spacing, cancel out.
 - `RhiGpu*.GpuSceneTest.StarsOnAPlanetAndInSpace`: stars at night above the horizon only, all round in space, and black space without any.
 - `RhiGpu*.GpuSceneTest.TheMoonLightsTheScene`: its face by night and by day, its phase, and the light it casts.
 - `Scene.ComponentRegistryTest.OldScenesKeepTheirSky`, `TheMoonTakesOverFromTheSun`: old files, and never two lights at once.

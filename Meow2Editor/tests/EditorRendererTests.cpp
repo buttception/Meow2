@@ -12,6 +12,7 @@
 #include <Meow2/Core/Log/LogSystem.h>
 #include <Meow2/Core/Memory/GlobalTracking.h>
 #include <Meow2/Core/Platform.h>
+#include <Meow2/Game/GpuLoading.h>
 #include <Meow2/Graphics/Renderer/FontLibrary.h>
 #include <Meow2/Graphics/Renderer/PerformanceOverlay.h>
 #include <Meow2/Graphics/Renderer/Sprites.h>
@@ -25,6 +26,7 @@
 #include <Meow2/Scene/Environment.h>
 
 #if MEOW2_SHADER_TOOLS
+#include "Assets/SkinnedBar.h"
 #include "Graphics/Renderer/ComputeTestProgram.h"
 #endif
 
@@ -32,6 +34,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -43,6 +46,7 @@
 #include <optional>
 #include <QByteArray>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -337,6 +341,119 @@ TEST_F(EditorRendererWindowTest, WindowViewportResizes)
     m_renderer->device().device().waitIdle();
     EXPECT_EQ(m_renderer->device().device().validationErrorCount(), 0U);
     m_renderer.reset(); // its swapchain goes before the window
+}
+
+// #383: a scene is filled on another thread while this one is drawn, its textures are copied over several frames, and
+// it then looks exactly as if it had been opened on the main thread.
+TEST_F(EditorRendererTest, PreparesASceneWhileAnotherIsDrawn)
+{
+    const std::filesystem::path folder =
+        std::filesystem::temp_directory_path() / std::format("meow2-editor-prepare-{}", Meow2::c_configName);
+    std::error_code ignored;
+    std::filesystem::remove_all(folder, ignored);
+    std::filesystem::create_directories(folder);
+    ASSERT_TRUE(m_files.mountDirectory("project", folder, Meow2::FileSystem::MountAccess::ReadWrite).has_value());
+    const Meow2::Game::GameWorld::FreshGpu freshGpu = [this]
+    {
+        return m_renderer->resetScene() ? &m_renderer->scene() : nullptr;
+    };
+
+    // A model, and three pictures side by side in front of the camera.
+    ASSERT_TRUE(m_files.writeText("project/Bar.gltf", Meow2::Assets::Testing::skinnedBarGltf()).has_value());
+    m_world.newScene(freshGpu);
+    ASSERT_TRUE(m_world.importModel("project/Bar.gltf", &m_renderer->scene()));
+    for (std::uint32_t i = 0; i < 3; ++i)
+    {
+        Meow2::Assets::Image image{.width = 16, .height = 16, .pixels = {}};
+        for (std::uint32_t pixel = 0; pixel < 16U * 16U; ++pixel)
+        {
+            for (std::uint32_t channel = 0; channel < 4; ++channel)
+            {
+                image.pixels.push_back(channel == i || channel == 3 ? std::byte{255} : std::byte{0});
+            }
+        }
+        const Meow2::Result<std::vector<std::byte>> png = Meow2::Assets::encodePng(image);
+        ASSERT_TRUE(png);
+        const std::string path = std::format("project/Picture{}.png", i);
+        ASSERT_TRUE(m_files.writeFile(path, *png));
+        const Meow2::Result<Meow2::AssetId> texture = m_assets.importSource(path);
+        ASSERT_TRUE(texture);
+        const entt::entity sprite = m_world.scene().create(std::format("Picture {}", i));
+        m_world.hierarchy().add(sprite, {.position = {static_cast<float>(i) - 1.0F, 0.0F, 0.0F}, .rotation = {}});
+        Meow2::Renderer::SpriteRenderer look;
+        look.texture = *texture;
+        m_world.scene().registry().emplace<Meow2::Renderer::SpriteRenderer>(sprite, look);
+    }
+    ASSERT_TRUE(m_world.saveScene("project/Main.m2scene"));
+    ASSERT_TRUE(m_world.openScene("project/Main.m2scene", freshGpu));
+    runFrame();
+    runFrame();
+    const std::vector<std::uint8_t> opened = copyPixels(m_game);
+    const std::size_t meshes = m_renderer->scene().meshCount();
+
+    m_world.newScene(freshGpu);
+    runFrame();
+    runFrame();
+    const std::vector<std::uint8_t> empty = copyPixels(m_game);
+    EXPECT_GT(changedPixels(opened, empty), 0U);
+
+    const Meow2::Game::GpuLoading gpu = Meow2::Game::gpuLoading([this] { return m_renderer.get(); }, m_log);
+    Meow2::Game::GameWorld::LoadedScenePtr next = m_world.beginLoading("project/Main.m2scene");
+    Meow2::Game::GameWorld::giveGpu(*next, gpu.make());
+    std::atomic<bool> done = false;
+    std::atomic<double> progress = 0.0;
+    std::thread thread{[&]
+                       {
+                           Meow2::Jobs::JobSystem jobs{{.threadCount = 2}, m_log};
+                           EXPECT_TRUE(Meow2::Game::GameWorld::readFile(*next, jobs));
+                           Meow2::Game::GameWorld::prepare(*next, jobs,
+                                                           [&](double part)
+                                                           {
+                                                               progress = part;
+                                                               return true;
+                                                           });
+                           done = true;
+                       }};
+    while (!done)
+    {
+        runFrame(); // what's drawn doesn't notice
+    }
+    thread.join();
+    EXPECT_EQ(progress, 1.0);
+    runFrame();
+    EXPECT_EQ(changedPixels(copyPixels(m_game), empty), 0U);
+
+    Meow2::Renderer::GpuScene* const scene = Meow2::Game::GameWorld::gpuOf(*next);
+    ASSERT_NE(scene, nullptr);
+    ASSERT_GT(scene->pendingTextureBytes(), 0U);
+    m_renderer->copyAhead(scene, 1); // one texture a frame
+    int frames = 0;
+    for (std::uint64_t left = scene->pendingTextureBytes(); left > 0 && frames < 100; ++frames)
+    {
+        runFrame();
+        EXPECT_LT(scene->pendingTextureBytes(), left);
+        left = scene->pendingTextureBytes();
+    }
+    EXPECT_GE(frames, 3);
+    EXPECT_EQ(scene->pendingTextureBytes(), 0U);
+
+    static_cast<void>(m_world.showScene(std::move(next), freshGpu, gpu.show));
+    EXPECT_EQ(&m_renderer->scene(), scene) << "the one the thread filled";
+    EXPECT_EQ(scene->meshCount(), meshes);
+    runFrame();
+    EXPECT_EQ(scene->pendingTextureBytes(), 0U) << "nothing left to load in the first frame";
+    runFrame();
+    EXPECT_EQ(changedPixels(copyPixels(m_game), opened), 0U);
+
+    // One that's dropped half way leaves nothing behind.
+    next = m_world.beginLoading("project/Main.m2scene");
+    Meow2::Game::GameWorld::giveGpu(*next, gpu.make());
+    Meow2::Jobs::JobSystem jobs{{.threadCount = 2}, m_log};
+    ASSERT_TRUE(Meow2::Game::GameWorld::readFile(*next, jobs));
+    Meow2::Game::GameWorld::prepare(*next, jobs, [](double part) { return part < 0.5; });
+    next.reset();
+    runFrame();
+    std::filesystem::remove_all(folder, ignored);
 }
 
 // #222: a scene with a model, saved and opened again, is drawn from a fresh GPU scene through the model's stable mesh

@@ -579,9 +579,15 @@ Result<void> GameRenderer::resetScene()
     {
         return Unexpected<Error>{fresh.error()};
     }
+    return showScene(std::move(*fresh));
+}
+
+Result<void> GameRenderer::showScene(std::unique_ptr<Renderer::GpuScene> scene)
+{
+    m_copiedAhead = nullptr; // what's left is copied when it's drawn
     // The old scene's buffers may still be in use by frames in flight; its destructor hands them to the device's
     // deferred destruction. Views are per scene, so each viewport after the first gets a view in the new one.
-    m_scene = std::move(*fresh);
+    m_scene = std::move(scene);
     for (std::size_t i = 1; i < m_viewports.size(); ++i)
     {
         Result<Renderer::ViewId> view = m_scene->addView();
@@ -1654,6 +1660,10 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
         viewport.drawn = true;
     }
 
+    if (m_copiedAhead != nullptr)
+    {
+        m_copiedAhead->addTextureCopies(graph, m_copyBudget);
+    }
     m_capture->afterPasses(graph, slot); // after every viewport's passes: a capture sees the whole frame
     graph.compile();
     if (pickResource)
@@ -1666,6 +1676,10 @@ Result<void> GameRenderer::renderFrame(std::span<const std::optional<ViewportCam
     }
     Result<std::vector<Rhi::IRhiCommandList*>> lists = graph.execute(device, m_deps.jobs);
     m_scene->endFrame(graph);
+    if (m_copiedAhead != nullptr)
+    {
+        m_copiedAhead->endTextureCopies();
+    }
     if (m_computePass)
     {
         m_computePass->endFrame(graph);

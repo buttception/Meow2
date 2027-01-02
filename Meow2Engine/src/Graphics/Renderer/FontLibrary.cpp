@@ -21,9 +21,14 @@ Result<void> FontLibrary::setDefaultFont(std::span<const std::byte> file, std::s
     {
         return Unexpected<Error>{cooked.error()};
     }
-    m_default = std::make_shared<const Assets::FontAsset>(Assets::FontAsset{.data = std::move(*cooked)});
-    m_defaultTexture.reset();
+    setDefaultFont(std::make_shared<const Assets::FontAsset>(Assets::FontAsset{.data = std::move(*cooked)}));
     return {};
+}
+
+void FontLibrary::setDefaultFont(std::shared_ptr<const Assets::FontAsset> font)
+{
+    m_default = std::move(font);
+    m_defaultTexture.reset();
 }
 
 Result<std::uint32_t> FontLibrary::upload(const Assets::FontData& font)

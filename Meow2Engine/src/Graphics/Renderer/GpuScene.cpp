@@ -1845,6 +1845,83 @@ std::vector<GraphAccess> GpuScene::instanceReads() const
     return {{m_transformResource, Rhi::ResourceState::ShaderRead}, {m_infoResource, Rhi::ResourceState::ShaderRead}};
 }
 
+std::uint64_t GpuScene::pendingTextureBytes() const
+{
+    std::uint64_t bytes = 0;
+    for (const std::uint32_t texture : m_pendingTextures)
+    {
+        for (const Assets::CookedMip& level : m_textures[texture].cooked.mips)
+        {
+            bytes += level.bytes.size();
+        }
+    }
+    return bytes;
+}
+
+void GpuScene::addTextureCopies(RenderGraph& graph, std::uint64_t bytes)
+{
+    using Rhi::ResourceState;
+    if (m_pendingTextures.empty())
+    {
+        return;
+    }
+    /// One texture's copy: where each level starts in its staging buffer.
+    struct Upload
+    {
+        Rhi::BufferHandle staging;
+        Rhi::TextureHandle texture;
+        std::vector<std::uint64_t> offsets;
+    };
+    std::vector<Upload> uploads;
+    std::uint64_t copied = 0;
+    for (const std::uint32_t texture : m_pendingTextures)
+    {
+        if (copied >= bytes && !uploads.empty())
+        {
+            break;
+        }
+        TextureRecord& record = m_textures[texture];
+        Upload upload{.staging = record.staging, .texture = record.texture, .offsets = {}};
+        std::uint64_t offset = 0;
+        for (const Assets::CookedMip& level : record.cooked.mips)
+        {
+            upload.offsets.push_back(offset);
+            offset += level.bytes.size();
+        }
+        copied += offset;
+        uploads.push_back(std::move(upload));
+        m_spentStaging.push_back(std::exchange(record.staging, {}));
+    }
+    m_pendingTextures.erase(m_pendingTextures.begin(),
+                            m_pendingTextures.begin() + static_cast<std::ptrdiff_t>(uploads.size()));
+    graph.addPass({.name = "Upload textures",
+                   .accesses = {},
+                   .record =
+                       [uploads = std::move(uploads)](Rhi::IRhiCommandList& list)
+                   {
+                       for (const Upload& upload : uploads)
+                       {
+                           list.barrier(upload.texture, ResourceState::Undefined, ResourceState::CopyTarget);
+                           for (std::uint32_t level = 0; level < upload.offsets.size(); ++level)
+                           {
+                               list.copyBufferToTexture(upload.staging, upload.texture, level, upload.offsets[level]);
+                           }
+                           list.barrier(upload.texture, ResourceState::CopyTarget, ResourceState::ShaderRead);
+                       }
+                   },
+                   .small = true});
+}
+
+void GpuScene::endTextureCopies()
+{
+    // Their copies are recorded; the device keeps them until the GPU has run them (deferred destruction).
+    for (const Rhi::BufferHandle buffer : m_spentStaging)
+    {
+        m_device.device().destroy(buffer);
+    }
+    m_spentStaging.clear();
+}
+
 void GpuScene::addSharedPasses(RenderGraph& graph, std::uint32_t frameSlot)
 {
     using Rhi::ResourceState;
@@ -1854,48 +1931,7 @@ void GpuScene::addSharedPasses(RenderGraph& graph, std::uint32_t frameSlot)
     m_infoResource = graph.import(m_infoBuffer, m_infoState, "Instance infos");
 
     // New textures are copied first. The copies run before every later pass, which see them as shader inputs.
-    if (!m_pendingTextures.empty())
-    {
-        /// One texture's copy: where each level starts in its staging buffer.
-        struct Upload
-        {
-            Rhi::BufferHandle staging;
-            Rhi::TextureHandle texture;
-            std::vector<std::uint64_t> offsets;
-        };
-        std::vector<Upload> uploads;
-        for (const std::uint32_t texture : m_pendingTextures)
-        {
-            TextureRecord& record = m_textures[texture];
-            Upload upload{.staging = record.staging, .texture = record.texture, .offsets = {}};
-            std::uint64_t offset = 0;
-            for (const Assets::CookedMip& level : record.cooked.mips)
-            {
-                upload.offsets.push_back(offset);
-                offset += level.bytes.size();
-            }
-            uploads.push_back(std::move(upload));
-            m_spentStaging.push_back(std::exchange(record.staging, {}));
-        }
-        m_pendingTextures.clear();
-        graph.addPass({.name = "Upload textures",
-                       .accesses = {},
-                       .record =
-                           [uploads = std::move(uploads)](Rhi::IRhiCommandList& list)
-                       {
-                           for (const Upload& upload : uploads)
-                           {
-                               list.barrier(upload.texture, ResourceState::Undefined, ResourceState::CopyTarget);
-                               for (std::uint32_t level = 0; level < upload.offsets.size(); ++level)
-                               {
-                                   list.copyBufferToTexture(upload.staging, upload.texture, level,
-                                                            upload.offsets[level]);
-                               }
-                               list.barrier(upload.texture, ResourceState::CopyTarget, ResourceState::ShaderRead);
-                           }
-                       },
-                       .small = true});
-    }
+    addTextureCopies(graph, std::numeric_limits<std::uint64_t>::max());
 
     // The changed instances: written into this frame slot's upload buffer (the GPU finished with it when the slot was
     // last used), then copied into place by csScatter. A slot that moved is sent once more next frame with its
@@ -2733,12 +2769,7 @@ bool GpuScene::ensureGBuffer(Rhi::IRhiDevice& device, View& view, Rhi::TextureHa
 
 void GpuScene::endFrame(const RenderGraph& graph)
 {
-    // Their copies are recorded; the device keeps them until the GPU has run them (deferred destruction).
-    for (const Rhi::BufferHandle buffer : m_spentStaging)
-    {
-        m_device.device().destroy(buffer);
-    }
-    m_spentStaging.clear();
+    endTextureCopies();
     if (m_nebulas != nullptr)
     {
         m_nebulas->endFrame(graph);

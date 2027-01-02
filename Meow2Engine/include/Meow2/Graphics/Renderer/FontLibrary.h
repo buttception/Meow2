@@ -45,6 +45,10 @@ public:
     /// @return Nothing, or why it couldn't be cooked (the default font is then unchanged).
     [[nodiscard]] Result<void> setDefaultFont(std::span<const std::byte> file, std::string_view name);
 
+    /// @brief The default font, cooked already: cooking takes a tenth of a second, so the app does it once.
+    /// @param font The font; null for none.
+    void setDefaultFont(std::shared_ptr<const Assets::FontAsset> font);
+
     /// @brief A font, loading and uploading it the first time (and again after its asset was reloaded).
     /// @param id The font asset, or an empty ID for the default font.
     /// @return The font; empty when it can't be loaded (logged once) or there's no default font.

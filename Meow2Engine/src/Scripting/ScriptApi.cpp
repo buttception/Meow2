@@ -1304,7 +1304,7 @@ Result<ScriptValue> scenePreload(ApiContext& context, Arguments arguments)
 
 Result<ScriptValue> sceneOpen(ApiContext& context, Arguments arguments)
 {
-    std::string loading;
+    std::optional<std::string> loading; // unset: the project's
     if (const auto* options = std::get_if<ScriptRecord>(&arguments[1]))
     {
         for (const ScriptField& option : options->fields)
@@ -1315,9 +1315,15 @@ Result<ScriptValue> sceneOpen(ApiContext& context, Arguments arguments)
                 return fail(ErrorCode::InvalidArgument,
                             std::format("no option '{}' (there's only loading)", option.name));
             }
+            const auto* flag = std::get_if<bool>(&option.value);
+            if (flag != nullptr && !*flag)
+            {
+                loading = "";
+                continue;
+            }
             if (text == nullptr || text->empty())
             {
-                return fail(ErrorCode::InvalidArgument, "loading must be a scene's path");
+                return fail(ErrorCode::InvalidArgument, "loading must be a scene's path, or false for none");
             }
             loading = *text;
         }
@@ -1326,7 +1332,8 @@ Result<ScriptValue> sceneOpen(ApiContext& context, Arguments arguments)
     {
         return fail(ErrorCode::Unsupported, "scenes are only changed while a game runs");
     }
-    if (const Result<void> asked = context.game.openScene(std::get<std::string>(arguments[0]), loading); !asked)
+    if (const Result<void> asked = context.game.openScene(std::get<std::string>(arguments[0]), std::move(loading));
+        !asked)
     {
         return Unexpected<Error>{asked.error()};
     }
@@ -1341,6 +1348,16 @@ Result<ScriptValue> sceneCurrent(ApiContext& context, Arguments /*arguments*/)
 Result<ScriptValue> sceneLoadingProgress(ApiContext& context, Arguments /*arguments*/)
 {
     return context.game.loadingProgress ? context.game.loadingProgress() : 1.0;
+}
+
+Result<ScriptValue> sceneHoldLoading(ApiContext& context, Arguments arguments)
+{
+    if (!context.game.holdLoading)
+    {
+        return fail(ErrorCode::Unsupported, "scenes are only changed while a game runs");
+    }
+    context.game.holdLoading(std::get<bool>(arguments[0]));
+    return ScriptValue{};
 }
 
 Result<ScriptValue> sceneSetting(ApiContext& context, Arguments arguments)
@@ -4375,8 +4392,11 @@ std::span<const ApiFunction> scriptApi()
          "Opens another scene of the project once this frame is over: \"Scenes/Level2.m2scene\", or just \"Level2\" "
          "or \"Boss/Arena\" for one in Scenes/. Everything in this scene ends (onDestroy runs); what game.set keeps "
          "stays. Options (a "
-         "record, optional): loading (a scene shown while the next one loads in the background). Opening the current "
-         "scene starts it again. An error if there's no such scene.",
+         "record, optional): loading (a scene shown while the next one loads in the background; false for none). "
+         "Without "
+         "it, the project's loading scene is used, if it has one. With a loading scene this one plays on for the "
+         "moment "
+         "until that is ready. Opening the current scene starts it again. An error if there's no such scene.",
          {{"scene", String}, {"options", Record, true}},
          Nil,
          sceneOpen},
@@ -4392,6 +4412,15 @@ std::span<const ApiFunction> scriptApi()
          {},
          Number,
          sceneLoadingProgress},
+        {"scene",
+         "holdLoading",
+         "Whether the next scene waits once it's loaded, for a loading screen that fades out or asks for a key: true "
+         "in "
+         "its onStart, false when it's done (loadingProgress is 1 from the moment the scene is ready). Off again in "
+         "every scene.",
+         {{"hold", Bool}},
+         Nil,
+         sceneHoldLoading},
         {"scene",
          "setting",
          "A field of a scene setting, as Scene settings shows it: (\"Environment\", \"sunElevation\").",

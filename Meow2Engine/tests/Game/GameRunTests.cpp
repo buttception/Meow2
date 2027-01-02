@@ -149,6 +149,7 @@ protected:
                                          .project = "game",
                                          .startScene = path,
                                          .startText = std::move(text),
+                                         .loadingScene = m_loadingScene,
                                          .sessionChanged = [this](Meow2::Game::GameSession* session)
                                          {
                                              m_sessions.push_back(session != nullptr);
@@ -163,6 +164,19 @@ protected:
         run.fixedUpdate(c_step);
         run.update(c_step);
         m_world.update(nullptr);
+    }
+
+    /// @brief Runs frames until the scene has changed this many times in all. Loading threads take as long as they
+    /// take.
+    void playUntil(Meow2::Game::GameRun& run, std::size_t sceneChanges)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+        while (run.sceneChanges() < sceneChanges && std::chrono::steady_clock::now() < deadline)
+        {
+            frame(run);
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        EXPECT_EQ(run.sceneChanges(), sceneChanges);
     }
 
     /// @brief The names of the scene's entities, joined; not the camera every new scene has.
@@ -206,6 +220,7 @@ protected:
     Meow2::Scripting::SaveFiles m_saves{m_files, m_root / "Saves"};
     std::unique_ptr<Meow2::Audio::AudioSystem> m_audio; ///< Null unless a test makes one, as is the next.
     std::unique_ptr<Meow2::Audio::SoundBank> m_sounds;
+    std::string m_loadingScene;   ///< The project's.
     std::vector<bool> m_sessions; ///< What sessionChanged was told: a scene started (true) or is going (false).
 };
 
@@ -327,9 +342,12 @@ TEST_F(GameRunTest, RefusesBadScenes)
     write(m_root / "Scenes/Damaged.m2scene", "not a scene [");
     const std::unique_ptr<Meow2::Game::GameRun> run = start("First");
     ASSERT_NE(run, nullptr);
-    for (int i = 0; i < 4; ++i)
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+    int frames = 0;
+    for (; (frames < 4 || run->loadingProgress() < 1.0) && std::chrono::steady_clock::now() < deadline; ++frames)
     {
         frame(*run);
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
     }
     EXPECT_EQ(run->sceneChanges(), 0U);
     EXPECT_FALSE(run->ended());
@@ -343,13 +361,15 @@ TEST_F(GameRunTest, ShowsALoadingScreen)
 {
     MEOW2_NEEDS_LUA();
     write(m_root / "Assets/Bar.gltf", Meow2::Assets::Testing::skinnedBarGltf());
-    const AssetId leaving = addLua("Leaving", "scene.open(\"Level\", { loading = \"Loading\" })");
+    const std::string open = "scene.open(\"Level\", { loading = \"Loading\" })";
+    const AssetId leaving = addLua("Leaving", open, open);
     const AssetId waiting = addLua("Waiting", R"(
         assert(scene.current() == "Scenes/Loading.m2scene")
         game.set("waited", true))",
                                    R"(
         local done = scene.loadingProgress()
-        assert(done >= 0 and done <= 1))");
+        assert(done >= (self.done or 0) and done <= 1, "only upwards")
+        self.done = done)");
     const AssetId arriving = addLua("Arriving", "assert(game.get(\"waited\")) assert(scene.loadingProgress() == 1)");
     addScene("First", leaving);
     addScene("Loading", waiting);
@@ -359,15 +379,12 @@ TEST_F(GameRunTest, ShowsALoadingScreen)
     const std::unique_ptr<Meow2::Game::GameRun> run = start("First");
     ASSERT_NE(run, nullptr);
     frame(*run);
+    EXPECT_EQ(names(), "First") << "plays on until the loading scene is ready, whatever the script asks again";
+    playUntil(*run, 1);
     EXPECT_EQ(run->scene(), "game/Scenes/Loading.m2scene");
     EXPECT_EQ(names(), "Loading");
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
-    while (run->sceneChanges() < 2 && std::chrono::steady_clock::now() < deadline)
-    {
-        frame(*run);
-        expectNoErrors(*run);
-        std::this_thread::sleep_for(std::chrono::milliseconds{1});
-    }
+    expectNoErrors(*run);
+    playUntil(*run, 2);
     EXPECT_EQ(run->scene(), "game/Scenes/Level.m2scene");
     EXPECT_EQ(run->loadingProgress(), 1.0);
     frame(*run);
@@ -452,6 +469,137 @@ TEST_F(GameRunTest, MusicPlaysAcrossScenes)
 }
 
 // #347 T5: ending the game while a scene loads, or asking for another one, drops the loading.
+// A project's own loading scene shows for every scene.open that names none; false leaves it out.
+TEST_F(GameRunTest, ProjectLoadingScreen)
+{
+    MEOW2_NEEDS_LUA();
+    addScene("First", addLua("Leaving", "scene.open(\"Second\")"));
+    addScene("Waiting", addLua("Waits", "game.set(\"waited\", (game.get(\"waited\") or 0) + 1)"));
+    addScene("Second", addLua("Passing", "scene.open(\"Third\", { loading = false })"));
+    addScene("Third", addLua("Arriving", "assert(game.get(\"waited\") == 1)\nassert(not pcall(scene.open, \"First\", "
+                                         "{ loading = true }))\nscene.open(\"Waiting\")"));
+    m_loadingScene = "Scenes/Waiting.m2scene";
+    const std::unique_ptr<Meow2::Game::GameRun> run = start("First");
+    ASSERT_NE(run, nullptr);
+    playUntil(*run, 1);
+    EXPECT_EQ(names(), "Waiting");
+    playUntil(*run, 2);
+    EXPECT_EQ(names(), "Second");
+    frame(*run);
+    EXPECT_EQ(names(), "Third") << "without a loading scene the change is at the end of the same frame";
+    expectNoErrors(*run);
+    frame(*run);
+    EXPECT_EQ(names(), "Waiting") << "the loading scene itself needs none";
+    EXPECT_EQ(run->sceneChanges(), 4U);
+
+    // One that's gone isn't the script's mistake: scenes change without it.
+    m_loadingScene = "Scenes/Gone.m2scene";
+    const std::unique_ptr<Meow2::Game::GameRun> without = start("First");
+    ASSERT_NE(without, nullptr);
+    frame(*without);
+    EXPECT_EQ(names(), "Second");
+}
+
+// A loading scene that can't be shown: the old scene plays on until the next one is ready.
+TEST_F(GameRunTest, DamagedLoadingScreen)
+{
+    MEOW2_NEEDS_LUA();
+    addScene("First", addLua("Leaving", "scene.open(\"Second\", { loading = \"Damaged\" })"));
+    addScene("Second", addLua("Arriving", ""));
+    write(m_root / "Scenes/Damaged.m2scene", "not a scene [");
+    const std::unique_ptr<Meow2::Game::GameRun> run = start("First");
+    ASSERT_NE(run, nullptr);
+    frame(*run);
+    EXPECT_EQ(names(), "First");
+    playUntil(*run, 1);
+    EXPECT_EQ(names(), "Second");
+}
+
+// Another scene asked for while one loads: the last one is shown, the first never plays.
+TEST_F(GameRunTest, AnotherSceneReplacesOne)
+{
+    MEOW2_NEEDS_LUA();
+    addScene("First", addLua("Leaving", "scene.open(\"Second\", { loading = \"Waiting\" })"));
+    addScene("Waiting", addLua("Waits", "self.asked = false", R"(
+        if not self.asked then self.asked = true scene.open("Third") end)"));
+    addScene("Second", addLua("Wrong", "game.set(\"second\", true)"));
+    addScene("Third", addLua("Arriving", "assert(not game.get(\"second\"), \"nobody wants this one any more\")"));
+    const std::unique_ptr<Meow2::Game::GameRun> run = start("First");
+    ASSERT_NE(run, nullptr);
+    playUntil(*run, 2);
+    EXPECT_EQ(names(), "Third");
+    frame(*run);
+    expectNoErrors(*run);
+}
+
+// scene.holdLoading keeps the loading scene until it says so, with the next one ready.
+TEST_F(GameRunTest, HoldsTheFinishedScene)
+{
+    MEOW2_NEEDS_LUA();
+    addScene("First", addLua("Leaving", "scene.holdLoading(true) scene.open(\"Second\", { loading = \"Waiting\" })"));
+    addScene("Waiting", addLua("Waits", "scene.holdLoading(true) self.ready = 0", R"(
+        if scene.loadingProgress() == 1 then self.ready = self.ready + 1 end
+        game.set("ready", self.ready)
+        if self.ready == 20 then scene.holdLoading(false) end)"));
+    addScene("Second", addLua("Arriving", "assert(game.get(\"ready\") == 20)"));
+    const std::unique_ptr<Meow2::Game::GameRun> run = start("First");
+    ASSERT_NE(run, nullptr);
+    playUntil(*run, 1);
+    EXPECT_EQ(names(), "Waiting") << "only the scene that loads is held, and by the scene that plays";
+    playUntil(*run, 2);
+    EXPECT_EQ(names(), "Second");
+    frame(*run);
+    expectNoErrors(*run);
+}
+
+// C# has the same functions.
+TEST_F(GameRunTest, LoadingFromCSharp)
+{
+    if (!Meow2::Scripting::scriptLanguageAvailable(ScriptLanguage::CSharp))
+    {
+        GTEST_SKIP() << "built without .NET";
+    }
+    addScene("First", addScript("Leaving", R"(
+using Meow2;
+public class Leaving : Script
+{
+    public void OnStart() { Scene.Open("Second", new Record { { "loading", false } }); }
+}
+)",
+                                "cs"));
+    addScene("Second", addScript("Passing", R"(
+using Meow2;
+public class Passing : Script
+{
+    public void OnStart() { Scene.Open("Third"); }
+}
+)",
+                                 "cs"));
+    addScene("Waiting", addScript("Waits", R"(
+using Meow2;
+public class Waits : Script
+{
+    public void OnStart() { Scene.HoldLoading(true); }
+    public void OnUpdate(float dt)
+    {
+        if (Scene.LoadingProgress() == 1.0) { Scene.HoldLoading(false); }
+    }
+}
+)",
+                                  "cs"));
+    addScene("Third", addScript("Arriving", "using Meow2;\npublic class Arriving : Script\n{\n}\n", "cs"));
+    m_loadingScene = "Waiting";
+    const std::unique_ptr<Meow2::Game::GameRun> run = start("First", {}, ScriptLanguage::CSharp);
+    ASSERT_NE(run, nullptr);
+    frame(*run);
+    EXPECT_EQ(names(), "Second");
+    playUntil(*run, 2);
+    EXPECT_EQ(names(), "Waiting");
+    playUntil(*run, 3);
+    EXPECT_EQ(names(), "Third");
+    expectNoErrors(*run);
+}
+
 TEST_F(GameRunTest, EndsWhileLoading)
 {
     MEOW2_NEEDS_LUA();
@@ -467,15 +615,20 @@ TEST_F(GameRunTest, EndsWhileLoading)
     std::unique_ptr<Meow2::Game::GameRun> run = start("First");
     ASSERT_NE(run, nullptr);
     frame(*run);
+    run.reset(); // waits for the thread that reads the file
+    EXPECT_FALSE(m_world.playing());
+    run = start("First");
+    ASSERT_NE(run, nullptr);
+    playUntil(*run, 1);
     EXPECT_EQ(names(), "Loading");
-    run.reset(); // waits for the thread
+    frame(*run);
+    run.reset(); // waits for the thread that reads the models
     EXPECT_FALSE(m_world.playing());
 
     addScene("First", addLua("Leaving2", "game.set(\"other\", true) scene.open(\"Level\", { loading = \"Loading\" })"));
     run = start("First");
     ASSERT_NE(run, nullptr);
-    frame(*run);
-    frame(*run);
+    playUntil(*run, 2);
     // The scene that finished loading may come first only if the loading scene hadn't asked yet; it asks in its first
     // onStart, so Level is never shown.
     EXPECT_EQ(run->scene(), "game/Scenes/Other.m2scene");

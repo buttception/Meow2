@@ -154,6 +154,8 @@ These live in `Meow2/Graphics/Renderer/FrameResources.h`. Call each one's `begin
 - **`ReadbackQueue`**: `request()` copies data toward the CPU, and the callback runs when that frame slot comes round again, so nothing stalls.
 - **`OffscreenTarget`**: draw with no window and read the pixels back, for golden images.
 
+The device itself keeps a **`DestroyQueue`**: what `destroy()` was called for, until the GPU has finished with it. Each frame then destroys about 2 ms worth (at least one object in 32), because giving large blocks back to the driver is slow. `waitIdle()` destroys everything.
+
 `FramePacket` is what the renderer gets from the simulation. `GameLoopCallbacks::extract` runs after `update` and before `render`, and `extractFrame()` copies entities with `WorldTransform` and `Renderable` into the frame arena, camera relative. After that, the scene can change freely.
 
 ### Render graph

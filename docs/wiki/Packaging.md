@@ -8,7 +8,7 @@ This page covers exporting a game and its installer, packing a project, the pack
 
 **File → Export game…** in the editor makes a folder that holds the whole game. Zip it and send it: the other PC needs nothing installed, not even .NET for a C# game.
 
-1. The project needs a start scene (`project.setStartScene`) and its scenes saved: the game gets the files on disk.
+1. The project needs a start scene (right-click a scene in the Assets window → Start scene of the game, or `project.setStartScene`) and its scenes saved: the game gets the files on disk.
 2. Tick **Also build a Windows installer** if you want one ([below](#the-windows-installer)), and give the game a version and publisher. Choose the game's **name** (its executable and window title), its **folder** (`Builds/<name>` in the project at first) and how hard to **compress** (*Fast* while trying things out, *Small* for a game to give away).
 3. **Export.** It runs in the background with a progress bar, so the editor stays usable; **Cancel** leaves nothing behind. Errors, such as a C# script that doesn't compile, are shown in the window.
 
@@ -146,6 +146,7 @@ name = "Cat Game"
 # Every script of the project is in this language; it can't be changed.
 scriptLanguage = "lua"
 startScene = "Scenes/Main.m2scene"
+loadingScene = "Scenes/Loading.m2scene"   # optional: shown while other scenes load
 ```
 
 The same file holds the project's input actions (`[[actions]]`, [Input](Input.md#controls-and-actions)), which ship in the package. A file with actions is version 2, so an older editor refuses it instead of dropping them; without any it stays version 1. Its [collision layers](Physics.md#layers-in-a-project) (`[[collisionLayers]]`) ship the same way and make it version 3.
